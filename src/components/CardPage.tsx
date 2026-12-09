@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { PlanPanel, REPO_KEY } from "@/components/PlanPanel";
 import { cn } from "@/lib/utils";
 import {
   engine,
@@ -39,6 +40,9 @@ const KIND_LABEL: Record<string, string> = {
   run_cap_reached: "Cap reached",
   gate_blocked: "Blocked",
   gate_decision: "Decision",
+  plan_drafted: "Plan",
+  plan_approved: "Plan approved",
+  plan_denied: "Plan sent back",
 };
 
 const GATE_LABEL: Record<Gate, string> = {
@@ -48,8 +52,6 @@ const GATE_LABEL: Record<Gate, string> = {
   release: "Release",
   outward_action: "Outward action",
 };
-
-const REPO_KEY = "factory-board.repo-folder";
 
 /** The approval screen: what stopped, in plain words, and the three choices. */
 function ApprovalPanel({
@@ -321,6 +323,8 @@ export function CardPage({ cardId }: { cardId: number }) {
           </div>
         ))}
       </dl>
+
+      <PlanPanel page={page} onChanged={() => void load()} onError={setError} />
 
       {page.pending_approval && (
         <ApprovalPanel

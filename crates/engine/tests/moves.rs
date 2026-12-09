@@ -40,9 +40,10 @@ const ALL: [Phase; 7] = [
 ];
 
 #[test]
-fn the_founder_can_move_a_card_to_any_other_phase() {
+fn the_founder_can_move_a_card_to_any_other_phase_except_past_the_plan_gate() {
     for from in ALL {
-        for to in ALL.into_iter().filter(|t| *t != from) {
+        // Planning to Ready is the plan approval gate; tests/plans.rs covers it.
+        for to in ALL.into_iter().filter(|t| *t != from && (from, *t) != (Phase::Planning, Phase::Ready)) {
             let mut e = board(from, Status::Idle);
             mv(&mut e, to, Mover::Founder);
             assert_eq!(phase(&e), to, "{from:?} -> {to:?}");

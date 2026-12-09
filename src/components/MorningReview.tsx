@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Hammer, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CardPage } from "@/components/CardPage";
+import { REPO_KEY } from "@/components/PlanPanel";
 import { cn } from "@/lib/utils";
 import { engine, type Card, type MorningReview as Review, type SpecProgress } from "@/lib/engine";
 
@@ -24,6 +25,7 @@ export function MorningReview() {
   const [criteria, setCriteria] = useState("");
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? "");
 
   const load = useCallback(async () => {
     try {
@@ -48,6 +50,34 @@ export function MorningReview() {
       await load();
     } catch (err) {
       setError(`Could not capture the idea: ${String(err)}. Your text is still in the box; try again.`);
+    }
+  };
+
+  const reorder = async (id: number, direction: "up" | "down") => {
+    try {
+      await engine.moveInReady(id, direction);
+      await load();
+    } catch (err) {
+      setError(`Could not reorder #${id}: ${String(err)}. The order is unchanged.`);
+    }
+  };
+
+  const runBuilder = async () => {
+    if (!repo.trim()) {
+      setError("Enter the local folder of this repo first, so the builder knows where to build.");
+      return;
+    }
+    try {
+      localStorage.setItem(REPO_KEY, repo.trim());
+      const started = await engine.runBuilder(repo.trim());
+      setError(
+        started.length === 0
+          ? "The builder started nothing: no Ready card is free (blocked, or the concurrency limit is reached)."
+          : null,
+      );
+      await load();
+    } catch (err) {
+      setError(`Could not start the builder: ${String(err)}. Check the folder and try again.`);
     }
   };
 
@@ -95,23 +125,60 @@ export function MorningReview() {
                   <span>{g.label}</span>
                   <span>{cards.length}</span>
                 </h2>
+                {g.key === "ready" && (
+                  <div className="mb-2 flex gap-2">
+                    <Input
+                      aria-label="Local folder of the repo"
+                      placeholder="/path/to/the/repo"
+                      value={repo}
+                      onChange={(e) => setRepo(e.target.value)}
+                    />
+                    <Button type="button" size="sm" variant="secondary" onClick={() => void runBuilder()}>
+                      <Hammer /> Build
+                    </Button>
+                  </div>
+                )}
                 {cards.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{review ? g.empty : "Loading..."}</p>
                 ) : (
                   <ul className="flex flex-col gap-1">
-                    {cards.map((c) => (
-                      <li key={c.id}>
+                    {cards.map((c, i) => (
+                      <li key={c.id} className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => setSelected(c.id)}
                           className={cn(
-                            "flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
+                            "flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
                             c.id === selected && "bg-accent text-accent-foreground",
                           )}
                         >
                           <span className="font-mono text-xs text-muted-foreground">#{c.id}</span>
                           <span className="truncate">{c.title}</span>
                         </button>
+                        {g.key === "ready" && (
+                          <span className="flex shrink-0">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Move #${c.id} up`}
+                              disabled={i === 0}
+                              onClick={() => void reorder(c.id, "up")}
+                            >
+                              <ArrowUp />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Move #${c.id} down`}
+                              disabled={i === cards.length - 1}
+                              onClick={() => void reorder(c.id, "down")}
+                            >
+                              <ArrowDown />
+                            </Button>
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>

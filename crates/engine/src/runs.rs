@@ -64,7 +64,23 @@ fn expand(command: &str, card: CardId, database: &str) -> String {
     command.replace("{db}", database).replace("{card}", &card.to_string())
 }
 
-fn card_env(card: CardId, database: &str) -> Vec<(String, String)> {
+/// What the guard enforces for a card's agent, from the project file and the founder's decisions.
+pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::CardGates) -> GatePolicy {
+    GatePolicy {
+        card,
+        branch: format!("factory/card-{card}"),
+        base_branch: config.repo.base_branch.clone(),
+        database: database_name(card),
+        migration_commands: config.gates.migration_commands.clone(),
+        migration_paths: config.gates.migration_paths.clone(),
+        auth_paths: config.gates.auth_paths.clone(),
+        outward_allow: config.gates.outward_allow.clone(),
+        grants: gates.grants.clone(),
+        denied: gates.denied.clone(),
+    }
+}
+
+pub(crate) fn card_env(card: CardId, database: &str) -> Vec<(String, String)> {
     vec![
         ("FACTORY_CARD".into(), card.to_string()),
         ("FACTORY_DB_NAME".into(), database.into()),
@@ -72,7 +88,7 @@ fn card_env(card: CardId, database: &str) -> Vec<(String, String)> {
 }
 
 /// The private test database for a card, named after it.
-fn database_name(card: CardId) -> String {
+pub(crate) fn database_name(card: CardId) -> String {
     format!("factory_card_{card}")
 }
 
@@ -163,7 +179,7 @@ impl PreparedRun {
         let mut blocked: Option<PendingApproval> = None;
         let mut gate_log: Vec<String> = vec![];
         let result = self.agent.run(&request, &mut |message| match message {
-            AgentMessage::Session { .. } => true,
+            AgentMessage::Session { .. } | AgentMessage::Plan(_) => true,
             AgentMessage::Progress { text } => {
                 progress.push(text.clone());
                 emit(Event::RunProgress { card, text });
@@ -309,18 +325,7 @@ impl Engine {
             }
         }
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
-        let policy = GatePolicy {
-            card,
-            branch: format!("factory/card-{card}"),
-            base_branch: config.repo.base_branch.clone(),
-            database: database_name(card),
-            migration_commands: config.gates.migration_commands.clone(),
-            migration_paths: config.gates.migration_paths.clone(),
-            auth_paths: config.gates.auth_paths.clone(),
-            outward_allow: config.gates.outward_allow.clone(),
-            grants: gates.grants.clone(),
-            denied: gates.denied.clone(),
-        };
+        let policy = gate_policy(card, &config, &gates);
         let mut prompt = prompt.unwrap_or_else(|| self.default_prompt(card, &config));
         if !gates.notes.is_empty() {
             prompt.push_str("\n\nThe founder decided on actions you were blocked on:\n");

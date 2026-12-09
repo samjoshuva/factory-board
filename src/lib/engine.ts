@@ -63,7 +63,24 @@ export type TimelineKind =
   | { type: "run_ended" }
   | { type: "run_cap_reached" }
   | { type: "gate_blocked" }
-  | { type: "gate_decision" };
+  | { type: "gate_decision" }
+  | { type: "plan_drafted" }
+  | { type: "plan_approved" }
+  | { type: "plan_denied" };
+
+export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
+export type PlanState = "proposed" | "approved" | "denied";
+
+/** A card's plan: approved Proof kinds and the PR grouping are read from here by later phases. */
+export interface Plan {
+  summary: string;
+  proof_kinds: ProofKind[];
+  /** Tickets sharing one pull request, this card included. */
+  pr_group: number[];
+  state: PlanState;
+  notes: string[];
+  approved_at: number | null;
+}
 
 export type Gate =
   | "plan_approval"
@@ -114,9 +131,19 @@ export interface CardPage {
   carries: Card[];
   pending_approval: PendingApproval | null;
   gated_paths: GatedPath[];
+  plan: Plan | null;
 }
 
 export const engine = {
+  /** Run the planning agent in the repo checkout (background). Progress arrives on `run-event`. */
+  planCard: (card: number, repo: string) => invoke("plan_card", { card, repo }),
+  approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
+  denyPlan: (card: number, note: string) =>
+    invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  moveInReady: (card: number, direction: "up" | "down") =>
+    invoke("dispatch", { command: { type: "move_in_ready", card, direction } }),
+  /** Start Building on the top Ready cards with closed blockers, up to the concurrency limit. */
+  runBuilder: (repo: string) => invoke<number[]>("run_builder", { repo }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>

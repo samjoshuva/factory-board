@@ -48,6 +48,20 @@ impl ScriptedRun {
         Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
     }
 
+    /// A planning run: a session, a line of progress, then the drafted plan.
+    pub fn planning(session: &str, draft: crate::PlanDraft) -> Self {
+        Self {
+            messages: vec![
+                AgentMessage::Session { id: session.into() },
+                AgentMessage::Progress { text: "Drafting a plan".into() },
+                AgentMessage::Plan(draft),
+                AgentMessage::Usage { cost_usd: 0.1, turns: 2 },
+            ],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
     /// A run that opens a session and then tries these tool calls through the guard.
     pub fn attempting(session: &str, attempts: Vec<Attempt>) -> Self {
         Self {
@@ -125,7 +139,7 @@ impl AgentRunner for FakeAgentRunner {
                     result.cost_usd = *cost_usd;
                     result.turns = *turns;
                 }
-                AgentMessage::Progress { .. } | AgentMessage::GateBlocked { .. } => {}
+                AgentMessage::Progress { .. } | AgentMessage::GateBlocked { .. } | AgentMessage::Plan(_) => {}
             }
             if !sink(message) {
                 result.outcome = RunOutcome::Stopped;

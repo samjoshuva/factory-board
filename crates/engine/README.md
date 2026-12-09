@@ -199,3 +199,24 @@ Claude Code upgrade.
 
 Unverified until this is run: that the installed `claude` carries the hook's stderr in the tool result text
 (the runner looks for the `factory-gate:` marker there), and that `onFailure: "block"` is honoured by your version.
+
+## Plan, approve and build
+
+`plans.rs`; tests in `tests/plans.rs` with scripted `ScriptedRun::planning`.
+
+- `PlanCard { card, repo }` runs the planning agent in the repo checkout (no worktree) for a card in
+  Planning. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
+  `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`
+  (`Plan`: summary, `proof_kinds` of UI / performance / behaviour or data / none, `pr_group` of the Tickets
+  sharing one pull request with this card included, state, denial notes) and shown on `CardPage.plan`. The
+  card stays in Planning, Needs you. A plan with no Proof kinds is refused (card Failed). Later phases read
+  the approved `Plan`: Proving reads `proof_kinds`, the PR step reads `pr_group`.
+- `ApprovePlan` stores it as approved and moves the card to Ready (bottom of the order). `DenyPlan { note }`
+  keeps it in Planning, idle; the next `PlanCard` prompt carries every note. Planning to Ready by `MoveCard`
+  is refused for the founder too unless the plan is approved (the plan approval gate).
+- Ready order: `BoardState.ready_order` (a preference list), `MoveInReady { card, direction }`, used by
+  `kanban()` and `morning_review().ready`.
+- `RunBuilder { repo }` (and `Engine::build_candidates` for clients that start runs themselves) takes Ready
+  cards in order that are idle with every blocker closed, at most `[limits] concurrency` minus cards in
+  Building that are Running, and starts each through `StartRun`. Blocked cards are skipped.
+- Shell: `plan_card` and `run_builder` Tauri commands run in the background like `start_run`.

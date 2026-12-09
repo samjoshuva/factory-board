@@ -92,6 +92,71 @@ pub struct BoardState {
     /// Tickets each Review card carries.
     #[serde(default)]
     pub carries: std::collections::BTreeMap<CardId, Vec<CardId>>,
+    /// The drafted, approved or denied plan of each card (Proof kinds and PR grouping).
+    #[serde(default)]
+    pub plans: std::collections::BTreeMap<CardId, Plan>,
+    /// The founder's hand order of Ready, top first. Only a preference list: cards that are
+    /// not in it follow in board order, and entries for cards no longer in Ready are ignored.
+    #[serde(default)]
+    pub ready_order: Vec<CardId>,
+}
+
+/// What kind of evidence a Ticket must carry. Chosen in the plan, approved with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofKind {
+    /// Before and after screenshots.
+    Ui,
+    /// Before and after numbers from a production build.
+    Performance,
+    /// A failing-first test plus a query or record count.
+    BehaviourOrData,
+    None,
+}
+
+/// A plan as the planning agent proposes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanDraft {
+    /// The plan in plain words.
+    pub summary: String,
+    pub proof_kinds: Vec<ProofKind>,
+    /// The Tickets that ship in one pull request with this card (this card included).
+    /// Empty means this card ships alone.
+    #[serde(default)]
+    pub pr_group: Vec<CardId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanState {
+    /// Waiting for the founder.
+    Proposed,
+    Approved,
+    /// Sent back with a note; the next planning run is told the note.
+    Denied,
+}
+
+/// A card's plan, stored on the card for later phases to read: the approved Proof kinds
+/// (Proving) and the PR grouping (the pull request).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub summary: String,
+    pub proof_kinds: Vec<ProofKind>,
+    /// Tickets sharing one pull request, this card included.
+    pub pr_group: Vec<CardId>,
+    pub state: PlanState,
+    /// The founder's denial notes so far, oldest first.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    pub approved_at: Option<u64>,
+}
+
+/// Which way to move a card in the Ready order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Up,
+    Down,
 }
 
 /// Where a card's agent run stands.
@@ -241,6 +306,9 @@ pub enum TimelineKind {
     GateBlocked,
     /// The founder decided on a blocked action.
     GateDecision,
+    PlanDrafted,
+    PlanApproved,
+    PlanDenied,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,6 +350,8 @@ pub struct CardPage {
     pub pending_approval: Option<PendingApproval>,
     /// The gate badge: changed files on gated paths. Empty means no badge.
     pub gated_paths: Vec<GatedPath>,
+    /// The card's plan, once one has been drafted.
+    pub plan: Option<Plan>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -423,6 +493,19 @@ pub enum Command {
     CarryTickets { review: CardId, tickets: Vec<CardId> },
     /// Decide on the action a run stopped at. The next `ResumeRun` carries the decision.
     DecideGate { card: CardId, decision: GateDecision },
+    /// Run the planning agent on a card in Planning (in the repo checkout, no worktree). It
+    /// drafts a plan with proposed Proof kinds and PR grouping, stored on the card. A
+    /// denied plan is re-planned with the founder's notes.
+    PlanCard { card: CardId, repo: String },
+    /// Approve the card's proposed plan: stores it as approved and moves the card to Ready.
+    ApprovePlan { card: CardId },
+    /// Send the proposed plan back with a note; the card stays in Planning to be re-planned.
+    DenyPlan { card: CardId, note: String },
+    /// Move a card one place up or down the Ready order.
+    MoveInReady { card: CardId, direction: Direction },
+    /// Start Building on the top Ready cards whose blockers are all closed, up to the
+    /// project's concurrency limit minus the runs already going.
+    RunBuilder { repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -453,6 +536,12 @@ pub enum Event {
     /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
     MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },
     CommentAdded { card: CardId, at: u64 },
+    PlanDrafted { card: CardId },
+    PlanApproved { card: CardId },
+    PlanDenied { card: CardId, note: String },
+    ReadyReordered { card: CardId },
+    /// The builder chose these cards to start, top of Ready first.
+    BuilderPicked { cards: Vec<CardId> },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

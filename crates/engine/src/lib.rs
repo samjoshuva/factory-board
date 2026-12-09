@@ -8,6 +8,7 @@
 pub mod config;
 mod connect;
 mod engine;
+mod plans;
 mod runs;
 pub mod fakes;
 pub mod gates;
@@ -16,10 +17,11 @@ mod types;
 
 pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
+pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use runs::{PreparedRun, RunReport};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
-    TimelineEntry, TimelineKind, Write,
+    TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, ProofKind,
 };

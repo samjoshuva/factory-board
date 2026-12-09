@@ -157,7 +157,12 @@ pub fn parse_line(line: &str) -> Parsed {
             for block in blocks.into_iter().flatten() {
                 match block.get("type").and_then(Value::as_str) {
                     Some("text") => {
-                        let text = short(block.get("text").and_then(Value::as_str).unwrap_or(""), 240);
+                        let full = block.get("text").and_then(Value::as_str).unwrap_or("");
+                        // A planning run ends with a fenced factory-plan block.
+                        if let Some(plan) = factory_board_engine::parse_plan(full) {
+                            out.push(AgentMessage::Plan(plan));
+                        }
+                        let text = short(full, 240);
                         if !text.is_empty() {
                             out.push(AgentMessage::Progress { text });
                         }
@@ -363,6 +368,18 @@ mod tests {
     fn init_line_gives_the_session() {
         let p = parse_line(r#"{"type":"system","subtype":"init","session_id":"abc"}"#);
         assert_eq!(p, Parsed::Messages(vec![AgentMessage::Session { id: "abc".into() }]));
+    }
+
+    #[test]
+    fn a_fenced_factory_plan_block_becomes_a_plan() {
+        let text = "Here it is.\\n```factory-plan\\n{\\\"summary\\\": \\\"Do it\\\", \\\"proof_kinds\\\": [\\\"ui\\\"], \\\"pr_group\\\": [4, 5]}\\n```";
+        let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let Parsed::Messages(messages) = parse_line(&line) else { panic!("not parsed") };
+        assert!(messages.contains(&AgentMessage::Plan(factory_board_engine::PlanDraft {
+            summary: "Do it".into(),
+            proof_kinds: vec![factory_board_engine::ProofKind::Ui],
+            pr_group: vec![4, 5],
+        })));
     }
 
     #[test]

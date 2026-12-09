@@ -72,6 +72,52 @@ fn start_run(
     Ok(())
 }
 
+/// Run the planning agent on a card in Planning, in the background. Same shape as `start_run`.
+#[tauri::command]
+fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
+    let prepared = engine.0.lock().unwrap().prepare_plan(card, &repo).map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let report = prepared.execute(&mut |e| {
+            let _ = app.emit("run-event", &e);
+        });
+        let engine = app.state::<AppEngine>();
+        let finished = engine.0.lock().unwrap().finish_plan(&prepared, report);
+        if let Ok(events) = finished {
+            for e in events {
+                let _ = app.emit("run-event", &e);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// The builder: start Building on the top Ready cards whose blockers are closed, up to the
+/// concurrency limit, each in the background like `start_run`. Returns the cards it started.
+#[tauri::command]
+fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Result<Vec<u64>, String> {
+    let mut engine = engine.0.lock().unwrap();
+    let picked = engine.build_candidates(&repo).map_err(|e| e.to_string())?;
+    let mut started = vec![];
+    for card in picked {
+        let Ok(prepared) = engine.prepare_run(card, &repo, None, false) else { continue };
+        started.push(card);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let report = prepared.execute(&mut |e| {
+                let _ = app.emit("run-event", &e);
+            });
+            let engine = app.state::<AppEngine>();
+            let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
+            if let Ok(events) = finished {
+                for e in events {
+                    let _ = app.emit("run-event", &e);
+                }
+            }
+        });
+    }
+    Ok(started)
+}
+
 /// Record the founder's decision on a blocked action, then resume the run with it. The
 /// decision is recorded first, so a refused resume (cap reached, for example) still keeps it.
 #[tauri::command]
@@ -170,6 +216,8 @@ pub fn run() {
             card_page,
             pending_comments,
             start_run,
+            plan_card,
+            run_builder,
             decide_gate,
             stop_run
         ])

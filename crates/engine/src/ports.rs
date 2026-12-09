@@ -58,6 +58,8 @@ pub enum AgentMessage {
     /// agent's own settings were involved. When `approvable` is true the sink should answer
     /// stop: the run waits for the founder.
     GateBlocked { gate: Option<Gate>, action: String, reason: String, approvable: bool },
+    /// A planning run's plan: Proof kinds and PR grouping, as the planning agent wrote it.
+    Plan(crate::PlanDraft),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

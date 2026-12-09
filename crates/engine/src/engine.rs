@@ -7,7 +7,7 @@ use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
     BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress,
     EngineError, Event, GateDecision, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
-    RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
+    PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
 
 /// The label that marks an issue as a captured thought. Removed from GitHub on import.
@@ -96,6 +96,8 @@ impl Engine {
             };
             group.push(card.clone());
         }
+        let order = &self.state.ready_order;
+        review.ready.sort_by_key(|c| order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
         review
     }
 
@@ -107,7 +109,11 @@ impl Engine {
                 .iter()
                 .map(|&phase| KanbanColumn {
                     phase,
-                    cards: cards().filter(|c| c.phase == phase).cloned().collect(),
+                    cards: if phase == Phase::Ready {
+                        crate::plans::ordered_ready(&self.state)
+                    } else {
+                        cards().filter(|c| c.phase == phase).cloned().collect()
+                    },
                 })
                 .collect(),
             need_you: cards().filter(|c| c.status == Status::NeedsYou).count(),
@@ -147,6 +153,7 @@ impl Engine {
             carries,
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
             gated_paths: self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
+            plan: self.state.plans.get(&card).cloned(),
         })
     }
 
@@ -221,6 +228,12 @@ impl Engine {
             Command::ResumeRun { card, repo } => {
                 return self.run_blocking(card, &repo, None, true, emit);
             }
+            Command::PlanCard { card, repo } => {
+                return self.plan_blocking(card, &repo, emit);
+            }
+            Command::RunBuilder { repo } => {
+                return self.run_builder(&repo, emit);
+            }
             _ => {}
         }
         let mut next = self.state.clone();
@@ -285,6 +298,7 @@ impl Engine {
             }
             Command::MoveCard { card, to, by } => {
                 let at = self.ports.clock.now_unix();
+                let ready_now: Vec<CardId> = crate::plans::ordered_ready(next).iter().map(|c| c.id).collect();
                 let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
@@ -292,7 +306,14 @@ impl Engine {
                 if from == to {
                     return Err(EngineError::Invalid(format!("card #{card} is already in {to:?}")));
                 }
-                let refusal = if by == Mover::Agent { agent_refusal(from, to) } else { None };
+                let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
+                let refusal = if by == Mover::Agent {
+                    agent_refusal(from, to)
+                } else if (from, to) == (Phase::Planning, Phase::Ready) && !plan_approved {
+                    Some("Planning to Ready is the plan approval gate: approve the plan on the card (or plan it first)".to_string())
+                } else {
+                    None
+                };
                 let timeline = next.timelines.entry(card).or_default();
                 if let Some(reason) = refusal {
                     timeline.push(TimelineEntry {
@@ -305,6 +326,11 @@ impl Engine {
                 }
                 c.phase = to;
                 c.status = Status::Idle;
+                if to == Phase::Ready {
+                    next.ready_order = ready_now;
+                    next.ready_order.retain(|id| *id != card);
+                    next.ready_order.push(card);
+                }
                 timeline.push(TimelineEntry {
                     at,
                     kind: TimelineKind::Moved { from, to, by },
@@ -400,7 +426,13 @@ impl Engine {
                 Ok(vec![])
             }
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
-            Command::StartRun { .. } | Command::ResumeRun { .. } => unreachable!("handled in dispatch_with"),
+            Command::StartRun { .. }
+            | Command::ResumeRun { .. }
+            | Command::PlanCard { .. }
+            | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
+            Command::ApprovePlan { card } => self.approve_plan(next, card),
+            Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
+            Command::MoveInReady { card, direction } => Self::move_in_ready(next, card, direction),
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();
                 if title.is_empty() {
