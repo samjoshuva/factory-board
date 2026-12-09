@@ -1,0 +1,535 @@
+//! The pull request: the board pushes the card's branch and opens one draft PR for the Tickets
+//! its plan groups, then keeps its body in step with the stored records.
+//!
+//! The body is generated, never written by hand, from `BoardState` (criteria, Proving runs,
+//! gates) and the proof folder, in six fixed sections: Summary (agent-written, labelled
+//! unverified), Tickets, Proof, Checks, Gates, Earlier runs (collapsed in `<details>`).
+//! Screenshots go through the GitHub port's attachment support; a rejected upload is a warning
+//! on the timeline, never a failure. A rework calls [`Command::UpdatePullRequest`], which edits
+//! the same PR: the latest run is shown, earlier runs are collapsed.
+//!
+//! Credentials: the board pushes and opens the PR with the founder's `gh` login. The agent
+//! never gets that login or any merge power; see [`AGENT_GH_CONFIG_DIR`] and
+//! `docs/adr/0001-agent-git-credential.md`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ports::{PrAttachment, PrSpec};
+use crate::{
+    BoardState, Card, CardId, CardKind, CriterionState, Engine, EngineError, Event, Phase, PlanState,
+    ProofKind, ProvingRun, ResultStatus, Status, TimelineKind,
+};
+
+/// Environment variable names that carry the board's GitHub login. They are never passed to
+/// the agent, whatever the project file lists under `allowed_env`.
+pub const BOARD_GH_ENV: &[&str] = &[
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GH_CONFIG_DIR",
+    "GH_HOST",
+];
+
+/// Where the agent's `gh` looks for a login: a folder that does not exist, so `gh` is signed
+/// out for the agent even though `HOME` is passed through (the board's login is under
+/// `~/.config/gh` or the keychain entry it names).
+pub const AGENT_GH_CONFIG_DIR: &str = "/nonexistent/factory-board-agent-has-no-gh-login";
+
+/// Image proof per Ticket: at most eight before-and-after pairs.
+pub const MAX_IMAGES_PER_TICKET: usize = 16;
+
+/// A pull request the board opened. Its Review card has the same id as `number`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub url: String,
+    pub branch: String,
+    pub base: String,
+    pub draft: bool,
+    /// The Ticket whose branch the PR is opened from.
+    pub lead: CardId,
+    /// Every Ticket the PR carries, the lead included.
+    pub tickets: Vec<CardId>,
+    /// How many reworks edited it.
+    pub updates: u32,
+}
+
+/// The pull request a card is (a Review card) or ships in (a carried Ticket).
+pub(crate) fn pull_request_of(state: &BoardState, card: CardId) -> Option<&PullRequest> {
+    state
+        .pull_requests
+        .get(&card)
+        .or_else(|| state.pull_requests.values().find(|p| p.tickets.contains(&card)))
+}
+
+fn ticket_title(state: &BoardState, id: CardId) -> String {
+    state.cards.iter().find(|c| c.id == id).map(|c| c.title.clone()).unwrap_or_default()
+}
+
+fn pr_title(state: &BoardState, tickets: &[CardId]) -> String {
+    let lead = ticket_title(state, tickets[0]);
+    match tickets.len() {
+        1 => lead,
+        n => format!("{lead} (+{} more tickets)", n - 1),
+    }
+}
+
+/// Split `proof/card-N/run-R/name` into run and name.
+fn parse_link(link: &str) -> Option<(CardId, u32, String)> {
+    let rest = link.strip_prefix("proof/card-")?;
+    let (card, rest) = rest.split_once('/')?;
+    let (run, name) = rest.strip_prefix("run-")?.split_once('/')?;
+    Some((card.parse().ok()?, run.parse().ok()?, name.to_string()))
+}
+
+fn status_word(s: ResultStatus) -> &'static str {
+    match s {
+        ResultStatus::Passed => "passed",
+        ResultStatus::Failed => "failed",
+        ResultStatus::Skipped => "skipped",
+    }
+}
+
+fn kind_word(k: ProofKind) -> &'static str {
+    match k {
+        ProofKind::Ui => "UI",
+        ProofKind::Performance => "performance",
+        ProofKind::BehaviourOrData => "behaviour or data",
+        ProofKind::None => "none",
+    }
+}
+
+fn is_png(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".png")
+}
+
+/// A file name safe to use as an attachment reference in markdown.
+fn flat_name(ticket: CardId, link_name: &str) -> String {
+    let s: String = link_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' })
+        .collect();
+    format!("ticket-{ticket}-{s}")
+}
+
+/// Everything the body shows about one Ticket, read from the stored records.
+struct TicketFacts {
+    id: CardId,
+    title: String,
+    plan_summary: Option<String>,
+    criteria: Vec<(u32, String, CriterionState, Option<String>)>,
+    approved_unproved: Vec<u32>,
+    /// Newest run last. Empty when the Ticket was never proved.
+    runs: Vec<ProvingRun>,
+    gated: Vec<(String, String)>,
+    grants: Vec<String>,
+}
+
+fn facts(state: &BoardState, id: CardId) -> TicketFacts {
+    let body = state.github.issues.get(&id).map(|m| m.body.as_str()).unwrap_or("");
+    let progress = state.criteria.get(&id);
+    let criteria = crate::engine::parse_criteria(body)
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let n = i as u32 + 1;
+            let p = progress.and_then(|p| p.get(&n)).cloned().unwrap_or_default();
+            (n, text, p.state, p.evidence)
+        })
+        .collect();
+    let record = state.proving.get(&id);
+    let gates = state.gates.get(&id);
+    TicketFacts {
+        id,
+        title: ticket_title(state, id),
+        plan_summary: state.plans.get(&id).map(|p| p.summary.clone()).filter(|s| !s.trim().is_empty()),
+        criteria,
+        approved_unproved: record.map(|r| r.approved_unproved.clone()).unwrap_or_default(),
+        runs: record.map(|r| r.runs.clone()).unwrap_or_default(),
+        gated: state
+            .runs
+            .get(&id)
+            .map(|r| r.gated_paths.iter().map(|g| (g.gate.label().to_string(), g.path.clone())).collect())
+            .unwrap_or_default(),
+        grants: gates
+            .map(|g| {
+                g.grants
+                    .iter()
+                    .map(|gr| match &gr.action {
+                        Some(a) => format!("{}, once: `{a}`", gr.gate.label()),
+                        None => format!("{}, for the whole card", gr.gate.label()),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// The images of a Ticket's latest run that go on the PR: (attachment name, alt text, link).
+fn latest_images(t: &TicketFacts) -> Vec<(String, String, String)> {
+    let Some(run) = t.runs.last() else { return vec![] };
+    let mut out = vec![];
+    for item in &run.proofs {
+        for file in item.files.iter().filter(|f| is_png(f)) {
+            let Some((_, _, name)) = parse_link(file) else { continue };
+            let alt = format!("{} ({})", item.name, name.rsplit('/').next().unwrap_or(&name));
+            out.push((flat_name(t.id, &name), alt, file.clone()));
+        }
+    }
+    out.truncate(MAX_IMAGES_PER_TICKET);
+    out
+}
+
+fn run_line(t: &TicketFacts, run: &ProvingRun) -> String {
+    let checks: Vec<String> = run.checks.iter().map(|c| format!("{} {}", c.name, status_word(c.status))).collect();
+    let mut line = format!(
+        "- #{} run {}: {}.",
+        t.id,
+        run.number,
+        if run.passed { "passed" } else { "failed" }
+    );
+    if let Some(why) = &run.explanation {
+        line.push_str(&format!(" {}", why.trim()));
+    }
+    if !checks.is_empty() {
+        line.push_str(&format!(" Checks: {}.", checks.join(", ")));
+    }
+    let proofs: Vec<String> =
+        run.proofs.iter().map(|p| format!("{} {}", p.name, status_word(p.status))).collect();
+    if !proofs.is_empty() {
+        line.push_str(&format!(" Proof: {}.", proofs.join(", ")));
+    }
+    line
+}
+
+/// The generated body. Pure: the same records give the same text.
+fn render_body(tickets: &[TicketFacts], images: &[(CardId, Vec<(String, String, String)>)]) -> String {
+    let many = tickets.len() > 1;
+    let heading = |t: &TicketFacts| if many { format!("#### #{} {}\n\n", t.id, t.title) } else { String::new() };
+    let mut out = String::new();
+
+    out.push_str("## Summary\n\n");
+    out.push_str("> Written by the agent. Unverified: nothing here is checked. Everything below is generated by the board from stored records.\n\n");
+    for t in tickets {
+        let text = t.plan_summary.as_deref().unwrap_or("No summary was recorded.");
+        if many {
+            out.push_str(&format!("- **#{} {}**: {}\n", t.id, t.title, text.trim()));
+        } else {
+            out.push_str(&format!("{}\n", text.trim()));
+        }
+    }
+
+    out.push_str("\n## Tickets\n\n");
+    for t in tickets {
+        out.push_str(&format!("### #{} {}\n\n", t.id, t.title));
+        if t.criteria.is_empty() {
+            out.push_str("No numbered criteria.\n\n");
+        }
+        for (n, text, state, evidence) in &t.criteria {
+            let ev = evidence.as_deref().map(|e| format!("; evidence: `{e}`")).unwrap_or_default();
+            let line = match state {
+                CriterionState::Proved => format!("- [x] {n}. {text} (proved{ev})"),
+                CriterionState::NotApplicable => format!("- [x] {n}. {text} (not applicable{ev})"),
+                CriterionState::Pending | CriterionState::Unproved => {
+                    let word = if *state == CriterionState::Pending { "not proved" } else { "unproved" };
+                    let approval = if t.approved_unproved.contains(n) {
+                        "approved by the founder to ship unproved"
+                    } else {
+                        "NOT approved by the founder"
+                    };
+                    format!("- [ ] **{n}. {text} ({word}; {approval}{ev})**")
+                }
+            };
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+
+    out.push_str("## Proof\n\n");
+    for t in tickets {
+        out.push_str(&heading(t));
+        match t.runs.last() {
+            Some(run) if !run.proofs.is_empty() => {
+                out.push_str(&format!("Run {} of {}.\n\n", run.number, t.runs.len()));
+                for item in &run.proofs {
+                    out.push_str(&format!(
+                        "- **{}** ({}): {}. {}\n",
+                        item.name,
+                        kind_word(item.kind),
+                        status_word(item.status),
+                        item.summary.trim()
+                    ));
+                }
+                let imgs = images.iter().find(|(id, _)| *id == t.id).map(|(_, i)| i.as_slice()).unwrap_or(&[]);
+                if !imgs.is_empty() {
+                    out.push('\n');
+                    for (name, alt, _) in imgs {
+                        out.push_str(&format!("![{alt}](./{name})\n"));
+                    }
+                }
+                out.push('\n');
+            }
+            _ => out.push_str("No Proof was recorded.\n\n"),
+        }
+    }
+
+    out.push_str("## Checks\n\n");
+    for t in tickets {
+        out.push_str(&heading(t));
+        match t.runs.last() {
+            Some(run) if !run.checks.is_empty() => {
+                out.push_str(&format!("Run {} of {}.\n\n", run.number, t.runs.len()));
+                for c in &run.checks {
+                    out.push_str(&format!("- {}: {} (`{}`)\n", status_word(c.status), c.name, c.command));
+                }
+                out.push('\n');
+            }
+            _ => out.push_str("No Checks were run.\n\n"),
+        }
+    }
+
+    out.push_str("## Gates\n\n");
+    let mut any_gate = false;
+    for t in tickets {
+        if t.gated.is_empty() && t.grants.is_empty() && t.approved_unproved.is_empty() {
+            continue;
+        }
+        any_gate = true;
+        out.push_str(&heading(t));
+        for (gate, path) in &t.gated {
+            out.push_str(&format!("- {gate}: `{path}` changed\n"));
+        }
+        for g in &t.grants {
+            out.push_str(&format!("- Approved by the founder: {g}\n"));
+        }
+        if !t.approved_unproved.is_empty() {
+            let list: Vec<String> = t.approved_unproved.iter().map(u32::to_string).collect();
+            out.push_str(&format!("- PR ready for review: the founder approved unproved criteria {}\n", list.join(", ")));
+        }
+        out.push('\n');
+    }
+    if !any_gate {
+        out.push_str("No gated paths changed and no approvals were needed.\n\n");
+    }
+
+    let earlier: Vec<String> = tickets
+        .iter()
+        .flat_map(|t| {
+            let n = t.runs.len().saturating_sub(1);
+            t.runs.iter().take(n).map(|r| run_line(t, r)).collect::<Vec<_>>()
+        })
+        .collect();
+    out.push_str("## Earlier runs\n\n<details>\n");
+    out.push_str(&format!("<summary>Earlier runs ({})</summary>\n\n", earlier.len()));
+    if earlier.is_empty() {
+        out.push_str("No earlier runs.\n");
+    } else {
+        out.push_str(&earlier.join("\n"));
+        out.push('\n');
+    }
+    out.push_str("\n</details>\n");
+    out
+}
+
+impl Engine {
+    /// Read the stored records for `tickets` and build what GitHub is asked to show. Images
+    /// that cannot be read are skipped here and noted in `missing`.
+    fn pr_spec(
+        &self,
+        state: &BoardState,
+        tickets: &[CardId],
+        head: &str,
+        base: &str,
+        missing: &mut Vec<String>,
+    ) -> PrSpec {
+        let facts: Vec<TicketFacts> = tickets.iter().map(|id| facts(state, *id)).collect();
+        let mut attachments = vec![];
+        let mut images = vec![];
+        for t in &facts {
+            let mut kept = vec![];
+            for (name, alt, link) in latest_images(t) {
+                let bytes = parse_link(&link).and_then(|(c, r, n)| self.ports.proof.read(c, r, &n).ok().flatten());
+                match bytes {
+                    Some(bytes) => {
+                        attachments.push(PrAttachment { name: name.clone(), alt: alt.clone(), bytes });
+                        kept.push((name, alt, link));
+                    }
+                    None => missing.push(link),
+                }
+            }
+            images.push((t.id, kept));
+        }
+        PrSpec {
+            title: pr_title(state, tickets),
+            body: render_body(&facts, &images),
+            head: head.to_string(),
+            base: base.to_string(),
+            attachments,
+        }
+    }
+
+    /// The Tickets that ship in the PR opened for `card`: its plan's group, or the card alone.
+    fn group_of(state: &BoardState, card: CardId) -> Vec<CardId> {
+        let mut group: Vec<CardId> = vec![card];
+        if let Some(plan) = state.plans.get(&card).filter(|p| p.state == PlanState::Approved) {
+            for t in &plan.pr_group {
+                if !group.contains(t) {
+                    group.push(*t);
+                }
+            }
+        }
+        group
+    }
+
+    pub(crate) fn require_in_review(state: &BoardState, tickets: &[CardId]) -> Result<(), EngineError> {
+        for t in tickets {
+            let card = state
+                .cards
+                .iter()
+                .find(|c| c.id == *t)
+                .ok_or_else(|| EngineError::Invalid(format!("card #{t} is not on the board")))?;
+            if card.phase != Phase::Review {
+                return Err(EngineError::Invalid(format!(
+                    "card #{t} is in {:?}, not Review, and it ships in this pull request. Fix: finish proving it and send it to review first.",
+                    card.phase
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn pr_warnings(&self, next: &mut BoardState, review: CardId, tickets: &[CardId], texts: Vec<String>) -> Vec<Event> {
+        let mut events = vec![];
+        for text in texts {
+            self.record(next, review, TimelineKind::PullRequestWarning, text.clone());
+            for t in tickets {
+                self.record(next, *t, TimelineKind::PullRequestWarning, text.clone());
+            }
+            events.push(Event::PullRequestWarning { review, text });
+        }
+        events
+    }
+
+    fn upload_warnings(rejected: &[String], missing: &[String]) -> Vec<String> {
+        let mut texts = vec![];
+        if !rejected.is_empty() {
+            texts.push(format!(
+                "GitHub rejected the upload of {} image(s): {}. The pull request was still made; its Proof section lists the files without them. The originals are in the local proof folder.",
+                rejected.len(),
+                rejected.join(", ")
+            ));
+        }
+        if !missing.is_empty() {
+            texts.push(format!(
+                "{} screenshot(s) could not be read from the local proof folder and were not attached: {}.",
+                missing.len(),
+                missing.join(", ")
+            ));
+        }
+        texts
+    }
+
+    pub(crate) fn open_pull_request(
+        &mut self,
+        next: &mut BoardState,
+        card: CardId,
+        repo: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        if let Some(pr) = pull_request_of(next, card) {
+            return Err(EngineError::Invalid(format!(
+                "card #{card} already has pull request #{}. Fix: use UpdatePullRequest after a rework.",
+                pr.number
+            )));
+        }
+        let tickets = Self::group_of(next, card);
+        Self::require_in_review(next, &tickets)?;
+        for t in &tickets {
+            if let Some(pr) = pull_request_of(next, *t) {
+                return Err(EngineError::Invalid(format!("card #{t} already ships in pull request #{}", pr.number)));
+            }
+        }
+        let run = next.runs.get(&card).filter(|r| r.worktree.is_some() && r.branch.is_some()).ok_or_else(|| {
+            EngineError::Invalid(format!("card #{card} has no worktree and branch to push. Fix: build it first."))
+        })?;
+        let (worktree, branch) = (run.worktree.clone().unwrap(), run.branch.clone().unwrap());
+        let base = self.project_config(repo)?.repo.base_branch;
+
+        let mut missing = vec![];
+        let spec = self.pr_spec(next, &tickets, &branch, &base, &mut missing);
+        // The board pushes, with the founder's login. The agent never does.
+        self.ports.github.push_branch(&worktree, &branch)?;
+        let outcome = self.ports.github.create_draft_pr(&spec)?;
+
+        let review = outcome.number;
+        if next.cards.iter().any(|c| c.id == review) {
+            return Err(EngineError::Invalid(format!("card #{review} already exists, so it cannot be this pull request's card")));
+        }
+        let at = self.ports.clock.now_unix();
+        next.cards.push(Card {
+            id: review,
+            title: spec.title.clone(),
+            phase: Phase::Review,
+            status: Status::Idle,
+            kind: CardKind::Review,
+            created_at: at,
+        });
+        next.carries.insert(review, tickets.clone());
+        next.pull_requests.insert(
+            review,
+            PullRequest {
+                number: review,
+                url: outcome.url.clone(),
+                branch,
+                base,
+                draft: true,
+                lead: card,
+                tickets: tickets.clone(),
+                updates: 0,
+            },
+        );
+        let text = format!("Draft pull request opened: {}", outcome.url);
+        self.record(next, review, TimelineKind::PullRequestOpened, text.clone());
+        for t in &tickets {
+            self.record(next, *t, TimelineKind::PullRequestOpened, text.clone());
+        }
+        let mut events = vec![Event::PullRequestOpened { review, url: outcome.url, tickets: tickets.clone() }];
+        events.extend(self.pr_warnings(next, review, &tickets, Self::upload_warnings(&outcome.rejected, &missing)));
+        Ok(events)
+    }
+
+    pub(crate) fn update_pull_request(
+        &mut self,
+        next: &mut BoardState,
+        card: CardId,
+        repo: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
+            EngineError::Invalid(format!("card #{card} has no pull request. Fix: open one with OpenPullRequest."))
+        })?;
+        Self::require_in_review(next, &pr.tickets)?;
+        let run = next.runs.get(&pr.lead).filter(|r| r.worktree.is_some()).ok_or_else(|| {
+            EngineError::Invalid(format!("card #{} has no worktree to push from", pr.lead))
+        })?;
+        let worktree = run.worktree.clone().unwrap();
+        let base = self.project_config(repo)?.repo.base_branch;
+
+        let mut missing = vec![];
+        let spec = self.pr_spec(next, &pr.tickets, &pr.branch, &base, &mut missing);
+        self.ports.github.push_branch(&worktree, &pr.branch)?;
+        let outcome = self.ports.github.update_pr(pr.number, &spec)?;
+
+        if let Some(p) = next.pull_requests.get_mut(&pr.number) {
+            p.updates += 1;
+        }
+        let text = format!("Pull request updated for the rework: {}", outcome.url);
+        self.record(next, pr.number, TimelineKind::PullRequestUpdated, text.clone());
+        for t in &pr.tickets {
+            self.record(next, *t, TimelineKind::PullRequestUpdated, text.clone());
+        }
+        let mut events = vec![Event::PullRequestUpdated { review: pr.number, url: outcome.url }];
+        events.extend(self.pr_warnings(next, pr.number, &pr.tickets, Self::upload_warnings(&outcome.rejected, &missing)));
+        Ok(events)
+    }
+}

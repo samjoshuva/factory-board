@@ -1,0 +1,238 @@
+//! Project config and connect wizard, through the engine interface with the fakes.
+
+use factory_board_engine::fakes::Fakes;
+use factory_board_engine::{Command, Engine, Event};
+
+const REPO: &str = "/work/app";
+
+fn engine_with(files: &[(&str, &str)]) -> (Fakes, Engine) {
+    let fakes = Fakes::new();
+    for (path, text) in files {
+        fakes.repo.put(path, text);
+    }
+    let engine = Engine::new(fakes.ports(0)).unwrap();
+    (fakes, engine)
+}
+
+const VALID: &str = r#"
+[repo]
+base_branch = "main"
+[repo.merge_method]
+main = "squash"
+
+[agent]
+agent = "claude"
+model = "sonnet"
+api_key_switch = false
+allowed_env = ["PATH", "HOME"]
+
+[worktree]
+setup = ["pnpm install"]
+teardown = []
+
+[[checks]]
+name = "build"
+command = "pnpm build"
+
+[[checks]]
+name = "test"
+command = "cargo test"
+
+[gates]
+migration_paths = ["db/migrations/**"]
+auth_paths = ["src/auth/**"]
+
+[limits]
+concurrency = 2
+
+[instructions]
+files = ["CLAUDE.md"]
+"#;
+
+fn load_err(text: &str) -> String {
+    let (_f, engine) = engine_with(&[("factory.toml", text)]);
+    engine.project_config(REPO).unwrap_err().to_string()
+}
+
+#[test]
+fn a_valid_file_loads_with_defaults_filled_in() {
+    let (_f, engine) = engine_with(&[("factory.toml", VALID)]);
+    let cfg = engine.project_config(REPO).unwrap();
+    assert_eq!(cfg.repo.base_branch, "main");
+    assert_eq!(cfg.checks.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["build", "test"]);
+    assert_eq!(cfg.limits.retries, 2);
+    assert_eq!(cfg.limits.concurrency, 2);
+    assert_eq!(cfg.repo.merge_method_for("main"), "squash");
+    assert_eq!(cfg.repo.merge_method_for("release"), "squash");
+}
+
+#[test]
+fn a_missing_file_says_how_to_create_one() {
+    let (_f, engine) = engine_with(&[]);
+    let err = engine.project_config(REPO).unwrap_err().to_string();
+    assert!(err.contains("factory.toml") && err.contains("connect"), "{err}");
+}
+
+#[test]
+fn a_misspelt_key_names_its_line_and_the_fix() {
+    let text = "[repo]\nbase_branch = \"main\"\n[limits]\nretrys = 3\n";
+    let err = load_err(text);
+    assert!(err.contains("line 4"), "{err}");
+    assert!(err.contains("retrys") && err.contains("Fix:"), "{err}");
+}
+
+#[test]
+fn a_missing_base_branch_is_reported() {
+    let err = load_err("[repo]\n");
+    assert!(err.contains("base_branch") && err.contains("Fix:"), "{err}");
+}
+
+#[test]
+fn a_secret_value_is_rejected_on_its_line() {
+    let text = VALID.replace("pnpm install", "API_TOKEN=abc123 pnpm install");
+    let err = load_err(&text);
+    assert!(err.contains("line 14"), "{err}");
+    assert!(err.to_lowercase().contains("secret"), "{err}");
+    assert!(err.contains("variable name"), "{err}");
+}
+
+#[test]
+fn a_known_key_format_is_rejected_as_a_secret() {
+    let text = VALID.replace("sonnet", "sk-ant-api03-abcdefghijklmnopqrstuvwx");
+    let err = load_err(&text);
+    assert!(err.to_lowercase().contains("secret"), "{err}");
+}
+
+#[test]
+fn the_api_key_switch_is_allowed_because_it_is_not_a_secret() {
+    let text = VALID.replace("api_key_switch = false", "api_key_switch = true");
+    let (_f, engine) = engine_with(&[("factory.toml", &text)]);
+    assert!(engine.project_config(REPO).unwrap().agent.api_key_switch);
+}
+
+#[test]
+fn a_production_database_pointer_is_rejected() {
+    let text = VALID.replace(
+        "pnpm install",
+        "DATABASE_URL=postgres://app@db.prod.example.com:5432/app pnpm migrate",
+    );
+    let err = load_err(&text);
+    assert!(err.contains("line 14"), "{err}");
+    assert!(err.contains("database") && err.contains("private"), "{err}");
+}
+
+#[test]
+fn a_local_database_is_fine() {
+    let text = VALID.replace("pnpm install", "DATABASE_URL=postgres://localhost:5432/dev pnpm migrate");
+    let (_f, engine) = engine_with(&[("factory.toml", &text)]);
+    assert!(engine.project_config(REPO).is_ok());
+}
+
+#[test]
+fn duplicate_check_names_are_rejected() {
+    let text = VALID.replace("name = \"test\"", "name = \"build\"");
+    let err = load_err(&text);
+    assert!(err.contains("build") && err.contains("line 22") && err.contains("Fix:"), "{err}");
+}
+
+#[test]
+fn zero_concurrency_and_escaping_instruction_paths_are_rejected() {
+    assert!(load_err(&VALID.replace("concurrency = 2", "concurrency = 0")).contains("concurrency"));
+    assert!(load_err(&VALID.replace("\"CLAUDE.md\"", "\"../CLAUDE.md\"")).contains("inside the repo"));
+}
+
+#[test]
+fn proposing_drafts_from_scripts_ci_and_rules_files_without_writing_anything() {
+    let fakes = Fakes::new();
+    for (p, t) in [
+        ("package.json", r#"{"scripts":{"build":"vite build","test":"vitest","lint":"eslint ."}}"#),
+        ("pnpm-lock.yaml", ""),
+        ("Cargo.toml", "[workspace]"),
+        ("CLAUDE.md", "rules"),
+        ("supabase/migrations/001.sql", "select 1;"),
+        (
+            ".github/workflows/ci.yml",
+            "jobs:\n  t:\n    steps:\n      - run: pnpm install\n      - run: cargo clippy -- -D warnings\n      - run: pnpm run build\n      - run: echo hello\n      - run: TOKEN=abc123 cargo test\n",
+        ),
+    ] {
+        fakes.repo.put(p, t);
+    }
+    let mut engine = Engine::new(fakes.ports(0)).unwrap();
+
+    let events = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
+
+    let Event::ConfigProposed { draft } = &events[0] else { panic!("{events:?}") };
+    assert_eq!(engine.state().pending_configs.len(), 1);
+    assert!(fakes.repo.get("factory.toml").is_none(), "nothing is written before approval");
+    assert!(draft.text.contains("pnpm install"));
+    assert!(draft.text.contains("pnpm run lint") && draft.text.contains("pnpm run test"));
+    assert!(draft.text.contains("cargo test"));
+    assert!(draft.text.contains("cargo clippy -- -D warnings"), "CI command is carried over");
+    assert_eq!(draft.text.matches("pnpm run build").count(), 1, "no duplicate of a CI command");
+    assert!(!draft.text.contains("echo hello") && !draft.text.contains("abc123"));
+    assert!(draft.text.contains("CLAUDE.md"));
+    assert!(draft.text.contains("supabase/migrations/**"));
+    assert!(draft.notes.iter().any(|n| n.contains("base branch")));
+    assert!(draft.notes.iter().any(|n| n.contains("TOKEN")), "skipped command explained");
+}
+
+#[test]
+fn approving_writes_the_draft_and_it_then_loads() {
+    let fakes = Fakes::new();
+    fakes.repo.put("package.json", r#"{"scripts":{"build":"vite build"}}"#);
+    let mut engine = Engine::new(fakes.ports(0)).unwrap();
+    engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
+
+    let events = engine.dispatch(Command::ApproveConfig { repo: REPO.into() }).unwrap();
+
+    assert!(matches!(events[0], Event::ConfigApproved { .. }));
+    assert!(fakes.repo.get("factory.toml").is_some());
+    assert!(engine.state().pending_configs.is_empty());
+    let cfg = engine.project_config(REPO).unwrap();
+    assert_eq!(cfg.checks[0].command, "npm run build");
+}
+
+#[test]
+fn approving_without_a_proposal_is_refused() {
+    let (_f, mut engine) = engine_with(&[]);
+    let err = engine.dispatch(Command::ApproveConfig { repo: REPO.into() }).unwrap_err();
+    assert!(err.to_string().contains("propose"));
+}
+
+#[test]
+fn proposing_for_a_repo_that_already_has_a_file_is_refused() {
+    let (_f, mut engine) = engine_with(&[("factory.toml", VALID)]);
+    let err = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap_err();
+    assert!(err.to_string().contains("already"));
+}
+
+#[test]
+fn a_draft_from_a_bare_repo_still_loads() {
+    let (fakes, mut engine) = engine_with(&[]);
+    engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
+    engine.dispatch(Command::ApproveConfig { repo: REPO.into() }).unwrap();
+    assert!(fakes.repo.get("factory.toml").is_some());
+    engine.project_config(REPO).unwrap();
+}
+
+#[test]
+fn this_repos_own_project_file_loads() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../factory.toml")).unwrap();
+    let (_f, engine) = engine_with(&[("factory.toml", &text)]);
+    let cfg = engine.project_config(REPO).unwrap();
+    assert!(cfg.checks.iter().any(|c| c.command == "cargo test"));
+    assert!(cfg.checks.iter().any(|c| c.command == "pnpm build"));
+}
+
+#[test]
+fn a_behaviour_proof_recipe_is_read_and_one_without_test_paths_is_refused_with_the_fix() {
+    let ok = format!("{VALID}\n[proof.behaviour]\ntest = \"cargo test --test x\"\ntest_paths = [\"tests/**\"]\nquery = \"psql {{db}} -c 'select 1'\"\ncriteria = [1]\n");
+    let (_f, engine) = engine_with(&[("factory.toml", &ok)]);
+    let c = engine.project_config(REPO).unwrap();
+    assert_eq!(c.proof.behaviour.unwrap().criteria, vec![1]);
+
+    let bad = format!("{VALID}\n[proof.behaviour]\ntest = \"cargo test\"\ntest_paths = []\n");
+    let (_f, engine) = engine_with(&[("factory.toml", &bad)]);
+    let err = engine.project_config(REPO).unwrap_err().to_string();
+    assert!(err.contains("test_paths") && err.contains("Fix"), "{err}");
+}

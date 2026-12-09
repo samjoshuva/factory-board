@@ -1,0 +1,122 @@
+/* Northlight direction, ADR-0101 / docs/design-system.md. Semantic tokens only —
+   components style through these and need no dark: overrides.
+   Surfaces, from back to front: canvas (shell + sidebar) → background (the
+   floating content panel) → muted (a tray) → card (the white card in a tray). */
+:root {
+  --canvas: #efeeec;
+  --background: #f9f9f8;
+  --foreground: #1a1a1a;
+  --card: #ffffff;
+  --card-foreground: #1a1a1a;
+  --popover: #ffffff;
+  --popover-foreground: #1a1a1a;
+  /* Near-black — primary buttons, active marks, the current chart bar. */
+  --primary: #1a1a1a;
+  --primary-foreground: #ffffff;
+  --secondary: #f0efed;
+  --secondary-foreground: #1a1a1a;
+  --muted: #f1f0ee;
+  --muted-foreground: #74716c;
+  --accent: #e8e7e4;
+  --accent-foreground: #1a1a1a;
+  --destructive: #d9431e;
+  --destructive-foreground: #ffffff;
+  /* Stamp — oxblood. Used ONLY for document-state Stamps (Sent, Accepted,
+     Signed, Won). Never a button fill or a link. */
+  --stamp: #7a1f2b;
+  /* Links share the ink and are told apart by underline or an arrow, not a hue. */
+  --link: #1a1a1a;
+  --border: #e5e4e1;
+  --input: #dedcd8;
+  --ring: #1a1a1a;
+  --radius: 0.875rem;
+  /* Control heights used by Button, Input, Select, Tabs and Toggle. Phones get
+     one step smaller (globals.css); a caller's own h-* class still wins. */
+  --control-h: 2.25rem;
+  --control-h-sm: 2rem;
+  --control-h-lg: 2.5rem;
+  --control-h-icon: 2.25rem;
+  /* Cards rest on their border; the shadow is only a hairline lift. */
+  --shadow-card: 0 1px 2px rgb(26 26 26 / 0.05), 0 0 0 1px rgb(26 26 26 / 0.02);
+  /* Status colours — data/status only. -muted = subtle fill, -fg = text on that
+     fill. Danger is red-orange, warning orange, info blue, success green. */
+  --status-warning: #e8820c;
+  --status-warning-fg: #a85a04;
+  --status-warning-muted: #fdf1e2;
+  --status-warning-border: #f6d3a6;
+  --status-success: #2f9e44;
+  --status-success-fg: #237a35;
+  --status-success-muted: #e7f5ea;
+  --status-success-border: #b9e1c2;
+  --status-danger: #d9431e;
+  --status-danger-fg: #b5350f;
+  --status-danger-muted: #fdebe5;
+  --status-danger-border: #f6c3b4;
+  --status-info: #2b7de9;
+  --status-info-fg: #1c62c0;
+  --status-info-muted: #e7f0fd;
+  --status-info-border: #b8d2f7;
+  /* Label colour tokens for user-assigned task labels (TaskBoard.tsx).
+     Distinct hues outside the status family, with light and dark pairs. */
+  --label-purple: #7048c8;
+  --label-purple-muted: #f0ebfa;
+  --label-purple-border: #d5c8f0;
+  --label-pink: #c23d7a;
+  --label-pink-muted: #fbe8f0;
+  --label-pink-border: #f0c3d7;
+  --label-teal: #12877a;
+  --label-teal-muted: #e2f4f1;
+  --label-teal-border: #b2dfd8;
+}
+
+/* Dark: near-black canvas, cards lift by lightness, the primary inverts to white. */
+.dark {
+  --canvas: #0e0e0e;
+  --background: #131313;
+  --foreground: #ededed;
+  --card: #1c1c1c;
+  --card-foreground: #ededed;
+  --popover: #1c1c1c;
+  --popover-foreground: #ededed;
+  --primary: #f5f5f5;
+  --primary-foreground: #111111;
+  --secondary: #222222;
+  --secondary-foreground: #ededed;
+  --muted: #181818;
+  --muted-foreground: #8f8f8f;
+  --accent: #262626;
+  --accent-foreground: #ededed;
+  --destructive: #ff6b4a;
+  --destructive-foreground: #111111;
+  --stamp: #e08a93;
+  --link: #ededed;
+  --border: #2a2a2a;
+  --input: #303030;
+  --ring: #ededed;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.5);
+  --status-warning: #f5a524;
+  --status-warning-fg: #f8c063;
+  --status-warning-muted: #2a1d08;
+  --status-warning-border: #7a5414;
+  --status-success: #4cc26a;
+  --status-success-fg: #7dd890;
+  --status-success-muted: #10231a;
+  --status-success-border: #2c6b3d;
+  --status-danger: #ff6b4a;
+  --status-danger-fg: #ff8f73;
+  --status-danger-muted: #2b1510;
+  --status-danger-border: #6e2f22;
+  --status-info: #4d9cff;
+  --status-info-fg: #85baff;
+  --status-info-muted: #0f1d33;
+  --status-info-border: #2c5592;
+  --label-purple: #b39ddb;
+  --label-purple-muted: #1c1428;
+  --label-purple-border: #4a3a66;
+  --label-pink: #e08aae;
+  --label-pink-muted: #2a1019;
+  --label-pink-border: #6b2c46;
+  --label-teal: #6fbfb2;
+  --label-teal-muted: #0e1f1c;
+  --label-teal-border: #2b5a52;
+}

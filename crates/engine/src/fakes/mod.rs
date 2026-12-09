@@ -1,0 +1,922 @@
+//! In-memory fakes for every adapter. Scriptable where tests need it.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use crate::ports::{
+    AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
+    CommandOutput, RunOutcome, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+};
+use crate::config::MergeMethod;
+use crate::gates::{self, Verdict};
+use crate::{BoardState, CardId, EngineError, IssueState, Ports};
+
+/// One scripted agent run: the messages it streams, then how it ends.
+#[derive(Debug, Clone)]
+pub struct ScriptedRun {
+    pub messages: Vec<AgentMessage>,
+    pub outcome: RunOutcome,
+    /// Tool calls the agent tries after its messages, each put through the real guard.
+    pub attempts: Vec<Attempt>,
+}
+
+/// One tool call the scripted agent tries.
+#[derive(Debug, Clone)]
+pub enum Attempt {
+    /// A tool call as the hook receives it (JSON with `tool_name` and `tool_input`).
+    Tool(String),
+    /// The hook crashes: it never produces an answer it can read.
+    HookCrash,
+    /// The hook does not answer in time.
+    HookTimeout,
+}
+
+impl Attempt {
+    pub fn bash(command: &str) -> Self {
+        Self::tool("Bash", serde_json::json!({ "command": command }))
+    }
+    pub fn tool(name: &str, input: serde_json::Value) -> Self {
+        Self::Tool(serde_json::json!({ "tool_name": name, "tool_input": input }).to_string())
+    }
+}
+
+impl ScriptedRun {
+    /// A clean run: a session, some progress lines, then `Usage` totals.
+    pub fn clean(session: &str, lines: &[&str], cost_usd: f64, turns: u32) -> Self {
+        let mut messages = vec![AgentMessage::Session { id: session.into() }];
+        messages.extend(lines.iter().map(|t| AgentMessage::Progress { text: (*t).into() }));
+        messages.push(AgentMessage::Usage { cost_usd, turns });
+        Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
+    }
+
+    /// A planning run: a session, a line of progress, then the drafted plan.
+    pub fn planning(session: &str, draft: crate::PlanDraft) -> Self {
+        Self {
+            messages: vec![
+                AgentMessage::Session { id: session.into() },
+                AgentMessage::Progress { text: "Drafting a plan".into() },
+                AgentMessage::Plan(draft),
+                AgentMessage::Usage { cost_usd: 0.1, turns: 2 },
+            ],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
+    /// A Retro run: a session, a line of progress, then the report and proposals.
+    pub fn retro(session: &str, draft: crate::RetroDraft) -> Self {
+        Self {
+            messages: vec![
+                AgentMessage::Session { id: session.into() },
+                AgentMessage::Progress { text: "Reading the records digest".into() },
+                AgentMessage::Retro(draft),
+                AgentMessage::Usage { cost_usd: 0.1, turns: 2 },
+            ],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
+    /// A run that opens a session and then tries these tool calls through the guard.
+    pub fn attempting(session: &str, attempts: Vec<Attempt>) -> Self {
+        Self {
+            messages: vec![AgentMessage::Session { id: session.into() }],
+            outcome: RunOutcome::Completed,
+            attempts,
+        }
+    }
+}
+
+/// Plays scripted runs in order; completes cleanly with no output when none are left.
+/// Stops streaming as soon as the sink says stop.
+#[derive(Default)]
+pub struct FakeAgentRunner {
+    pub scripted: Mutex<Vec<ScriptedRun>>,
+    pub requests: Mutex<Vec<RunRequest>>,
+    canary_broken: Mutex<bool>,
+    canaries: Mutex<usize>,
+}
+
+impl FakeAgentRunner {
+    /// Make the guard let the canary through, as a missing or broken hook would.
+    pub fn break_canary(&self) {
+        *self.canary_broken.lock().unwrap() = true;
+    }
+    /// How many times the pre-run canary ran.
+    pub fn canaries_run(&self) -> usize {
+        *self.canaries.lock().unwrap()
+    }
+}
+
+fn describe_attempt(raw: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let input = &v["tool_input"];
+    ["command", "file_path", "url"]
+        .iter()
+        .find_map(|k| input[*k].as_str())
+        .map(|d| format!("Ran: {d}"))
+        .unwrap_or_else(|| format!("Used {}", v["tool_name"].as_str().unwrap_or("a tool")))
+}
+
+impl AgentRunner for FakeAgentRunner {
+    fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
+        *self.canaries.lock().unwrap() += 1;
+        if *self.canary_broken.lock().unwrap() {
+            return Ok(false);
+        }
+        Ok(gates::guard(&request.gate, &gates::canary_input()).is_block())
+    }
+
+    fn run(
+        &self,
+        request: &RunRequest,
+        sink: &mut dyn FnMut(AgentMessage) -> bool,
+    ) -> Result<RunResult, EngineError> {
+        self.requests.lock().unwrap().push(request.clone());
+        let script = {
+            let mut s = self.scripted.lock().unwrap();
+            if s.is_empty() {
+                ScriptedRun { messages: vec![], outcome: RunOutcome::Completed, attempts: vec![] }
+            } else {
+                s.remove(0)
+            }
+        };
+        let mut result = RunResult {
+            outcome: script.outcome.clone(),
+            session_id: request.resume_session.clone(),
+            cost_usd: 0.0,
+            turns: 0,
+        };
+        for message in script.messages {
+            match &message {
+                AgentMessage::Session { id } => result.session_id = Some(id.clone()),
+                AgentMessage::Usage { cost_usd, turns } => {
+                    result.cost_usd = *cost_usd;
+                    result.turns = *turns;
+                }
+                AgentMessage::Progress { .. }
+                | AgentMessage::GateBlocked { .. }
+                | AgentMessage::Plan(_)
+                | AgentMessage::Retro(_) => {}
+            }
+            if !sink(message) {
+                result.outcome = RunOutcome::Stopped;
+                return Ok(result);
+            }
+        }
+        for attempt in script.attempts {
+            let raw = match &attempt {
+                Attempt::Tool(raw) => raw.clone(),
+                Attempt::HookCrash => "{ this is not what the hook should have received".into(),
+                Attempt::HookTimeout => String::new(),
+            };
+            let verdict = match attempt {
+                Attempt::HookTimeout => gates::timeout_fault(),
+                _ => gates::guard(&request.gate, &raw),
+            };
+            let message = match verdict {
+                Verdict::Allow => AgentMessage::Progress { text: describe_attempt(&raw) },
+                Verdict::Ask { gate, action } => AgentMessage::GateBlocked {
+                    gate: Some(gate),
+                    action,
+                    reason: "needs the founder's approval".into(),
+                    approvable: true,
+                },
+                Verdict::Deny { gate, action, reason } => {
+                    AgentMessage::GateBlocked { gate, action, reason, approvable: false }
+                }
+                Verdict::Fault { reason } => AgentMessage::GateBlocked {
+                    gate: None,
+                    action: describe_attempt(&raw),
+                    reason,
+                    approvable: false,
+                },
+            };
+            if !sink(message) {
+                result.outcome = RunOutcome::Stopped;
+                break;
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// A fake worktree adapter with a tiny pretend shell: `createdb NAME` and
+/// `dropdb [--if-exists] NAME` keep a list of databases; every command is recorded.
+#[derive(Default)]
+pub struct FakeWorktrees {
+    inner: Mutex<FakeWorktreeState>,
+}
+
+#[derive(Default)]
+struct FakeWorktreeState {
+    worktrees: Vec<String>,
+    databases: Vec<String>,
+    commands: Vec<String>,
+    fail_on: Option<String>,
+    changed: Vec<String>,
+    /// Scripted answers for `run_check` and `run_on_base`: the latest matching one wins.
+    checks: Vec<ScriptedCheck>,
+    /// Scripted measurements (performance proof), consumed one per run.
+    measures: Vec<ScriptedMeasure>,
+    commits: Option<(String, String)>,
+    capture_error: Option<String>,
+    base_capture_error: Option<String>,
+}
+
+struct ScriptedMeasure {
+    contains: String,
+    on_base: bool,
+    values: Vec<f64>,
+    used: usize,
+}
+
+impl FakeWorktrees {
+    fn measured(s: &mut FakeWorktreeState, command: &str, on_base: bool) -> Option<CommandOutput> {
+        let m = s.measures.iter_mut().rev().find(|m| m.on_base == on_base && command.contains(&m.contains))?;
+        let value = m.values[m.used.min(m.values.len() - 1)];
+        m.used += 1;
+        Some(CommandOutput { success: true, output: format!("{value}\n") })
+    }
+}
+
+struct ScriptedCheck {
+    contains: String,
+    on_base: bool,
+    success: bool,
+    output: String,
+}
+
+impl FakeWorktrees {
+    /// Worktrees that exist now.
+    pub fn worktrees(&self) -> Vec<String> {
+        self.inner.lock().unwrap().worktrees.clone()
+    }
+    /// Private databases that exist now.
+    pub fn databases(&self) -> Vec<String> {
+        self.inner.lock().unwrap().databases.clone()
+    }
+    /// Commands run, in order, as `<worktree>: <command>`.
+    pub fn commands(&self) -> Vec<String> {
+        self.inner.lock().unwrap().commands.clone()
+    }
+    /// Set the files the card's diff touches, as `changed_files` will report them.
+    pub fn set_changed_files(&self, files: &[&str]) {
+        self.inner.lock().unwrap().changed = files.iter().map(|f| f.to_string()).collect();
+    }
+    /// Script what a Check (or proof) command containing `contains` does inside the worktree.
+    /// Unscripted commands pass and print `ok`.
+    pub fn script_check(&self, contains: &str, success: bool, output: &str) {
+        self.inner.lock().unwrap().checks.push(ScriptedCheck {
+            contains: contains.into(),
+            on_base: false,
+            success,
+            output: output.into(),
+        });
+    }
+    /// Script what a command containing `contains` does when run against the base branch with
+    /// the card's test files on top (the failing-first run). Unscripted commands fail, as a
+    /// new test should without the change.
+    pub fn script_on_base(&self, contains: &str, success: bool, output: &str) {
+        self.inner.lock().unwrap().checks.push(ScriptedCheck {
+            contains: contains.into(),
+            on_base: true,
+            success,
+            output: output.into(),
+        });
+    }
+    /// Script the numbers a measuring command containing `contains` prints, one per run in order
+    /// (warm-up runs use up values too; the last value repeats). `on_base` picks the base
+    /// branch's checkout or the card's worktree.
+    pub fn script_measurements(&self, contains: &str, on_base: bool, values: &[f64]) {
+        assert!(!values.is_empty());
+        self.inner.lock().unwrap().measures.push(ScriptedMeasure {
+            contains: contains.into(),
+            on_base,
+            values: values.to_vec(),
+            used: 0,
+        });
+    }
+    /// Set the commits `commit_ids` reports: base branch tip, card head.
+    pub fn set_commits(&self, base: &str, head: &str) {
+        self.inner.lock().unwrap().commits = Some((base.into(), head.into()));
+    }
+    /// Make every screenshot capture fail with this output.
+    pub fn fail_capture(&self, why: &str) {
+        self.inner.lock().unwrap().capture_error = Some(why.into());
+    }
+    /// Make screenshot capture on the base branch fail with this reason.
+    pub fn fail_base_capture(&self, why: &str) {
+        self.inner.lock().unwrap().base_capture_error = Some(why.into());
+    }
+    /// Make any command containing this text fail.
+    pub fn fail_commands_containing(&self, text: &str) {
+        self.inner.lock().unwrap().fail_on = Some(text.into());
+    }
+}
+
+impl Worktrees for FakeWorktrees {
+    fn create(&self, _repo: &str, card: CardId, _base: &str) -> Result<WorktreeInfo, EngineError> {
+        let path = format!("/fake/worktrees/card-{card}");
+        self.inner.lock().unwrap().worktrees.push(path.clone());
+        Ok(WorktreeInfo { path, branch: format!("factory/card-{card}") })
+    }
+    fn run_command(&self, worktree: &str, command: &str, _env: &[(String, String)]) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if !s.worktrees.iter().any(|w| w == worktree) {
+            return Err(EngineError::Invalid(format!("{worktree} does not exist")));
+        }
+        s.commands.push(format!("{worktree}: {command}"));
+        if s.fail_on.as_deref().is_some_and(|f| command.contains(f)) {
+            return Err(EngineError::Invalid(format!("`{command}` exited with status 1")));
+        }
+        let words: Vec<&str> = command.split_whitespace().collect();
+        match words.as_slice() {
+            ["createdb", name] => s.databases.push((*name).into()),
+            ["dropdb", .., name] => s.databases.retain(|d| d != name),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn changed_files(&self, _worktree: &str, _base: &str) -> Result<Vec<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().changed.clone())
+    }
+    fn run_check(&self, worktree: &str, command: &str, _env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if !s.worktrees.iter().any(|w| w == worktree) {
+            return Err(EngineError::Invalid(format!("{worktree} does not exist")));
+        }
+        s.commands.push(format!("{worktree}: {command}"));
+        if let Some(out) = Self::measured(&mut s, command, false) {
+            return Ok(out);
+        }
+        let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
+        Ok(match hit {
+            Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
+            None => CommandOutput { success: true, output: "ok".into() },
+        })
+    }
+    fn run_on_base(
+        &self,
+        worktree: &str,
+        base: &str,
+        overlay: &[String],
+        command: &str,
+        _env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        s.commands.push(format!("{worktree} on {base} + [{}]: {command}", overlay.join(", ")));
+        let hit = s.checks.iter().rev().find(|c| c.on_base && command.contains(&c.contains));
+        Ok(match hit {
+            Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
+            None => CommandOutput { success: false, output: "failed".into() },
+        })
+    }
+    fn run_series_on_base(
+        &self,
+        worktree: &str,
+        base: &str,
+        build: &str,
+        measure: &str,
+        count: u32,
+        _env: &[(String, String)],
+    ) -> Result<SeriesOutput, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        s.commands.push(format!("{worktree} on {base}: {build}"));
+        let hit = s.checks.iter().rev().find(|c| c.on_base && build.contains(&c.contains));
+        if let Some(c) = hit.filter(|c| !c.success) {
+            return Ok(SeriesOutput { build: CommandOutput { success: false, output: c.output.clone() }, runs: vec![] });
+        }
+        let mut runs = vec![];
+        for _ in 0..count {
+            s.commands.push(format!("{worktree} on {base}: {measure}"));
+            runs.push(Self::measured(&mut s, measure, true).unwrap_or(CommandOutput { success: true, output: "ok".into() }));
+        }
+        Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
+    }
+    fn commit_ids(&self, _worktree: &str, _base: &str) -> Result<(String, String), EngineError> {
+        Ok(self.inner.lock().unwrap().commits.clone().unwrap_or(("aaaaaaa".into(), "bbbbbbb".into())))
+    }
+    fn capture_screenshot(
+        &self,
+        worktree: &str,
+        base: Option<&str>,
+        shot: &crate::ports::ScreenshotRequest,
+        _env: &[(String, String)],
+    ) -> Result<Vec<u8>, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
+        s.commands.push(format!("{worktree} capture{place}: {} {} {} {}", shot.scenario, shot.theme, shot.viewport, shot.role));
+        let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or_else(|| s.capture_error.clone());
+        if let Some(why) = why {
+            return Err(EngineError::Invalid(why));
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(format!("{}/{}/{}", base.unwrap_or("worktree"), shot.scenario, shot.theme).bytes());
+        Ok(png)
+    }
+    fn remove(&self, _repo: &str, worktree: &str) -> Result<(), EngineError> {
+        self.inner.lock().unwrap().worktrees.retain(|w| w != worktree);
+        Ok(())
+    }
+}
+
+/// Fake database ids differ from issue numbers, so a write that passes the wrong one fails.
+const DATABASE_ID_OFFSET: u64 = 5000;
+
+/// A fake GitHub repo: issues, labels, ETags and a log of writes. Methods that are not part
+/// of the [`GitHub`] port act as "someone else on GitHub" (the phone, the web UI).
+pub struct FakeGitHub {
+    inner: Mutex<FakeRepo>,
+}
+
+struct FakeRepo {
+    signed_in: bool,
+    connected: Option<String>,
+    issues: Vec<RemoteIssue>,
+    /// Bumped on every change; the ETag is derived from it.
+    version: u64,
+    full_fetches: usize,
+    writes: Vec<String>,
+    fail_writes: bool,
+    fail_listing: bool,
+    /// Issues and pull requests share one number space, as on GitHub.
+    next_number: CardId,
+    pull_requests: Vec<FakePr>,
+    pushes: Vec<(String, String)>,
+    reject_uploads: bool,
+    fail_push: bool,
+    merge_refusal: Option<String>,
+    fail_close: bool,
+}
+
+/// A pull request as the fake GitHub holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakePr {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub body: String,
+    pub head: String,
+    pub base: String,
+    pub draft: bool,
+    /// Names of the images GitHub accepted, across all calls.
+    pub uploaded: Vec<String>,
+    /// How many times the body was replaced.
+    pub edits: u32,
+    pub merged: bool,
+    /// `squash`, `merge` or `rebase`, as the board asked for it.
+    pub merge_method: Option<String>,
+}
+
+impl Default for FakeGitHub {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(FakeRepo {
+                signed_in: true,
+                connected: None,
+                issues: vec![],
+                version: 1,
+                full_fetches: 0,
+                writes: vec![],
+                fail_writes: false,
+                fail_listing: false,
+                next_number: 1,
+                pull_requests: vec![],
+                pushes: vec![],
+                reject_uploads: false,
+                fail_push: false,
+                merge_refusal: None,
+                fail_close: false,
+            }),
+        }
+    }
+}
+
+impl FakeGitHub {
+    pub fn sign_out(&self) {
+        self.inner.lock().unwrap().signed_in = false;
+    }
+    pub fn fail_writes(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_writes = fail;
+    }
+    pub fn fail_listing(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_listing = fail;
+    }
+    /// GitHub refuses every image upload from now on (the pull request is still made).
+    pub fn reject_uploads(&self, reject: bool) {
+        self.inner.lock().unwrap().reject_uploads = reject;
+    }
+    pub fn fail_push(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_push = fail;
+    }
+    /// GitHub refuses every merge with this message (branch protection, a failing check).
+    pub fn refuse_merge(&self, message: &str) {
+        self.inner.lock().unwrap().merge_refusal = Some(message.to_string());
+    }
+    /// GitHub stops refusing merges.
+    pub fn allow_merge(&self) {
+        self.inner.lock().unwrap().merge_refusal = None;
+    }
+    /// Closing an issue fails from now on (GitHub did not answer), while everything else works.
+    pub fn fail_close(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_close = fail;
+    }
+    /// Pushes the board made: worktree and branch, in order.
+    pub fn pushes(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().pushes.clone()
+    }
+    pub fn pull_requests(&self) -> Vec<FakePr> {
+        self.inner.lock().unwrap().pull_requests.clone()
+    }
+    pub fn pull_request(&self, number: u64) -> FakePr {
+        self.pull_requests().into_iter().find(|p| p.number == number).expect("no such pull request")
+    }
+    /// Someone files an issue on GitHub; returns its number.
+    pub fn file_issue(&self, title: &str, body: &str, labels: &[&str]) -> CardId {
+        let mut r = self.inner.lock().unwrap();
+        r.version += 1;
+        let number = r.next_number;
+        r.next_number += 1;
+        r.issues.push(RemoteIssue {
+            number,
+            id: DATABASE_ID_OFFSET + number,
+            parent: None,
+            blocked_by: vec![],
+            title: title.into(),
+            body: body.into(),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            state: IssueState::Open,
+        });
+        number
+    }
+    /// Edit an issue on GitHub's side.
+    pub fn edit(&self, number: CardId, f: impl FnOnce(&mut RemoteIssue)) {
+        let mut r = self.inner.lock().unwrap();
+        r.version += 1;
+        f(r.issues.iter_mut().find(|i| i.number == number).expect("no such issue"));
+    }
+    pub fn issue(&self, number: CardId) -> RemoteIssue {
+        let r = self.inner.lock().unwrap();
+        r.issues.iter().find(|i| i.number == number).expect("no such issue").clone()
+    }
+    /// Someone makes `child` a sub-issue of `parent` on GitHub.
+    pub fn link_sub_issue(&self, parent: CardId, child: CardId) {
+        self.edit(child, |i| i.parent = Some(parent));
+    }
+    /// Someone marks `issue` as blocked by `blocker` on GitHub.
+    pub fn block(&self, issue: CardId, blocker: CardId) {
+        self.edit(issue, |i| i.blocked_by.push(blocker));
+    }
+    pub fn database_id(&self, number: CardId) -> u64 {
+        self.issue(number).id
+    }
+    pub fn parent_of(&self, number: CardId) -> Option<CardId> {
+        self.issue(number).parent
+    }
+    /// The repo the engine connected to.
+    pub fn connected_repo(&self) -> Option<String> {
+        self.inner.lock().unwrap().connected.clone()
+    }
+    /// Number of list requests that returned data (not 304).
+    pub fn full_fetches(&self) -> usize {
+        self.inner.lock().unwrap().full_fetches
+    }
+    /// Writes the engine sent, in order, e.g. `remove_label #3 inbox`.
+    pub fn writes(&self) -> Vec<String> {
+        self.inner.lock().unwrap().writes.clone()
+    }
+
+    fn write(
+        &self,
+        number: CardId,
+        line: String,
+        apply: impl FnOnce(&mut RemoteIssue),
+    ) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        r.writes.push(line);
+        r.version += 1;
+        let issue = r.issues.iter_mut().find(|i| i.number == number).expect("no such issue");
+        apply(issue);
+        Ok(())
+    }
+}
+
+impl GitHub for FakeGitHub {
+    fn connect(&self, repo: &str) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if !r.signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        r.connected = Some(repo.to_string());
+        Ok(())
+    }
+    fn create_issue(&self, title: &str) -> Result<CardId, EngineError> {
+        Ok(self.file_issue(title, "", &[]))
+    }
+    fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_listing {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let current = format!("v{}", r.version);
+        if etag == Some(current.as_str()) {
+            return Ok(IssueList::NotModified);
+        }
+        r.full_fetches += 1;
+        Ok(IssueList::Modified { etag: Some(current), issues: r.issues.clone() })
+    }
+    fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
+        let l = label.to_string();
+        self.write(issue, format!("add_label #{issue} {label}"), move |i| {
+            if !i.labels.contains(&l) {
+                i.labels.push(l)
+            }
+        })
+    }
+    fn remove_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
+        self.write(issue, format!("remove_label #{issue} {label}"), |i| {
+            i.labels.retain(|x| x != label)
+        })
+    }
+    fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError> {
+        self.write(issue, format!("set_body #{issue}"), |i| i.body = body.to_string())
+    }
+    fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        if !r.issues.iter().any(|i| i.number == parent) {
+            return Err(EngineError::GitHub(format!("no issue #{parent}")));
+        }
+        let Some(child) = r.issues.iter_mut().find(|i| i.id == child_id) else {
+            return Err(EngineError::GitHub(format!("no issue has database id {child_id}")));
+        };
+        child.parent = Some(parent);
+        r.writes.push(format!("add_sub_issue #{parent} <- id {child_id}"));
+        r.version += 1;
+        Ok(())
+    }
+    fn add_blocked_by(&self, issue: CardId, blocker_id: u64) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let Some(blocker) = r.issues.iter().find(|i| i.id == blocker_id).map(|i| i.number) else {
+            return Err(EngineError::GitHub(format!("no issue has database id {blocker_id}")));
+        };
+        let Some(target) = r.issues.iter_mut().find(|i| i.number == issue) else {
+            return Err(EngineError::GitHub(format!("no issue #{issue}")));
+        };
+        if !target.blocked_by.contains(&blocker) {
+            target.blocked_by.push(blocker);
+        }
+        r.writes.push(format!("add_blocked_by #{issue} <- id {blocker_id}"));
+        r.version += 1;
+        Ok(())
+    }
+    fn push_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_push {
+            return Err(EngineError::GitHub("could not push the branch".into()));
+        }
+        r.pushes.push((worktree.to_string(), branch.to_string()));
+        Ok(())
+    }
+    fn create_draft_pr(&self, spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let number = r.next_number;
+        r.next_number += 1;
+        r.pull_requests.push(FakePr {
+            number,
+            url: format!("https://github.com/fake/repo/pull/{number}"),
+            title: spec.title.clone(),
+            body: String::new(),
+            head: spec.head.clone(),
+            base: spec.base.clone(),
+            draft: true,
+            uploaded: vec![],
+            edits: 0,
+            merged: false,
+            merge_method: None,
+        });
+        let url = r.pull_requests.last().unwrap().url.clone();
+        let rejected = Self::apply_body(&mut r, number, spec);
+        Ok(PrOutcome { number, url, rejected })
+    }
+    fn update_pr(&self, number: u64, spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let Some(pr) = r.pull_requests.iter_mut().find(|p| p.number == number) else {
+            return Err(EngineError::GitHub(format!("no pull request #{number}")));
+        };
+        pr.edits += 1;
+        let url = pr.url.clone();
+        let rejected = Self::apply_body(&mut r, number, spec);
+        Ok(PrOutcome { number, url, rejected })
+    }
+    fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if let Some(message) = r.merge_refusal.clone() {
+            return Err(EngineError::GitHub(message));
+        }
+        let Some(pr) = r.pull_requests.iter_mut().find(|p| p.number == number) else {
+            return Err(EngineError::GitHub(format!("no pull request #{number}")));
+        };
+        if pr.merged {
+            return Err(EngineError::GitHub(format!("pull request #{number} is already merged")));
+        }
+        pr.merged = true;
+        pr.draft = false;
+        pr.merge_method = Some(method.as_str().to_string());
+        Ok(())
+    }
+    fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
+        if self.inner.lock().unwrap().fail_close {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        self.write(issue, format!("close_issue #{issue}"), |i| i.state = IssueState::Closed)
+    }
+}
+
+impl FakeGitHub {
+    /// Store the body, uploading images unless uploads are refused: each `./name` reference
+    /// becomes a hosted asset link, as `gh --attach` rewrites it.
+    fn apply_body(r: &mut FakeRepo, number: u64, spec: &PrSpec) -> Vec<String> {
+        let reject = r.reject_uploads;
+        let mut body = spec.body.clone();
+        let mut rejected = vec![];
+        let mut accepted = vec![];
+        for a in &spec.attachments {
+            if reject {
+                rejected.push(a.name.clone());
+            } else {
+                body = body.replace(&format!("./{}", a.name), &format!("https://github.com/user-attachments/assets/{}", a.name));
+                accepted.push(a.name.clone());
+            }
+        }
+        let pr = r.pull_requests.iter_mut().find(|p| p.number == number).unwrap();
+        pr.body = body;
+        pr.uploaded.extend(accepted);
+        rejected
+    }
+}
+
+#[derive(Default)]
+pub struct InMemoryStore {
+    pub saved: Mutex<BoardState>,
+}
+impl Store for InMemoryStore {
+    fn load(&self) -> Result<BoardState, EngineError> {
+        Ok(self.saved.lock().unwrap().clone())
+    }
+    fn save(&self, state: &BoardState) -> Result<(), EngineError> {
+        *self.saved.lock().unwrap() = state.clone();
+        Ok(())
+    }
+}
+
+pub struct FixedClock(pub u64);
+impl Clock for FixedClock {
+    fn now_unix(&self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Default)]
+pub struct InMemoryProofFolder {
+    files: Mutex<BTreeMap<(CardId, u32), BTreeMap<String, Vec<u8>>>>,
+}
+impl InMemoryProofFolder {
+    /// A stored file as text, for assertions.
+    pub fn text(&self, card: CardId, run: u32, name: &str) -> Option<String> {
+        self.files
+            .lock()
+            .unwrap()
+            .get(&(card, run))
+            .and_then(|m| m.get(name))
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+    /// A stored file's bytes, for assertions.
+    pub fn bytes(&self, card: CardId, run: u32, name: &str) -> Option<Vec<u8>> {
+        self.files.lock().unwrap().get(&(card, run)).and_then(|m| m.get(name)).cloned()
+    }
+    /// Every file of every card and run, as `card/run/name`.
+    pub fn everything(&self) -> Vec<String> {
+        self.files
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|((c, r), m)| m.keys().map(move |n| format!("{c}/{r}/{n}")))
+            .collect()
+    }
+}
+impl ProofFolder for InMemoryProofFolder {
+    fn write(&self, card: CardId, run: u32, name: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        self.files.lock().unwrap().entry((card, run)).or_default().insert(name.into(), bytes.to_vec());
+        Ok(())
+    }
+    fn read(&self, card: CardId, run: u32, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        Ok(self.files.lock().unwrap().get(&(card, run)).and_then(|m| m.get(name)).cloned())
+    }
+    fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError> {
+        Ok(self.files.lock().unwrap().get(&(card, run)).map(|m| m.keys().cloned().collect()).unwrap_or_default())
+    }
+    fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError> {
+        Ok(self.files.lock().unwrap().keys().filter(|(c, _)| *c == card).map(|(_, r)| *r).collect())
+    }
+}
+
+/// An in-memory repo. Paths are relative to the repo root; the repo path is ignored, so a
+/// fake holds one repo.
+#[derive(Default)]
+pub struct FakeRepoFiles {
+    files: Mutex<BTreeMap<String, String>>,
+}
+impl FakeRepoFiles {
+    pub fn put(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().insert(path.into(), text.into());
+    }
+    pub fn get(&self, path: &str) -> Option<String> {
+        self.files.lock().unwrap().get(path).cloned()
+    }
+    /// Every file path in the fake repo.
+    pub fn list_all(&self) -> Vec<String> {
+        self.files.lock().unwrap().keys().cloned().collect()
+    }
+}
+impl RepoFiles for FakeRepoFiles {
+    fn exists(&self, _repo: &str, path: &str) -> Result<bool, EngineError> {
+        let prefix = format!("{path}/");
+        Ok(self.files.lock().unwrap().keys().any(|k| k == path || k.starts_with(&prefix)))
+    }
+    fn read(&self, _repo: &str, path: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.get(path))
+    }
+    fn list(&self, _repo: &str, dir: &str) -> Result<Vec<String>, EngineError> {
+        let prefix = format!("{dir}/");
+        Ok(self
+            .files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .filter(|rest| !rest.contains('/'))
+            .map(String::from)
+            .collect())
+    }
+    fn write(&self, _repo: &str, path: &str, text: &str) -> Result<(), EngineError> {
+        self.put(path, text);
+        Ok(())
+    }
+}
+
+/// All fakes wired together; keep the concrete handles to script or inspect them.
+pub struct Fakes {
+    pub agent: Arc<FakeAgentRunner>,
+    pub github: Arc<FakeGitHub>,
+    pub store: Arc<InMemoryStore>,
+    pub proof: Arc<InMemoryProofFolder>,
+    pub repo: Arc<FakeRepoFiles>,
+    pub worktrees: Arc<FakeWorktrees>,
+}
+
+impl Fakes {
+    pub fn new() -> Self {
+        Self {
+            agent: Arc::default(),
+            github: Arc::default(),
+            store: Arc::default(),
+            proof: Arc::default(),
+            repo: Arc::default(),
+            worktrees: Arc::default(),
+        }
+    }
+
+    pub fn ports(&self, now: u64) -> Ports {
+        Ports {
+            agent: self.agent.clone(),
+            github: self.github.clone(),
+            store: self.store.clone(),
+            clock: Arc::new(FixedClock(now)),
+            proof: self.proof.clone(),
+            repo: self.repo.clone(),
+            worktrees: self.worktrees.clone(),
+        }
+    }
+}
+
+impl Default for Fakes {
+    fn default() -> Self {
+        Self::new()
+    }
+}

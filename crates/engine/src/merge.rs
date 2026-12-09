@@ -1,0 +1,142 @@
+//! Merging from the board: the founder's one click. Nothing here is reachable by an agent: the
+//! agent's only mover is `MoveCard` with `Mover::Agent`, which refuses Review to Shipped, and
+//! its guard denies `gh pr merge` outright.
+//!
+//! A pull request whose Tickets touch gated paths cannot be merged until the founder approves
+//! those paths with [`Command::ApproveMergeGate`]; the approval is recorded on the timeline and
+//! covers only the paths seen then. GitHub branch protection stays the real guard: when GitHub
+//! refuses the merge, the reason is recorded on the card as it came and nothing else changes.
+//! After a merge the carried Tickets are Shipped, their issues closed (a close that cannot be
+//! sent is queued for the next sync), and the Review card is Shipped too.
+
+use crate::{
+    BoardState, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
+};
+
+/// The gated paths the Tickets of a pull request touch, each once, in ticket order.
+pub(crate) fn gated_paths_of(state: &BoardState, tickets: &[CardId]) -> Vec<GatedPath> {
+    let mut out: Vec<GatedPath> = vec![];
+    for t in tickets {
+        for g in state.runs.get(t).map(|r| r.gated_paths.as_slice()).unwrap_or(&[]) {
+            if !out.iter().any(|o| o.path == g.path) {
+                out.push(g.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Whether every gated path of the pull request has the founder's approval for merging.
+pub(crate) fn gate_approved(state: &BoardState, review: CardId, tickets: &[CardId]) -> bool {
+    let approved = state.merge_approvals.get(&review);
+    gated_paths_of(state, tickets).iter().all(|g| approved.is_some_and(|a| a.contains(&g.path)))
+}
+
+impl Engine {
+    fn open_review(state: &BoardState, review: CardId) -> Result<crate::PullRequest, EngineError> {
+        let Some(pr) = state.pull_requests.get(&review) else {
+            return Err(EngineError::Invalid(format!(
+                "card #{review} is not a pull request's Review card. Fix: merge from the Review card that holds the pull request."
+            )));
+        };
+        let phase = state.cards.iter().find(|c| c.id == review).map(|c| c.phase);
+        if phase == Some(Phase::Shipped) {
+            return Err(EngineError::Invalid(format!("pull request #{review} is already merged")));
+        }
+        Ok(pr.clone())
+    }
+
+    pub(crate) fn approve_merge_gate(&self, next: &mut BoardState, review: CardId) -> Result<Vec<Event>, EngineError> {
+        let pr = Self::open_review(next, review)?;
+        let gated = gated_paths_of(next, &pr.tickets);
+        if gated.is_empty() {
+            return Err(EngineError::Invalid(format!(
+                "pull request #{review} has no gated paths, so there is nothing to approve"
+            )));
+        }
+        let paths: Vec<String> = gated.iter().map(|g| g.path.clone()).collect();
+        let text = format!("You approved merging with gated paths: {}", paths.join(", "));
+        next.merge_approvals.entry(review).or_default().extend(paths);
+        if let Some(list) = next.merge_approvals.get_mut(&review) {
+            list.sort();
+            list.dedup();
+        }
+        self.record(next, review, TimelineKind::MergeGateApproved, text.clone());
+        for t in &pr.tickets {
+            self.record(next, *t, TimelineKind::MergeGateApproved, text.clone());
+        }
+        Ok(vec![Event::MergeGateApproved { review }])
+    }
+
+    pub(crate) fn merge_pull_request(
+        &mut self,
+        next: &mut BoardState,
+        review: CardId,
+        repo: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        let pr = Self::open_review(next, review)?;
+        Self::require_in_review(next, &pr.tickets)?;
+        let unapproved: Vec<String> = {
+            let approved = next.merge_approvals.get(&review);
+            gated_paths_of(next, &pr.tickets)
+                .into_iter()
+                .filter(|g| !approved.is_some_and(|a| a.contains(&g.path)))
+                .map(|g| g.path)
+                .collect()
+        };
+        if !unapproved.is_empty() {
+            return Err(EngineError::Invalid(format!(
+                "this pull request changes gated paths ({}). Fix: approve the gate on the card first, then merge.",
+                unapproved.join(", ")
+            )));
+        }
+        let method = self.project_config(repo)?.repo.merge_method_of(&pr.base);
+
+        if let Err(e) = self.ports.github.merge_pr(review, method) {
+            let reason = match e {
+                EngineError::GitHub(m) | EngineError::Invalid(m) => m,
+                other => other.to_string(),
+            };
+            let text = format!("GitHub refused the merge: {reason} Nothing was merged and nothing moved.");
+            self.record(next, review, TimelineKind::MergeRefused, text.clone());
+            for t in &pr.tickets {
+                self.record(next, *t, TimelineKind::MergeRefused, text.clone());
+            }
+            return Ok(vec![Event::MergeRefused { review, reason }]);
+        }
+
+        // GitHub merged. From here nothing may fail the command, or the board would disagree.
+        if let Some(p) = next.pull_requests.get_mut(&review) {
+            p.draft = false;
+        }
+        let text = format!("Merged by the founder ({}): {}", method.as_str(), pr.url);
+        let mut events = vec![Event::PullRequestMerged { review, method: method.as_str().to_string(), tickets: pr.tickets.clone() }];
+        for card in std::iter::once(review).chain(pr.tickets.iter().copied()) {
+            let at = self.ports.clock.now_unix();
+            let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { continue };
+            let from = c.phase;
+            c.phase = Phase::Shipped;
+            c.status = Status::Idle;
+            let timeline = next.timelines.entry(card).or_default();
+            timeline.push(crate::TimelineEntry { at, kind: TimelineKind::PullRequestMerged, text: text.clone(), delivered: false });
+            timeline.push(crate::TimelineEntry {
+                at,
+                kind: TimelineKind::Moved { from, to: Phase::Shipped, by: Mover::Founder },
+                text: format!("Moved from {from:?} to Shipped"),
+                delivered: false,
+            });
+            events.push(Event::CardMoved { card, from, to: Phase::Shipped, by: Mover::Founder });
+        }
+        for t in &pr.tickets {
+            let closed = self.ports.github.close_issue(*t);
+            if closed.is_err() && !next.github.outbox.iter().any(|w| matches!(w, Write::CloseIssue { issue } if issue == t)) {
+                next.github.outbox.push(Write::CloseIssue { issue: *t });
+            }
+            if let Some(m) = next.github.issues.get_mut(t) {
+                m.state = IssueState::Closed;
+            }
+            next.github.issue_states.insert(*t, IssueState::Closed);
+        }
+        Ok(events)
+    }
+}

@@ -1,0 +1,739 @@
+use serde::{Deserialize, Serialize};
+
+use crate::gates::{DeniedAction, Gate, Grant};
+
+/// A card is the board's view of one GitHub issue; its id is the issue number.
+pub type CardId = u64;
+
+/// The column a card is in. Resting: Inbox, Ready, Review. Working: Planning, Building,
+/// Proving. Terminal: Shipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Inbox,
+    Planning,
+    Ready,
+    Building,
+    Proving,
+    Review,
+    Shipped,
+}
+
+/// A card's condition inside its phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Idle,
+    Running,
+    NeedsYou,
+    Failed,
+    Blocked,
+}
+
+/// What kind of card this is. A Spec is a parent issue: it is kept on the board for its
+/// rollup but is never shown as a card in a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    #[default]
+    Idea,
+    Ticket,
+    Spec,
+    /// The card for one pull request; carries Tickets that ship together.
+    Review,
+    /// A fortnightly look back at the board's own records, with proposals to decide on.
+    Retro,
+}
+
+/// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecProgress {
+    pub id: CardId,
+    pub title: String,
+    pub shipped: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Card {
+    pub id: CardId,
+    pub title: String,
+    pub phase: Phase,
+    #[serde(default)]
+    pub status: Status,
+    #[serde(default)]
+    pub kind: CardKind,
+    /// Unix seconds, from the injected clock.
+    pub created_at: u64,
+}
+
+/// The whole board as the UI sees it. Serialisable so the shell can pass it through unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BoardState {
+    pub cards: Vec<Card>,
+    /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
+    #[serde(default)]
+    pub github: GithubSync,
+    /// Project files drafted by the connect wizard and waiting for approval.
+    #[serde(default)]
+    pub pending_configs: Vec<ConfigDraft>,
+    /// Agent runs by card: worktree, stored session, spend, progress.
+    #[serde(default)]
+    pub runs: std::collections::BTreeMap<CardId, RunRecord>,
+    /// Per-card timeline of recorded entries, oldest first. Append-only; moves and refused
+    /// moves are always recorded.
+    #[serde(default)]
+    pub timelines: std::collections::BTreeMap<CardId, Vec<TimelineEntry>>,
+    /// Gate decisions and the pending approval, by card.
+    #[serde(default)]
+    pub gates: std::collections::BTreeMap<CardId, CardGates>,
+    /// Proof state of each numbered criterion (absent means pending), by card then number.
+    #[serde(default)]
+    pub criteria: std::collections::BTreeMap<CardId, std::collections::BTreeMap<u32, CriterionProgress>>,
+    /// Tickets each Review card carries.
+    #[serde(default)]
+    pub carries: std::collections::BTreeMap<CardId, Vec<CardId>>,
+    /// The drafted, approved or denied plan of each card (Proof kinds and PR grouping).
+    #[serde(default)]
+    pub plans: std::collections::BTreeMap<CardId, Plan>,
+    /// The founder's hand order of Ready, top first. Only a preference list: cards that are
+    /// not in it follow in board order, and entries for cards no longer in Ready are ignored.
+    #[serde(default)]
+    pub ready_order: Vec<CardId>,
+    /// Proving runs (Checks and Proof) by card, per run.
+    #[serde(default)]
+    pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,
+    /// Pull requests by Review card (the Review card's id is the pull request number).
+    #[serde(default)]
+    pub pull_requests: std::collections::BTreeMap<CardId, crate::pr::PullRequest>,
+    /// The gated paths the founder approved for merging, by Review card.
+    #[serde(default)]
+    pub merge_approvals: std::collections::BTreeMap<CardId, Vec<String>>,
+    /// Retros by Retro card: report, figures, ranked proposals, re-measures.
+    #[serde(default)]
+    pub retros: std::collections::BTreeMap<CardId, crate::retro::RetroRecord>,
+    /// Proposals the founder rejected, as target+summary keys; never proposed again.
+    #[serde(default)]
+    pub rejected_proposals: Vec<String>,
+    /// When the last Retro card was created; the next is due two weeks later.
+    #[serde(default)]
+    pub last_retro_at: Option<u64>,
+}
+
+/// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
+/// never run (an earlier Check failed, or no runner exists yet) is `Skipped`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultStatus {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+/// One Check's result in one Proving run. The full log is in the proof folder at `log`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub name: String,
+    pub command: String,
+    pub status: ResultStatus,
+    /// Evidence link to the full log in the proof folder (empty when the Check never ran).
+    pub log: String,
+    /// The end of the log, so the card page can show it without opening the file.
+    pub log_tail: String,
+}
+
+/// One piece of Proof a proof runner produced. `files` are evidence links.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofItem {
+    pub kind: ProofKind,
+    pub name: String,
+    pub status: ResultStatus,
+    /// What it shows, in plain words (for behaviour proof: the record count).
+    pub summary: String,
+    pub files: Vec<String>,
+}
+
+/// One Proving attempt: its ordered Check results and its Proof. Runs are numbered from 1 per card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvingRun {
+    pub number: u32,
+    pub at: u64,
+    pub checks: Vec<CheckResult>,
+    pub proofs: Vec<ProofItem>,
+    /// True only when every Check passed and no Proof failed.
+    pub passed: bool,
+    /// Plain words on what failed. Set when `passed` is false.
+    pub explanation: Option<String>,
+}
+
+/// Everything the board keeps about a card's Proving.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProvingRecord {
+    pub runs: Vec<ProvingRun>,
+    /// Times a failed run sent the card back to Building since the last pass or founder move.
+    pub retries_used: u32,
+    /// What failed last, for the next Building run's prompt. Taken when that run starts.
+    #[serde(default)]
+    pub feedback: Option<String>,
+    /// Set when the retry limit was reached: the plain explanation shown as Needs you.
+    #[serde(default)]
+    pub stopped: Option<String>,
+    /// Criteria the founder explicitly approved sending to review unproved (the PR lists them).
+    #[serde(default)]
+    pub approved_unproved: Vec<u32>,
+}
+
+/// What kind of evidence a Ticket must carry. Chosen in the plan, approved with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofKind {
+    /// Before and after screenshots.
+    Ui,
+    /// Before and after numbers from a production build.
+    Performance,
+    /// A failing-first test plus a query or record count.
+    BehaviourOrData,
+    None,
+}
+
+/// A plan as the planning agent proposes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanDraft {
+    /// The plan in plain words.
+    pub summary: String,
+    pub proof_kinds: Vec<ProofKind>,
+    /// The Tickets that ship in one pull request with this card (this card included).
+    /// Empty means this card ships alone.
+    #[serde(default)]
+    pub pr_group: Vec<CardId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanState {
+    /// Waiting for the founder.
+    Proposed,
+    Approved,
+    /// Sent back with a note; the next planning run is told the note.
+    Denied,
+}
+
+/// A card's plan, stored on the card for later phases to read: the approved Proof kinds
+/// (Proving) and the PR grouping (the pull request).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub summary: String,
+    pub proof_kinds: Vec<ProofKind>,
+    /// Tickets sharing one pull request, this card included.
+    pub pr_group: Vec<CardId>,
+    pub state: PlanState,
+    /// The founder's denial notes so far, oldest first.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    pub approved_at: Option<u64>,
+}
+
+/// Which way to move a card in the Ready order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Up,
+    Down,
+}
+
+/// Where a card's agent run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    #[default]
+    Running,
+    Completed,
+    /// Stopped by the founder; resumes from the stored session.
+    Stopped,
+    /// Stopped by a cost or turn cap; raise the cap in the project file, then resume.
+    CapReached,
+    Failed,
+    /// The worktree and its private database are gone.
+    TornDown,
+    /// Stopped at a gate: the founder must decide before the run can resume.
+    NeedsApproval,
+}
+
+/// Everything the board keeps about a card's agent run.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub state: RunState,
+    /// The card's worktree folder; `None` once torn down.
+    pub worktree: Option<String>,
+    pub branch: Option<String>,
+    /// The card's private test database, named after the card.
+    pub database: Option<String>,
+    /// Stored so a stopped run resumes where it left off.
+    pub session_id: Option<String>,
+    pub cost_usd: f64,
+    pub turns: u32,
+    /// Plain words saying why the run ended, when it did not complete.
+    pub reason: Option<String>,
+    /// The latest progress lines, oldest first (bounded).
+    pub progress: Vec<String>,
+    /// Changed files in the card's diff that sit on gated paths (the gate badge).
+    #[serde(default)]
+    pub gated_paths: Vec<GatedPath>,
+}
+
+/// A changed file that matches a gate pattern from the project file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatedPath {
+    pub gate: Gate,
+    pub path: String,
+}
+
+/// An action the guard stopped and the founder has to decide on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingApproval {
+    pub gate: Option<Gate>,
+    /// The blocked command or tool call, as the agent asked for it.
+    pub action: String,
+    /// What it is and why it stopped, in plain words.
+    pub explanation: String,
+    pub at: u64,
+}
+
+/// What the board remembers about one card's gate decisions.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CardGates {
+    pub pending: Option<PendingApproval>,
+    pub grants: Vec<Grant>,
+    pub denied: Vec<DeniedAction>,
+    /// Plain lines to tell the agent on its next run (denial notes).
+    pub notes: Vec<String>,
+}
+
+/// The founder's choice on a blocked action. There is no always-approve.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GateDecision {
+    /// Let this one action through on the next run.
+    ApproveOnce,
+    /// Let everything under this gate through for the rest of this card.
+    ApproveForCard,
+    /// Keep it blocked and tell the agent why.
+    Deny { note: String },
+}
+
+/// Who asks for a move. The founder can always move a card; an agent only along allowed edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mover {
+    Founder,
+    Agent,
+}
+
+/// Where an acceptance criterion stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CriterionState {
+    #[default]
+    Pending,
+    Proved,
+    Unproved,
+    NotApplicable,
+}
+
+impl CriterionState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Proved => "proved",
+            Self::Unproved => "unproved",
+            Self::NotApplicable => "not applicable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CriterionProgress {
+    pub state: CriterionState,
+    /// A link to the proof (screenshot, metric, run).
+    pub evidence: Option<String>,
+}
+
+/// One numbered acceptance criterion as the card page shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Criterion {
+    pub number: u32,
+    pub text: String,
+    pub state: CriterionState,
+    pub evidence: Option<String>,
+}
+
+/// What a timeline entry records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TimelineKind {
+    Moved { from: Phase, to: Phase, by: Mover },
+    /// A move that was asked for and not allowed. The card stayed in `from`.
+    MoveRefused { from: Phase, to: Phase, by: Mover, reason: String },
+    Captured,
+    Imported,
+    Promoted,
+    Comment,
+    CriterionUpdated,
+    CommentsDelivered,
+    RunStarted,
+    RunProgress,
+    RunEnded,
+    RunCapReached,
+    /// The guard blocked an action (asking, refused outright, or the guard itself failed).
+    GateBlocked,
+    /// The founder decided on a blocked action.
+    GateDecision,
+    PlanDrafted,
+    PlanApproved,
+    PlanDenied,
+    ProvingStarted,
+    /// One Check finished (passed, failed or skipped).
+    CheckFinished,
+    /// A piece of Proof was stored.
+    ProofRecorded,
+    ProvingPassed,
+    ProvingFailed,
+    /// A failed run sent the card back to Building for another try.
+    SentBack,
+    /// The founder sent the card to review with unproved criteria, on purpose.
+    UnprovedApproved,
+    /// The board opened the draft pull request (on the Review card and every Ticket it carries).
+    PullRequestOpened,
+    /// A rework: the board edited the same pull request to show the latest run.
+    PullRequestUpdated,
+    /// Something about the pull request did not go through but did not fail it (an image).
+    PullRequestWarning,
+    /// The founder approved the gated paths of a pull request before merging.
+    MergeGateApproved,
+    /// The founder merged the pull request.
+    PullRequestMerged,
+    /// GitHub refused the merge; the card keeps its place.
+    MergeRefused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    /// Unix seconds, from the injected clock.
+    pub at: u64,
+    pub kind: TimelineKind,
+    pub text: String,
+    /// Comments only: true once passed to an agent run.
+    #[serde(default)]
+    pub delivered: bool,
+}
+
+/// One column of the Kanban view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanbanColumn {
+    pub phase: Phase,
+    pub cards: Vec<Card>,
+}
+
+/// The Kanban view: seven phase columns in order, and how many cards need the founder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kanban {
+    pub columns: Vec<KanbanColumn>,
+    pub need_you: usize,
+}
+
+/// Everything the card page shows for one card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardPage {
+    pub card: Card,
+    pub criteria: Vec<Criterion>,
+    pub timeline: Vec<TimelineEntry>,
+    /// Comments not yet passed to an agent run.
+    pub pending_comments: Vec<TimelineEntry>,
+    /// For a Review card, the Tickets it carries.
+    pub carries: Vec<Card>,
+    /// The blocked action waiting for the founder, when the card needs an approval.
+    pub pending_approval: Option<PendingApproval>,
+    /// The gate badge: changed files on gated paths. Empty means no badge.
+    pub gated_paths: Vec<GatedPath>,
+    /// The card's plan, once one has been drafted.
+    pub plan: Option<Plan>,
+    /// Proving runs: Check results with logs, Proof, retries and why it stopped.
+    pub proving: Option<ProvingRecord>,
+    /// The pull request this card is (a Review card) or ships in (a Ticket), once opened.
+    #[serde(default)]
+    pub pull_request: Option<crate::pr::PullRequest>,
+    /// For a Review card: every gated path its Tickets touch has the founder's approval for
+    /// merging (also true when there is nothing gated).
+    #[serde(default)]
+    pub merge_gate_approved: bool,
+    /// For a Retro card: the report, figures, proposals and re-measures.
+    #[serde(default)]
+    pub retro: Option<crate::retro::RetroRecord>,
+}
+
+/// Whether an issue is open or closed. GitHub always decides this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueState {
+    #[default]
+    Open,
+    Closed,
+}
+
+/// The GitHub-side fields of one card, mirrored locally.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct IssueMirror {
+    /// GitHub's database id, which the sub-issue and dependency write endpoints take.
+    /// Zero until the first pull has seen the issue.
+    #[serde(default)]
+    pub database_id: u64,
+    /// The parent issue (the Spec this belongs to), by issue number.
+    #[serde(default)]
+    pub parent: Option<CardId>,
+    /// Issues that must close first, by issue number.
+    #[serde(default)]
+    pub blocked_by: Vec<CardId>,
+    pub state: IssueState,
+    /// Labels on the issue, never including the `inbox` transport label.
+    pub labels: Vec<String>,
+    /// The body as the board shows it (may hold local edits not yet on GitHub).
+    pub body: String,
+    /// The body as last seen on GitHub; tells us who changed it since.
+    pub synced_body: String,
+    /// Set when GitHub's body and the board's body both changed. Holds GitHub's version;
+    /// the board's body is kept. Never merged automatically.
+    pub body_conflict: Option<String>,
+}
+
+/// A local write waiting to be sent to GitHub. Sent serially, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Write {
+    AddLabel { issue: CardId, label: String },
+    RemoveLabel { issue: CardId, label: String },
+    SetBody { issue: CardId, body: String },
+    /// Make `child` a sub-issue of `parent` (sent with the child's database id).
+    AddSubIssue { parent: CardId, child: CardId },
+    /// Make `blocker` block `issue` (sent with the blocker's database id).
+    AddBlockedBy { issue: CardId, blocker: CardId },
+    /// Close an issue (a merge shipped it and GitHub could not be reached just then).
+    CloseIssue { issue: CardId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GithubSync {
+    /// The connected repo as `owner/name`.
+    pub repo: Option<String>,
+    /// ETag of the last full issue list, sent back as a conditional request.
+    pub etag: Option<String>,
+    pub outbox: Vec<Write>,
+    pub issues: std::collections::BTreeMap<CardId, IssueMirror>,
+    /// Open or closed for every issue seen on the last pull, cards or not (blockers may
+    /// be issues that are not cards).
+    #[serde(default)]
+    pub issue_states: std::collections::BTreeMap<CardId, IssueState>,
+}
+
+/// Which body wins when a body conflict is resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyChoice {
+    Board,
+    GitHub,
+}
+
+/// A drafted project file. Nothing is written to the repo until it is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigDraft {
+    pub repo: String,
+    pub text: String,
+    /// Plain-language remarks on what was assumed, added or skipped.
+    pub notes: Vec<String>,
+}
+
+/// The queue on the Morning review screen. Each card is in at most one group; blocked
+/// cards and cards that are idle outside Inbox and Ready are not in the queue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MorningReview {
+    pub needs_you: Vec<Card>,
+    pub failed: Vec<Card>,
+    pub inbox_ideas: Vec<Card>,
+    pub ready: Vec<Card>,
+    pub running: Vec<Card>,
+    /// Idle cards in the Review phase: waiting for the founder to merge or send back.
+    #[serde(default)]
+    pub in_review: Vec<Card>,
+}
+
+/// Everything a client can ask the engine to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    /// Capture a thought as an Idea card (creates the GitHub issue).
+    CaptureIdea { title: String },
+    /// Connect a repo (`owner/name`) through the existing `gh` login.
+    ConnectRepo { repo: String },
+    /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
+    Sync,
+    /// Edit a card's issue body on the board (sent to GitHub on the next sync).
+    SetBody { card: CardId, body: String },
+    /// Add a label to a card's issue (sent to GitHub on the next sync).
+    AddLabel { card: CardId, label: String },
+    /// Settle a flagged body conflict.
+    ResolveBodyConflict { card: CardId, keep: BodyChoice },
+    /// Promote an Idea to a Ticket. Needs at least one acceptance criterion; they are
+    /// written into the issue body as a numbered list.
+    PromoteToTicket { card: CardId, criteria: Vec<String> },
+    /// Make `child` a sub-issue of `parent`; the parent becomes a Spec.
+    AddSubIssue { parent: CardId, child: CardId },
+    /// `blocker` must close before `card` can start.
+    AddBlockedBy { card: CardId, blocker: CardId },
+    /// Connect wizard: draft a project file for a repo. Writes nothing.
+    ProposeConfig { repo: String },
+    /// Approve the pending draft for a repo: writes the project file into it.
+    ApproveConfig { repo: String },
+    /// Run a card's agent in its own worktree. `repo` is the local checkout. Blocks until the
+    /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
+    StartRun { card: CardId, repo: String, prompt: Option<String> },
+    /// Continue a stopped run from its stored session, in the same worktree.
+    ResumeRun { card: CardId, repo: String },
+    /// Remove the card's worktree and its private database.
+    TeardownRun { card: CardId, repo: String },
+    /// Move a card to a phase. The founder can always do this; an agent only moves a card
+    /// forward along an allowed edge (or Proving back to Building), never through a gate.
+    MoveCard { card: CardId, to: Phase, by: Mover },
+    /// Set a criterion's state and evidence link; recorded on the timeline.
+    SetCriterion { card: CardId, number: u32, state: CriterionState, evidence: Option<String> },
+    /// Send an update or instruction. Recorded on the timeline and kept for the next agent run.
+    AddComment { card: CardId, text: String },
+    /// An agent run has taken the pending comments; the queue empties, the timeline stays.
+    MarkCommentsDelivered { card: CardId },
+    /// Make `review` a Review card carrying `tickets`.
+    CarryTickets { review: CardId, tickets: Vec<CardId> },
+    /// Decide on the action a run stopped at. The next `ResumeRun` carries the decision.
+    DecideGate { card: CardId, decision: GateDecision },
+    /// Run the planning agent on a card in Planning (in the repo checkout, no worktree). It
+    /// drafts a plan with proposed Proof kinds and PR grouping, stored on the card. A
+    /// denied plan is re-planned with the founder's notes.
+    PlanCard { card: CardId, repo: String },
+    /// Approve the card's proposed plan: stores it as approved and moves the card to Ready.
+    ApprovePlan { card: CardId },
+    /// Send the proposed plan back with a note; the card stays in Planning to be re-planned.
+    DenyPlan { card: CardId, note: String },
+    /// Move a card one place up or down the Ready order.
+    MoveInReady { card: CardId, direction: Direction },
+    /// Start Building on the top Ready cards whose blockers are all closed, up to the
+    /// project's concurrency limit minus the runs already going.
+    RunBuilder { repo: String },
+    /// Run the project's ordered Checks and the plan's Proof kinds in the card's worktree. The
+    /// card must be in Proving. Blocks until done; see `Engine::prepare_proving` for the
+    /// three-step form. A failure sends the card back to Building up to `[limits] retries`,
+    /// then stops it as Needs you.
+    RunProving { card: CardId, repo: String },
+    /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
+    /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
+    /// recorded on the timeline.
+    SendToReview { card: CardId, approve_unproved: bool },
+    /// After Proving and the founder's send to review: the board (not the agent) pushes the
+    /// branch and opens one draft pull request for this Ticket and the Tickets its plan groups
+    /// with it. A Review card is created for it, carrying them. `repo` is the local checkout.
+    OpenPullRequest { card: CardId, repo: String },
+    /// A rework finished: push again and edit the same pull request so its body shows the
+    /// latest run and collapses the earlier ones. `card` is the Review card or a carried Ticket.
+    UpdatePullRequest { card: CardId, repo: String },
+    /// The founder approves the gate badge on a Review card: the gated paths its Tickets touch
+    /// right now. Recorded on the timeline. Without it a gated diff cannot be merged.
+    ApproveMergeGate { card: CardId },
+    /// The founder merges a Review card's pull request, with the merge method the project file
+    /// sets for its target branch. Only the founder issues this; an agent has no way to. GitHub
+    /// branch protection is still the real guard: if GitHub refuses, the refusal is shown on
+    /// the card and nothing changes. After a merge the carried Tickets are Shipped and their
+    /// issues closed.
+    MergePullRequest { card: CardId, repo: String },
+    /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
+    /// local checkout holding `factory.toml`. Blocks until done.
+    RunRetroNow { repo: String },
+    /// The clock tick: runs a Retro if two weeks have passed since the last one, otherwise does
+    /// nothing.
+    Tick { repo: String },
+    /// Add one proposal to a Retro. Refused (an error) when it links no evidence: at least two
+    /// cards, or one card with a severe incident.
+    AddProposal { retro: CardId, proposal: crate::retro::ProposalDraft },
+    /// Approve one proposal of a Retro. Its metric's baseline is taken now.
+    ApproveProposal { retro: CardId, number: u32 },
+    /// Reject one proposal of a Retro. It is remembered and not proposed again.
+    RejectProposal { retro: CardId, number: u32 },
+    /// Ship the approved proposals for one project: one card carries the change, an agent run
+    /// in a worktree makes it, then it goes through Proving and one pull request like any card.
+    ShipApprovedProposals { retro: CardId, repo: String },
+}
+
+/// Everything that happened because of a command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    CardCaptured { card: Card },
+    RepoConnected { repo: String },
+    /// A card was created from an `inbox` issue.
+    IdeaImported { card: Card },
+    /// The body changed on both sides; the board's body was kept and GitHub's is held aside.
+    BodyConflictFlagged { card: CardId },
+    /// A sync finished. `error` is set if sending writes stopped early; the rest stay queued.
+    Synced { imported: usize, pending_writes: usize, error: Option<String> },
+    ConfigProposed { draft: ConfigDraft },
+    ConfigApproved { repo: String, path: String },
+    RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
+    /// One live line of the agent's progress.
+    RunProgress { card: CardId, text: String },
+    /// The run ended. `reason` is set unless it completed.
+    RunEnded { card: CardId, state: RunState, reason: Option<String> },
+    RunTornDown { card: CardId },
+    /// The guard blocked an action. `approvable` is false when there is nothing to decide
+    /// (no merge power, the agent's own guard, a failed guard, an action already denied).
+    GateBlocked { card: CardId, gate: Option<Gate>, action: String, explanation: String, approvable: bool },
+    GateDecided { card: CardId, decision: GateDecision },
+    CardMoved { card: CardId, from: Phase, to: Phase, by: Mover },
+    /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
+    MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },
+    CommentAdded { card: CardId, at: u64 },
+    PlanDrafted { card: CardId },
+    PlanApproved { card: CardId },
+    PlanDenied { card: CardId, note: String },
+    ReadyReordered { card: CardId },
+    /// The builder chose these cards to start, top of Ready first.
+    BuilderPicked { cards: Vec<CardId> },
+    /// A Proving run ended. `explanation` is set when it did not pass.
+    ProvingEnded { card: CardId, run: u32, passed: bool, explanation: Option<String> },
+    /// A draft pull request was opened; `review` is its Review card.
+    PullRequestOpened { review: CardId, url: String, tickets: Vec<CardId> },
+    /// The same pull request was edited after a rework.
+    PullRequestUpdated { review: CardId, url: String },
+    /// GitHub refused something (an image upload); the pull request itself went through.
+    PullRequestWarning { review: CardId, text: String },
+    /// The founder approved the gate badge of a pull request.
+    MergeGateApproved { review: CardId },
+    /// The pull request was merged by the founder; these Tickets are Shipped.
+    PullRequestMerged { review: CardId, method: String, tickets: Vec<CardId> },
+    /// GitHub refused the merge (branch protection, a failing check). Nothing changed.
+    MergeRefused { review: CardId, reason: String },
+    /// A Retro ran: how many proposals it holds and how many the board refused.
+    RetroFinished { card: CardId, proposals: usize, refused: usize },
+    ProposalDecided { retro: CardId, number: u32, approved: bool },
+    /// The approved changes of a Retro are being made on this card.
+    RetroChangesStarted { retro: CardId, ticket: CardId },
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum EngineError {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("github: {0}")]
+    GitHub(String),
+    #[error("store: {0}")]
+    Store(String),
+    #[error("agent: {0}")]
+    Agent(String),
+    #[error("proof folder: {0}")]
+    Proof(String),
+}

@@ -1,0 +1,335 @@
+//! Adapter traits the engine depends on. Real implementations live in the shell
+//! (or later crates); `fakes` holds the in-memory ones used by tests.
+
+use crate::config::MergeMethod;
+use crate::gates::{Gate, GatePolicy};
+use crate::{BoardState, CardId, EngineError, IssueState};
+
+/// Starts the local agent command for one card and reports how it ended. Synchronous, but
+/// streaming: the runner calls `sink` for every message as it happens. The sink answers
+/// `true` to carry on and `false` to stop the run (a cap was reached); the runner then ends
+/// the child cleanly and returns. Cost and turn caps are also handed to the real command.
+pub trait AgentRunner: Send + Sync {
+    fn run(
+        &self,
+        request: &RunRequest,
+        sink: &mut dyn FnMut(AgentMessage) -> bool,
+    ) -> Result<RunResult, EngineError>;
+
+    /// The pre-run canary: put the harmless test action through the same guard the run will
+    /// use, with the same policy. Returns true when it was denied. Anything else (allowed,
+    /// guard missing or broken) is an error or false, and the run must not start.
+    fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunRequest {
+    pub card: CardId,
+    pub prompt: String,
+    /// The card's worktree. The agent works only here.
+    pub cwd: String,
+    /// Session to continue, when resuming a stopped run.
+    pub resume_session: Option<String>,
+    pub model: Option<String>,
+    /// Turns this call may still use (cap minus turns already used).
+    pub max_turns: Option<u32>,
+    /// Dollars this call may still spend (cap minus spend so far).
+    pub max_budget_usd: Option<f64>,
+    /// Use an API key instead of the local login (the project's fallback switch).
+    pub use_api_key: bool,
+    /// Names of the environment variables the agent may see.
+    pub allowed_env: Vec<String>,
+    /// Extra variables for this card, such as its private database name.
+    pub env: Vec<(String, String)>,
+    /// What the guard enforces for this run: gates, the card's database and branch, and the
+    /// founder's decisions so far.
+    pub gate: GatePolicy,
+}
+
+/// Something the agent did, as it happens.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentMessage {
+    /// The session id, to store so the run can resume.
+    Session { id: String },
+    /// A plain-language line of progress.
+    Progress { text: String },
+    /// Running totals. `cost_usd` is the whole session's spend; `turns` counts this call.
+    Usage { cost_usd: f64, turns: u32 },
+    /// The guard blocked an action. `gate` is `None` when the guard itself failed or the
+    /// agent's own settings were involved. When `approvable` is true the sink should answer
+    /// stop: the run waits for the founder.
+    GateBlocked { gate: Option<Gate>, action: String, reason: String, approvable: bool },
+    /// A planning run's plan: Proof kinds and PR grouping, as the planning agent wrote it.
+    Plan(crate::PlanDraft),
+    /// A Retro run's report and proposals, as the Retro agent wrote them.
+    Retro(crate::RetroDraft),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunOutcome {
+    Completed,
+    Failed { reason: String },
+    /// Ended early: by the founder, or because the sink said stop.
+    Stopped,
+    /// The command itself hit the turn or budget limit it was given.
+    HitTurnCap,
+    HitCostCap,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunResult {
+    pub outcome: RunOutcome,
+    pub session_id: Option<String>,
+    pub cost_usd: f64,
+    pub turns: u32,
+}
+
+/// A card's own git worktree, with setup and teardown commands run inside it. Real
+/// implementation shells out to `git` and `sh`; the fake simulates both.
+pub trait Worktrees: Send + Sync {
+    /// Create a worktree on a new branch off `base_branch` for the card.
+    fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
+    /// Run a shell command inside the worktree. Fails with a plain message naming the output.
+    fn run_command(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<(), EngineError>;
+    /// Remove the worktree folder (not the branch).
+    fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError>;
+    /// Files changed on the card's branch since it left `base_branch` (committed or not),
+    /// relative to the worktree root.
+    fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError>;
+    /// Run a Check or proof command inside the worktree and capture what it printed. Unlike
+    /// [`Worktrees::run_command`], a non-zero exit is an answer, not an error: `Err` means the
+    /// command could not be started at all.
+    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError>;
+    /// Run a command against the base branch's code with `overlay` (files of the card's
+    /// worktree, relative paths) copied on top. This is how a failing-first test is proved: the
+    /// card's new test, run without the card's change. Never changes the card's worktree.
+    fn run_on_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        overlay: &[String],
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError>;
+    /// In one throwaway checkout of the base branch: run `build`, then `measure` `count` times.
+    /// Used by performance proof for the "before" numbers. Never changes the card's worktree.
+    fn run_series_on_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        build: &str,
+        measure: &str,
+        count: u32,
+        env: &[(String, String)],
+    ) -> Result<SeriesOutput, EngineError>;
+    /// The commits a proof compares: (base branch tip, card branch head), as short ids.
+    fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError>;
+    /// Take one screenshot of the app (UI proof). With `base_branch` set, of a throwaway
+    /// checkout of that branch (the "before"); otherwise of the card's worktree. Returns PNG
+    /// bytes. `Err` carries the reason it could not be captured (recipe command missing or
+    /// failing, app would not start). Separate from [`Worktrees::run_check`].
+    fn capture_screenshot(
+        &self,
+        worktree: &str,
+        base_branch: Option<&str>,
+        shot: &ScreenshotRequest,
+        env: &[(String, String)],
+    ) -> Result<Vec<u8>, EngineError>;
+}
+
+/// A build and then the same measuring command run several times, as [`Worktrees::run_series_on_base`]
+/// returns them. `runs` is empty when the build failed, and stops at the first failing run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesOutput {
+    pub build: CommandOutput,
+    pub runs: Vec<CommandOutput>,
+}
+
+/// One screenshot to take, from the project's fixed `[[proof.screenshot]]` recipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenshotRequest {
+    /// The recipe's name.
+    pub scenario: String,
+    pub url: String,
+    pub serve: Option<String>,
+    pub seed: Option<String>,
+    /// The recipe's capture command. It must write a PNG to `$FACTORY_SHOT_OUT`.
+    pub command: String,
+    /// Width x height, such as `390x844`.
+    pub viewport: String,
+    pub theme: String,
+    pub role: String,
+}
+
+/// What a Check or proof command did: its exit result and everything it printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub success: bool,
+    /// Standard output then standard error, as text.
+    pub output: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeInfo {
+    pub path: String,
+    pub branch: String,
+}
+
+/// Shown when `gh` has no login. Both the real adapter and the fake use it.
+pub const NOT_SIGNED_IN: &str =
+    "GitHub CLI is not signed in. Run `gh auth login` in a terminal, then connect again.";
+
+/// One issue as GitHub reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteIssue {
+    pub number: CardId,
+    /// GitHub's database id (not the issue number).
+    pub id: u64,
+    /// Parent issue number, if this is a sub-issue.
+    pub parent: Option<CardId>,
+    /// Issue numbers of the issues blocking this one (open or closed).
+    pub blocked_by: Vec<CardId>,
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub state: IssueState,
+}
+
+/// Answer to a conditional list request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IssueList {
+    /// The ETag still matches; nothing changed.
+    NotModified,
+    Modified { etag: Option<String>, issues: Vec<RemoteIssue> },
+}
+
+/// The GitHub client. Issues are the source of truth for cards. It uses the existing `gh`
+/// login, so there is no token to hold. After `connect`, calls act on that repo.
+pub trait GitHub: Send + Sync {
+    /// Check `gh` is signed in and the repo is reachable, then target it.
+    /// Fails with a plain message (see [`NOT_SIGNED_IN`]) when there is no login.
+    fn connect(&self, repo: &str) -> Result<(), EngineError>;
+    /// Create an issue and return its number.
+    fn create_issue(&self, title: &str) -> Result<CardId, EngineError>;
+    /// List issues (open and closed, no pull requests). Sends `etag` as a conditional request.
+    fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError>;
+    fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError>;
+    fn remove_label(&self, issue: CardId, label: &str) -> Result<(), EngineError>;
+    fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError>;
+    /// Add a sub-issue to `parent`. GitHub takes the child's database id, not its number.
+    fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError>;
+    /// Mark `issue` as blocked by another issue, given by database id.
+    fn add_blocked_by(&self, issue: CardId, blocker_id: u64) -> Result<(), EngineError>;
+    /// Push a card's branch from its worktree. The board does this with the founder's login;
+    /// the agent never pushes in v1.
+    fn push_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
+    /// Open a draft pull request. Images in `spec.attachments` are uploaded through the GitHub
+    /// CLI's attachment support and the body's `./name` references are rewritten to the hosted
+    /// assets. A rejected upload is reported in the outcome and does not fail the call.
+    fn create_draft_pr(&self, spec: &PrSpec) -> Result<PrOutcome, EngineError>;
+    /// Replace the body of an open pull request (and upload its images the same way).
+    fn update_pr(&self, number: u64, spec: &PrSpec) -> Result<PrOutcome, EngineError>;
+    /// Merge a pull request with the given method, as the founder (their `gh` login). An
+    /// `Err` carries GitHub's own words, such as a branch protection message; the engine shows
+    /// it on the card and changes nothing.
+    fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError>;
+    /// Close an issue (a Ticket that shipped).
+    fn close_issue(&self, issue: CardId) -> Result<(), EngineError>;
+}
+
+/// One image to attach to a pull request. The body references it as `./<name>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrAttachment {
+    pub name: String,
+    pub alt: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What the board asks GitHub to show as a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrSpec {
+    pub title: String,
+    pub body: String,
+    /// The card's branch.
+    pub head: String,
+    /// The branch the pull request merges into.
+    pub base: String,
+    pub attachments: Vec<PrAttachment>,
+}
+
+/// A pull request GitHub accepted. `rejected` names the attachments GitHub refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrOutcome {
+    pub number: u64,
+    pub url: String,
+    pub rejected: Vec<String>,
+}
+
+/// Read and write files in a connected repo (the project file, scripts, CI config, rules
+/// files). Paths are relative to the repo root.
+pub trait RepoFiles: Send + Sync {
+    fn exists(&self, repo: &str, path: &str) -> Result<bool, EngineError>;
+    fn read(&self, repo: &str, path: &str) -> Result<Option<String>, EngineError>;
+    /// File names directly inside a folder; empty when the folder is missing.
+    fn list(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError>;
+    fn write(&self, repo: &str, path: &str, text: &str) -> Result<(), EngineError>;
+}
+
+/// Durable board state.
+pub trait Store: Send + Sync {
+    fn load(&self) -> Result<BoardState, EngineError>;
+    fn save(&self, state: &BoardState) -> Result<(), EngineError>;
+}
+
+/// Time source, so tests are deterministic.
+pub trait Clock: Send + Sync {
+    fn now_unix(&self) -> u64;
+}
+
+/// Where proof is kept: locally, per card and per run (a Proving attempt), outside the project
+/// repo. Names are relative paths inside the run's folder such as `checks/01-build.log`.
+/// Proof is never committed to the project repo; real adapters keep it in the app data folder.
+pub trait ProofFolder: Send + Sync {
+    fn write(&self, card: CardId, run: u32, name: &str, bytes: &[u8]) -> Result<(), EngineError>;
+    fn read(&self, card: CardId, run: u32, name: &str) -> Result<Option<Vec<u8>>, EngineError>;
+    /// Every name stored for the run, sorted.
+    fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError>;
+    /// The runs that have proof for this card, ascending.
+    fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError>;
+}
+
+/// One run's slice of the [`ProofFolder`]: what a proof runner is handed. `write` returns the
+/// link to store as evidence.
+#[derive(Clone)]
+pub struct RunFolder {
+    folder: std::sync::Arc<dyn ProofFolder>,
+    pub card: CardId,
+    pub run: u32,
+}
+
+impl RunFolder {
+    pub fn new(folder: std::sync::Arc<dyn ProofFolder>, card: CardId, run: u32) -> Self {
+        Self { folder, card, run }
+    }
+    /// Store a file and return its evidence link.
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<String, EngineError> {
+        self.folder.write(self.card, self.run, name, bytes)?;
+        Ok(self.link(name))
+    }
+    pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        self.folder.read(self.card, self.run, name)
+    }
+    pub fn list(&self) -> Result<Vec<String>, EngineError> {
+        self.folder.list(self.card, self.run)
+    }
+    /// The evidence link for a name in this run's folder.
+    pub fn link(&self, name: &str) -> String {
+        proof_link(self.card, self.run, name)
+    }
+}
+
+/// The evidence link for a stored proof file. Not a URL: the board resolves it through
+/// [`crate::Engine::proof_file`].
+pub fn proof_link(card: CardId, run: u32, name: &str) -> String {
+    format!("proof/card-{card}/run-{run}/{name}")
+}

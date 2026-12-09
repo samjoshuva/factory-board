@@ -1,0 +1,326 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type Phase = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
+export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
+
+export type CardKind = "idea" | "ticket" | "spec" | "review" | "retro";
+
+export interface SpecProgress {
+  id: number;
+  title: string;
+  shipped: number;
+  total: number;
+}
+
+export interface Card {
+  id: number;
+  title: string;
+  phase: Phase;
+  status: Status;
+  kind: CardKind;
+  created_at: number;
+}
+
+export interface MorningReview {
+  needs_you: Card[];
+  failed: Card[];
+  inbox_ideas: Card[];
+  ready: Card[];
+  running: Card[];
+  in_review: Card[];
+}
+
+export type Mover = "founder" | "agent";
+
+export interface KanbanColumn {
+  phase: Phase;
+  cards: Card[];
+}
+
+export interface Kanban {
+  columns: KanbanColumn[];
+  need_you: number;
+}
+
+export interface ConfigDraft {
+  repo: string;
+  text: string;
+  notes: string[];
+}
+
+export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable";
+export type TimelineKind =
+  | { type: "moved"; from: Phase; to: Phase; by: Mover }
+  | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string }
+  | { type: "captured" }
+  | { type: "imported" }
+  | { type: "promoted" }
+  | { type: "comment" }
+  | { type: "criterion_updated" }
+  | { type: "comments_delivered" }
+  | { type: "run_started" }
+  | { type: "run_progress" }
+  | { type: "run_ended" }
+  | { type: "run_cap_reached" }
+  | { type: "gate_blocked" }
+  | { type: "gate_decision" }
+  | { type: "plan_drafted" }
+  | { type: "plan_approved" }
+  | { type: "plan_denied" }
+  | { type: "proving_started" }
+  | { type: "check_finished" }
+  | { type: "proof_recorded" }
+  | { type: "proving_passed" }
+  | { type: "proving_failed" }
+  | { type: "sent_back" }
+  | { type: "unproved_approved" }
+  | { type: "pull_request_opened" }
+  | { type: "pull_request_updated" }
+  | { type: "pull_request_warning" }
+  | { type: "merge_gate_approved" }
+  | { type: "pull_request_merged" }
+  | { type: "merge_refused" };
+
+export type ResultStatus = "passed" | "failed" | "skipped";
+
+/** One Check's result in one Proving run. `log` is the evidence link to the full log. */
+export interface CheckResult {
+  name: string;
+  command: string;
+  status: ResultStatus;
+  log: string;
+  log_tail: string;
+}
+
+/** One piece of Proof. `files` are evidence links into the local proof folder. */
+export interface ProofItem {
+  kind: ProofKind;
+  name: string;
+  status: ResultStatus;
+  summary: string;
+  files: string[];
+}
+
+export interface ProvingRun {
+  number: number;
+  at: number;
+  checks: CheckResult[];
+  proofs: ProofItem[];
+  passed: boolean;
+  explanation: string | null;
+}
+
+export interface ProvingRecord {
+  runs: ProvingRun[];
+  retries_used: number;
+  /** Plain explanation shown when the retry limit was reached (the card needs you). */
+  stopped: string | null;
+  approved_unproved: number[];
+}
+
+export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
+export type PlanState = "proposed" | "approved" | "denied";
+
+/** A card's plan: approved Proof kinds and the PR grouping are read from here by later phases. */
+export interface Plan {
+  summary: string;
+  proof_kinds: ProofKind[];
+  /** Tickets sharing one pull request, this card included. */
+  pr_group: number[];
+  state: PlanState;
+  notes: string[];
+  approved_at: number | null;
+}
+
+export type Gate =
+  | "plan_approval"
+  | "migration_or_auth"
+  | "pull_request_ready"
+  | "release"
+  | "outward_action";
+
+/** An action the guard stopped; the founder decides. `gate` is null when the guard itself failed. */
+export interface PendingApproval {
+  gate: Gate | null;
+  action: string;
+  explanation: string;
+  at: number;
+}
+
+/** A changed file on a gated path: the gate badge. */
+export interface GatedPath {
+  gate: Gate;
+  path: string;
+}
+
+/** The founder's choice on a blocked action. There is no always-approve. */
+export type GateDecision =
+  | { type: "approve_once" }
+  | { type: "approve_for_card" }
+  | { type: "deny"; note: string };
+
+export interface Criterion {
+  number: number;
+  text: string;
+  state: CriterionState;
+  evidence: string | null;
+}
+
+export interface TimelineEntry {
+  at: number;
+  kind: TimelineKind;
+  text: string;
+  delivered: boolean;
+}
+
+/** The draft pull request the board opened. Its Review card has the same id as `number`. */
+export interface PullRequest {
+  number: number;
+  url: string;
+  branch: string;
+  base: string;
+  draft: boolean;
+  lead: number;
+  tickets: number[];
+  updates: number;
+}
+
+export type ProposalTarget =
+  | { type: "rules_entry"; file: string; entry: string }
+  | { type: "project_setting"; setting: string }
+  | { type: "check"; name: string }
+  | { type: "skill"; name: string }
+  | { type: "follow_up_idea"; title: string };
+
+export type ProposalState = "proposed" | "approved" | "rejected";
+export type Verdict = "kept" | "revert_proposed" | "inconclusive";
+
+export interface Metric {
+  kind: string;
+  contains: string | null;
+}
+
+export interface Proposal {
+  /** Stable within its Retro. The list order is the ranking, most severe first. */
+  number: number;
+  summary: string;
+  target: ProposalTarget;
+  project: string;
+  severity: number;
+  /** Cards that show the problem: at least two, or one flagged as a severe incident. */
+  evidence: number[];
+  severe_incident: boolean;
+  metric: Metric | null;
+  state: ProposalState;
+  baseline: number | null;
+  /** The card carrying the change, once shipped. */
+  change: number | null;
+  idea: number | null;
+  revert_of: { retro: number; number: number } | null;
+  verdict: Verdict | null;
+  measured: { at: number; since: number; before: number; after: number } | null;
+}
+
+export interface RetroRecord {
+  at: number;
+  repo: string;
+  report: string;
+  numbers: { label: string; value: string }[];
+  digest: string;
+  proposals: Proposal[];
+  refused: { summary: string; reason: string }[];
+  remeasured: {
+    proposal: { retro: number; number: number };
+    summary: string;
+    metric: string;
+    before: number;
+    after: number;
+    verdict: Verdict;
+  }[];
+}
+
+export interface CardPage {
+  card: Card;
+  criteria: Criterion[];
+  timeline: TimelineEntry[];
+  pending_comments: TimelineEntry[];
+  carries: Card[];
+  pending_approval: PendingApproval | null;
+  gated_paths: GatedPath[];
+  plan: Plan | null;
+  proving: ProvingRecord | null;
+  pull_request: PullRequest | null;
+  /** Review card: every gated path has your approval for merging (true when nothing is gated). */
+  merge_gate_approved: boolean;
+  /** Retro card: the report, figures, ranked proposals and re-measures. */
+  retro: RetroRecord | null;
+}
+
+export const engine = {
+  /**
+   * Run the Retro over the board's records (background). With `onlyIfDue` it is the clock tick:
+   * nothing starts unless two weeks have passed. Resolves with whether a Retro started.
+   */
+  runRetro: (repo: string, onlyIfDue: boolean) => invoke<boolean>("run_retro", { repo, onlyIfDue }),
+  approveProposal: (retro: number, number: number) =>
+    invoke("dispatch", { command: { type: "approve_proposal", retro, number } }),
+  rejectProposal: (retro: number, number: number) =>
+    invoke("dispatch", { command: { type: "reject_proposal", retro, number } }),
+  /** Make the approved changes for one project (background): one card, one pull request. */
+  shipRetroChanges: (retro: number, repo: string) => invoke("ship_retro_changes", { retro, repo }),
+  /** Run the planning agent in the repo checkout (background). Progress arrives on `run-event`. */
+  planCard: (card: number, repo: string) => invoke("plan_card", { card, repo }),
+  approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
+  denyPlan: (card: number, note: string) =>
+    invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  moveInReady: (card: number, direction: "up" | "down") =>
+    invoke("dispatch", { command: { type: "move_in_ready", card, direction } }),
+  /** Start Building on the top Ready cards with closed blockers, up to the concurrency limit. */
+  runBuilder: (repo: string) => invoke<number[]>("run_builder", { repo }),
+  /** Run the Checks and Proof for a card in Proving (background). The result arrives on `run-event`. */
+  runProving: (card: number, repo: string) => invoke("run_proving", { card, repo }),
+  /** Send a Proving card to Review. Unproved criteria need `approveUnproved`, recorded on the timeline. */
+  sendToReview: (card: number, approveUnproved: boolean) =>
+    invoke("dispatch", { command: { type: "send_to_review", card, approve_unproved: approveUnproved } }),
+  /** The board pushes the branch and opens the draft pull request for this Ticket and its plan's group. */
+  openPullRequest: (card: number, repo: string) =>
+    invoke("dispatch", { command: { type: "open_pull_request", card, repo } }),
+  /** After a rework: edit the same pull request to show the latest run. */
+  updatePullRequest: (card: number, repo: string) =>
+    invoke("dispatch", { command: { type: "update_pull_request", card, repo } }),
+  /** Approve the gated paths of a pull request. Recorded on the timeline; a gated diff cannot merge without it. */
+  approveMergeGate: (card: number) =>
+    invoke("dispatch", { command: { type: "approve_merge_gate", card } }),
+  /**
+   * Merge the pull request (founder's click only). Resolves with the events; a `merge_refused`
+   * event carries GitHub's own reason and means nothing changed.
+   */
+  mergePullRequest: (card: number, repo: string) =>
+    invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
+  /** The full text of a stored proof file, such as a check log. */
+  proofBytes: (card: number, run: number, name: string) => invoke<number[] | null>("proof_bytes", { card, run, name }),
+  proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),
+  cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
+  /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
+  decideGate: (card: number, repo: string, decision: GateDecision) =>
+    invoke("decide_gate", { card, repo, decision }),
+  addComment: (card: number, text: string) =>
+    invoke("dispatch", { command: { type: "add_comment", card, text } }),
+  setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
+    invoke("dispatch", { command: { type: "set_criterion", card, number, state, evidence } }),
+  pendingConfigs: async () =>
+    (await invoke<{ pending_configs?: ConfigDraft[] }>("board_state")).pending_configs ?? [],
+  proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),
+  approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
+  morningReview: () => invoke<MorningReview>("morning_review"),
+  kanban: () => invoke<Kanban>("kanban"),
+  timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),
+  moveCard: (card: number, to: Phase) =>
+    invoke("dispatch", { command: { type: "move_card", card, to, by: "founder" } }),
+  specs: () => invoke<SpecProgress[]>("specs"),
+  promoteToTicket: (card: number, criteria: string[]) =>
+    invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
+  captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
+  connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
+  sync: () => invoke("dispatch", { command: { type: "sync" } }),
+};

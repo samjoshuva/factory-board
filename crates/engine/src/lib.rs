@@ -1,0 +1,40 @@
+//! Factory Board engine.
+//!
+//! One interface: [`Engine::dispatch`] takes a [`Command`] and returns the
+//! [`Event`]s it caused; [`Engine::state`] returns the current [`BoardState`].
+//! Everything with a side effect (agent, GitHub, store, clock, proof folder)
+//! is an injected adapter from [`ports`]. See README.md in this crate.
+
+pub mod config;
+mod connect;
+mod engine;
+mod merge;
+mod plans;
+pub mod pr;
+mod proof_behaviour;
+mod proof_performance;
+mod proof_ui;
+mod proving;
+pub mod retro;
+mod runs;
+pub mod fakes;
+pub mod gates;
+pub mod ports;
+mod types;
+
+pub use engine::{Engine, Ports};
+pub use gates::{Gate, GatePolicy};
+pub use plans::{parse_plan, PlanReport, PreparedPlan};
+pub use pr::PullRequest;
+pub use proof_behaviour::BehaviourProof;
+pub use proof_performance::PerformanceProof;
+pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
+pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
+pub use runs::{PreparedRun, RunReport};
+pub use types::{
+    BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, Criterion,
+    CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
+    Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
+    TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, ProofKind, CheckResult,
+    ProofItem, ProvingRecord, ProvingRun, ResultStatus,
+};

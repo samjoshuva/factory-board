@@ -1,0 +1,27 @@
+# Factory Board
+
+Desktop board (Tauri v2 + React + Tailwind + shadcn, Rust engine). Words are fixed in `GLOSSARY.md`; tracker conventions in `docs/agents/issue-tracker.md`.
+
+## Commands
+
+- `pnpm install` then `pnpm tauri dev`: start the app (one command, starts Vite and the shell).
+- `pnpm build`: type-check and build the frontend.
+- `cargo test`: engine scenarios (Rust needs `$HOME/.cargo/bin` on PATH).
+
+## Architecture
+
+- `crates/engine`: all behaviour. One interface: `Engine::dispatch(Command) -> Vec<Event>` and `Engine::state() -> &BoardState`. Agent runner, GitHub, store, clock and proof folder are adapter traits (`ports.rs`) with in-memory fakes (`fakes/`). Details in `crates/engine/README.md`.
+- `src-tauri`: thin shell. Holds one `Engine`, exposes `dispatch` and `board_state` as Tauri commands. No behaviour here.
+- `src`: React UI. A thin client; it never decides board rules.
+- Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `timeline`, `morning_review`, ...) with the fakes. See `crates/engine/README.md`.
+
+## Design rules
+
+The design system is Northlight, snapshotted once from dpaperwork. Read `docs/design-system.md` and `DESIGN.md` before touching UI. Not synced afterwards; edit the local copies.
+
+- Style with semantic tokens only (`bg-background`, `text-muted-foreground`, `border`, `bg-status-success-muted`, ...). Tokens live in `design-tokens/tokens.css`; the Tailwind preset in `design-tokens/tailwind-preset.ts`.
+- No raw colours: no hex, rgb, hsl, and no Tailwind palette classes (`bg-gray-100`, `text-red-500`). No `dark:` overrides; tokens switch with the `.dark` class.
+- Use shadcn components from `src/components/ui`. Add new ones in the same style (Radix + cva + `cn`) before hand-rolling markup.
+- Icons come from `lucide-react`. No emoji anywhere: UI, code, docs, commits.
+- Fonts are Geist (sans) and Geist Mono (small uppercase labels and figures), bundled via `@fontsource-variable`.
+- Light and dark are both first-class; check both.

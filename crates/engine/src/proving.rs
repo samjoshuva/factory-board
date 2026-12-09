@@ -1,0 +1,541 @@
+//! Proving: the project's ordered Checks and the plan's Proof kinds, run in the card's
+//! worktree. Results (with logs) are stored per card and per run: the summary in the board state,
+//! the originals in the [`ProofFolder`](crate::ports::ProofFolder), never in the project repo.
+//!
+//! A run has three steps so a client can hold the engine only briefly: [`Engine::prepare_proving`]
+//! (checks and marks the card running), [`PreparedProving::execute`] (the long part; touches no
+//! engine state) and [`Engine::finish_proving`] (records the result and decides: pass, send back
+//! to Building, or stop as Needs you). `Command::RunProving` does all three in one dispatch.
+//!
+//! Extension point for Proof kinds: implement [`ProofRunner`] for a [`ProofKind`] and add it to
+//! [`builtin_runners`] (or call [`Engine::register_proof_runner`]). A runner gets a
+//! [`ProofContext`] (the worktree, the project config, the run's [`RunFolder`]) and returns
+//! [`ProofOutcome`]: the items it stored and the criteria it proved with their evidence links.
+
+use std::sync::Arc;
+
+use crate::config::ProjectConfig;
+use crate::ports::{ProofFolder, RunFolder, Worktrees};
+use crate::runs::{card_env, database_name, expand};
+use crate::{
+    BoardState, CardId, CheckResult, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
+    Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
+};
+
+/// Everything a proof runner may use. Runners never touch engine state.
+pub struct ProofContext<'a> {
+    pub card: CardId,
+    /// The Proving run number (from 1).
+    pub run: u32,
+    /// The card's worktree.
+    pub worktree: &'a str,
+    pub config: &'a ProjectConfig,
+    /// The card's variables, such as its private database name.
+    pub env: &'a [(String, String)],
+    /// The card's private test database.
+    pub database: &'a str,
+    /// Files changed on the card's branch since it left the base branch.
+    pub changed_files: &'a [String],
+    pub worktrees: &'a dyn Worktrees,
+    /// This run's slice of the proof folder. Write originals here; keep the returned links.
+    pub folder: &'a RunFolder,
+}
+
+/// What a proof runner produced.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProofOutcome {
+    pub items: Vec<ProofItem>,
+    /// Criteria this proof settles: number and the evidence link. Applied only when no item
+    /// failed.
+    pub proved: Vec<(u32, String)>,
+}
+
+/// Produces one kind of Proof. A runner returns `Err` only for what it cannot even attempt;
+/// the engine records that as a failed item. Add new kinds in their own module.
+pub trait ProofRunner: Send + Sync {
+    fn kind(&self) -> ProofKind;
+    fn prove(&self, ctx: &ProofContext) -> Result<ProofOutcome, EngineError>;
+}
+
+/// The runners every engine starts with. Each Proof kind ticket adds its runner here.
+pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
+    vec![
+        Arc::new(crate::proof_behaviour::BehaviourProof),
+        Arc::new(crate::proof_ui::UiProof),
+        Arc::new(crate::proof_performance::PerformanceProof),
+    ]
+}
+
+/// A Proving run that has been checked and marked running, ready to execute.
+pub struct PreparedProving {
+    card: CardId,
+    run: u32,
+    worktree: String,
+    database: String,
+    config: ProjectConfig,
+    kinds: Vec<ProofKind>,
+    runners: Vec<Arc<dyn ProofRunner>>,
+    worktrees: Arc<dyn Worktrees>,
+    folder: RunFolder,
+    store: Arc<dyn ProofFolder>,
+}
+
+/// What [`PreparedProving::execute`] found, to be recorded by [`Engine::finish_proving`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProvingReport {
+    run: ProvingRun,
+    /// Criteria proved by Proof, with evidence links. Empty when the run failed.
+    proved: Vec<(u32, String)>,
+}
+
+const LOG_TAIL_CHARS: usize = 4000;
+
+fn tail(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.trim_end().to_string();
+    }
+    text.chars().skip(count - max).collect::<String>().trim_end().to_string()
+}
+
+fn last_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].join(" | ")
+}
+
+fn slug(name: &str) -> String {
+    let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let parts: Vec<&str> = s.split('-').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() { "check".into() } else { parts.join("-") }
+}
+
+fn kind_label(kind: ProofKind) -> &'static str {
+    match kind {
+        ProofKind::Ui => "UI",
+        ProofKind::Performance => "performance",
+        ProofKind::BehaviourOrData => "behaviour or data",
+        ProofKind::None => "none",
+    }
+}
+
+impl PreparedProving {
+    /// Run every Check in order (stopping at the first failure, the rest are skipped), then, if
+    /// all passed, each Proof kind of the plan. Never fails: problems are in the report.
+    pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> ProvingReport {
+        let _ = emit;
+        let env = card_env(self.card, &self.database);
+        let mut run = ProvingRun {
+            number: self.run,
+            at: 0,
+            checks: vec![],
+            proofs: vec![],
+            passed: true,
+            explanation: None,
+        };
+        let mut why: Option<String> = None;
+        let mut proved = vec![];
+
+        for (i, check) in self.config.checks.iter().enumerate() {
+            let command = expand(&check.command, self.card, &self.database);
+            if why.is_some() {
+                run.checks.push(CheckResult {
+                    name: check.name.clone(),
+                    command,
+                    status: ResultStatus::Skipped,
+                    log: String::new(),
+                    log_tail: "Not run: an earlier Check failed.".into(),
+                });
+                continue;
+            }
+            let (success, output) = match self.worktrees.run_check(&self.worktree, &command, &env) {
+                Ok(o) => (o.success, o.output),
+                Err(e) => (false, format!("The command could not be started: {e}")),
+            };
+            let name = format!("checks/{:02}-{}.log", i + 1, slug(&check.name));
+            let text = format!("$ {command}\n{output}\n[{}]\n", if success { "passed" } else { "failed" });
+            let (log, stored) = match self.folder.write(&name, text.as_bytes()) {
+                Ok(link) => (link, true),
+                Err(e) => (String::new(), {
+                    why = Some(format!("The log of Check \"{}\" could not be stored: {e}.", check.name));
+                    false
+                }),
+            };
+            let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
+            if !success && why.is_none() {
+                why = Some(format!(
+                    "Check \"{}\" (`{command}`) failed. Last output: {}",
+                    check.name,
+                    last_lines(&output, 5)
+                ));
+            }
+            run.checks.push(CheckResult { name: check.name.clone(), command, status, log, log_tail: tail(&text, LOG_TAIL_CHARS) });
+        }
+
+        if why.is_none() {
+            let (items, claimed, failure) = self.prove_all(&env);
+            run.proofs = items;
+            proved = claimed;
+            why = failure;
+        }
+        if let Some(reason) = why {
+            run.passed = false;
+            run.explanation = Some(reason);
+            proved.clear();
+        }
+        ProvingReport { run, proved }
+    }
+
+    fn prove_all(&self, env: &[(String, String)]) -> (Vec<ProofItem>, Vec<(u32, String)>, Option<String>) {
+        let changed = self
+            .worktrees
+            .changed_files(&self.worktree, &self.config.repo.base_branch)
+            .unwrap_or_default();
+        let ctx = ProofContext {
+            card: self.card,
+            run: self.run,
+            worktree: &self.worktree,
+            config: &self.config,
+            env,
+            database: &self.database,
+            changed_files: &changed,
+            worktrees: self.worktrees.as_ref(),
+            folder: &self.folder,
+        };
+        let mut items = vec![];
+        let mut proved = vec![];
+        let mut failure = None;
+        let mut seen: Vec<ProofKind> = vec![];
+        for kind in self.kinds.iter().copied().filter(|k| *k != ProofKind::None) {
+            if seen.contains(&kind) {
+                continue;
+            }
+            seen.push(kind);
+            let Some(runner) = self.runners.iter().find(|r| r.kind() == kind) else {
+                items.push(ProofItem {
+                    kind,
+                    name: kind_label(kind).into(),
+                    status: ResultStatus::Skipped,
+                    summary: format!("No {} proof runner is installed yet, so nothing was captured.", kind_label(kind)),
+                    files: vec![],
+                });
+                continue;
+            };
+            match runner.prove(&ctx) {
+                Ok(outcome) => {
+                    let failed = outcome.items.iter().find(|i| i.status == ResultStatus::Failed);
+                    if let Some(f) = failed {
+                        failure.get_or_insert_with(|| format!("{} proof failed: {}", kind_label(kind), f.summary));
+                    } else {
+                        proved.extend(outcome.proved.iter().cloned());
+                    }
+                    items.extend(outcome.items);
+                }
+                Err(e) => {
+                    let summary = e.to_string();
+                    failure.get_or_insert_with(|| format!("{} proof could not run: {summary}", kind_label(kind)));
+                    items.push(ProofItem {
+                        kind,
+                        name: kind_label(kind).into(),
+                        status: ResultStatus::Failed,
+                        summary,
+                        files: vec![],
+                    });
+                }
+            }
+        }
+        (items, proved, failure)
+    }
+}
+
+/// The card's criteria that are not proved or not applicable (pending or unproved), by number.
+pub(crate) fn unproved_criteria(state: &BoardState, card: CardId) -> Vec<u32> {
+    let body = state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+    let total = crate::engine::parse_criteria(body).len() as u32;
+    (1..=total)
+        .filter(|n| {
+            let s = state.criteria.get(&card).and_then(|c| c.get(n)).map(|p| p.state).unwrap_or_default();
+            matches!(s, CriterionState::Pending | CriterionState::Unproved)
+        })
+        .collect()
+}
+
+fn numbers(list: &[u32]) -> String {
+    list.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+}
+
+impl Engine {
+    /// Make a Proof kind available. A runner for a kind already registered replaces it.
+    pub fn register_proof_runner(&mut self, runner: Arc<dyn ProofRunner>) {
+        self.proof_runners.retain(|r| r.kind() != runner.kind());
+        self.proof_runners.push(runner);
+    }
+
+    /// A stored proof file (a check log, a screenshot, a metrics file) by card, run and name.
+    pub fn proof_file(&self, card: CardId, run: u32, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        self.ports.proof.read(card, run, name)
+    }
+
+    /// Check a Proving run can start and mark the card running. Saves state.
+    pub fn prepare_proving(&mut self, card: CardId, repo: &str) -> Result<PreparedProving, EngineError> {
+        let invalid = EngineError::Invalid;
+        let found = self
+            .state
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .ok_or_else(|| invalid(format!("card #{card} is not on the board")))?;
+        if found.phase != Phase::Proving {
+            return Err(invalid(format!(
+                "card #{card} must be in Proving to run its Checks. Fix: move it there first (the agent does this when the build is done)."
+            )));
+        }
+        if found.status == Status::Running {
+            return Err(invalid(format!("card #{card} is already running")));
+        }
+        let worktree = self
+            .state
+            .runs
+            .get(&card)
+            .and_then(|r| r.worktree.clone())
+            .ok_or_else(|| {
+                invalid(format!("card #{card} has no worktree to prove in. Fix: run the build first; teardown happens after review."))
+            })?;
+        let config = self.project_config(repo)?;
+        let kinds = self
+            .state
+            .plans
+            .get(&card)
+            .filter(|p| p.state == crate::PlanState::Approved)
+            .map(|p| p.proof_kinds.clone())
+            .unwrap_or_default();
+
+        let mut next = self.state.clone();
+        let number = next.proving.entry(card).or_default().runs.len() as u32 + 1;
+        {
+            let record = next.proving.entry(card).or_default();
+            // A rerun on a stopped card is the founder's call to try again: start the count over.
+            if record.stopped.take().is_some() {
+                record.retries_used = 0;
+            }
+        }
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Running;
+        }
+        // Criteria are proved per run: what an earlier run proved is not carried over.
+        if next.criteria.remove(&card).is_some_and(|c| !c.is_empty()) {
+            self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criteria reset for Proving run {number}"));
+        }
+        self.record(&mut next, card, TimelineKind::ProvingStarted, format!("Proving run {number} started"));
+        self.ports.store.save(&next)?;
+        self.state = next;
+
+        Ok(PreparedProving {
+            card,
+            run: number,
+            worktree,
+            database: database_name(card),
+            config,
+            kinds,
+            runners: self.proof_runners.clone(),
+            worktrees: self.ports.worktrees.clone(),
+            folder: RunFolder::new(self.ports.proof.clone(), card, number),
+            store: self.ports.proof.clone(),
+        })
+    }
+
+    /// Record a Proving run. A pass leaves the card in Proving for the founder; a failure sends
+    /// it back to Building until the retry limit is used up, then stops it as Needs you.
+    pub fn finish_proving(
+        &mut self,
+        prepared: &PreparedProving,
+        report: ProvingReport,
+    ) -> Result<Vec<Event>, EngineError> {
+        let card = prepared.card;
+        let now = self.ports.clock.now_unix();
+        let mut run = report.run;
+        run.at = now;
+        let mut events = vec![];
+        let mut next = self.state.clone();
+
+        for c in &run.checks {
+            let text = match c.status {
+                ResultStatus::Passed => format!("Check \"{}\" passed", c.name),
+                ResultStatus::Failed => format!("Check \"{}\" failed", c.name),
+                ResultStatus::Skipped => format!("Check \"{}\" was not run", c.name),
+            };
+            self.record(&mut next, card, TimelineKind::CheckFinished, text);
+        }
+        for p in &run.proofs {
+            self.record(&mut next, card, TimelineKind::ProofRecorded, format!("{}: {}", p.name, p.summary));
+        }
+        let mut proof_note = None;
+        if run.passed {
+            let body = next.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default();
+            let total = crate::engine::parse_criteria(&body).len() as u32;
+            for (number, link) in &report.proved {
+                if *number >= 1 && *number <= total {
+                    next.criteria
+                        .entry(card)
+                        .or_default()
+                        .insert(*number, CriterionProgress { state: CriterionState::Proved, evidence: Some(link.clone()) });
+                    self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criterion {number} marked proved ({link})"));
+                } else {
+                    proof_note = Some(format!("A proof named criterion {number}, which does not exist on this card."));
+                }
+            }
+        }
+
+        let retries = prepared.config.limits.retries;
+        let mut lines: Vec<(TimelineKind, String)> = vec![];
+        let mut card_status = Status::Idle;
+        let mut sent_back = false;
+        {
+            let record = next.proving.entry(card).or_default();
+            record.runs.push(run.clone());
+            if run.passed {
+                record.retries_used = 0;
+                record.feedback = None;
+                record.stopped = None;
+                lines.push((
+                    TimelineKind::ProvingPassed,
+                    format!(
+                        "Proving run {} passed: {} Check(s), {} Proof item(s)",
+                        run.number,
+                        run.checks.len(),
+                        run.proofs.len()
+                    ),
+                ));
+            } else {
+                let why = run.explanation.clone().unwrap_or_default();
+                lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
+                if record.retries_used < retries {
+                    record.retries_used += 1;
+                    record.feedback = Some(format!(
+                        "Proving run {} failed, so the card came back to Building. Fix this, then it is proved again: {why}",
+                        run.number
+                    ));
+                    sent_back = true;
+                    lines.push((
+                        TimelineKind::SentBack,
+                        format!("Sent back to Building (retry {} of {retries})", record.retries_used),
+                    ));
+                } else {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Stopped: proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to Building, raise the retry limit in factory.toml, or run proving again.",
+                        record.runs.len()
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                }
+            }
+        }
+        for (kind, text) in lines {
+            self.record(&mut next, card, kind, text);
+        }
+        if let Some(note) = proof_note {
+            self.record(&mut next, card, TimelineKind::ProofRecorded, note);
+        }
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = card_status;
+            if sent_back {
+                c.phase = Phase::Building;
+            }
+        }
+        if sent_back {
+            self.record(
+                &mut next,
+                card,
+                TimelineKind::Moved { from: Phase::Proving, to: Phase::Building, by: Mover::Agent },
+                "Moved from Proving to Building",
+            );
+            events.push(Event::CardMoved { card, from: Phase::Proving, to: Phase::Building, by: Mover::Agent });
+        }
+
+        // The original record of the run, next to its logs. Best effort: the board state is
+        // the source for the card page.
+        let summary = serde_json::to_vec_pretty(&run).unwrap_or_default();
+        if let Err(e) = prepared.store.write(card, run.number, "run.json", &summary) {
+            self.record(&mut next, card, TimelineKind::ProofRecorded, format!("The run summary could not be stored: {e}"));
+        }
+        events.insert(0, Event::ProvingEnded { card, run: run.number, passed: run.passed, explanation: run.explanation.clone() });
+        self.ports.store.save(&next)?;
+        self.state = next;
+        Ok(events)
+    }
+
+    /// All three steps in one go, for `Command::RunProving`.
+    pub(crate) fn proving_blocking(
+        &mut self,
+        card: CardId,
+        repo: &str,
+        emit: &mut dyn FnMut(&Event),
+    ) -> Result<Vec<Event>, EngineError> {
+        let prepared = self.prepare_proving(card, repo)?;
+        let report = prepared.execute(&mut |e| emit(&e));
+        let events = self.finish_proving(&prepared, report)?;
+        for e in &events {
+            emit(e);
+        }
+        Ok(events)
+    }
+
+    /// The founder sends a Proving card to Review. Pending or unproved criteria need the
+    /// explicit approval, which is recorded for the pull request to list.
+    pub(crate) fn send_to_review(
+        &self,
+        next: &mut BoardState,
+        card: CardId,
+        approve_unproved: bool,
+    ) -> Result<Vec<Event>, EngineError> {
+        let phase = next.cards.iter().find(|c| c.id == card).map(|c| (c.phase, c.status));
+        match phase {
+            None => return Err(EngineError::Invalid(format!("card #{card} is not on the board"))),
+            Some((p, _)) if p != Phase::Proving => {
+                return Err(EngineError::Invalid(format!("card #{card} is not in Proving, so there is nothing to send to review")));
+            }
+            Some((_, Status::Running)) => {
+                return Err(EngineError::Invalid(format!("card #{card} is being proved right now. Fix: wait for the run to end.")));
+            }
+            _ => {}
+        }
+        let unproved = unproved_criteria(next, card);
+        if !unproved.is_empty() && !approve_unproved {
+            let reason = format!(
+                "Criteria {} are not proved. Fix: prove them with evidence, mark them not applicable, or send to review again with explicit approval of the unproved criteria.",
+                numbers(&unproved)
+            );
+            self.record(
+                next,
+                card,
+                TimelineKind::MoveRefused { from: Phase::Proving, to: Phase::Review, by: Mover::Founder, reason: reason.clone() },
+                reason.clone(),
+            );
+            return Ok(vec![Event::MoveRefused { card, from: Phase::Proving, to: Phase::Review, reason }]);
+        }
+        if !unproved.is_empty() {
+            self.record(
+                next,
+                card,
+                TimelineKind::UnprovedApproved,
+                format!("You approved sending this to review with unproved criteria: {}", numbers(&unproved)),
+            );
+        }
+        let record: &mut ProvingRecord = next.proving.entry(card).or_default();
+        record.approved_unproved = unproved;
+        record.retries_used = 0;
+        record.stopped = None;
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.phase = Phase::Review;
+            c.status = Status::Idle;
+        }
+        self.record(
+            next,
+            card,
+            TimelineKind::Moved { from: Phase::Proving, to: Phase::Review, by: Mover::Founder },
+            "Moved from Proving to Review",
+        );
+        Ok(vec![Event::CardMoved { card, from: Phase::Proving, to: Phase::Review, by: Mover::Founder }])
+    }
+}

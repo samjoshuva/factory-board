@@ -47,3 +47,20 @@ _Avoid_: Proof type
 **Proof**:
 The before-and-after screenshots or metrics that show what a ticket changed.
 _Avoid_: Evidence, results
+
+**Canary**:
+A harmless test action put through the guard before every run. It must be denied, or the run does not start.
+_Avoid_: Smoke test
+
+**Approval**:
+The founder's decision on an action the guard stopped: approve once, approve for this card, or deny with a note.
+_Avoid_: Permission, always-approve
+
+**Retro**:
+The card for a look back at the board's own records, made every two weeks or on demand. It holds a short report with numbers and at most five proposals.
+_Avoid_: Review, post-mortem
+
+**Proposal**:
+One change a Retro suggests. It names exactly one target (a rules-file entry, a project setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
+_Avoid_: Suggestion, recommendation
+
