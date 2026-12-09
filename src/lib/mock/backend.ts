@@ -10,13 +10,17 @@ import type {
   Engine,
   GateDecision,
   GithubAuthStatus,
+  ImportFilter,
   Kanban,
   LoginPoll,
   LoginStart,
   MorningReview,
   NeedsYou,
   Phase,
+  RepoLabel,
   SpecProgress,
+  SyncSnapshot,
+  SyncStatus,
   TimelineEntry,
   TimelineKind,
 } from "../engine";
@@ -772,8 +776,102 @@ export function createMock() {
     },
   };
 
+  // GitHub sync, simulated against a made-up repo of 54 issues, none labelled `inbox` (the
+  // founder's real case: sync works, nothing imports). `?demo=syncerror` makes every pass fail,
+  // `?demo=syncing` makes a pass take a long time, `?demo=notconnected` starts without a repo.
+  const syncFlag = new URLSearchParams(location.search).get("demo");
+  const remoteIssues = Array.from({ length: 54 }, (_, i) => {
+    const n = i + 1;
+    const labels = [
+      ...(n % 4 === 0 ? ["ready-for-agent"] : []),
+      ...(n % 3 === 0 ? ["bug"] : []),
+      ...(n % 5 === 0 ? ["enhancement"] : []),
+      ...(n % 7 === 0 ? ["ui"] : []),
+    ];
+    return { number: n, title: `Repo issue ${n}`, labels, closed: n % 6 === 0 };
+  });
+  const importedNumbers = new Set<number>();
+  let syncRepo: string | null = syncFlag === "notconnected" ? null : "samjoshuva/factory-demo";
+  let syncFilter: ImportFilter = { mode: "inbox", include_closed: false };
+  let filterChanged = false;
+  let syncing = false;
+  const syncListeners = new Set<(s: SyncSnapshot) => void>();
+  const syncStatus: SyncStatus =
+    syncFlag === "syncerror"
+      ? {
+          last_attempt_at: nowSec() - 40,
+          last_success_at: nowSec() - 3 * 3600,
+          last_result: { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" },
+          issues_seen: 54,
+          imported_total: 0,
+          pending_writes: 2,
+        }
+      : { last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
+  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter) });
+  const pushSync = () => {
+    const s = syncSnapshot();
+    syncListeners.forEach((l) => l(s));
+  };
+  const picks = (f: ImportFilter, issue: (typeof remoteIssues)[number]) => {
+    if (issue.closed && !f.include_closed) return false;
+    if (f.mode === "inbox") return false;
+    if (f.mode === "all_open") return true;
+    return f.mode.labels.some((l) => issue.labels.includes(l));
+  };
+  const previewCount = (f: ImportFilter) => remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(f, i)).length;
+  const sync = {
+    status: async () => delay(syncSnapshot(), 60),
+    now: async (): Promise<SyncSnapshot> => {
+      if (!syncRepo || syncing) return syncSnapshot();
+      syncing = true;
+      pushSync();
+      await delay(undefined, syncFlag === "syncing" ? 20000 : 1400);
+      const now = nowSec();
+      syncStatus.last_attempt_at = now;
+      if (syncFlag === "syncerror") {
+        syncStatus.last_result = { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" };
+      } else {
+        const fresh = remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(syncFilter, i));
+        for (const i of fresh) {
+          importedNumbers.add(i.number);
+          const r = create({ title: i.title, kind: "idea", phase: i.closed ? "shipped" : "inbox", status: "idle" });
+          log(r, { type: "imported" }, "Imported from GitHub as an idea (not changed on GitHub)");
+        }
+        syncStatus.last_success_at = now;
+        syncStatus.imported_total += fresh.length;
+        syncStatus.last_result = fresh.length > 0 || filterChanged ? { imported: fresh.length } : "unchanged";
+        filterChanged = false;
+      }
+      syncing = false;
+      pushSync();
+      return syncSnapshot();
+    },
+    labels: async (): Promise<RepoLabel[]> => {
+      const counts = new Map<string, number>();
+      for (const i of remoteIssues.filter((x) => !x.closed)) for (const l of i.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
+      return delay([...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)), 120);
+    },
+    preview: async (f: ImportFilter) => delay(previewCount(f), 80),
+    setFilter: async (f: ImportFilter) => {
+      syncFilter = clone(f);
+      filterChanged = true;
+      return delay(undefined, 60);
+    },
+    onStatus: (cb: (s: SyncSnapshot) => void) => {
+      syncListeners.add(cb);
+      return () => void syncListeners.delete(cb);
+    },
+  };
+  const connect = engine.connectRepo;
+  engine.connectRepo = async (repo: string) => {
+    await connect(repo);
+    syncRepo = repo;
+    pushSync();
+  };
+
   return {
     engine,
+    sync,
     githubAuth,
     autopilot: {
       set: async (repo: string, enabled: boolean): Promise<AutopilotStatus> => {

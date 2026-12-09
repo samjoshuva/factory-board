@@ -13,7 +13,7 @@ Desktop board (Tauri v2 + React + Tailwind + shadcn, Rust engine). Words are fix
 
 - `crates/engine`: all behaviour. One interface: `Engine::dispatch(Command) -> Vec<Event>` and `Engine::state() -> &BoardState`. Agent runner, GitHub, store, clock and proof folder are adapter traits (`ports.rs`) with in-memory fakes (`fakes/`). Details in `crates/engine/README.md`.
 - `src-tauri`: thin shell. Holds one `Engine`, exposes `dispatch` and `board_state` as Tauri commands. No behaviour here.
-- `src`: React UI. A thin client; it never decides board rules. In a plain browser (`pnpm dev`, no Tauri) `src/lib/engine.ts` swaps in `src/lib/mock/`, a seeded in-memory board with the same `engine` surface, so the whole UI can be exercised without the shell (`?demo=empty` starts empty, `?demo=noclient|denied|expired|signedout` exercise the GitHub sign-in states, `?demo=error` makes every read fail; the demo also simulates autopilot ticks and the activity figures). Keep its types in step with the engine's.
+- `src`: React UI. A thin client; it never decides board rules. In a plain browser (`pnpm dev`, no Tauri) `src/lib/engine.ts` swaps in `src/lib/mock/`, a seeded in-memory board with the same `engine` surface, so the whole UI can be exercised without the shell (`?demo=empty` starts empty, `?demo=noclient|denied|expired|signedout` exercise the GitHub sign-in states, `?demo=error` makes every read fail, `?demo=syncerror|syncing|notconnected` exercise the sidebar sync row; the demo also simulates autopilot ticks and the activity figures). Keep its types in step with the engine's.
 - Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `timeline`, `morning_review`, ...) with the fakes. See `crates/engine/README.md`.
 
 ## Design rules
@@ -26,3 +26,7 @@ The design system is Northlight, snapshotted once from dpaperwork. Read `docs/de
 - Icons come from `lucide-react`. No emoji anywhere: UI, code, docs, commits.
 - Fonts are Geist (sans) and Geist Mono (small uppercase labels and figures), bundled via `@fontsource-variable`.
 - Light and dark are both first-class; check both.
+
+## Sync status and import filter
+
+`BoardState.github.sync_status` (last attempt, last success, result, issues seen, imported, queued writes) is written by every `Sync`, including a 304 and a failure; the shell's 60s loop and the `sync_now` command share one path (`run_sync_pass` in `src-tauri/src/lib.rs`) and emit `sync-status`. `github.import_filter` (`inbox` default, `labels`, `all_open`, plus `include_closed`) decides what becomes a card; only inbox mode removes the label on GitHub. Cards captured before a repo is connected have ids at or above `LOCAL_ID_BASE` (shown `L-n`) and are never matched with an issue. UI: `SyncRow.tsx`, `ImportFilterPanel.tsx`, `src/lib/syncStatus.ts`. Details in `crates/engine/README.md`.

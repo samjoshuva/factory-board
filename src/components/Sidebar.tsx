@@ -21,6 +21,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SyncRow } from "@/components/SyncRow";
 import { useBoard } from "@/lib/board";
 import { isDemo } from "@/lib/engine";
 import { useGithubAuth } from "@/lib/useGithubAuth";
@@ -184,6 +185,7 @@ export function Sidebar() {
                 <span className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full", folder ? "bg-status-success" : "bg-muted-foreground")} aria-hidden />
               </span>
             </IconButton>
+            <SyncRow collapsed />
             <IconButton label={nextThemeLabel} tooltipSide="right" onClick={theme.next}>
               <ThemeIcon />
             </IconButton>
@@ -212,6 +214,7 @@ export function Sidebar() {
               </TooltipTrigger>
               <TooltipContent side="right">{auth.status?.summary ?? "GitHub sign-in status unknown"}</TooltipContent>
             </Tooltip>
+            <SyncRow collapsed={false} />
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Theme</span>
               <SegmentedControl<ThemeChoice> label="Theme" value={theme.choice} onChange={theme.setChoice} options={THEME_OPTIONS} />

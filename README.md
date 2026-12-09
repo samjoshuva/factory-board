@@ -35,3 +35,7 @@ The connect dialog's first step signs the board in to GitHub with OAuth, using t
 
 - **Sign out** in the connect dialog deletes the token from the Keychain. Your `gh` login is untouched and becomes the fallback.
 - To revoke it on GitHub as well, open https://github.com/settings/applications, find your OAuth App, and press **Revoke**.
+
+## Which GitHub issues become cards
+
+By default the board imports only issues labelled `inbox` (and removes that label). If your repo does not use it, open the sync popover in the sidebar and choose "Choose which issues to import": issues with labels you pick, or all open issues, optionally including closed ones. Those modes never change anything on GitHub. The sidebar shows when sync last worked and, if it failed, why. Ideas captured before a repo was connected show as `L-1`, `L-2`, ... and are not sent to GitHub.

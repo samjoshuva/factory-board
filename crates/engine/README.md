@@ -41,6 +41,12 @@ changed on both sides keeps the board's text, holds GitHub's in `body_conflict` 
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
 runs `Sync` every minute. Tests: `tests/github_sync.rs` with `FakeGitHub`.
 
+### Sync status, import filter, local cards (`sync.rs`)
+
+Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
+
+Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) up, listed in `github.local_cards`; they are never matched with an issue number and never created on GitHub. A board saved before this rule (an Idea with no issue mirror) is moved into that space on the first full pull, remapping its timeline, criteria, plan, gates, runs, proving, carries, ready order and ledger. Tests: `tests/sync_status.rs`; `FakeGitHub::local_issue_numbers(true)` makes the fake behave like the real adapter before connecting.
+
 ## Sign in with GitHub (OAuth Device Flow)
 
 Ports `GitHubAuth` (`request_device_code`, `poll_token`, `user_login`) and `TokenStore`

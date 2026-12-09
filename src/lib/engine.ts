@@ -485,3 +485,61 @@ export const githubAuth = {
   /** Open one of GitHub's pages in the founder's browser (the shell allows only a few). */
   openInBrowser: (url: string): Promise<void> => (mock ? mock.githubAuth.openInBrowser(url) : invoke<void>("open_in_browser", { url })),
 };
+
+// --- GitHub sync status and import filter (additive) ---
+
+/** Cards at or above this id are local only (captured before a repo was connected). The UI shows `L-n`. */
+export const LOCAL_ID_BASE = 1_000_000_000_000;
+
+export type SyncResult = "unchanged" | { imported: number } | { error: string };
+
+export interface SyncStatus {
+  last_attempt_at: number | null;
+  last_success_at: number | null;
+  last_result: SyncResult | null;
+  issues_seen: number;
+  imported_total: number;
+  pending_writes: number;
+}
+
+export type ImportMode = "inbox" | "all_open" | { labels: string[] };
+
+export interface ImportFilter {
+  mode: ImportMode;
+  include_closed: boolean;
+}
+
+export interface SyncSnapshot {
+  status: SyncStatus;
+  /** A pass is running right now. */
+  syncing: boolean;
+  /** The connected repo as owner/name, or null (Not connected). */
+  repo: string | null;
+  filter: ImportFilter;
+}
+
+export interface RepoLabel {
+  name: string;
+  count: number;
+}
+
+export const repoSync = {
+  status: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("sync_status")),
+  /** One pull now. Resolves with how it went; a failure is in `status.last_result`, not a rejection. */
+  now: (): Promise<SyncSnapshot> => (mock ? mock.sync.now() : invoke<SyncSnapshot>("sync_now")),
+  /** The repo's labels with open issue counts, from the last pull (empty before the first). */
+  labels: (): Promise<RepoLabel[]> => (mock ? mock.sync.labels() : invoke<RepoLabel[]>("repo_labels")),
+  /** How many new cards a filter would import, or null before the first pull. */
+  preview: (filter: ImportFilter): Promise<number | null> =>
+    mock ? mock.sync.preview(filter) : invoke<number | null>("import_preview", { filter }),
+  /** Save the filter. The next pull starts from scratch; call `now` after it. */
+  setFilter: (filter: ImportFilter): Promise<unknown> =>
+    mock ? mock.sync.setFilter(filter) : invoke("dispatch", { command: { type: "set_import_filter", filter } }),
+};
+
+/** Subscribe to `sync-status` pushes (after every background or manual pass). Returns an unsubscribe. */
+export function onSyncStatus(cb: (s: SyncSnapshot) => void): () => void {
+  if (mock) return mock.sync.onStatus(cb);
+  const pending = listen<SyncSnapshot>("sync-status", (e) => cb(e.payload));
+  return () => void pending.then((off) => off());
+}
