@@ -63,7 +63,7 @@ export function useQueue(ids: number[]) {
 const typing = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   if (!el) return false;
-  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.getAttribute("role") === "combobox";
+  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.getAttribute?.("role") === "combobox";
 };
 
 const overlayOpen = () => document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') !== null;
@@ -110,7 +110,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (typing(e.target)) return;
       if (overlayOpen()) return;
-      const key = e.key;
+      const key = e.key === "/" && e.shiftKey ? "?" : e.key;
       if (chord && Date.now() - chord < 1200) {
         chord = 0;
         const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", t: "retro" };

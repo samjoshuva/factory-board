@@ -278,6 +278,8 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
   }
   const { card } = page;
   const waiting = page.timeline.length;
+  // A card waiting on a proving decision shows that panel first, with the other founder decisions.
+  const decidingProof = card.phase === "proving" && card.status === "needs_you";
   return (
     <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="flex min-w-0 flex-col gap-6">
@@ -285,6 +287,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />
         <PullRequestPanel page={page} />
+        {decidingProof && <ProvingPanel page={page} />}
         {card.kind === "retro" && page.retro && (
           <section aria-label="Retro report" className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -317,7 +320,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           </section>
         )}
 
-        {card.kind !== "retro" && (
+        {card.kind !== "retro" && card.kind !== "review" && (
           <section aria-label="Acceptance criteria">
             <h3 className={cn(heading, "mb-1")}>Acceptance criteria</h3>
             {page.criteria.length === 0 ? (
@@ -336,7 +339,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           </section>
         )}
 
-        <ProvingPanel page={page} />
+        {!decidingProof && <ProvingPanel page={page} />}
 
         <section aria-label="Timeline" className="flex flex-col gap-3">
           <h3 className={heading}>Timeline ({waiting})</h3>

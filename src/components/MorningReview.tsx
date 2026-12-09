@@ -88,7 +88,7 @@ export function MorningReview() {
         <h1 className="text-xl font-semibold">Morning review</h1>
         <div aria-live="polite" className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
           {review === null ? (
-            <Skeleton className="h-4 w-64" />
+            <Skeleton className="h-4 w-48 max-w-full" />
           ) : counts.length === 0 ? (
             firstVisit ? "The board is empty." : "All clear. Nothing needs you."
           ) : (
