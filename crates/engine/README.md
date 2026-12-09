@@ -303,3 +303,36 @@ Unverified until this is run: that the installed `claude` carries the hook's std
 - GitHub branch protection is the real guard. If GitHub refuses, `Event::MergeRefused` and a `MergeRefused` timeline entry carry its words on the Review card and each Ticket; no phase, issue or record changes.
 - After a merge the Review card and every carried Ticket move to Shipped, the Ticket issues are closed (`GitHub::close_issue`; a close that fails is queued as `Write::CloseIssue` and sent by the next sync), and Spec rollups follow.
 - The real adapter runs `gh pr ready` then `gh pr merge --<method>` with the founder's login. Untested against live GitHub.
+
+## Retro
+
+`retro.rs`; tests in `tests/retro.rs` with `ScriptedRun::retro` and a clock set per engine (`Engine::new(fakes.ports(t))`).
+
+- `RunRetroNow { repo }` creates a Retro card (`CardKind::Retro`, an issue like any card, Review phase, Needs you once it has a
+  report) and runs the Retro agent; `Tick { repo }` does the same when two weeks have passed since the last Retro (or since the
+  first card, before any Retro) and otherwise does nothing. Three-step form for the shell: `prepare_retro(repo, only_if_due)`,
+  `PreparedRetro::execute`, `finish_retro` (Tauri command `run_retro`, which the UI calls on a ten-minute clock and from the
+  Run retro now button). `retro_due()` says whether a Retro is due. A failed run leaves a Failed card and still moves the clock.
+- The agent reads only the board's records: `retro::digest` turns the timelines (gate blocks and denials, the founder's notes,
+  refused moves and merges), Check results, time in each phase and what happened to each PR after review, since the last Retro,
+  into figures and text. That digest is the whole prompt input (no repo files, no worktree). The figures are stored on the
+  card (`RetroRecord.numbers`) next to the agent's short report.
+- The agent ends with a fenced `factory-retro` JSON block (`parse_retro`, like `parse_plan`): `report` and `proposals`, each
+  with `summary`, one `target` (`rules_entry`, `project_setting`, `check`, `skill` or `follow_up_idea`), `evidence` card
+  numbers, `severe`, `severity` 1 to 5 and a `metric` (a `MetricKind` count per 14 days, optionally narrowed by `contains`).
+- A proposal without linked evidence cannot be created: it needs two distinct cards on the board, or one card with
+  `severe: true` that the records show as a severe incident (a guard denial, a denied approval, a refused merge, or proving
+  that ran out of retries). From the agent it lands in `RetroRecord.refused` with the reason; `AddProposal` returns an error.
+  Proposals the founder rejected before (key: target plus summary, case and spacing ignored) are refused too. A Retro keeps at
+  most five, ranked by severity, most severe first; the rest are listed as refused.
+- `ApproveProposal` and `RejectProposal` decide one proposal each. Rejections go to `BoardState.rejected_proposals`. Approval
+  takes the metric's baseline (count in the 14 days before). A follow-up Idea target is captured as an Idea straight away. The
+  Retro card is Needs you until every proposal is decided, then Shipped.
+- `ShipApprovedProposals { retro, repo }` (`prepare_ship` for the shell, Tauri `ship_retro_changes`) creates one Ticket-like
+  card for that project (criteria: one per approved change; approved plan, Proof kind none), runs an agent in a worktree to make
+  the changes, and stops there. It is an ordinary card from then on: Proving, the founder's `SendToReview`, `OpenPullRequest`
+  (one PR, one Review card carrying it), merge. `Proposal.change` is that card. A project is the local checkout path (`repo`).
+- The next Retro (in `finish_retro`) re-measures every accepted change whose card has shipped: incidents per 14 days since the
+  merge against the baseline. Fewer, or none, is `Kept`. Otherwise `RevertProposed`: a proposal "Revert: ..." on the same target
+  (evidence: the change's card plus the incident cards, which must pass the same evidence rule, else `Inconclusive`) joins the
+  new Retro's proposals and ships through the same path. Each change is judged once. A change that has not shipped is not judged.

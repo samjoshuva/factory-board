@@ -15,6 +15,7 @@ mod proof_behaviour;
 mod proof_performance;
 mod proof_ui;
 mod proving;
+pub mod retro;
 mod runs;
 pub mod fakes;
 pub mod gates;
@@ -28,6 +29,7 @@ pub use pr::PullRequest;
 pub use proof_behaviour::BehaviourProof;
 pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
+pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, Criterion,

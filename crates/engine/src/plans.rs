@@ -65,6 +65,7 @@ impl PreparedPlan {
                 plan = Some(draft);
                 true
             }
+            AgentMessage::Retro(_) => true,
             AgentMessage::GateBlocked { action, approvable, .. } => {
                 if approvable && blocked.is_none() {
                     blocked = Some(action);

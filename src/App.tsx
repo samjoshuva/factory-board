@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Columns3, Inbox, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConnectRepo } from "@/components/ConnectRepo";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
+import { RunRetroButton } from "@/components/RetroPanel";
+import { REPO_KEY } from "@/components/PlanPanel";
+import { engine } from "@/lib/engine";
 
 type View = "review" | "kanban";
 
@@ -23,8 +26,22 @@ function useTheme() {
   return { dark, toggle };
 }
 
+/** The clock: every ten minutes, ask the engine to start the fortnightly Retro if one is due. */
+function useRetroClock() {
+  useEffect(() => {
+    const tick = () => {
+      const repo = (localStorage.getItem(REPO_KEY) ?? "").trim();
+      if (repo) void engine.runRetro(repo, true).catch(() => undefined);
+    };
+    tick();
+    const timer = setInterval(tick, 10 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+}
+
 export function App() {
   const { dark, toggle } = useTheme();
+  useRetroClock();
   const [view, setView] = useState<View>("review");
   return (
     <div className="flex h-screen flex-col p-2">
@@ -45,6 +62,7 @@ export function App() {
             ))}
           </nav>
           <ConnectRepo />
+          <RunRetroButton />
           <Button
             variant="ghost"
             size="icon"

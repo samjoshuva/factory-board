@@ -61,6 +61,8 @@ pub enum AgentMessage {
     GateBlocked { gate: Option<Gate>, action: String, reason: String, approvable: bool },
     /// A planning run's plan: Proof kinds and PR grouping, as the planning agent wrote it.
     Plan(crate::PlanDraft),
+    /// A Retro run's report and proposals, as the Retro agent wrote them.
+    Retro(crate::RetroDraft),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -42,6 +42,8 @@ pub enum CardKind {
     Spec,
     /// The card for one pull request; carries Tickets that ship together.
     Review,
+    /// A fortnightly look back at the board's own records, with proposals to decide on.
+    Retro,
 }
 
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
@@ -108,6 +110,15 @@ pub struct BoardState {
     /// The gated paths the founder approved for merging, by Review card.
     #[serde(default)]
     pub merge_approvals: std::collections::BTreeMap<CardId, Vec<String>>,
+    /// Retros by Retro card: report, figures, ranked proposals, re-measures.
+    #[serde(default)]
+    pub retros: std::collections::BTreeMap<CardId, crate::retro::RetroRecord>,
+    /// Proposals the founder rejected, as target+summary keys; never proposed again.
+    #[serde(default)]
+    pub rejected_proposals: Vec<String>,
+    /// When the last Retro card was created; the next is due two weeks later.
+    #[serde(default)]
+    pub last_retro_at: Option<u64>,
 }
 
 /// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
@@ -432,7 +443,7 @@ pub struct Kanban {
 }
 
 /// Everything the card page shows for one card.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardPage {
     pub card: Card,
     pub criteria: Vec<Criterion>,
@@ -456,6 +467,9 @@ pub struct CardPage {
     /// merging (also true when there is nothing gated).
     #[serde(default)]
     pub merge_gate_approved: bool,
+    /// For a Retro card: the report, figures, proposals and re-measures.
+    #[serde(default)]
+    pub retro: Option<crate::retro::RetroRecord>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -637,6 +651,22 @@ pub enum Command {
     /// the card and nothing changes. After a merge the carried Tickets are Shipped and their
     /// issues closed.
     MergePullRequest { card: CardId, repo: String },
+    /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
+    /// local checkout holding `factory.toml`. Blocks until done.
+    RunRetroNow { repo: String },
+    /// The clock tick: runs a Retro if two weeks have passed since the last one, otherwise does
+    /// nothing.
+    Tick { repo: String },
+    /// Add one proposal to a Retro. Refused (an error) when it links no evidence: at least two
+    /// cards, or one card with a severe incident.
+    AddProposal { retro: CardId, proposal: crate::retro::ProposalDraft },
+    /// Approve one proposal of a Retro. Its metric's baseline is taken now.
+    ApproveProposal { retro: CardId, number: u32 },
+    /// Reject one proposal of a Retro. It is remembered and not proposed again.
+    RejectProposal { retro: CardId, number: u32 },
+    /// Ship the approved proposals for one project: one card carries the change, an agent run
+    /// in a worktree makes it, then it goes through Proving and one pull request like any card.
+    ShipApprovedProposals { retro: CardId, repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -687,6 +717,11 @@ pub enum Event {
     PullRequestMerged { review: CardId, method: String, tickets: Vec<CardId> },
     /// GitHub refused the merge (branch protection, a failing check). Nothing changed.
     MergeRefused { review: CardId, reason: String },
+    /// A Retro ran: how many proposals it holds and how many the board refused.
+    RetroFinished { card: CardId, proposals: usize, refused: usize },
+    ProposalDecided { retro: CardId, number: u32, approved: bool },
+    /// The approved changes of a Retro are being made on this card.
+    RetroChangesStarted { retro: CardId, ticket: CardId },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

@@ -167,6 +167,7 @@ impl Engine {
             plan: self.state.plans.get(&card).cloned(),
             proving: self.state.proving.get(&card).cloned(),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
+            retro: self.state.retros.get(&card).cloned(),
         })
     }
 
@@ -249,6 +250,15 @@ impl Engine {
             }
             Command::RunProving { card, repo } => {
                 return self.proving_blocking(card, &repo, emit);
+            }
+            Command::RunRetroNow { repo } => {
+                return self.retro_blocking(&repo, false, emit);
+            }
+            Command::Tick { repo } => {
+                return self.retro_blocking(&repo, true, emit);
+            }
+            Command::ShipApprovedProposals { retro, repo } => {
+                return self.ship_blocking(retro, &repo, emit);
             }
             _ => {}
         }
@@ -467,7 +477,13 @@ impl Engine {
             | Command::ResumeRun { .. }
             | Command::PlanCard { .. }
             | Command::RunProving { .. }
+            | Command::RunRetroNow { .. }
+            | Command::Tick { .. }
+            | Command::ShipApprovedProposals { .. }
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
+            Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
+            Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
+            Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
@@ -640,7 +656,7 @@ impl Engine {
     }
 
     /// Point the adapter at the saved repo once per run (also checks the `gh` login).
-    fn ensure_connected(&mut self, next: &BoardState) -> Result<(), EngineError> {
+    pub(crate) fn ensure_connected(&mut self, next: &BoardState) -> Result<(), EngineError> {
         if let (Some(repo), false) = (&next.github.repo, self.connected) {
             self.ports.github.connect(repo)?;
             self.connected = true;

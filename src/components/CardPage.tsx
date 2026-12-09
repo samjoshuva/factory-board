@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Send, ShieldAlert } from "lucide-react";
+import { ArrowLeft, ExternalLink, Send, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PlanPanel, REPO_KEY } from "@/components/PlanPanel";
 import { ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
+import { RetroPanel } from "@/components/RetroPanel";
 import { cn } from "@/lib/utils";
 import {
   engine,
@@ -249,7 +250,27 @@ function Entry({ e }: { e: TimelineEntry }) {
 
 const heading = "mb-2 font-mono text-xs uppercase tracking-wider text-muted-foreground";
 
+/**
+ * A card's page. Evidence links on a Retro open the linked card in place; Back returns.
+ */
 export function CardPage({ cardId }: { cardId: number }) {
+  const [trail, setTrail] = useState<number[]>([]);
+  useEffect(() => setTrail([]), [cardId]);
+  const shown = trail.length > 0 ? trail[trail.length - 1] : cardId;
+  return (
+    <>
+      {trail.length > 0 && (
+        <Button variant="ghost" size="sm" className="mt-2" onClick={() => setTrail(trail.slice(0, -1))}>
+          <ArrowLeft aria-hidden />
+          Back
+        </Button>
+      )}
+      <CardPageBody cardId={shown} onOpenCard={(id) => setTrail([...trail, id])} />
+    </>
+  );
+}
+
+function CardPageBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (card: number) => void }) {
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -335,6 +356,10 @@ export function CardPage({ cardId }: { cardId: number }) {
           </div>
         ))}
       </dl>
+
+      {card.kind === "retro" && (
+        <RetroPanel page={page} onChanged={() => void load()} onError={setError} onOpenCard={onOpenCard} />
+      )}
 
       <PlanPanel page={page} onChanged={() => void load()} onError={setError} />
 
