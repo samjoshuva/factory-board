@@ -16,6 +16,10 @@ _Avoid_: Inbox item
 A card with numbered acceptance criteria, small enough for one agent run.
 _Avoid_: Story, task
 
+**Review card**:
+The card for one pull request. Lists the tickets the pull request carries; they ship together when it merges.
+_Avoid_: PR card
+
 **Spec**:
 A parent issue whose child issues are Tickets. Shown as a progress rollup, not as a card in a column.
 _Avoid_: Epic, project
