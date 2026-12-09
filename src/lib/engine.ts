@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { createMockEngine } from "./mock/backend";
 
 export type Phase = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
 export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
@@ -10,6 +11,11 @@ export interface SpecProgress {
   title: string;
   shipped: number;
   total: number;
+  /**
+   * The Spec's child tickets. Optional: the engine reports progress only, so this is filled by the
+   * demo backend and shown when present; otherwise the row offers a link to the board.
+   */
+  children?: Card[];
 }
 
 export interface Card {
@@ -256,7 +262,7 @@ export interface CardPage {
   retro: RetroRecord | null;
 }
 
-export const engine = {
+const tauriEngine = {
   /**
    * Run the Retro over the board's records (background). With `onlyIfDue` it is the clock tick:
    * nothing starts unless two weeks have passed. Resolves with whether a Retro started.
@@ -324,3 +330,10 @@ export const engine = {
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),
 };
+
+export type Engine = typeof tauriEngine;
+
+/** True outside the Tauri shell (a plain browser): the board runs on seeded in-memory demo data. */
+export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window);
+
+export const engine: Engine = isDemo ? createMockEngine() : tauriEngine;

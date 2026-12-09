@@ -1,0 +1,503 @@
+import type {
+  Card,
+  CardKind,
+  CardPage,
+  Criterion,
+  GatedPath,
+  PendingApproval,
+  Phase,
+  Plan,
+  ProvingRecord,
+  PullRequest,
+  RetroRecord,
+  Status,
+  TimelineEntry,
+  TimelineKind,
+} from "../engine";
+
+/** Everything the demo backend keeps about one card. */
+export interface Rec {
+  card: Card;
+  criteria: Criterion[];
+  timeline: TimelineEntry[];
+  plan: Plan | null;
+  proving: ProvingRecord | null;
+  pr: PullRequest | null;
+  pending: PendingApproval | null;
+  gated: GatedPath[];
+  gateApproved: boolean;
+  retro: RetroRecord | null;
+  carries: number[];
+  parent: number | null;
+}
+
+export interface Seed {
+  recs: Rec[];
+  readyOrder: number[];
+  nextId: number;
+}
+
+const DAY = 86400;
+const HOUR = 3600;
+
+export function seedBoard(now: number): Seed {
+  const ago = (days: number, hours = 0) => now - days * DAY - hours * HOUR;
+
+  const card = (id: number, kind: CardKind, phase: Phase, status: Status, title: string, createdAt: number): Card => ({
+    id,
+    title,
+    phase,
+    status,
+    kind,
+    created_at: createdAt,
+  });
+  const entry = (at: number, kind: TimelineKind, text: string, delivered = true): TimelineEntry => ({
+    at,
+    kind,
+    text,
+    delivered,
+  });
+  const crit = (number: number, text: string, state: Criterion["state"] = "pending", evidence: string | null = null): Criterion => ({
+    number,
+    text,
+    state,
+    evidence,
+  });
+  const rec = (c: Card, over: Partial<Rec> = {}): Rec => ({
+    card: c,
+    criteria: [],
+    timeline: [entry(c.created_at, { type: "captured" }, `Captured: ${c.title}`)],
+    plan: null,
+    proving: null,
+    pr: null,
+    pending: null,
+    gated: [],
+    gateApproved: false,
+    retro: null,
+    carries: [],
+    parent: null,
+    ...over,
+  });
+
+  const recs: Rec[] = [];
+
+  // Ideas in the inbox.
+  recs.push(rec(card(1, "idea", "inbox", "idle", "Dark mode toggle in the settings page", ago(1, 3))));
+  recs.push(rec(card(18, "idea", "inbox", "idle", "Export the board as CSV for the Friday report", ago(4, 2))));
+  recs.push(rec(card(16, "idea", "inbox", "idle", "Refresh the board when the window regains focus", ago(0, 2))));
+
+  // A Spec with children, some shipped.
+  recs.push(
+    rec(card(3, "spec", "building", "idle", "Rebuild the onboarding flow", ago(9)), {
+      criteria: [crit(1, "A new user reaches a connected repo in under three minutes"), crit(2, "Progress survives a restart")],
+    }),
+  );
+  recs.push(
+    rec(card(4, "ticket", "shipped", "idle", "Welcome screen copy and layout", ago(8)), {
+      parent: 3,
+      criteria: [crit(1, "The welcome screen names the first action", "proved", "https://example.com/proof/4/welcome.png")],
+      timeline: [
+        entry(ago(8), { type: "captured" }, "Captured: Welcome screen copy and layout"),
+        entry(ago(7), { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(6), { type: "pull_request_merged" }, "Merged with pull request #12."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(5, "ticket", "planning", "needs_you", "Connect-repo step with a draft preview", ago(6)), {
+      parent: 3,
+      criteria: [
+        crit(1, "The step shows the drafted project file before anything is written"),
+        crit(2, "Approving writes factory.toml and shows a confirmation"),
+        crit(3, "A bad folder shows a plain error and keeps the typed path"),
+      ],
+      plan: {
+        summary:
+          "Add a Connect step after the welcome screen. It calls propose_config for the typed folder, renders the draft in a read-only block with the notes, and writes nothing until the founder approves.\n\nSplit into two commits: the step component, then the error handling.",
+        proof_kinds: ["ui", "behaviour_or_data"],
+        pr_group: [5, 6],
+        state: "proposed",
+        notes: [],
+        approved_at: null,
+      },
+      timeline: [
+        entry(ago(6), { type: "captured" }, "Captured: Connect-repo step with a draft preview"),
+        entry(ago(6, -1), { type: "promoted" }, "Promoted to a ticket with 3 criteria."),
+        entry(ago(5, 20), { type: "plan_drafted" }, "The planning agent drafted a plan: 2 commits, UI and behaviour Proof."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(6, "ticket", "ready", "idle", "Persist onboarding progress between launches", ago(3, 4)), {
+      parent: 3,
+      criteria: [crit(1, "Closing the app mid-flow and reopening resumes at the same step"), crit(2, "Finishing the flow clears the saved step")],
+      plan: {
+        summary: "Store the current step in local storage behind a guarded read. Clear it on the last step.",
+        proof_kinds: ["behaviour_or_data"],
+        pr_group: [5, 6],
+        state: "approved",
+        notes: [],
+        approved_at: ago(2, 10),
+      },
+      timeline: [
+        entry(ago(3, 4), { type: "captured" }, "Captured: Persist onboarding progress between launches"),
+        entry(ago(2, 10), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(10, "ticket", "ready", "idle", "Rename Morning review copy to match the glossary", ago(1, 6)), {
+      criteria: [crit(1, "No screen says Dashboard where the glossary says Morning review")],
+      plan: {
+        summary: "Replace the three remaining strings and add a test that fails on the old term.",
+        proof_kinds: ["none"],
+        pr_group: [10],
+        state: "approved",
+        notes: [],
+        approved_at: ago(1, 2),
+      },
+      timeline: [
+        entry(ago(1, 6), { type: "captured" }, "Captured: Rename Morning review copy to match the glossary"),
+        entry(ago(1, 2), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+      ],
+    }),
+  );
+  const runLines = [
+    "Reading src/components/Onboarding.tsx and the skip handler.",
+    "Planning the change: a Skip button on steps 2 and 3, a confirm line on step 3.",
+    "Editing src/components/Onboarding.tsx.",
+    "Running cargo test for the onboarding scenarios.",
+  ];
+  recs.push(
+    rec(card(7, "ticket", "building", "running", "Skip-for-now handling in the onboarding steps", ago(2, 5)), {
+      parent: 3,
+      criteria: [crit(1, "Skipping step 2 never blocks step 3"), crit(2, "A skipped step shows as Skipped on the summary")],
+      plan: {
+        summary: "Add Skip to steps 2 and 3 and show skipped steps on the summary.",
+        proof_kinds: ["ui"],
+        pr_group: [7],
+        state: "approved",
+        notes: [],
+        approved_at: ago(1, 20),
+      },
+      timeline: [
+        entry(ago(2, 5), { type: "captured" }, "Captured: Skip-for-now handling in the onboarding steps"),
+        entry(ago(1, 20), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+        entry(now - 40 * 60, { type: "run_started" }, "Building started in worktree card-7."),
+        ...runLines.map((t, i) => entry(now - (35 - i * 8) * 60, { type: "run_progress" }, t)),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(8, "ticket", "building", "needs_you", "Add a rate limit to the webhook endpoint", ago(2, 1)), {
+      parent: 19,
+      criteria: [crit(1, "More than 60 requests a minute from one key get a 429"), crit(2, "The limit is documented in the README")],
+      plan: {
+        summary: "Add a token bucket per API key and a migration for the limits table.",
+        proof_kinds: ["behaviour_or_data"],
+        pr_group: [8],
+        state: "approved",
+        notes: [],
+        approved_at: ago(1, 12),
+      },
+      pending: {
+        gate: "migration_or_auth",
+        action: "write migrations/0042_add_rate_limits.sql",
+        explanation:
+          "The agent wants to add a migration. Migrations change the live database shape, so the guard stopped it before the file was written.",
+        at: now - 3 * HOUR,
+      },
+      gated: [{ gate: "migration_or_auth", path: "migrations/0042_add_rate_limits.sql" }],
+      timeline: [
+        entry(ago(2, 1), { type: "captured" }, "Captured: Add a rate limit to the webhook endpoint"),
+        entry(ago(1, 12), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+        entry(now - 4 * HOUR, { type: "run_started" }, "Building started in worktree card-8."),
+        entry(now - 3 * HOUR, { type: "gate_blocked" }, "Blocked: write migrations/0042_add_rate_limits.sql (migration or auth change)."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(9, "ticket", "proving", "failed", "Fix the flaky timeline sort test", ago(5, 6)), {
+      criteria: [crit(1, "The sort test passes 20 times in a row", "unproved"), crit(2, "No sleep calls remain in the test", "proved")],
+      plan: {
+        summary: "Replace the wall-clock ordering with an injected clock.",
+        proof_kinds: ["behaviour_or_data"],
+        pr_group: [9],
+        state: "approved",
+        notes: [],
+        approved_at: ago(4, 20),
+      },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(1, 4),
+            checks: [
+              { name: "cargo test", command: "cargo test -p engine", status: "failed", log: "run-1/cargo-test.log", log_tail: "test timeline::sorts_by_time ... FAILED\nassertion failed: left == right\n  left: [3, 1, 2]\n  right: [1, 2, 3]" },
+              { name: "lint", command: "pnpm build", status: "passed", log: "", log_tail: "" },
+            ],
+            proofs: [],
+            passed: false,
+            explanation: "The sort test still fails on the third run.",
+          },
+          {
+            number: 2,
+            at: ago(1, 1),
+            checks: [
+              { name: "cargo test", command: "cargo test -p engine", status: "failed", log: "run-2/cargo-test.log", log_tail: "test timeline::sorts_by_time ... FAILED" },
+            ],
+            proofs: [],
+            passed: false,
+            explanation: "Same failure after the retry.",
+          },
+        ],
+        retries_used: 2,
+        stopped: "Stopped after 2 retries. The test still fails once in three runs; the agent could not find the cause.",
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(5, 6), { type: "captured" }, "Captured: Fix the flaky timeline sort test"),
+        entry(ago(1, 4), { type: "proving_failed" }, "Proving failed: cargo test."),
+        entry(ago(1, 1), { type: "proving_failed" }, "Proving failed again. Retry limit reached; the card needs you."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(11, "ticket", "proving", "needs_you", "Keyboard shortcut sheet", ago(3, 2)), {
+      criteria: [
+        crit(1, "Pressing ? opens a sheet listing every shortcut", "proved", "https://example.com/proof/11/sheet.png"),
+        crit(2, "Esc closes it and returns focus", "proved"),
+        crit(3, "The sheet is reachable from the command palette", "unproved"),
+      ],
+      plan: {
+        summary: "A Dialog listing the shortcuts in groups, opened by ? and from the palette.",
+        proof_kinds: ["ui"],
+        pr_group: [11],
+        state: "approved",
+        notes: [],
+        approved_at: ago(2, 20),
+      },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 5),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [{ kind: "ui", name: "Shortcut sheet screenshot", status: "passed", summary: "Sheet opens on ? and lists 9 shortcuts.", files: [] }],
+            passed: true,
+            explanation: null,
+          },
+        ],
+        retries_used: 0,
+        stopped: null,
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(3, 2), { type: "captured" }, "Captured: Keyboard shortcut sheet"),
+        entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. 2 of 3 criteria are proved; criterion 3 has no evidence yet."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(13, "ticket", "review", "idle", "Empty-state copy for the Specs page", ago(2, 8)), {
+      parent: 3,
+      criteria: [crit(1, "An empty Specs page names one next action", "proved", "https://example.com/proof/13/specs.png")],
+      timeline: [
+        entry(ago(2, 8), { type: "captured" }, "Captured: Empty-state copy for the Specs page"),
+        entry(ago(0, 9), { type: "pull_request_opened" }, "Draft pull request #14 opened."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(14, "review", "review", "idle", "Pull request #14: Onboarding polish", ago(0, 9)), {
+      carries: [13],
+      pr: {
+        number: 14,
+        url: "https://github.com/acme/factory-demo/pull/14",
+        branch: "board/onboarding-polish",
+        base: "main",
+        draft: true,
+        lead: 13,
+        tickets: [13],
+        updates: 1,
+      },
+      gated: [{ gate: "pull_request_ready", path: ".github/workflows/release.yml" }],
+      timeline: [
+        entry(ago(0, 9), { type: "pull_request_opened" }, "Draft pull request #14 opened for #13."),
+        entry(ago(0, 4), { type: "pull_request_updated" }, "Pull request #14 updated after a rework."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(17, "ticket", "building", "failed", "Update the proof folder path after the rename", ago(6, 1)), {
+      parent: 19,
+      criteria: [crit(1, "Proof is written under proof/<card>/run-<n>/")],
+      plan: {
+        summary: "Move the proof root constant and migrate existing folders.",
+        proof_kinds: ["behaviour_or_data"],
+        pr_group: [17],
+        state: "approved",
+        notes: [],
+        approved_at: ago(5, 10),
+      },
+      timeline: [
+        entry(ago(6, 1), { type: "captured" }, "Captured: Update the proof folder path after the rename"),
+        entry(ago(2, 3), { type: "run_started" }, "Building started in worktree card-17."),
+        entry(ago(2, 2), { type: "run_cap_reached" }, "The run reached its turn cap before finishing. Nothing was merged."),
+      ],
+    }),
+  );
+
+  recs.push(
+    rec(card(19, "spec", "building", "idle", "Harden the webhook endpoint", ago(7)), {
+      criteria: [crit(1, "Abuse of one key cannot slow the others")],
+    }),
+  );
+
+  // Retros: one older and kept, one waiting on the founder.
+  const olderRetro: RetroRecord = {
+    at: ago(16),
+    repo: "/Users/demo/factory-demo",
+    report:
+      "Fourteen cards shipped in the fortnight. Two needed a second proving run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
+    numbers: [
+      { label: "Shipped", value: "14" },
+      { label: "Reworked", value: "2" },
+      { label: "Failed runs", value: "1" },
+      { label: "Median age in Review", value: "1.4 days" },
+    ],
+    digest: "records-2026-w46",
+    proposals: [
+      {
+        number: 1,
+        summary: "Add a fixtures check so a missing test fixture fails before Proving.",
+        target: { type: "check", name: "fixtures" },
+        project: "/Users/demo/factory-demo",
+        severity: 4,
+        evidence: [4, 9],
+        severe_incident: false,
+        metric: { kind: "proving_failed", contains: "fixture" },
+        state: "approved",
+        baseline: 4,
+        change: 4,
+        idea: null,
+        revert_of: null,
+        verdict: "kept",
+        measured: { at: ago(1), since: ago(10), before: 4, after: 1 },
+      },
+    ],
+    refused: [],
+    remeasured: [],
+  };
+  recs.push(
+    rec(card(2, "retro", "shipped", "idle", "Retro: fortnight to Nov 23", ago(16)), {
+      retro: olderRetro,
+      timeline: [entry(ago(16), { type: "captured" }, "Retro report ready.")],
+    }),
+  );
+  const retro: RetroRecord = {
+    at: ago(0, 3),
+    repo: "/Users/demo/factory-demo",
+    report:
+      "Eleven cards shipped, three failed a run and one was stopped by a gate. Most cost came from two tickets that asked the agent to touch migrations without a plan note. Rework is down against the last Retro.",
+    numbers: [
+      { label: "Shipped", value: "11" },
+      { label: "Reworked", value: "3" },
+      { label: "Failed runs", value: "3" },
+      { label: "Gate stops", value: "1" },
+      { label: "Median age in Review", value: "0.9 days" },
+      { label: "Run cost", value: "$38.20" },
+    ],
+    digest: "records-2026-w49",
+    proposals: [
+      {
+        number: 1,
+        summary: "Add a rules entry: a ticket that touches migrations must say so in its plan.",
+        target: { type: "rules_entry", file: "CLAUDE.md", entry: "Migrations need a plan note" },
+        project: "/Users/demo/factory-demo",
+        severity: 5,
+        evidence: [8, 17],
+        severe_incident: false,
+        metric: { kind: "gate_blocked", contains: "migration" },
+        state: "proposed",
+        baseline: 3,
+        change: null,
+        idea: null,
+        revert_of: null,
+        verdict: null,
+        measured: null,
+      },
+      {
+        number: 2,
+        summary: "Raise the turn cap for Building from 30 to 45 on tickets with more than three criteria.",
+        target: { type: "project_setting", setting: "builder.max_turns" },
+        project: "/Users/demo/factory-demo",
+        severity: 3,
+        evidence: [17, 9],
+        severe_incident: false,
+        metric: { kind: "run_cap_reached", contains: null },
+        state: "proposed",
+        baseline: 2,
+        change: null,
+        idea: null,
+        revert_of: null,
+        verdict: null,
+        measured: null,
+      },
+      {
+        number: 3,
+        summary: "Capture a follow-up idea: flaky tests should be quarantined, not retried.",
+        target: { type: "follow_up_idea", title: "Quarantine flaky tests instead of retrying" },
+        project: "/Users/demo/factory-demo",
+        severity: 2,
+        evidence: [9, 4],
+        severe_incident: false,
+        metric: null,
+        state: "proposed",
+        baseline: null,
+        change: null,
+        idea: null,
+        revert_of: null,
+        verdict: null,
+        measured: null,
+      },
+    ],
+    refused: [{ summary: "Disable the guard for docs paths", reason: "The guard is a security control only the founder changes." }],
+    remeasured: [
+      {
+        proposal: { retro: 2, number: 1 },
+        summary: "Add a fixtures check so a missing test fixture fails before Proving.",
+        metric: "proving failures mentioning fixture",
+        before: 4,
+        after: 1,
+        verdict: "kept",
+      },
+    ],
+  };
+  recs.push(
+    rec(card(15, "retro", "review", "needs_you", "Retro: fortnight to Dec 7", ago(0, 3)), {
+      retro,
+      timeline: [entry(ago(0, 3), { type: "captured" }, "Retro report ready: 3 proposals waiting for you.")],
+    }),
+  );
+
+  return { recs, readyOrder: [6, 10], nextId: 21 };
+}
+
+/** The shape a card page needs, built from one record. */
+export function pageOf(r: Rec): CardPage {
+  return {
+    card: r.card,
+    criteria: r.criteria,
+    timeline: r.timeline,
+    pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),
+    carries: [],
+    pending_approval: r.pending,
+    gated_paths: r.gated,
+    plan: r.plan,
+    proving: r.proving,
+    pull_request: r.pr,
+    merge_gate_approved: r.gated.length === 0 || r.gateApproved,
+    retro: r.retro,
+  };
+}
