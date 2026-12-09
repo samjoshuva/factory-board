@@ -14,9 +14,11 @@ use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::{
-    BoardState, CardPage, Command, Engine, Event, GateDecision, Kanban, MorningReview, SpecProgress, TimelineEntry,
+    Activity, AutopilotStatus, BoardState, CardPage, Command, Engine, Event, GateDecision, Kanban, MorningReview,
+    SpecProgress, TimelineEntry,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 
 use claude_runner::ClaudeRunner;
 use file_store::{FileStore, LocalIssues};
@@ -25,9 +27,31 @@ use git_worktrees::GitWorktrees;
 
 struct AppEngine(Mutex<Engine>);
 
+/// Send an engine event to the UI on `run-event`. A `needs_you` event also raises a native
+/// notification (the engine says it once per card entering Needs you or Failed). The shell decides
+/// nothing here: it only forwards.
+fn publish(app: &AppHandle, event: &Event) {
+    let _ = app.emit("run-event", event);
+    if let Event::NeedsYou { card, reason } = event {
+        let _ = app
+            .notification()
+            .builder()
+            .title(format!("Card #{card} needs you"))
+            .body(reason)
+            .show();
+    }
+}
+
 #[tauri::command]
-fn dispatch(engine: State<AppEngine>, command: Command) -> Result<Vec<Event>, String> {
-    engine.0.lock().unwrap().dispatch(command).map_err(|e| e.to_string())
+fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> Result<Vec<Event>, String> {
+    let events = engine.0.lock().unwrap().dispatch(command).map_err(|e| e.to_string())?;
+    // The UI gets the events as the return value; the notice is the shell's alone.
+    for e in events.iter().filter(|e| matches!(e, Event::NeedsYou { .. })) {
+        if let Event::NeedsYou { card, reason } = e {
+            let _ = app.notification().builder().title(format!("Card #{card} needs you")).body(reason).show();
+        }
+    }
+    Ok(events)
 }
 
 #[tauri::command]
@@ -60,13 +84,13 @@ fn start_run(
         .map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
-            let _ = app.emit("run-event", &e);
+            publish(&app, &e);
         });
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
         if let Ok(events) = finished {
             for e in events {
-                let _ = app.emit("run-event", &e);
+                publish(&app, &e);
             }
         }
     });
@@ -79,13 +103,13 @@ fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) 
     let prepared = engine.0.lock().unwrap().prepare_plan(card, &repo).map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
-            let _ = app.emit("run-event", &e);
+            publish(&app, &e);
         });
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_plan(&prepared, report);
         if let Ok(events) = finished {
             for e in events {
-                let _ = app.emit("run-event", &e);
+                publish(&app, &e);
             }
         }
     });
@@ -102,13 +126,13 @@ fn run_retro(app: AppHandle, engine: State<AppEngine>, repo: String, only_if_due
     };
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
-            let _ = app.emit("run-event", &e);
+            publish(&app, &e);
         });
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_retro(&prepared, report);
         if let Ok(events) = finished {
             for e in events {
-                let _ = app.emit("run-event", &e);
+                publish(&app, &e);
             }
         }
     });
@@ -123,13 +147,13 @@ fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, repo
     let (_ticket, prepared) = engine.0.lock().unwrap().prepare_ship(retro, &repo).map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
-            let _ = app.emit("run-event", &e);
+            publish(&app, &e);
         });
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
         if let Ok(events) = finished {
             for e in events {
-                let _ = app.emit("run-event", &e);
+                publish(&app, &e);
             }
         }
     });
@@ -143,13 +167,13 @@ fn run_proving(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String
     let prepared = engine.0.lock().unwrap().prepare_proving(card, &repo).map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
-            let _ = app.emit("run-event", &e);
+            publish(&app, &e);
         });
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_proving(&prepared, report);
         if let Ok(events) = finished {
             for e in events {
-                let _ = app.emit("run-event", &e);
+                publish(&app, &e);
             }
         }
     });
@@ -182,13 +206,13 @@ fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Result
         let app = app.clone();
         std::thread::spawn(move || {
             let report = prepared.execute(&mut |e| {
-                let _ = app.emit("run-event", &e);
+                publish(&app, &e);
             });
             let engine = app.state::<AppEngine>();
             let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
             if let Ok(events) = finished {
                 for e in events {
-                    let _ = app.emit("run-event", &e);
+                    publish(&app, &e);
                 }
             }
         });
@@ -213,13 +237,13 @@ fn decide_gate(
     };
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
-            let _ = app.emit("run-event", &e);
+            publish(&app, &e);
         });
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
         if let Ok(events) = finished {
             for e in events {
-                let _ = app.emit("run-event", &e);
+                publish(&app, &e);
             }
         }
     });
@@ -230,6 +254,35 @@ fn decide_gate(
 #[tauri::command]
 fn stop_run(runner: State<Arc<ClaudeRunner>>, card: u64) -> bool {
     runner.stop(card)
+}
+
+/// Turn autopilot on or off for the project (`repo` is the local checkout). Returns its status.
+#[tauri::command]
+fn set_autopilot(app: AppHandle, engine: State<AppEngine>, repo: String, enabled: bool) -> Result<AutopilotStatus, String> {
+    let status = {
+        let mut engine = engine.0.lock().unwrap();
+        engine.dispatch(Command::SetAutopilot { repo, enabled }).map_err(|e| e.to_string())?;
+        engine.autopilot_status()
+    };
+    let _ = app.emit("autopilot-status", &status);
+    if enabled {
+        // Do a pass now instead of waiting for the next 30 seconds.
+        let app = app.clone();
+        std::thread::spawn(move || run_autopilot_pass(&app));
+    }
+    Ok(status)
+}
+
+/// Autopilot's state: on or off, the last pass, what waits on the founder, what it held and why.
+#[tauri::command]
+fn autopilot_status(engine: State<AppEngine>) -> AutopilotStatus {
+    engine.0.lock().unwrap().autopilot_status()
+}
+
+/// Spend, runs, time per phase and pass rates.
+#[tauri::command]
+fn activity(engine: State<AppEngine>) -> Activity {
+    engine.0.lock().unwrap().activity()
 }
 
 #[tauri::command]
@@ -257,8 +310,69 @@ fn pending_comments(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
     engine.0.lock().unwrap().pending_comments(card)
 }
 
+/// Set while a pass is looking for work, so two passes never overlap.
+static AUTOPILOT_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// One autopilot pass, off the UI thread and without holding the engine during a run: each
+/// piece of work is prepared under the lock, executed without it, and recorded under it again,
+/// the same three steps as `start_run`. Does nothing when autopilot is off. When a piece of work
+/// ends, another pass follows, so a build flows on to Proving without waiting for the clock.
+fn run_autopilot_pass(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    if AUTOPILOT_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = app.state::<AppEngine>();
+    let target = state.0.lock().unwrap().autopilot_target();
+    let Some(repo) = target else {
+        AUTOPILOT_BUSY.store(false, Ordering::SeqCst);
+        return;
+    };
+    let began = state.0.lock().unwrap().autopilot_begin(&repo);
+    let Ok(mut pass) = began else {
+        AUTOPILOT_BUSY.store(false, Ordering::SeqCst);
+        return;
+    };
+    loop {
+        let (next, events) = {
+            let mut engine = state.0.lock().unwrap();
+            let next = engine.autopilot_next(&mut pass);
+            (next, pass.take_events())
+        };
+        for e in &events {
+            publish(app, e);
+        }
+        let Ok(Some(work)) = next else { break };
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let report = work.execute(&mut |e| {
+                publish(&app, &e);
+            });
+            let state = app.state::<AppEngine>();
+            let finished = state.0.lock().unwrap().autopilot_finish_work(&work, report);
+            if let Ok(events) = finished {
+                for e in events {
+                    publish(&app, &e);
+                }
+            }
+            // The card moved on: look for what comes next.
+            run_autopilot_pass(&app);
+        });
+    }
+    let ended = state.0.lock().unwrap().autopilot_end(pass);
+    if let Ok(events) = ended {
+        for e in &events {
+            publish(app, e);
+        }
+    }
+    let status = state.0.lock().unwrap().autopilot_status();
+    let _ = app.emit("autopilot-status", &status);
+    AUTOPILOT_BUSY.store(false, Ordering::SeqCst);
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
@@ -284,6 +398,21 @@ pub fn run() {
                     let _ = engine.dispatch(Command::Sync);
                 }
             });
+            // Autopilot loop: every 30 seconds, if it is on for the connected project, one pass
+            // (the first a few seconds after start). Cards the engine has newly put in Needs you or
+            // Failed (a crash recovery, for one) are announced first.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                loop {
+                    let notices = handle.state::<AppEngine>().0.lock().unwrap().needs_you_events();
+                    for e in &notices {
+                        publish(&handle, e);
+                    }
+                    run_autopilot_pass(&handle);
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -304,7 +433,10 @@ pub fn run() {
             proof_bytes,
             run_builder,
             decide_gate,
-            stop_run
+            stop_run,
+            set_autopilot,
+            autopilot_status,
+            activity
         ])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");

@@ -430,6 +430,7 @@ impl Engine {
             c.status = status;
         }
         let record: &mut RunRecord = next.runs.entry(card).or_default();
+        let (cost_before, turns_before) = (record.cost_usd, record.turns);
         record.state = state;
         record.reason = reason.clone();
         if let Some(info) = &report.worktree {
@@ -445,6 +446,7 @@ impl Engine {
             }
             record.turns = prepared.spent_turns + result.turns;
         }
+        let (spent, turns) = ((record.cost_usd - cost_before).max(0.0), record.turns.saturating_sub(turns_before));
         let progress = report.progress;
         record.progress.extend(progress.iter().cloned());
         let excess = record.progress.len().saturating_sub(PROGRESS_KEPT);
@@ -452,6 +454,7 @@ impl Engine {
         for line in progress.iter().rev().take(PROGRESS_KEPT).rev() {
             self.record(&mut next, card, TimelineKind::RunProgress, line.clone());
         }
+        self.ledger_push(&mut next, card, crate::LedgerKind::Build, spent, turns);
         let now = self.ports.clock.now_unix();
         for line in &report.gate_log {
             self.record(&mut next, card, TimelineKind::GateBlocked, line.clone());
@@ -482,7 +485,10 @@ impl Engine {
         self.record(&mut next, card, TimelineKind::RunEnded, ended);
         self.ports.store.save(&next)?;
         self.state = next;
-        Ok(vec![Event::RunEnded { card, state, reason }])
+        // The notice comes first so the run's own closing event stays last.
+        let mut events = self.notices();
+        events.push(Event::RunEnded { card, state, reason });
+        Ok(events)
     }
 
     /// All three steps in one go, for `Command::StartRun` and `Command::ResumeRun`.

@@ -246,10 +246,12 @@ fn the_builder_takes_the_top_ready_cards_up_to_the_concurrency_limit() {
 #[test]
 fn the_builder_counts_runs_already_going_against_the_limit() {
     let (_f, mut engine) = board(vec![
-        card(1, Phase::Building, Status::Running),
+        card(1, Phase::Building, Status::Idle),
         card(2, Phase::Ready, Status::Idle),
         card(3, Phase::Ready, Status::Idle),
     ]);
+    // Card 1's run is going (a card found Running at start-up would be recovered as lost).
+    let _going = engine.prepare_run(1, "/repo", None, false).unwrap();
 
     let events = engine.dispatch(build()).unwrap();
 
@@ -258,10 +260,11 @@ fn the_builder_counts_runs_already_going_against_the_limit() {
 
     // At the limit, it starts nothing.
     let (_f, mut full) = board(vec![
-        card(1, Phase::Building, Status::Running),
-        card(2, Phase::Building, Status::Running),
+        card(1, Phase::Building, Status::Idle),
+        card(2, Phase::Building, Status::Idle),
         card(3, Phase::Ready, Status::Idle),
     ]);
+    let _going = (full.prepare_run(1, "/repo", None, false).unwrap(), full.prepare_run(2, "/repo", None, false).unwrap());
     assert!(started(&full.dispatch(build()).unwrap()).is_empty());
     assert_eq!(phase_of(&full, 3), Phase::Ready);
 }

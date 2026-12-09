@@ -64,3 +64,6 @@ _Avoid_: Review, post-mortem
 One change a Retro suggests. It names exactly one target (a rules-file entry, a project setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
 _Avoid_: Suggestion, recommendation
 
+**Autopilot**:
+A project-level switch, off by default. While on, the board does the steps agents and the board may already do (plan, build, prove, open the draft pull request) and stops at every Gate. Each step is on the card's timeline with who did it and why.
+_Avoid_: Auto mode, automation

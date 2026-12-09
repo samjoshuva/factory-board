@@ -236,3 +236,16 @@ fn a_behaviour_proof_recipe_is_read_and_one_without_test_paths_is_refused_with_t
     let err = engine.project_config(REPO).unwrap_err().to_string();
     assert!(err.contains("test_paths") && err.contains("Fix"), "{err}");
 }
+
+#[test]
+fn the_autopilot_default_is_optional_and_must_be_true_or_false() {
+    let (_f, engine) = engine_with(&[("factory.toml", VALID)]);
+    assert_eq!(engine.project_config(REPO).unwrap().limits.autopilot, None);
+
+    let on = VALID.replace("concurrency = 2", "concurrency = 2\nautopilot = true");
+    let (_f, engine) = engine_with(&[("factory.toml", &on)]);
+    assert_eq!(engine.project_config(REPO).unwrap().limits.autopilot, Some(true));
+
+    let err = load_err(&VALID.replace("concurrency = 2", "concurrency = 2\nautopilot = \"yes\""));
+    assert!(err.contains("autopilot"), "{err}");
+}

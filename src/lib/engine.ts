@@ -324,3 +324,59 @@ export const engine = {
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),
 };
+
+// --- Autopilot, activity and needs-you notices (additive) ---
+
+/** Timeline kinds added with autopilot and crash recovery: `{ type: "autopilot" }`, `{ type: "recovered" }`. */
+export interface AutopilotAction {
+  at: number;
+  card: number;
+  action: string;
+  text: string;
+}
+export interface AutopilotHeld {
+  card: number;
+  title: string;
+  reason: string;
+}
+export interface AutopilotStatus {
+  enabled: boolean;
+  from_config: boolean;
+  repo: string | null;
+  last_tick_at: number | null;
+  did: AutopilotAction[];
+  waiting_on_you: AutopilotHeld[];
+  held: AutopilotHeld[];
+}
+export interface RunningCard {
+  card: number;
+  title: string;
+  phase: Phase;
+  started_at: number | null;
+  progress: string[];
+}
+export interface CardActivity {
+  card: number;
+  title: string;
+  phase: Phase;
+  cost_usd: number;
+  turns: number;
+  agent_runs: number;
+  proving_runs: number;
+  phase_secs: { phase: Phase; secs: number }[];
+}
+export interface Activity {
+  running: RunningCard[];
+  spend: { today: number; this_week: number; total: number };
+  cards: CardActivity[];
+  runs_per_day: { day: string; agent_runs: number; proving_runs: number }[];
+  check_pass_rate: number | null;
+  avg_inbox_to_shipped_secs: number | null;
+}
+
+export const autopilot = {
+  /** `repo` is the local checkout folder. Turning it on needs a readable factory.toml. */
+  set: (repo: string, enabled: boolean) => invoke<AutopilotStatus>("set_autopilot", { repo, enabled }),
+  status: () => invoke<AutopilotStatus>("autopilot_status"),
+};
+export const activity = () => invoke<Activity>("activity");

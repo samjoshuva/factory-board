@@ -59,13 +59,20 @@ pub struct Engine {
     pub(crate) proof_runners: Vec<Arc<dyn crate::ProofRunner>>,
     /// Whether the GitHub adapter has been pointed at the saved repo in this run.
     connected: bool,
+    /// Cards already announced as needing the founder (see `recovery.rs`).
+    pub(crate) notified: std::collections::BTreeSet<CardId>,
 }
 
 impl Engine {
     /// Build an engine, loading saved state from the store.
     pub fn new(ports: Ports) -> Result<Self, EngineError> {
         let state = ports.store.load()?;
-        Ok(Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false })
+        // Cards already waiting for the founder are old news; ones recovery fails now are new.
+        let notified = crate::recovery::attention(&state);
+        let mut engine =
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified };
+        engine.recover()?;
+        Ok(engine)
     }
 
     pub fn state(&self) -> &BoardState {
@@ -235,7 +242,23 @@ impl Engine {
         command: Command,
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
+        let mut events = self.dispatch_inner(command, emit)?;
+        for e in self.notices() {
+            emit(&e);
+            events.push(e);
+        }
+        Ok(events)
+    }
+
+    fn dispatch_inner(
+        &mut self,
+        command: Command,
+        emit: &mut dyn FnMut(&Event),
+    ) -> Result<Vec<Event>, EngineError> {
         match command {
+            Command::AutopilotTick { repo } => {
+                return self.autopilot_blocking(&repo, emit);
+            }
             Command::StartRun { card, repo, prompt } => {
                 return self.run_blocking(card, &repo, prompt, false, emit);
             }
@@ -273,7 +296,7 @@ impl Engine {
         Ok(events)
     }
 
-    fn apply(&mut self, next: &mut BoardState, command: Command) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn apply(&mut self, next: &mut BoardState, command: Command) -> Result<Vec<Event>, EngineError> {
         match command {
             Command::DecideGate { card, decision } => {
                 let waiting = next.gates.get_mut(&card).and_then(|g| g.pending.take().map(|p| (g, p)));
@@ -480,7 +503,9 @@ impl Engine {
             | Command::RunRetroNow { .. }
             | Command::Tick { .. }
             | Command::ShipApprovedProposals { .. }
+            | Command::AutopilotTick { .. }
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
+            Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),

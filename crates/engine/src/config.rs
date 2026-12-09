@@ -214,11 +214,15 @@ pub struct LimitsSection {
     pub cost_usd_per_card: Option<f64>,
     /// Agent turn cap per card.
     pub max_turns_per_card: Option<u32>,
+    /// Whether autopilot starts on for this project. Only a default: the founder's switch on the
+    /// board (`SetAutopilot`) wins once it has been used.
+    #[serde(default)]
+    pub autopilot: Option<bool>,
 }
 
 impl Default for LimitsSection {
     fn default() -> Self {
-        Self { concurrency: 1, retries: 2, cost_usd_per_card: None, max_turns_per_card: None }
+        Self { concurrency: 1, retries: 2, cost_usd_per_card: None, max_turns_per_card: None, autopilot: None }
     }
 }
 
@@ -271,10 +275,17 @@ pub fn parse(text: &str) -> Result<ProjectConfig, Vec<ConfigProblem>> {
         Ok(c) => c,
         Err(e) => {
             let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+            // Name the setting on that line, so a wrong type points at the key.
+            let key = line
+                .and_then(|l| text.lines().nth(l - 1))
+                .and_then(|l| l.split('=').next())
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty() && !k.starts_with('[') && !k.starts_with('#'));
+            let at = key.map(|k| format!(" (setting `{k}`)")).unwrap_or_default();
             problems.push(problem(
                 line,
                 format!(
-                    "{}. Fix: check the spelling and type of this entry against the example in the factory board's own factory.toml.",
+                    "{}{at}. Fix: check the spelling and type of this entry against the example in the factory board's own factory.toml.",
                     e.message().trim_end_matches('.')
                 ),
             ));

@@ -116,7 +116,7 @@ fn proof_label(kind: ProofKind) -> &'static str {
 
 /// Whether any blocker of this card is still open. A blocker we know nothing about counts as
 /// open, the same rule the board uses to mark cards Blocked.
-fn has_open_blocker(state: &BoardState, card: CardId) -> bool {
+pub(crate) fn has_open_blocker(state: &BoardState, card: CardId) -> bool {
     let github = &state.github;
     github.issues.get(&card).is_some_and(|m| {
         m.blocked_by.iter().any(|b| {
@@ -249,8 +249,10 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = status;
         }
+        self.ledger_push(&mut next, card, crate::LedgerKind::Plan, report.cost_usd, 0);
         self.ports.store.save(&next)?;
         self.state = next;
+        events.extend(self.notices());
         Ok(events)
     }
 
