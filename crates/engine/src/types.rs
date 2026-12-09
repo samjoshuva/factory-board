@@ -44,6 +44,18 @@ pub struct Card {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardState {
     pub cards: Vec<Card>,
+    /// Project files drafted by the connect wizard and waiting for approval.
+    #[serde(default)]
+    pub pending_configs: Vec<ConfigDraft>,
+}
+
+/// A drafted project file. Nothing is written to the repo until it is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigDraft {
+    pub repo: String,
+    pub text: String,
+    /// Plain-language remarks on what was assumed, added or skipped.
+    pub notes: Vec<String>,
 }
 
 /// The queue on the Morning review screen. Each card is in at most one group; blocked
@@ -63,6 +75,10 @@ pub struct MorningReview {
 pub enum Command {
     /// Capture a thought as an Idea card (creates the GitHub issue).
     CaptureIdea { title: String },
+    /// Connect wizard: draft a project file for a repo. Writes nothing.
+    ProposeConfig { repo: String },
+    /// Approve the pending draft for a repo: writes the project file into it.
+    ApproveConfig { repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -70,6 +86,8 @@ pub enum Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     CardCaptured { card: Card },
+    ConfigProposed { draft: ConfigDraft },
+    ConfigApproved { repo: String, path: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

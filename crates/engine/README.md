@@ -33,3 +33,12 @@ GitHub adapter is still a local counter stand-in (`src-tauri/src/file_store.rs`)
 
 Test only through `dispatch`, `state` and `morning_review` with the fakes (see `tests/scenarios.rs`). Do not
 assert on internals or adapter call order beyond what the outcome needs.
+
+## Project config and connect wizard
+
+Each repo keeps `factory.toml` (this repo's own is at the root). `engine.project_config(repo)` loads
+and validates it (`config.rs`); errors name the line and the fix, and the file is rejected if it
+holds a secret value or a database that is not on this machine. The wizard is a command pair:
+`ProposeConfig { repo }` drafts a file from `package.json`, `Cargo.toml`, CI workflows and rules files
+into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
+`RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).

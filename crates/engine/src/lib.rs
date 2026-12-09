@@ -5,6 +5,8 @@
 //! Everything with a side effect (agent, GitHub, store, clock, proof folder)
 //! is an injected adapter from [`ports`]. See README.md in this crate.
 
+pub mod config;
+mod connect;
 mod engine;
 pub mod fakes;
 pub mod ports;
@@ -12,5 +14,6 @@ mod types;
 
 pub use engine::{Engine, Ports};
 pub use types::{
-    BoardState, Card, CardId, Command, EngineError, Event, MorningReview, Phase, Status,
+    BoardState, Card, CardId, Command, ConfigDraft, EngineError, Event, MorningReview, Phase,
+    Status,
 };

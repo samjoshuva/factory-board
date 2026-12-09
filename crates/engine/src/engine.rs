@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, Store};
+use crate::config::{self, ProjectConfig};
+use crate::connect;
+use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store};
 use crate::{BoardState, Card, Command, EngineError, Event, MorningReview, Phase, Status};
 
 /// The injected adapters.
@@ -11,6 +13,7 @@ pub struct Ports {
     pub store: Arc<dyn Store>,
     pub clock: Arc<dyn Clock>,
     pub proof: Arc<dyn ProofFolder>,
+    pub repo: Arc<dyn RepoFiles>,
 }
 
 pub struct Engine {
@@ -27,6 +30,17 @@ impl Engine {
 
     pub fn state(&self) -> &BoardState {
         &self.state
+    }
+
+    /// Load and validate a repo's project file. Problems name their line and the fix.
+    pub fn project_config(&self, repo: &str) -> Result<ProjectConfig, EngineError> {
+        let text = self.ports.repo.read(repo, config::CONFIG_FILE)?.ok_or_else(|| {
+            EngineError::Invalid(format!(
+                "{} is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
+                config::CONFIG_FILE
+            ))
+        })?;
+        config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))
     }
 
     /// The Morning review queue, derived from the board. Status wins over phase.
@@ -58,6 +72,23 @@ impl Engine {
 
     fn apply(&self, next: &mut BoardState, command: Command) -> Result<Vec<Event>, EngineError> {
         match command {
+            Command::ProposeConfig { repo } => {
+                let draft = connect::draft(self.ports.repo.as_ref(), &repo)?;
+                next.pending_configs.retain(|d| d.repo != repo);
+                next.pending_configs.push(draft.clone());
+                Ok(vec![Event::ConfigProposed { draft }])
+            }
+            Command::ApproveConfig { repo } => {
+                let Some(at) = next.pending_configs.iter().position(|d| d.repo == repo) else {
+                    return Err(EngineError::Invalid(
+                        "there is no draft for this repo. Fix: propose one first.".into(),
+                    ));
+                };
+                let draft = next.pending_configs.remove(at);
+                config::parse(&draft.text).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
+                self.ports.repo.write(&repo, config::CONFIG_FILE, &draft.text)?;
+                Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
+            }
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();
                 if title.is_empty() {

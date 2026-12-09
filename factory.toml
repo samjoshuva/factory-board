@@ -1,0 +1,43 @@
+# Factory Board project file for this repo (the board's own first project).
+# Never put secret values or production database addresses here.
+
+[repo]
+base_branch = "main"
+
+[repo.merge_method]
+main = "squash"
+
+[agent]
+agent = "claude"
+api_key_switch = false
+allowed_env = ["PATH", "HOME"]
+
+[worktree]
+setup = ["pnpm install"]
+teardown = []
+
+[[checks]]
+name = "engine"
+command = "cargo test"
+
+[[checks]]
+name = "frontend"
+command = "pnpm build"
+
+# Proof recipes
+[[proof.screenshot]]
+name = "morning-review"
+serve = "pnpm dev"
+url = "http://localhost:1420"
+
+[gates]
+# This repo has no database; there is nothing to gate yet.
+migration_paths = []
+auth_paths = []
+
+[limits]
+concurrency = 1
+retries = 2
+
+[instructions]
+files = ["CLAUDE.md"]

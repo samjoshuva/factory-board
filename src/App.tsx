@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConnectRepo } from "@/components/ConnectRepo";
 import { MorningReview } from "@/components/MorningReview";
 
 function useTheme() {
@@ -21,6 +22,7 @@ export function App() {
       <main className="flex flex-1 flex-col overflow-hidden rounded-lg border bg-background shadow-card">
         <header className="flex items-center justify-between border-b px-6 py-3">
           <h1 className="text-lg font-semibold">Morning review</h1>
+          <ConnectRepo />
           <Button
             variant="ghost"
             size="icon"

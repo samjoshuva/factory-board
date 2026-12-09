@@ -3,6 +3,7 @@
 //! fakes here as later tickets land (store is real; GitHub is a local stand-in).
 
 mod file_store;
+mod repo_files;
 
 use std::sync::{Arc, Mutex};
 
@@ -36,6 +37,7 @@ pub fn run() {
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
             ports.github = Arc::new(LocalIssues::new(dir.join("issue-counter")));
+            ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.clock = Arc::new(SystemClock);
             app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
             Ok(())

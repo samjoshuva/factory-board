@@ -1,0 +1,50 @@
+//! Real repo file access for the connect wizard: plain files under the repo's folder.
+
+use std::fs;
+use std::path::PathBuf;
+
+use factory_board_engine::ports::RepoFiles;
+use factory_board_engine::EngineError;
+
+pub struct FsRepoFiles;
+
+fn resolve(repo: &str, path: &str) -> Result<PathBuf, EngineError> {
+    if path.starts_with('/') || path.split('/').any(|p| p == "..") {
+        return Err(EngineError::Invalid(format!("{path} is outside the repo")));
+    }
+    Ok(PathBuf::from(repo).join(path))
+}
+
+fn io(e: std::io::Error) -> EngineError {
+    EngineError::Invalid(format!("could not read or write the repo folder: {e}. Check the path and try again."))
+}
+
+impl RepoFiles for FsRepoFiles {
+    fn exists(&self, repo: &str, path: &str) -> Result<bool, EngineError> {
+        Ok(resolve(repo, path)?.exists())
+    }
+
+    fn read(&self, repo: &str, path: &str) -> Result<Option<String>, EngineError> {
+        match fs::read_to_string(resolve(repo, path)?) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(io(e)),
+        }
+    }
+
+    fn list(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError> {
+        match fs::read_dir(resolve(repo, dir)?) {
+            Ok(rd) => Ok(rd
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().is_file())
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(io(e)),
+        }
+    }
+
+    fn write(&self, repo: &str, path: &str, text: &str) -> Result<(), EngineError> {
+        fs::write(resolve(repo, path)?, text).map_err(io)
+    }
+}
