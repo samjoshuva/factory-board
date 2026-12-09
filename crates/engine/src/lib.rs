@@ -8,14 +8,16 @@
 pub mod config;
 mod connect;
 mod engine;
+mod runs;
 pub mod fakes;
 pub mod ports;
 mod types;
 
 pub use engine::{Engine, Ports};
+pub use runs::{PreparedRun, RunReport};
 pub use types::{
     BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, ConfigDraft, Criterion,
     CriterionProgress, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    Kanban, KanbanColumn, MorningReview, Mover, Phase, SpecProgress, Status, TimelineEntry,
-    TimelineKind, Write,
+    Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
+    TimelineEntry, TimelineKind, Write,
 };

@@ -4,22 +4,134 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
-    AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RepoFiles, RunOutcome,
-    RunRequest, Store, NOT_SIGNED_IN,
+    AgentMessage, AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RepoFiles,
+    RunOutcome, RunRequest, RunResult, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::{BoardState, CardId, EngineError, IssueState, Ports};
 
-/// Completes cleanly unless outcomes are scripted.
+/// One scripted agent run: the messages it streams, then how it ends.
+#[derive(Debug, Clone)]
+pub struct ScriptedRun {
+    pub messages: Vec<AgentMessage>,
+    pub outcome: RunOutcome,
+}
+
+impl ScriptedRun {
+    /// A clean run: a session, some progress lines, then `Usage` totals.
+    pub fn clean(session: &str, lines: &[&str], cost_usd: f64, turns: u32) -> Self {
+        let mut messages = vec![AgentMessage::Session { id: session.into() }];
+        messages.extend(lines.iter().map(|t| AgentMessage::Progress { text: (*t).into() }));
+        messages.push(AgentMessage::Usage { cost_usd, turns });
+        Self { messages, outcome: RunOutcome::Completed }
+    }
+}
+
+/// Plays scripted runs in order; completes cleanly with no output when none are left.
+/// Stops streaming as soon as the sink says stop.
 #[derive(Default)]
 pub struct FakeAgentRunner {
-    pub scripted: Mutex<Vec<RunOutcome>>,
+    pub scripted: Mutex<Vec<ScriptedRun>>,
     pub requests: Mutex<Vec<RunRequest>>,
 }
 impl AgentRunner for FakeAgentRunner {
-    fn run(&self, request: &RunRequest) -> Result<RunOutcome, EngineError> {
+    fn run(
+        &self,
+        request: &RunRequest,
+        sink: &mut dyn FnMut(AgentMessage) -> bool,
+    ) -> Result<RunResult, EngineError> {
         self.requests.lock().unwrap().push(request.clone());
-        let mut s = self.scripted.lock().unwrap();
-        Ok(if s.is_empty() { RunOutcome::Completed } else { s.remove(0) })
+        let script = {
+            let mut s = self.scripted.lock().unwrap();
+            if s.is_empty() {
+                ScriptedRun { messages: vec![], outcome: RunOutcome::Completed }
+            } else {
+                s.remove(0)
+            }
+        };
+        let mut result = RunResult {
+            outcome: script.outcome.clone(),
+            session_id: request.resume_session.clone(),
+            cost_usd: 0.0,
+            turns: 0,
+        };
+        for message in script.messages {
+            match &message {
+                AgentMessage::Session { id } => result.session_id = Some(id.clone()),
+                AgentMessage::Usage { cost_usd, turns } => {
+                    result.cost_usd = *cost_usd;
+                    result.turns = *turns;
+                }
+                AgentMessage::Progress { .. } => {}
+            }
+            if !sink(message) {
+                result.outcome = RunOutcome::Stopped;
+                break;
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// A fake worktree adapter with a tiny pretend shell: `createdb NAME` and
+/// `dropdb [--if-exists] NAME` keep a list of databases; every command is recorded.
+#[derive(Default)]
+pub struct FakeWorktrees {
+    inner: Mutex<FakeWorktreeState>,
+}
+
+#[derive(Default)]
+struct FakeWorktreeState {
+    worktrees: Vec<String>,
+    databases: Vec<String>,
+    commands: Vec<String>,
+    fail_on: Option<String>,
+}
+
+impl FakeWorktrees {
+    /// Worktrees that exist now.
+    pub fn worktrees(&self) -> Vec<String> {
+        self.inner.lock().unwrap().worktrees.clone()
+    }
+    /// Private databases that exist now.
+    pub fn databases(&self) -> Vec<String> {
+        self.inner.lock().unwrap().databases.clone()
+    }
+    /// Commands run, in order, as `<worktree>: <command>`.
+    pub fn commands(&self) -> Vec<String> {
+        self.inner.lock().unwrap().commands.clone()
+    }
+    /// Make any command containing this text fail.
+    pub fn fail_commands_containing(&self, text: &str) {
+        self.inner.lock().unwrap().fail_on = Some(text.into());
+    }
+}
+
+impl Worktrees for FakeWorktrees {
+    fn create(&self, _repo: &str, card: CardId, _base: &str) -> Result<WorktreeInfo, EngineError> {
+        let path = format!("/fake/worktrees/card-{card}");
+        self.inner.lock().unwrap().worktrees.push(path.clone());
+        Ok(WorktreeInfo { path, branch: format!("factory/card-{card}") })
+    }
+    fn run_command(&self, worktree: &str, command: &str, _env: &[(String, String)]) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if !s.worktrees.iter().any(|w| w == worktree) {
+            return Err(EngineError::Invalid(format!("{worktree} does not exist")));
+        }
+        s.commands.push(format!("{worktree}: {command}"));
+        if s.fail_on.as_deref().is_some_and(|f| command.contains(f)) {
+            return Err(EngineError::Invalid(format!("`{command}` exited with status 1")));
+        }
+        let words: Vec<&str> = command.split_whitespace().collect();
+        match words.as_slice() {
+            ["createdb", name] => s.databases.push((*name).into()),
+            ["dropdb", .., name] => s.databases.retain(|d| d != name),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn remove(&self, _repo: &str, worktree: &str) -> Result<(), EngineError> {
+        self.inner.lock().unwrap().worktrees.retain(|w| w != worktree);
+        Ok(())
     }
 }
 
@@ -307,6 +419,7 @@ pub struct Fakes {
     pub store: Arc<InMemoryStore>,
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
+    pub worktrees: Arc<FakeWorktrees>,
 }
 
 impl Fakes {
@@ -317,6 +430,7 @@ impl Fakes {
             store: Arc::default(),
             proof: Arc::default(),
             repo: Arc::default(),
+            worktrees: Arc::default(),
         }
     }
 
@@ -328,6 +442,7 @@ impl Fakes {
             clock: Arc::new(FixedClock(now)),
             proof: self.proof.clone(),
             repo: self.repo.clone(),
+            worktrees: self.worktrees.clone(),
         }
     }
 }

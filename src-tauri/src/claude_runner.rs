@@ -1,0 +1,413 @@
+//! The real agent runner: starts the local `claude` command (headless, stream-json) as a
+//! supervised child in the card's worktree, under the founder's own login.
+//!
+//! The login is never touched here: this code does not read the keychain, `~/.claude` or any
+//! token, and the child gets a cleared environment with only named variables. The child finds
+//! its own login through `HOME`. The API-key fallback (`api_key_switch` in the project file)
+//! passes `ANTHROPIC_API_KEY` from the board's environment to the child, and only then.
+//!
+//! Unit tests cover parsing of the stream and the environment rules. The real command is only
+//! run in the manual check (see crates/engine/README.md).
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+use factory_board_engine::ports::{
+    AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult,
+};
+use factory_board_engine::{CardId, EngineError};
+use serde_json::Value;
+
+/// Variables the child always gets so `claude` can find its own login and tools.
+const BASE_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL"];
+/// Credentials that must never reach the child unless the API-key switch is on.
+const CREDENTIAL_ENV: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+#[derive(Default)]
+pub struct ClaudeRunner {
+    /// Process ids of running children, by card, so a run can be stopped.
+    running: Mutex<HashMap<CardId, u32>>,
+    stopping: Mutex<Vec<CardId>>,
+}
+
+impl ClaudeRunner {
+    /// Ask a running card's agent to stop. It ends the turn cleanly (SIGINT); the run then
+    /// returns `Stopped` and can be resumed from its stored session.
+    pub fn stop(&self, card: CardId) -> bool {
+        let pid = self.running.lock().unwrap().get(&card).copied();
+        match pid {
+            Some(pid) => {
+                self.stopping.lock().unwrap().push(card);
+                interrupt(pid);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+fn interrupt(pid: u32) {
+    let _ = Command::new("kill").args(["-INT", &pid.to_string()]).status();
+}
+
+/// The command line for a request, without the prompt (that goes through stdin).
+pub fn build_args(request: &RunRequest) -> Vec<String> {
+    let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    // The agent's default permission mode, never a bypass mode.
+    args.extend(["--permission-mode".into(), "default".into()]);
+    if let Some(model) = &request.model {
+        args.extend(["--model".into(), model.clone()]);
+    }
+    if let Some(turns) = request.max_turns {
+        args.extend(["--max-turns".into(), turns.to_string()]);
+    }
+    if let Some(usd) = request.max_budget_usd {
+        args.extend(["--max-budget-usd".into(), format!("{usd:.2}")]);
+    }
+    if let Some(session) = &request.resume_session {
+        args.extend(["--resume".into(), session.clone()]);
+    }
+    args
+}
+
+/// The environment the child gets, from a lookup of the board's own environment.
+pub fn build_env(
+    request: &RunRequest,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(String, String)>, EngineError> {
+    let mut env: Vec<(String, String)> = vec![];
+    let names = BASE_ENV.iter().map(|s| s.to_string()).chain(request.allowed_env.iter().cloned());
+    for name in names {
+        if CREDENTIAL_ENV.contains(&name.as_str()) || env.iter().any(|(n, _)| *n == name) {
+            continue;
+        }
+        if let Some(value) = lookup(&name) {
+            env.push((name, value));
+        }
+    }
+    if request.use_api_key {
+        let key = lookup("ANTHROPIC_API_KEY").ok_or_else(|| {
+            EngineError::Agent(
+                "api_key_switch is on but ANTHROPIC_API_KEY is not set where the board runs. Fix: export it before starting the board, or turn the switch off to use your Claude login.".into(),
+            )
+        })?;
+        env.push(("ANTHROPIC_API_KEY".into(), key));
+    }
+    env.extend(request.env.iter().cloned());
+    Ok(env)
+}
+
+/// One parsed line of the stream.
+#[derive(Debug, PartialEq)]
+pub enum Parsed {
+    Messages(Vec<AgentMessage>),
+    /// The final `result` line.
+    Result { outcome: RunOutcome, session_id: Option<String>, cost_usd: f64, turns: u32 },
+    Ignored,
+}
+
+fn short(text: &str, max: usize) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() <= max {
+        one_line
+    } else {
+        format!("{}...", one_line.chars().take(max).collect::<String>())
+    }
+}
+
+fn describe_tool(name: &str, input: &Value) -> String {
+    let detail = ["file_path", "path", "command", "pattern", "url", "description"]
+        .iter()
+        .find_map(|k| input.get(k).and_then(Value::as_str))
+        .map(|d| short(d, 100));
+    match detail {
+        Some(d) => format!("{name}: {d}"),
+        None => name.to_string(),
+    }
+}
+
+/// Parse one line of `--output-format stream-json` output.
+pub fn parse_line(line: &str) -> Parsed {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Parsed::Ignored;
+    };
+    match v.get("type").and_then(Value::as_str) {
+        Some("system") if v.get("subtype").and_then(Value::as_str) == Some("init") => {
+            match v.get("session_id").and_then(Value::as_str) {
+                Some(id) => Parsed::Messages(vec![AgentMessage::Session { id: id.into() }]),
+                None => Parsed::Ignored,
+            }
+        }
+        Some("assistant") => {
+            let mut out = vec![];
+            let blocks = v.pointer("/message/content").and_then(Value::as_array);
+            for block in blocks.into_iter().flatten() {
+                match block.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        let text = short(block.get("text").and_then(Value::as_str).unwrap_or(""), 240);
+                        if !text.is_empty() {
+                            out.push(AgentMessage::Progress { text });
+                        }
+                    }
+                    Some("tool_use") => {
+                        let name = block.get("name").and_then(Value::as_str).unwrap_or("tool");
+                        let input = block.get("input").cloned().unwrap_or(Value::Null);
+                        out.push(AgentMessage::Progress { text: describe_tool(name, &input) });
+                    }
+                    _ => {}
+                }
+            }
+            if out.is_empty() { Parsed::Ignored } else { Parsed::Messages(out) }
+        }
+        Some("result") => {
+            let subtype = v.get("subtype").and_then(Value::as_str).unwrap_or("");
+            let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+            let outcome = match subtype {
+                "error_max_turns" => RunOutcome::HitTurnCap,
+                "error_max_budget_usd" => RunOutcome::HitCostCap,
+                "success" if !is_error => RunOutcome::Completed,
+                other => RunOutcome::Failed {
+                    reason: v
+                        .get("result")
+                        .and_then(Value::as_str)
+                        .map(|r| short(r, 300))
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or_else(|| format!("the command ended with {other}")),
+                },
+            };
+            Parsed::Result {
+                outcome,
+                session_id: v.get("session_id").and_then(Value::as_str).map(String::from),
+                cost_usd: v.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
+                turns: v.get("num_turns").and_then(Value::as_u64).unwrap_or(0) as u32,
+            }
+        }
+        _ => Parsed::Ignored,
+    }
+}
+
+fn not_found(e: std::io::Error) -> EngineError {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        EngineError::Agent(
+            "the `claude` command was not found. Fix: install Claude Code and sign in by running `claude` once in a terminal.".into(),
+        )
+    } else {
+        EngineError::Agent(e.to_string())
+    }
+}
+
+impl AgentRunner for ClaudeRunner {
+    fn run(
+        &self,
+        request: &RunRequest,
+        sink: &mut dyn FnMut(AgentMessage) -> bool,
+    ) -> Result<RunResult, EngineError> {
+        let env = build_env(request, &|n| std::env::var(n).ok())?;
+        let mut child = Command::new("claude")
+            .args(build_args(request))
+            .current_dir(&request.cwd)
+            .env_clear()
+            .envs(env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(not_found)?;
+        let pid = child.id();
+        self.running.lock().unwrap().insert(request.card, pid);
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(request.prompt.as_bytes());
+        }
+        // Drain stderr on its own thread so a chatty child never blocks; keep the tail.
+        let stderr = child.stderr.take();
+        let tail = std::thread::spawn(move || {
+            let mut lines: Vec<String> = vec![];
+            if let Some(e) = stderr {
+                for line in BufReader::new(e).lines().map_while(Result::ok) {
+                    lines.push(line);
+                    if lines.len() > 20 {
+                        lines.remove(0);
+                    }
+                }
+            }
+            lines.join("\n")
+        });
+
+        let mut session_id = request.resume_session.clone();
+        let mut final_result: Option<(RunOutcome, f64, u32)> = None;
+        let mut stopped_by_sink = false;
+        let stdout = child.stdout.take().expect("piped stdout");
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            match parse_line(&line) {
+                Parsed::Messages(messages) => {
+                    for message in messages {
+                        if let AgentMessage::Session { id } = &message {
+                            session_id = Some(id.clone());
+                        }
+                        if !sink(message) && !stopped_by_sink {
+                            stopped_by_sink = true;
+                            interrupt(pid);
+                        }
+                    }
+                }
+                Parsed::Result { outcome, session_id: s, cost_usd, turns } => {
+                    if s.is_some() {
+                        session_id = s;
+                    }
+                    // The totals go through the sink too, so the engine can enforce its caps.
+                    if !sink(AgentMessage::Usage { cost_usd, turns }) && !stopped_by_sink {
+                        stopped_by_sink = true;
+                    }
+                    final_result = Some((outcome, cost_usd, turns));
+                }
+                Parsed::Ignored => {}
+            }
+        }
+        let status = child.wait().map_err(|e| EngineError::Agent(e.to_string()))?;
+        let stderr_tail = tail.join().unwrap_or_default();
+        self.running.lock().unwrap().remove(&request.card);
+        let asked_to_stop = {
+            let mut s = self.stopping.lock().unwrap();
+            let had = s.contains(&request.card);
+            s.retain(|c| *c != request.card);
+            had
+        };
+
+        let (outcome, cost_usd, turns) = match final_result {
+            Some(r) if !stopped_by_sink && !asked_to_stop => r,
+            Some((_, c, t)) => (RunOutcome::Stopped, c, t),
+            None if asked_to_stop || stopped_by_sink => (RunOutcome::Stopped, 0.0, 0),
+            None => (
+                RunOutcome::Failed {
+                    reason: format!(
+                        "the command ended ({status}) without a result. {}",
+                        short(&stderr_tail, 300)
+                    ),
+                },
+                0.0,
+                0,
+            ),
+        };
+        Ok(RunResult { outcome, session_id, cost_usd, turns })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> RunRequest {
+        RunRequest {
+            card: 7,
+            prompt: "do it".into(),
+            cwd: "/w".into(),
+            resume_session: None,
+            model: None,
+            max_turns: None,
+            max_budget_usd: None,
+            use_api_key: false,
+            allowed_env: vec![],
+            env: vec![],
+        }
+    }
+
+    #[test]
+    fn init_line_gives_the_session() {
+        let p = parse_line(r#"{"type":"system","subtype":"init","session_id":"abc"}"#);
+        assert_eq!(p, Parsed::Messages(vec![AgentMessage::Session { id: "abc".into() }]));
+    }
+
+    #[test]
+    fn assistant_text_and_tools_become_progress_lines() {
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Reading   the issue"},{"type":"tool_use","name":"Edit","input":{"file_path":"src/a.ts"}}]}}"#;
+        assert_eq!(
+            parse_line(line),
+            Parsed::Messages(vec![
+                AgentMessage::Progress { text: "Reading the issue".into() },
+                AgentMessage::Progress { text: "Edit: src/a.ts".into() },
+            ])
+        );
+    }
+
+    #[test]
+    fn result_lines_map_to_outcomes() {
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","total_cost_usd":1.5,"num_turns":4}"#;
+        assert_eq!(
+            parse_line(ok),
+            Parsed::Result { outcome: RunOutcome::Completed, session_id: Some("s".into()), cost_usd: 1.5, turns: 4 }
+        );
+        let turns = r#"{"type":"result","subtype":"error_max_turns","session_id":"s","total_cost_usd":1.0,"num_turns":30}"#;
+        assert!(matches!(parse_line(turns), Parsed::Result { outcome: RunOutcome::HitTurnCap, .. }));
+        let budget = r#"{"type":"result","subtype":"error_max_budget_usd","session_id":"s","total_cost_usd":5.0,"num_turns":3}"#;
+        assert!(matches!(parse_line(budget), Parsed::Result { outcome: RunOutcome::HitCostCap, .. }));
+        let bad = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in","session_id":"s"}"#;
+        assert!(matches!(
+            parse_line(bad),
+            Parsed::Result { outcome: RunOutcome::Failed { reason }, .. } if reason == "Not logged in"
+        ));
+    }
+
+    #[test]
+    fn noise_is_ignored() {
+        assert_eq!(parse_line("not json"), Parsed::Ignored);
+        assert_eq!(parse_line(r#"{"type":"stream_event"}"#), Parsed::Ignored);
+    }
+
+    #[test]
+    fn args_use_the_default_permission_mode_and_pass_the_caps_and_session() {
+        let mut r = request();
+        r.max_turns = Some(12);
+        r.max_budget_usd = Some(2.5);
+        r.resume_session = Some("sess".into());
+        r.model = Some("sonnet".into());
+        let args = build_args(&r).join(" ");
+        assert!(args.starts_with("-p --output-format stream-json --verbose"));
+        assert!(args.contains("--permission-mode default"));
+        assert!(args.contains("--max-turns 12 --max-budget-usd 2.50 --resume sess"));
+        assert!(!args.contains("bypass") && !args.contains("--bare"));
+        assert!(!args.contains("do it"), "the prompt goes through stdin");
+    }
+
+    fn lookup(name: &str) -> Option<String> {
+        Some(format!("value-of-{name}"))
+    }
+
+    #[test]
+    fn the_child_never_gets_a_credential_unless_the_api_key_switch_is_on() {
+        let mut r = request();
+        r.allowed_env = vec!["ANTHROPIC_API_KEY".into(), "CLAUDE_CODE_OAUTH_TOKEN".into(), "EXTRA".into()];
+        let env = build_env(&r, &lookup).unwrap();
+        let names: Vec<&str> = env.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"HOME") && names.contains(&"EXTRA"));
+        assert!(!names.contains(&"ANTHROPIC_API_KEY") && !names.contains(&"CLAUDE_CODE_OAUTH_TOKEN"));
+    }
+
+    #[test]
+    fn the_api_key_switch_passes_only_the_api_key_and_says_so_when_it_is_missing() {
+        let mut r = request();
+        r.use_api_key = true;
+        let env = build_env(&r, &lookup).unwrap();
+        assert!(env.contains(&("ANTHROPIC_API_KEY".into(), "value-of-ANTHROPIC_API_KEY".into())));
+        assert!(!env.iter().any(|(n, _)| n == "CLAUDE_CODE_OAUTH_TOKEN"));
+
+        let err = build_env(&r, &|_| None).unwrap_err();
+        assert!(err.to_string().contains("ANTHROPIC_API_KEY is not set"));
+    }
+
+    #[test]
+    fn card_variables_reach_the_child() {
+        let mut r = request();
+        r.env = vec![("FACTORY_DB_NAME".into(), "factory_card_7".into())];
+        assert!(build_env(&r, &lookup).unwrap().contains(&("FACTORY_DB_NAME".into(), "factory_card_7".into())));
+    }
+}

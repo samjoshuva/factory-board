@@ -176,11 +176,13 @@ pub struct LimitsSection {
     pub retries: u32,
     /// Cost cap per card, in US dollars.
     pub cost_usd_per_card: Option<f64>,
+    /// Agent turn cap per card.
+    pub max_turns_per_card: Option<u32>,
 }
 
 impl Default for LimitsSection {
     fn default() -> Self {
-        Self { concurrency: 1, retries: 2, cost_usd_per_card: None }
+        Self { concurrency: 1, retries: 2, cost_usd_per_card: None, max_turns_per_card: None }
     }
 }
 

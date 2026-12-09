@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
 use crate::connect;
-use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, RepoFiles, Store};
+use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::{
     BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress,
     EngineError, Event, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
@@ -48,11 +48,12 @@ pub struct Ports {
     pub clock: Arc<dyn Clock>,
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
+    pub worktrees: Arc<dyn Worktrees>,
 }
 
 pub struct Engine {
-    ports: Ports,
-    state: BoardState,
+    pub(crate) ports: Ports,
+    pub(crate) state: BoardState,
     /// Whether the GitHub adapter has been pointed at the saved repo in this run.
     connected: bool,
 }
@@ -160,7 +161,7 @@ impl Engine {
         EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board."))
     }
 
-    fn record(&self, next: &mut BoardState, card: CardId, kind: TimelineKind, text: impl Into<String>) {
+    pub(crate) fn record(&self, next: &mut BoardState, card: CardId, kind: TimelineKind, text: impl Into<String>) {
         let at = self.ports.clock.now_unix();
         next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
     }
@@ -200,11 +201,33 @@ impl Engine {
     /// The single entry point: apply a command, persist, return the events it caused.
     /// On error the state is unchanged.
     pub fn dispatch(&mut self, command: Command) -> Result<Vec<Event>, EngineError> {
+        self.dispatch_with(command, &mut |_| {})
+    }
+
+    /// Like [`Engine::dispatch`], but also hands each event to `emit` as it happens, so a
+    /// long command (an agent run) shows live progress before it returns.
+    pub fn dispatch_with(
+        &mut self,
+        command: Command,
+        emit: &mut dyn FnMut(&Event),
+    ) -> Result<Vec<Event>, EngineError> {
+        match command {
+            Command::StartRun { card, repo, prompt } => {
+                return self.run_blocking(card, &repo, prompt, false, emit);
+            }
+            Command::ResumeRun { card, repo } => {
+                return self.run_blocking(card, &repo, None, true, emit);
+            }
+            _ => {}
+        }
         let mut next = self.state.clone();
         let events = self.apply(&mut next, command)?;
         Self::refresh_derived(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
+        for e in &events {
+            emit(e);
+        }
         Ok(events)
     }
 
@@ -326,6 +349,8 @@ impl Engine {
                 }
                 Ok(vec![])
             }
+            Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
+            Command::StartRun { .. } | Command::ResumeRun { .. } => unreachable!("handled in dispatch_with"),
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();
                 if title.is_empty() {
