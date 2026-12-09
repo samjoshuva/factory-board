@@ -1,30 +1,24 @@
-import { useEffect, useState } from "react";
-import { Columns3, Inbox, Moon, Sun } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useEffect } from "react";
+import { ActivityView } from "@/components/ActivityView";
+import { CardDialog } from "@/components/CardDialog";
+import { CommandPalette } from "@/components/CommandPalette";
 import { ConnectRepo } from "@/components/ConnectRepo";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
-import { RunRetroButton } from "@/components/RetroPanel";
-import { readRepoFolder } from "@/lib/repoFolder";
+import { RetroView } from "@/components/RetroView";
+import { RunActivity } from "@/components/RunActivity";
+import { ShortcutSheet } from "@/components/ShortcutSheet";
+import { Sidebar } from "@/components/Sidebar";
+import { SpecsView } from "@/components/SpecsView";
+import { Toaster } from "@/components/ui/sonner";
+import { AppTooltipProvider } from "@/components/ui/tooltip";
+import { AutopilotProvider } from "@/lib/autopilot";
+import { BoardProvider } from "@/lib/board";
 import { engine } from "@/lib/engine";
-
-type View = "review" | "kanban";
-
-const VIEWS: { key: View; label: string; icon: typeof Inbox }[] = [
-  { key: "review", label: "Morning review", icon: Inbox },
-  { key: "kanban", label: "Kanban", icon: Columns3 },
-];
-
-function useTheme() {
-  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
-  const toggle = () => {
-    const next = !dark;
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("theme", next ? "dark" : "light");
-    setDark(next);
-  };
-  return { dark, toggle };
-}
+import { readRepoFolder } from "@/lib/repoFolder";
+import { useRoute } from "@/lib/route";
+import { useTheme } from "@/lib/theme";
+import { UiProvider, useUi } from "@/lib/ui";
 
 /** The clock: every ten minutes, ask the engine to start the fortnightly Retro if one is due. */
 function useRetroClock() {
@@ -39,41 +33,44 @@ function useRetroClock() {
   }, []);
 }
 
-export function App() {
-  const { dark, toggle } = useTheme();
+function Shell() {
+  const { view } = useRoute();
+  const { activityOpen } = useUi();
+  const theme = useTheme();
   useRetroClock();
-  const [view, setView] = useState<View>("review");
+  // Pages swap at once: no transition wrapper around the view.
   return (
-    <div className="flex h-screen flex-col p-2">
-      <main className="flex flex-1 flex-col overflow-hidden rounded-lg border bg-background shadow-card">
-        <header className="flex items-center justify-between gap-4 border-b px-6 py-3">
-          <nav aria-label="Views" className="flex items-center gap-1">
-            {VIEWS.map(({ key, label, icon: Icon }) => (
-              <Button
-                key={key}
-                variant={view === key ? "secondary" : "ghost"}
-                size="sm"
-                aria-current={view === key ? "page" : undefined}
-                onClick={() => setView(key)}
-              >
-                <Icon />
-                {label}
-              </Button>
-            ))}
-          </nav>
-          <ConnectRepo />
-          <RunRetroButton />
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
-            onClick={toggle}
-          >
-            {dark ? <Sun /> : <Moon />}
-          </Button>
-        </header>
-        {view === "review" ? <MorningReview /> : <Kanban />}
-      </main>
+    <div className="flex h-screen bg-canvas text-foreground">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 gap-2 py-2 pr-2">
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
+          {view === "review" && <MorningReview />}
+          {view === "kanban" && <Kanban />}
+          {view === "specs" && <SpecsView />}
+          {view === "activity" && <ActivityView />}
+          {view === "retro" && <RetroView />}
+        </main>
+        {activityOpen && <RunActivity />}
+      </div>
+      <CardDialog />
+      <CommandPalette />
+      <ShortcutSheet />
+      <ConnectRepo />
+      <Toaster theme={theme.resolved} />
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <AppTooltipProvider>
+      <BoardProvider>
+        <UiProvider>
+          <AutopilotProvider>
+            <Shell />
+          </AutopilotProvider>
+        </UiProvider>
+      </BoardProvider>
+    </AppTooltipProvider>
   );
 }

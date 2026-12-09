@@ -1,0 +1,731 @@
+import type {
+  Activity,
+  AutopilotAction,
+  AutopilotHeld,
+  AutopilotStatus,
+  Card,
+  CardPage,
+  ConfigDraft,
+  CriterionState,
+  Engine,
+  GateDecision,
+  Kanban,
+  MorningReview,
+  NeedsYou,
+  Phase,
+  SpecProgress,
+  TimelineEntry,
+  TimelineKind,
+} from "../engine";
+import { pageOf, seedBoard, type Rec } from "./seed";
+
+const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
+
+const clone = <T>(value: T): T => structuredClone(value);
+const delay = <T>(value: T, ms = 90): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), ms));
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+/** One finished build or planning run in the demo ledger (what the engine keeps in `BoardState.ledger`). */
+interface LedgerEntry {
+  card: number;
+  at: number;
+  kind: "build" | "plan";
+  cost: number;
+  turns: number;
+  secs: number;
+}
+
+const DAY = 86400;
+const CONCURRENCY = 2;
+const BUILD_TICKS = 3;
+
+/**
+ * The in-browser stand-in for the Tauri engine, over a seeded in-memory board. It implements the
+ * same `engine` surface, so the whole UI can be driven in a plain browser. Nothing is persisted.
+ */
+export function createMock() {
+  // `?demo=empty` starts from an empty board, to see the first-visit state.
+  const empty = new URLSearchParams(location.search).get("demo") === "empty";
+  const seed = empty ? { recs: [], readyOrder: [], nextId: 1 } : seedBoard(nowSec());
+  const recs = new Map<number, Rec>(seed.recs.map((r) => [r.card.id, r]));
+  let readyOrder = [...seed.readyOrder];
+  let nextId = seed.nextId;
+  let configs: ConfigDraft[] = [];
+
+  // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
+  const t0 = nowSec();
+  const ago = (days: number, hours = 0) => t0 - days * DAY - hours * 3600;
+  const ledger: LedgerEntry[] = empty
+    ? []
+    : [
+        { card: 4, at: ago(8), kind: "build", cost: 0.84, turns: 31, secs: 1900 },
+        { card: 4, at: ago(7, 3), kind: "build", cost: 0.52, turns: 22, secs: 1200 },
+        { card: 5, at: ago(5, 20), kind: "plan", cost: 0.15, turns: 7, secs: 240 },
+        { card: 9, at: ago(4, 20), kind: "build", cost: 0.93, turns: 36, secs: 2300 },
+        { card: 9, at: ago(3, 10), kind: "build", cost: 0.61, turns: 24, secs: 1500 },
+        { card: 6, at: ago(3), kind: "plan", cost: 0.12, turns: 6, secs: 200 },
+        { card: 11, at: ago(3), kind: "build", cost: 0.77, turns: 29, secs: 1700 },
+        { card: 13, at: ago(2, 12), kind: "build", cost: 0.71, turns: 27, secs: 1600 },
+        { card: 17, at: ago(2, 2), kind: "build", cost: 0.48, turns: 40, secs: 2600 },
+        { card: 10, at: ago(1, 3), kind: "plan", cost: 0.1, turns: 5, secs: 150 },
+        { card: 8, at: ago(1, 5), kind: "build", cost: 1.21, turns: 44, secs: 2900 },
+        { card: 13, at: ago(0, 9), kind: "build", cost: 0.39, turns: 15, secs: 900 },
+        { card: 11, at: ago(0, 6), kind: "build", cost: 0.66, turns: 26, secs: 1500 },
+        { card: 20, at: ago(0, 4), kind: "build", cost: 0.31, turns: 12, secs: 800 },
+      ];
+
+  // Autopilot: a project switch plus the actions it took; the simulated tick lives further down.
+  const ap = { enabled: false, repo: null as string | null, lastTickAt: null as number | null, did: [] as AutopilotAction[] };
+  const statusListeners = new Set<(s: AutopilotStatus) => void>();
+  const needsListeners = new Set<(n: NeedsYou) => void>();
+
+  const get = (id: number): Rec => {
+    const r = recs.get(id);
+    if (!r) throw new Error(`Card #${id} does not exist on this board`);
+    return r;
+  };
+  const log = (r: Rec, kind: TimelineKind, text: string, delivered = true) => {
+    r.timeline.push({ at: nowSec(), kind, text, delivered });
+  };
+  const place = (r: Rec, phase: Phase, status: Card["status"]) => {
+    r.card.phase = phase;
+    r.card.status = status;
+    readyOrder = readyOrder.filter((id) => id !== r.card.id);
+    if (phase === "ready") readyOrder.push(r.card.id);
+  };
+  const create = (partial: Omit<Card, "id" | "created_at">, over: Partial<Rec> = {}, fixedId?: number): Rec => {
+    const id = fixedId ?? nextId++;
+    const card: Card = { ...partial, id, created_at: nowSec() };
+    const r: Rec = {
+      card,
+      criteria: [],
+      timeline: [],
+      plan: null,
+      proving: null,
+      pr: null,
+      pending: null,
+      gated: [],
+      gateApproved: false,
+      retro: null,
+      carries: [],
+      parent: null,
+      ...over,
+    };
+    recs.set(id, r);
+    if (card.phase === "ready") readyOrder.push(id);
+    return r;
+  };
+  const cards = () => [...recs.values()].map((r) => r.card);
+
+  // A running card keeps reporting progress, so the activity panel has something live to show.
+  const progress = [
+    "Editing src/components/Onboarding.tsx.",
+    "Running the onboarding scenarios again.",
+    "Fixing a failing assertion in the summary step.",
+    "Re-running the checks.",
+    "Writing the Proof screenshots.",
+  ];
+  let tick = 0;
+  setInterval(() => {
+    for (const r of recs.values()) {
+      if (r.card.status !== "running" || r.card.phase !== "building") continue;
+      // While autopilot drives the board its own tick reports progress.
+      if (ap.enabled) continue;
+      log(r, { type: "run_progress" }, progress[tick % progress.length]);
+    }
+    tick += 1;
+  }, 7000);
+
+  const review = (): MorningReview => {
+    const all = cards();
+    const taken = new Set<number>();
+    const pick = (test: (c: Card) => boolean) => {
+      const list = all.filter((c) => !taken.has(c.id) && test(c));
+      list.forEach((c) => taken.add(c.id));
+      return list;
+    };
+    const needs_you = pick((c) => c.status === "needs_you");
+    const failed = pick((c) => c.status === "failed");
+    const inbox_ideas = pick((c) => c.phase === "inbox" && c.kind === "idea" && c.status === "idle");
+    const ready = readyOrder.map((id) => recs.get(id)!.card).filter((c) => !taken.has(c.id) && c.phase === "ready");
+    ready.forEach((c) => taken.add(c.id));
+    const in_review = pick((c) => c.phase === "review" && c.status === "idle");
+    const running = pick((c) => c.status === "running");
+    return clone({ needs_you, failed, inbox_ideas, ready, running, in_review });
+  };
+
+  const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
+
+  // --- Autopilot (simulated) ---
+  const buildTicks = new Map<number, number>();
+  const progressNow = (r: Rec) => progress[(buildTicks.get(r.card.id) ?? 0) % progress.length];
+  const notice = (r: Rec, reason: string) => needsListeners.forEach((l) => l({ card: r.card.id, reason }));
+  const did = (r: Rec, action: string, text: string) => {
+    log(r, { type: "autopilot" }, text);
+    ap.did.push({ at: nowSec(), card: r.card.id, action, text });
+    if (ap.did.length > 20) ap.did.shift();
+  };
+
+  const activeSlots = () => cards().filter((c) => c.status === "running" && (c.phase === "building" || c.phase === "proving")).length;
+
+  const whyWaiting = (r: Rec): string => {
+    if (r.pending) return `Blocked at a gate: ${r.pending.action}. Your decision resumes the run.`;
+    if (r.card.status === "failed") {
+      const last = [...r.timeline].reverse().find((e) => e.kind.type !== "autopilot");
+      return last ? last.text : "A run failed.";
+    }
+    if (r.plan?.state === "proposed") return "Its plan waits for your approval.";
+    if (r.card.phase === "proving") {
+      const open = unprovedOf(r);
+      return open.length > 0
+        ? `Ready to send to review, but criteria ${open.map((c) => c.number).join(", ")} are not proved.`
+        : "Ready to send to review.";
+    }
+    return "It needs a decision from you.";
+  };
+
+  const heldReason = (r: Rec): string | null => {
+    const { card } = r;
+    if (card.status === "needs_you" || card.status === "failed" || card.status === "running") return null;
+    if (card.kind === "idea") return "An idea: you promote it to a ticket first.";
+    if (card.phase === "ready") return `Waiting for a free slot (${CONCURRENCY} at a time).`;
+    if (card.phase === "review" && r.pr) return `Pull request #${r.pr.number} is open. Merging is yours.`;
+    if (card.phase === "review") return "Waiting for you to send it to a pull request.";
+    return null;
+  };
+
+  const apStatus = (): AutopilotStatus => {
+    const all = [...recs.values()];
+    const waiting_on_you: AutopilotHeld[] = all
+      .filter((r) => r.card.status === "needs_you" || r.card.status === "failed")
+      .map((r) => ({ card: r.card.id, title: r.card.title, reason: whyWaiting(r) }));
+    const held: AutopilotHeld[] = ap.enabled
+      ? all.flatMap((r) => {
+          const reason = heldReason(r);
+          return reason && r.card.kind !== "spec" && r.card.kind !== "retro" ? [{ card: r.card.id, title: r.card.title, reason }] : [];
+        })
+      : [];
+    return clone({
+      enabled: ap.enabled,
+      from_config: false,
+      repo: ap.repo,
+      last_tick_at: ap.lastTickAt,
+      did: ap.did,
+      waiting_on_you,
+      held,
+    });
+  };
+  const pushStatus = () => {
+    const s = apStatus();
+    statusListeners.forEach((l) => l(s));
+  };
+
+  /** One pass: each card gets at most one step, and nothing ever passes a founder gate. */
+  const autopilotTick = () => {
+    if (!ap.enabled) return;
+    const touched = new Set<number>();
+    const all = [...recs.values()];
+
+    // Proving that was running finishes; the card then waits for the founder to send it to review.
+    for (const r of all.filter((x) => x.card.phase === "proving" && x.card.status === "running")) {
+      const number = (r.proving?.runs.length ?? 0) + 1;
+      r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] };
+      r.proving.runs.push({
+        number,
+        at: nowSec(),
+        checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+        proofs: [],
+        passed: true,
+        explanation: null,
+      });
+      r.card.status = "needs_you";
+      log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
+      did(r, "proving_passed", "Autopilot stopped here: Proving passed, ready to send to review. Sending it is yours.");
+      notice(r, "Ready to send to review.");
+      touched.add(r.card.id);
+    }
+
+    // Building cards report progress, and a clean finished build moves to Proving (the agent edge).
+    for (const r of all.filter((x) => x.card.phase === "building" && x.card.status === "running" && !touched.has(x.card.id))) {
+      const n = (buildTicks.get(r.card.id) ?? 0) + 1;
+      buildTicks.set(r.card.id, n);
+      if (n < BUILD_TICKS) {
+        log(r, { type: "run_progress" }, progressNow(r));
+        continue;
+      }
+      buildTicks.delete(r.card.id);
+      const started = [...r.timeline].reverse().find((e) => e.kind.type === "run_started")?.at ?? nowSec() - 60;
+      ledger.push({ card: r.card.id, at: nowSec(), kind: "build", cost: 0.4 + 0.07 * n, turns: 14 + 3 * n, secs: Math.max(1, nowSec() - started) });
+      log(r, { type: "run_ended" }, "The build finished cleanly.");
+      place(r, "proving", "idle");
+      log(r, { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent.");
+      did(r, "moved_to_proving", "Autopilot moved this to Proving because the build finished cleanly.");
+      touched.add(r.card.id);
+    }
+
+    // Proving starts for builds that have not been proved yet.
+    for (const r of all.filter((x) => x.card.phase === "proving" && x.card.status === "idle" && !touched.has(x.card.id))) {
+      if (activeSlots() >= CONCURRENCY) break;
+      r.card.status = "running";
+      log(r, { type: "proving_started" }, "Proving started: running the Checks.");
+      did(r, "proving_started", "Autopilot ran Proving on the finished build.");
+      touched.add(r.card.id);
+    }
+
+    // Ready cards start building in the founder's order while a slot is free.
+    for (const id of [...readyOrder]) {
+      if (activeSlots() >= CONCURRENCY) break;
+      const r = get(id);
+      if (r.card.kind !== "ticket" || touched.has(id)) continue;
+      place(r, "building", "running");
+      log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
+      buildTicks.set(id, 0);
+      log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
+      log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
+      did(r, "build_started", "Autopilot started the build.");
+      touched.add(id);
+    }
+
+    // A Ticket in Planning with no plan gets one drafted; approving it stays with the founder.
+    for (const r of all.filter((x) => x.card.phase === "planning" && x.card.kind === "ticket" && x.card.status === "idle" && !x.plan)) {
+      r.plan = {
+        summary: "Read the affected modules, change them in two steps, and add a test for each criterion.",
+        proof_kinds: ["behaviour_or_data"],
+        pr_group: [r.card.id],
+        state: "proposed",
+        notes: [],
+        approved_at: null,
+      };
+      r.card.status = "needs_you";
+      log(r, { type: "plan_drafted" }, "The planning agent drafted a plan.");
+      did(r, "plan_drafted", "Autopilot drafted a plan. Approving it is yours.");
+      notice(r, "A plan is ready for your approval.");
+    }
+
+    ap.lastTickAt = nowSec();
+    pushStatus();
+  };
+
+  let apTimer: ReturnType<typeof setInterval> | null = null;
+  let apKick: ReturnType<typeof setTimeout> | null = null;
+  const stopTimers = () => {
+    if (apTimer) clearInterval(apTimer);
+    if (apKick) clearTimeout(apKick);
+    apTimer = null;
+    apKick = null;
+  };
+
+  // --- Activity, derived from the demo board and its ledger ---
+  const activityNow = (): Activity => {
+    const now = nowSec();
+    const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
+    const today0 = dayStart(now);
+    const sum = (list: LedgerEntry[]) => Math.round(list.reduce((n, e) => n + e.cost, 0) * 100) / 100;
+    const week = ledger.filter((e) => e.at >= today0 - 6 * DAY);
+    const all = [...recs.values()];
+    type Moved = Extract<TimelineKind, { type: "moved" }>;
+
+    const cardsAct = all
+      .map((r) => {
+        const mine = ledger.filter((e) => e.card === r.card.id);
+        const moves = r.timeline.filter((e) => e.kind.type === "moved");
+        const trail: { phase: Phase; from: number }[] = [];
+        if (moves.length === 0) trail.push({ phase: r.card.phase, from: r.card.created_at });
+        else {
+          trail.push({ phase: (moves[0].kind as Moved).from, from: r.card.created_at });
+          for (const m of moves) trail.push({ phase: (m.kind as Moved).to, from: m.at });
+        }
+        const phase_secs = trail.map((t, i) => ({ phase: t.phase, secs: Math.max(0, (trail[i + 1]?.from ?? now) - t.from) }));
+        return {
+          card: r.card.id,
+          title: r.card.title,
+          phase: r.card.phase,
+          cost_usd: Math.round(mine.reduce((n, e) => n + e.cost, 0) * 100) / 100,
+          turns: mine.reduce((n, e) => n + e.turns, 0),
+          agent_runs: mine.length,
+          proving_runs: r.proving?.runs.length ?? 0,
+          phase_secs,
+        };
+      })
+      .filter((c) => c.agent_runs > 0 || c.proving_runs > 0)
+      .sort((a, b) => b.cost_usd - a.cost_usd);
+
+    const runs_per_day = Array.from({ length: 14 }, (_, i) => {
+      const start = today0 - (13 - i) * DAY;
+      const inDay = (t: number) => t >= start && t < start + DAY;
+      return {
+        day: new Date(start * 1000).toISOString().slice(0, 10),
+        agent_runs: ledger.filter((e) => inDay(e.at)).length,
+        proving_runs: all.reduce((n, r) => n + (r.proving?.runs.filter((x) => inDay(x.at)).length ?? 0), 0),
+      };
+    });
+
+    const results = all.flatMap((r) => r.proving?.runs.flatMap((x) => x.checks) ?? []).filter((c) => c.status !== "skipped");
+    const shipped = all.filter((r) => r.card.phase === "shipped" && (r.card.kind === "idea" || r.card.kind === "ticket"));
+    const spans = shipped.flatMap((r) => {
+      const end = [...r.timeline].reverse().find((e) => e.kind.type === "pull_request_merged")?.at;
+      return end ? [end - r.card.created_at] : [];
+    });
+
+    return clone({
+      running: all
+        .filter((r) => r.card.status === "running")
+        .map((r) => ({
+          card: r.card.id,
+          title: r.card.title,
+          phase: r.card.phase,
+          started_at: [...r.timeline].reverse().find((e) => e.kind.type === "run_started" || e.kind.type === "proving_started")?.at ?? null,
+          progress: r.timeline.filter((e) => e.kind.type === "run_progress").slice(-3).map((e) => e.text),
+        })),
+      spend: { today: sum(ledger.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(ledger) },
+      cards: cardsAct,
+      runs_per_day,
+      check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
+      avg_inbox_to_shipped_secs: spans.length === 0 ? null : spans.reduce((n, x) => n + x, 0) / spans.length,
+    });
+  };
+
+  const engine: Engine = {
+    startRun: async (card, _repo, _prompt, resume) => {
+      const r = get(card);
+      r.card.status = "running";
+      log(r, { type: "run_started" }, resume ? "Resumed from the stored session." : "Started a fresh run.");
+      setTimeout(() => {
+        ledger.push({ card, at: nowSec(), kind: "build", cost: 0.35, turns: 13, secs: 4 });
+        log(r, { type: "run_ended" }, "The build finished cleanly.");
+        place(r, "proving", "idle");
+        log(r, { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent.");
+      }, 4000);
+      return delay(undefined);
+    },
+    runRetro: async (_repo, onlyIfDue) => {
+      if (onlyIfDue) return delay(false, 10);
+      const r = create(
+        { title: `Retro: run on demand`, kind: "retro", phase: "review", status: "running" },
+        { timeline: [{ at: nowSec(), kind: { type: "run_started" }, text: "The Retro agent is reading the board's records.", delivered: true }] },
+      );
+      setTimeout(() => {
+        const first = [...recs.values()].find((x) => x.card.id === 15)?.retro;
+        if (first) {
+          r.retro = { ...clone(first), at: nowSec() };
+          r.retro.proposals = r.retro.proposals.map((p) => ({ ...p, state: "proposed" as const, change: null, idea: null }));
+        }
+        place(r, "review", "needs_you");
+        log(r, { type: "run_ended" }, "Retro report ready.");
+      }, 2500);
+      return delay(true);
+    },
+    approveProposal: async (retro, number) => {
+      const r = get(retro);
+      const p = r.retro?.proposals.find((x) => x.number === number);
+      if (!p) throw new Error(`Proposal ${number} is not on Retro #${retro}`);
+      p.state = "approved";
+      if (p.target.type === "follow_up_idea") {
+        const idea = create({ title: p.target.title, kind: "idea", phase: "inbox", status: "idle" }, {
+          timeline: [{ at: nowSec(), kind: { type: "captured" }, text: `Captured from Retro #${retro}.`, delivered: true }],
+        });
+        p.idea = idea.card.id;
+      }
+      return delay(undefined);
+    },
+    rejectProposal: async (retro, number) => {
+      const p = get(retro).retro?.proposals.find((x) => x.number === number);
+      if (!p) throw new Error(`Proposal ${number} is not on Retro #${retro}`);
+      p.state = "rejected";
+      return delay(undefined);
+    },
+    shipRetroChanges: async (retro, repo) => {
+      const r = get(retro);
+      const todo = r.retro?.proposals.filter((p) => p.state === "approved" && p.change === null && p.idea === null && p.project === repo) ?? [];
+      if (todo.length === 0) throw new Error("No approved changes are waiting for this project");
+      const t = create({ title: `Retro changes: ${todo.length} approved`, kind: "ticket", phase: "building", status: "running" });
+      todo.forEach((p) => (p.change = t.card.id));
+      log(t, { type: "run_started" }, "Making the approved Retro changes in a worktree.");
+      return delay(undefined);
+    },
+    planCard: async (card) => {
+      const r = get(card);
+      r.card.status = "running";
+      log(r, { type: "run_started" }, "The planning agent started reading the repo.");
+      setTimeout(() => {
+        r.plan = {
+          summary: "Read the affected modules, change them in two steps, and add a test for each criterion.",
+          proof_kinds: ["behaviour_or_data"],
+          pr_group: [card],
+          state: "proposed",
+          notes: r.plan?.notes ?? [],
+          approved_at: null,
+        };
+        r.card.status = "needs_you";
+        log(r, { type: "plan_drafted" }, "The planning agent drafted a plan.");
+      }, 1800);
+      return delay(undefined);
+    },
+    approvePlan: async (card) => {
+      const r = get(card);
+      if (!r.plan) throw new Error("This card has no plan to approve");
+      r.plan.state = "approved";
+      r.plan.approved_at = nowSec();
+      place(r, "ready", "idle");
+      log(r, { type: "plan_approved" }, "You approved the plan. The card is Ready.");
+      return delay(undefined);
+    },
+    denyPlan: async (card, note) => {
+      const r = get(card);
+      if (!r.plan) throw new Error("This card has no plan to send back");
+      r.plan.state = "denied";
+      r.plan.notes.push(note || "(no note)");
+      r.card.status = "idle";
+      log(r, { type: "plan_denied" }, note ? `You sent the plan back: ${note}` : "You sent the plan back.");
+      return delay(undefined);
+    },
+    moveInReady: async (card, direction) => {
+      const i = readyOrder.indexOf(card);
+      if (i < 0) throw new Error(`#${card} is not in Ready`);
+      const j = direction === "up" ? i - 1 : i + 1;
+      if (j < 0 || j >= readyOrder.length) return delay(undefined);
+      [readyOrder[i], readyOrder[j]] = [readyOrder[j], readyOrder[i]];
+      return delay(undefined, 40);
+    },
+    runBuilder: async () => {
+      const started: number[] = [];
+      for (const id of [...readyOrder]) {
+        if (started.length >= 2) break;
+        const r = get(id);
+        place(r, "building", "running");
+        log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
+        log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
+        log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
+        started.push(id);
+      }
+      return delay(started, 200);
+    },
+    runProving: async (card) => {
+      const r = get(card);
+      r.card.status = "running";
+      log(r, { type: "proving_started" }, "Proving started: running the Checks.");
+      setTimeout(() => {
+        const number = (r.proving?.runs.length ?? 0) + 1;
+        r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] };
+        r.proving.runs.push({
+          number,
+          at: nowSec(),
+          checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+          proofs: [],
+          passed: true,
+          explanation: null,
+        });
+        r.proving.stopped = null;
+        r.card.status = "needs_you";
+        log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
+      }, 1500);
+      return delay(undefined);
+    },
+    sendToReview: async (card, approveUnproved) => {
+      const r = get(card);
+      const unproved = unprovedOf(r);
+      if (unproved.length > 0 && !approveUnproved) {
+        throw new Error(`Criteria ${unproved.map((c) => c.number).join(", ")} are not proved. Approve sending them anyway.`);
+      }
+      if (unproved.length > 0) log(r, { type: "unproved_approved" }, `You approved criteria ${unproved.map((c) => c.number).join(", ")} without proof.`);
+      place(r, "review", "idle");
+      log(r, { type: "moved", from: "proving", to: "review", by: "founder" }, "Sent to Review by you.");
+      return delay(undefined);
+    },
+    openPullRequest: async (card) => {
+      const r = get(card);
+      const id = nextId++;
+      const review = create(
+        { title: `Pull request #${id}: ${r.card.title}`, kind: "review", phase: "review", status: "idle" },
+        {
+          carries: [card],
+          pr: {
+            number: id,
+            url: `https://github.com/acme/factory-demo/pull/${id}`,
+            branch: `board/card-${card}`,
+            base: "main",
+            draft: true,
+            lead: card,
+            tickets: [card],
+            updates: 0,
+          },
+        },
+        id,
+      );
+      r.pr = review.pr;
+      log(r, { type: "pull_request_opened" }, `Draft pull request #${id} opened.`);
+      return delay(undefined);
+    },
+    updatePullRequest: async (card) => {
+      const r = get(card);
+      if (!r.pr) throw new Error("This card has no pull request yet");
+      r.pr.updates += 1;
+      log(r, { type: "pull_request_updated" }, `Pull request #${r.pr.number} updated after a rework.`);
+      return delay(undefined);
+    },
+    approveMergeGate: async (card) => {
+      const r = get(card);
+      r.gateApproved = true;
+      log(r, { type: "merge_gate_approved" }, "You approved the gated paths for merging.");
+      return delay(undefined);
+    },
+    mergePullRequest: async (card) => {
+      const r = get(card);
+      if (!r.pr) throw new Error("This card has no pull request");
+      if (r.gated.length > 0 && !r.gateApproved) {
+        log(r, { type: "merge_refused" }, "GitHub refused the merge: required status check has not passed.");
+        return delay([{ type: "merge_refused", reason: "Required status check has not passed." }]);
+      }
+      place(r, "shipped", "idle");
+      log(r, { type: "pull_request_merged" }, `Merged pull request #${r.pr.number}.`);
+      for (const id of r.carries) {
+        const t = recs.get(id);
+        if (t) {
+          place(t, "shipped", "idle");
+          log(t, { type: "pull_request_merged" }, `Merged with pull request #${r.pr.number}.`);
+        }
+      }
+      return delay([{ type: "pull_request_merged" }]);
+    },
+    proofBytes: async () => delay(null, 10),
+    proofText: async (_card, _run, name) => delay(`$ ${name}\n(demo data: the full log is not stored)`, 10),
+    cardPage: async (card) => {
+      const r = get(card);
+      const page: CardPage = pageOf(r);
+      page.carries = r.carries.map((id) => get(id).card);
+      return delay(clone(page), 110);
+    },
+    decideGate: async (card, _repo, decision: GateDecision) => {
+      const r = get(card);
+      if (!r.pending) throw new Error("Nothing is waiting for a decision on this card");
+      r.pending = null;
+      if (decision.type === "deny") {
+        r.card.status = "idle";
+        log(r, { type: "gate_decision" }, `You denied it: ${decision.note || "no note"}`);
+      } else {
+        r.card.status = "running";
+        log(r, { type: "gate_decision" }, decision.type === "approve_once" ? "You approved it once. The run resumes." : "You approved it for this card. The run resumes.");
+      }
+      return delay(undefined);
+    },
+    addComment: async (card, text) => {
+      log(get(card), { type: "comment" }, text, false);
+      return delay(undefined);
+    },
+    setCriterion: async (card, number, state: CriterionState, evidence) => {
+      const c = get(card).criteria.find((x) => x.number === number);
+      if (!c) throw new Error(`Criterion ${number} does not exist`);
+      c.state = state;
+      c.evidence = evidence;
+      log(get(card), { type: "criterion_updated" }, `Criterion ${number} is now ${state.replace("_", " ")}.`);
+      return delay(undefined);
+    },
+    pendingConfigs: async () => delay(clone(configs), 30),
+    proposeConfig: async (repo) => {
+      configs = [
+        {
+          repo,
+          text: '[project]\nname = "factory-demo"\n\n[checks]\nbuild = "pnpm build"\ntest = "cargo test"\n\n[merge]\nmethod = "squash"\n',
+          notes: ["Found a build script and a test script.", "No CI config found; Checks are read from package.json."],
+        },
+      ];
+      return delay(undefined);
+    },
+    approveConfig: async (repo) => {
+      configs = configs.filter((c) => c.repo !== repo);
+      return delay(undefined);
+    },
+    morningReview: async () => delay(review(), 120),
+    kanban: async () => {
+      const all = cards();
+      const k: Kanban = {
+        columns: PHASES.map((phase) => ({
+          phase,
+          cards: phase === "ready" ? readyOrder.map((id) => get(id).card).filter((c) => c.phase === "ready") : all.filter((c) => c.phase === phase),
+        })),
+        need_you: all.filter((c) => c.status === "needs_you").length,
+      };
+      return delay(clone(k), 120);
+    },
+    timeline: async (card): Promise<TimelineEntry[]> => delay(clone(get(card).timeline), 40),
+    moveCard: async (card, to) => {
+      const r = get(card);
+      if (r.card.phase === to) return delay(undefined, 30);
+      if (r.card.kind === "idea" && PHASES.indexOf(to) > PHASES.indexOf("planning")) {
+        const text = `#${card} is an idea. Promote it to a ticket with criteria before it moves past Planning.`;
+        log(r, { type: "move_refused", from: r.card.phase, to, by: "founder", reason: text }, `Refused: ${text}`);
+        throw new Error(text);
+      }
+      const from = r.card.phase;
+      place(r, to, to === "inbox" || to === "ready" || to === "review" || to === "shipped" ? "idle" : r.card.status === "running" ? "idle" : r.card.status);
+      log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
+      return delay(undefined, 60);
+    },
+    specs: async () => {
+      const out: SpecProgress[] = [...recs.values()]
+        .filter((r) => r.card.kind === "spec")
+        .map((spec) => {
+          const kids = [...recs.values()].filter((r) => r.parent === spec.card.id).map((r) => r.card);
+          return {
+            id: spec.card.id,
+            title: spec.card.title,
+            shipped: kids.filter((c) => c.phase === "shipped").length,
+            total: kids.length,
+            children: kids,
+          };
+        });
+      return delay(clone(out), 100);
+    },
+    promoteToTicket: async (card, criteria) => {
+      const r = get(card);
+      r.card.kind = "ticket";
+      place(r, "planning", "idle");
+      r.criteria = criteria.map((text, i) => ({ number: i + 1, text, state: "pending", evidence: null }));
+      log(r, { type: "promoted" }, `Promoted to a ticket with ${criteria.length} criteria.`);
+      return delay(undefined);
+    },
+    captureIdea: async (title) => {
+      const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" });
+      log(r, { type: "captured" }, `Captured: ${r.card.title}`);
+      return delay(undefined, 150);
+    },
+    connectRepo: async () => delay(undefined),
+    sync: async () => delay(undefined),
+  };
+  // `?demo=error` makes every read fail, to see the error states.
+  const broken = new URLSearchParams(location.search).get("demo") === "error";
+  const fail = () => Promise.reject(new Error("The demo engine is set to fail (?demo=error)"));
+  if (broken) {
+    for (const name of ["morningReview", "kanban", "specs", "cardPage", "timeline"] as const) {
+      (engine as Record<string, unknown>)[name] = fail;
+    }
+  }
+
+  return {
+    engine,
+    autopilot: {
+      set: async (repo: string, enabled: boolean): Promise<AutopilotStatus> => {
+        if (enabled && !repo.trim()) throw new Error("Connect a repo first: autopilot needs its factory.toml.");
+        stopTimers();
+        ap.enabled = enabled;
+        if (repo.trim()) ap.repo = repo.trim();
+        if (enabled) {
+          apKick = setTimeout(autopilotTick, 1200);
+          apTimer = setInterval(autopilotTick, 8000);
+        }
+        pushStatus();
+        return delay(apStatus(), 60);
+      },
+      status: async () => (broken ? fail() : delay(apStatus(), 40)),
+    },
+    activity: async () => (broken ? fail() : delay(activityNow(), 80)),
+    onStatus: (cb: (s: AutopilotStatus) => void) => {
+      statusListeners.add(cb);
+      return () => void statusListeners.delete(cb);
+    },
+    onNeedsYou: (cb: (n: NeedsYou) => void) => {
+      needsListeners.add(cb);
+      return () => void needsListeners.delete(cb);
+    },
+  };
+}

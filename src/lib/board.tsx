@@ -1,0 +1,218 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { engine, type Card, type Kanban, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
+
+export const PHASE_LABEL: Record<Phase, string> = {
+  inbox: "Inbox",
+  planning: "Planning",
+  ready: "Ready",
+  building: "Building",
+  proving: "Proving",
+  review: "Review",
+  shipped: "Shipped",
+};
+
+interface BoardState {
+  review: MorningReview | null;
+  kanban: Kanban | null;
+  specs: SpecProgress[] | null;
+  /** Set only while nothing has loaded yet. */
+  error: string | null;
+  /** Bumps whenever the board data changed, so card pages know to look again. */
+  version: number;
+  cards: Card[];
+  cardById: (id: number) => Card | undefined;
+  refresh: (force?: boolean) => Promise<void>;
+  /** Optimistic: the idea shows at once. Resolves false (and restores the caller's text) on failure. */
+  capture: (title: string) => Promise<boolean>;
+  /** Optimistic move with an Undo toast that moves the card back. */
+  move: (id: number, to: Phase) => Promise<boolean>;
+  /** Optimistic reorder inside Ready, from an index to an index. */
+  reorderReady: (id: number, toIndex: number) => Promise<boolean>;
+}
+
+const Ctx = createContext<BoardState | null>(null);
+
+export function useBoard(): BoardState {
+  const value = useContext(Ctx);
+  if (!value) throw new Error("useBoard needs a BoardProvider");
+  return value;
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function BoardProvider({ children }: { children: React.ReactNode }) {
+  const [review, setReview] = useState<MorningReview | null>(null);
+  const [kanban, setKanban] = useState<Kanban | null>(null);
+  const [specs, setSpecs] = useState<SpecProgress[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const last = useRef("");
+  // While an optimistic change is waiting for the engine, a poll must not overwrite it.
+  const pending = useRef(0);
+
+  const refresh = useCallback(async (force = false) => {
+    try {
+      const [r, k, s] = await Promise.all([engine.morningReview(), engine.kanban(), engine.specs()]);
+      if (pending.current > 0) return;
+      const sig = JSON.stringify([r, k, s]);
+      if (force && sig === last.current) setVersion((v) => v + 1);
+      if (sig !== last.current) {
+        last.current = sig;
+        setReview(r);
+        setKanban(k);
+        setSpecs(s);
+        setVersion((v) => v + 1);
+      }
+      setError(null);
+    } catch (e) {
+      setError(`Could not load the board: ${message(e)}. Check that the app is running, then try again.`);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), 5000);
+    const onFocus = () => void refresh();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refresh]);
+
+  const cards = useMemo(() => kanban?.columns.flatMap((c) => c.cards) ?? [], [kanban]);
+  const cardById = useCallback((id: number) => cards.find((c) => c.id === id), [cards]);
+
+  /** Runs `change` on the screen at once; on failure puts the previous screen back. */
+  const optimistic = useCallback(
+    async (apply: () => void, run: () => Promise<unknown>): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const before = { review, kanban };
+      pending.current += 1;
+      apply();
+      try {
+        await run();
+        pending.current -= 1;
+        last.current = "";
+        await refresh();
+        return { ok: true };
+      } catch (e) {
+        pending.current -= 1;
+        setReview(before.review);
+        setKanban(before.kanban);
+        last.current = "";
+        void refresh();
+        return { ok: false, error: message(e) };
+      }
+    },
+    [review, kanban, refresh],
+  );
+
+  const capture = useCallback(
+    async (title: string) => {
+      const text = title.trim();
+      if (!text) return false;
+      const temp: Card = { id: -Date.now(), title: text, phase: "inbox", status: "idle", kind: "idea", created_at: Date.now() / 1000 };
+      const result = await optimistic(
+        () => {
+          setReview((r) => (r ? { ...r, inbox_ideas: [...r.inbox_ideas, temp] } : r));
+          setKanban((k) =>
+            k ? { ...k, columns: k.columns.map((c) => (c.phase === "inbox" ? { ...c, cards: [...c.cards, temp] } : c)) } : k,
+          );
+        },
+        () => engine.captureIdea(text),
+      );
+      if (result.ok) toast.success("Idea captured", { description: `"${text}" is in the Inbox.` });
+      else toast.error("Could not capture the idea", { description: `${result.error} Your text is back in the box; try again.` });
+      return result.ok;
+    },
+    [optimistic],
+  );
+
+  const moveOnce = useCallback(
+    async (id: number, to: Phase) => {
+      return optimistic(
+        () =>
+          setKanban((k) => {
+            if (!k) return k;
+            const card = k.columns.flatMap((c) => c.cards).find((c) => c.id === id);
+            if (!card) return k;
+            return {
+              ...k,
+              columns: k.columns.map((c) => {
+                const rest = c.cards.filter((x) => x.id !== id);
+                return c.phase === to ? { ...c, cards: [...rest, { ...card, phase: to }] } : { ...c, cards: rest };
+              }),
+            };
+          }),
+        () => engine.moveCard(id, to),
+      );
+    },
+    [optimistic],
+  );
+
+  const move = useCallback(
+    async (id: number, to: Phase) => {
+      const from = cards.find((c) => c.id === id)?.phase;
+      if (!from || from === to) return false;
+      const result = await moveOnce(id, to);
+      if (!result.ok) {
+        toast.error(`Could not move #${id} to ${PHASE_LABEL[to]}`, {
+          description: `${result.error} The card stays in ${PHASE_LABEL[from]}.`,
+        });
+        return false;
+      }
+      toast.success(`#${id} moved to ${PHASE_LABEL[to]}`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void moveOnce(id, from).then((r) =>
+              r.ok
+                ? toast.success(`#${id} is back in ${PHASE_LABEL[from]}`)
+                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${PHASE_LABEL[to]}.` }),
+            );
+          },
+        },
+      });
+      return true;
+    },
+    [cards, moveOnce],
+  );
+
+  const reorderReady = useCallback(
+    async (id: number, toIndex: number) => {
+      const list = review?.ready ?? [];
+      const from = list.findIndex((c) => c.id === id);
+      if (from < 0 || from === toIndex) return false;
+      const steps = Math.abs(toIndex - from);
+      const direction = toIndex < from ? "up" : "down";
+      const reorder = (cs: Card[]) => {
+        const next = [...cs];
+        const [item] = next.splice(next.findIndex((c) => c.id === id), 1);
+        next.splice(toIndex, 0, item);
+        return next;
+      };
+      const result = await optimistic(
+        () => {
+          setReview((r) => (r ? { ...r, ready: reorder(r.ready) } : r));
+          setKanban((k) =>
+            k ? { ...k, columns: k.columns.map((c) => (c.phase === "ready" ? { ...c, cards: reorder(c.cards) } : c)) } : k,
+          );
+        },
+        async () => {
+          for (let i = 0; i < steps; i += 1) await engine.moveInReady(id, direction);
+        },
+      );
+      if (result.ok) toast.success(`#${id} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in Ready`);
+      else toast.error(`Could not reorder #${id}`, { description: `${result.error} The order is unchanged.` });
+      return result.ok;
+    },
+    [review, optimistic],
+  );
+
+  const value = useMemo<BoardState>(
+    () => ({ review, kanban, specs, error, version, cards, cardById, refresh, capture, move, reorderReady }),
+    [review, kanban, specs, error, version, cards, cardById, refresh, capture, move, reorderReady],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

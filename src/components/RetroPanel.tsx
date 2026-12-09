@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, History, Play, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { readRepoFolder } from "@/lib/repoFolder";
+import { useActions } from "@/lib/actions";
 import { cn } from "@/lib/utils";
-import { engine, type CardPage, type Proposal, type ProposalTarget, type Verdict } from "@/lib/engine";
+import type { CardPage, Proposal, ProposalTarget, Verdict } from "@/lib/engine";
 
-const heading = "font-mono text-xs uppercase tracking-wider text-muted-foreground";
+const heading = "font-mono text-xs uppercase tracking-widest text-muted-foreground";
 
 const TARGET_LABEL: Record<ProposalTarget["type"], string> = {
   rules_entry: "Rules-file entry",
@@ -37,61 +37,41 @@ const VERDICT_LABEL: Record<Verdict, string> = {
 };
 
 /** The "Run retro now" button. Starts the Retro in the background; it shows up under Needs you. */
-export function RunRetroButton({ variant = "ghost" }: { variant?: "ghost" | "secondary" }) {
+export function RunRetroButton({ variant = "outline" }: { variant?: "outline" | "default" | "ghost" }) {
+  const actions = useActions();
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const run = async () => {
-    const repo = readRepoFolder();
-    if (!repo) {
-      setNote("Enter the local folder of your repo on a Plan panel first, so the Retro knows the project.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await engine.runRetro(repo, false);
-      setNote("The Retro is running. Its card appears under Needs you when the report is ready.");
-    } catch (err) {
-      setNote(`Could not start the Retro: ${String(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
-    <div className="flex items-center gap-2">
-      <Button variant={variant} size="sm" disabled={busy} onClick={() => void run()}>
-        <Play aria-hidden />
-        Run retro now
-      </Button>
-      {note && (
-        <span role="status" className="text-xs text-muted-foreground">
-          {note}
-        </span>
-      )}
-    </div>
+    <Button
+      variant={variant}
+      size="sm"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        await actions.runRetro();
+        setBusy(false);
+      }}
+    >
+      <Play aria-hidden />
+      Run retro now
+    </Button>
   );
 }
 
-function EvidenceLinks({ proposal, onOpenCard }: { proposal: Proposal; onOpenCard: (card: number) => void }) {
+function CardLink({ id, onOpenCard }: { id: number; onOpenCard: (card: number) => void }) {
   return (
-    <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-      <span>{proposal.severe_incident ? "Severe incident:" : "Evidence:"}</span>
-      {proposal.evidence.map((id) => (
-        <button
-          key={id}
-          type="button"
-          onClick={() => onOpenCard(id)}
-          className="rounded-md border px-1.5 py-0.5 font-mono text-xs text-primary underline-offset-4 hover:underline"
-        >
-          #{id}
-        </button>
-      ))}
-    </p>
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-6 rounded-md px-1.5 font-mono text-xs underline underline-offset-2"
+      onClick={() => onOpenCard(id)}
+    >
+      #{id}
+    </Button>
   );
 }
 
 function ProposalRow({
   retro,
-  repo,
   rank,
   proposal: p,
   busy,
@@ -99,13 +79,13 @@ function ProposalRow({
   onOpenCard,
 }: {
   retro: number;
-  repo: string;
   rank: number;
   proposal: Proposal;
   busy: boolean;
-  onDecide: (action: () => Promise<unknown>, failure: string) => void;
+  onDecide: (action: () => Promise<boolean>) => void;
   onOpenCard: (card: number) => void;
 }) {
+  const actions = useActions();
   const tone =
     p.state === "approved"
       ? "bg-status-success-muted text-status-success-fg"
@@ -127,8 +107,11 @@ function ProposalRow({
         <span className="font-mono">Severity {p.severity} of 5</span>
         {p.revert_of && <span>Reverts proposal {p.revert_of.number} of Retro #{p.revert_of.retro}</span>}
       </div>
-      <div className="pl-5">
-        <EvidenceLinks proposal={p} onOpenCard={onOpenCard} />
+      <div className="flex flex-wrap items-center gap-1 pl-5 text-xs text-muted-foreground">
+        <span>{p.severe_incident ? "Severe incident:" : "Evidence:"}</span>
+        {p.evidence.map((id) => (
+          <CardLink key={id} id={id} onOpenCard={onOpenCard} />
+        ))}
       </div>
       {p.metric && (
         <p className="pl-5 text-xs text-muted-foreground">
@@ -146,104 +129,56 @@ function ProposalRow({
         </p>
       )}
       {p.change !== null && (
-        <p className="pl-5 text-xs text-muted-foreground">
-          The change is on card{" "}
-          <button type="button" onClick={() => onOpenCard(p.change!)} className="font-mono text-primary hover:underline">
-            #{p.change}
-          </button>
-          .
+        <p className="flex items-center gap-1 pl-5 text-xs text-muted-foreground">
+          The change is on card <CardLink id={p.change} onOpenCard={onOpenCard} />
         </p>
       )}
       {p.idea !== null && (
-        <p className="pl-5 text-xs text-muted-foreground">
-          Captured as Idea{" "}
-          <button type="button" onClick={() => onOpenCard(p.idea!)} className="font-mono text-primary hover:underline">
-            #{p.idea}
-          </button>
-          .
+        <p className="flex items-center gap-1 pl-5 text-xs text-muted-foreground">
+          Captured as Idea <CardLink id={p.idea} onOpenCard={onOpenCard} />
         </p>
       )}
       {p.state === "proposed" && (
         <div className="flex gap-2 pl-5">
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => onDecide(() => engine.approveProposal(retro, p.number), "Could not approve")}
-          >
+          <Button size="sm" disabled={busy} onClick={() => onDecide(() => actions.approveProposal(retro, p.number))}>
             <Check aria-hidden />
             Approve
           </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => onDecide(() => engine.rejectProposal(retro, p.number), "Could not reject")}
-          >
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onDecide(() => actions.rejectProposal(retro, p.number))}>
             <X aria-hidden />
             Reject
           </Button>
         </div>
-      )}
-      {p.state === "approved" && p.change === null && p.idea === null && repo === p.project && (
-        <p className="pl-5 text-xs text-muted-foreground">Approved. Ship it with the button below.</p>
       )}
     </li>
   );
 }
 
 /**
- * The Retro card page: the report with its figures, the proposals (approve or reject each,
- * with evidence links), earlier changes measured again, and Run retro now.
+ * The Retro report: the figures, the proposals (approve or reject each, with evidence links),
+ * earlier changes measured again.
  */
-export function RetroPanel({
-  page,
-  onChanged,
-  onError,
-  onOpenCard,
-}: {
-  page: CardPage;
-  onChanged: () => void;
-  onError: (message: string) => void;
-  onOpenCard: (card: number) => void;
-}) {
+export function RetroPanel({ page, onOpenCard }: { page: CardPage; onOpenCard: (card: number) => void }) {
   const { card, retro } = page;
+  const actions = useActions();
   const [busy, setBusy] = useState(false);
-
-  // The Retro runs in the background; look again until it has a report.
-  useEffect(() => {
-    if (card.status !== "running") return;
-    const timer = setInterval(onChanged, 3000);
-    return () => clearInterval(timer);
-  }, [card.status, onChanged]);
 
   if (!retro) return null;
 
-  const decide = async (action: () => Promise<unknown>, failure: string) => {
+  const decide = async (action: () => Promise<boolean>) => {
     setBusy(true);
-    try {
-      await action();
-      onChanged();
-    } catch (err) {
-      onError(`${failure}: ${String(err)}`);
-    } finally {
-      setBusy(false);
-    }
+    await action();
+    setBusy(false);
   };
 
   const projects = Array.from(
     new Set(
-      retro.proposals
-        .filter((p) => p.state === "approved" && p.change === null && p.idea === null)
-        .map((p) => p.project),
+      retro.proposals.filter((p) => p.state === "approved" && p.change === null && p.idea === null).map((p) => p.project),
     ),
   );
 
   return (
     <section aria-label="Retro" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className={heading}>Retro report</h3>
-        <RunRetroButton variant="secondary" />
-      </div>
       {card.status === "running" && (
         <p role="status" className="text-sm text-muted-foreground">
           The Retro agent is reading the board's records.
@@ -254,12 +189,12 @@ export function RetroPanel({
           This Retro did not finish. See the timeline, then run it again.
         </p>
       )}
-      {retro.report && <p className="whitespace-pre-wrap text-sm">{retro.report}</p>}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3" aria-label="Figures">
+      {retro.report && <p className="max-w-3xl whitespace-pre-wrap text-sm">{retro.report}</p>}
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Figures">
         {retro.numbers.map((n) => (
-          <div key={n.label}>
-            <dt className="font-mono text-xs uppercase tracking-wider text-muted-foreground">{n.label}</dt>
-            <dd>{n.value}</dd>
+          <div key={n.label} className="rounded-lg border bg-card p-3 shadow-card">
+            <dt className={heading}>{n.label}</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums">{n.value}</dd>
           </div>
         ))}
       </dl>
@@ -279,9 +214,7 @@ export function RetroPanel({
                   variant="outline"
                   className={cn(
                     "border-transparent",
-                    r.verdict === "kept"
-                      ? "bg-status-success-muted text-status-success-fg"
-                      : "bg-status-warning-muted text-status-warning-fg",
+                    r.verdict === "kept" ? "bg-status-success-muted text-status-success-fg" : "bg-status-warning-muted text-status-warning-fg",
                   )}
                 >
                   {VERDICT_LABEL[r.verdict]}
@@ -301,16 +234,7 @@ export function RetroPanel({
         ) : (
           <ol className="divide-y">
             {retro.proposals.map((p, i) => (
-              <ProposalRow
-                key={p.number}
-                retro={card.id}
-                repo={retro.repo}
-                rank={i + 1}
-                proposal={p}
-                busy={busy}
-                onDecide={(a, f) => void decide(a, f)}
-                onOpenCard={onOpenCard}
-              />
+              <ProposalRow key={p.number} retro={card.id} rank={i + 1} proposal={p} busy={busy} onDecide={(a) => void decide(a)} onOpenCard={onOpenCard} />
             ))}
           </ol>
         )}
@@ -318,12 +242,12 @@ export function RetroPanel({
 
       {projects.map((project) => (
         <div key={project} className="flex flex-wrap items-center gap-2 border-t pt-3">
-          <Button size="sm" disabled={busy} onClick={() => void decide(() => engine.shipRetroChanges(card.id, project), "Could not ship")}>
+          <Button size="sm" disabled={busy} onClick={() => void decide(() => actions.shipRetro(card.id, project))}>
             Ship approved changes
           </Button>
           <span className="text-sm text-muted-foreground">
-            One pull request for {project}. An agent makes the changes in a worktree, then the card goes through
-            Proving and review like any other.
+            One pull request for {project}. An agent makes the changes in a worktree, then the card goes through Proving
+            and review like any other.
           </span>
         </div>
       ))}

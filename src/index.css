@@ -6,7 +6,30 @@
 @tailwind utilities;
 
 @layer base {
+  * {
+    @apply border-border;
+  }
+
   body {
     @apply bg-canvas font-sans text-foreground antialiased;
+  }
+
+  /* Every interactive element shows a focus ring, set once here. */
+  a:focus-visible,
+  summary:focus-visible,
+  [role="tab"]:focus-visible {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+
+  /* Motion shows that something changed; people who ask for less get none. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }

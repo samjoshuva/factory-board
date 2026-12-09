@@ -1,0 +1,92 @@
+import {
+  AlertTriangle,
+  Circle,
+  Hand,
+  Lightbulb,
+  Lock,
+  Play,
+  Layers,
+  Repeat2,
+  Ticket,
+  GitPullRequest,
+  type LucideIcon,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { AGE_TEXT, ageOf } from "@/lib/age";
+import { cn } from "@/lib/utils";
+import type { CardKind, Status } from "@/lib/engine";
+
+export const KIND_META: Record<CardKind, { label: string; icon: LucideIcon }> = {
+  idea: { label: "Idea", icon: Lightbulb },
+  ticket: { label: "Ticket", icon: Ticket },
+  spec: { label: "Spec", icon: Layers },
+  review: { label: "Review", icon: GitPullRequest },
+  retro: { label: "Retro", icon: Repeat2 },
+};
+
+export const STATUS_META: Record<Status, { label: string; icon: LucideIcon; dot: string; text: string }> = {
+  idle: { label: "Idle", icon: Circle, dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
+  running: { label: "Running", icon: Play, dot: "bg-status-info", text: "text-status-info-fg" },
+  needs_you: { label: "Needs you", icon: Hand, dot: "bg-status-warning", text: "text-status-warning-fg" },
+  failed: { label: "Failed", icon: AlertTriangle, dot: "bg-status-danger", text: "text-status-danger-fg" },
+  blocked: { label: "Blocked", icon: Lock, dot: "bg-muted-foreground", text: "text-muted-foreground" },
+};
+
+/** The card number as a first-class identifier. */
+export function CardNumber({ id, className }: { id: number; className?: string }) {
+  return <span className={cn("font-mono text-xs tabular-nums text-muted-foreground", className)}>{id < 0 ? "new" : `#${id}`}</span>;
+}
+
+export function KindChip({ kind, className }: { kind: CardKind; className?: string }) {
+  const { label, icon: Icon } = KIND_META[kind];
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground",
+        className,
+      )}
+    >
+      <Icon className="!size-3" aria-hidden />
+      {label}
+    </span>
+  );
+}
+
+/** A status dot that always carries its text label. */
+export function StatusDot({ status, className }: { status: Status; className?: string }) {
+  const s = STATUS_META[status];
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs", s.text, className)}>
+      <span className={cn("size-2 rounded-full", s.dot, status === "running" && "motion-safe:animate-pulse")} aria-hidden />
+      {s.label}
+    </span>
+  );
+}
+
+/** Age as text, escalated by the shared rule. */
+export function Age({ createdAt, className }: { createdAt: number; className?: string }) {
+  const age = ageOf(createdAt);
+  return (
+    <span
+      className={cn("shrink-0 font-mono text-xs tabular-nums", AGE_TEXT[age.tone], className)}
+      title={age.tone === "neutral" ? "Age of this card" : "Age of this card: it has waited a while"}
+    >
+      {age.label}
+    </span>
+  );
+}
+
+/** Calm error state: what happened, what is safe, and a retry. */
+export function ErrorState({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
+  return (
+    <div role="alert" className={cn("flex flex-wrap items-center gap-3 rounded-lg border border-status-danger-border bg-status-danger-muted px-4 py-3 text-sm text-status-danger-fg", className)}>
+      <AlertTriangle className="size-4 shrink-0" aria-hidden />
+      <p className="min-w-0 flex-1">{message}</p>
+      {onRetry && (
+        <Button size="sm" variant="outline" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}

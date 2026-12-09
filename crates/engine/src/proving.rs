@@ -462,6 +462,7 @@ impl Engine {
         events.insert(0, Event::ProvingEnded { card, run: run.number, passed: run.passed, explanation: run.explanation.clone() });
         self.ports.store.save(&next)?;
         self.state = next;
+        events.extend(self.notices());
         Ok(events)
     }
 

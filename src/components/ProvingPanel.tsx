@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, CircleSlash, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { useRepoFolder } from "@/lib/repoFolder";
+import { SendAnywayConfirm } from "@/components/Decisions";
+import { useActions } from "@/lib/actions";
 import { cn } from "@/lib/utils";
 import { engine, type CardPage, type CheckResult, type ResultStatus } from "@/lib/engine";
 
@@ -15,11 +15,11 @@ const TONE: Record<ResultStatus, string> = {
 
 const ICON = { passed: CheckCircle2, failed: XCircle, skipped: CircleSlash };
 
-function StatusBadge({ status }: { status: ResultStatus }) {
+export function ResultBadge({ status }: { status: ResultStatus }) {
   const Icon = ICON[status];
   return (
-    <Badge variant="outline" className={cn("border-transparent capitalize", TONE[status])}>
-      <Icon className="mr-1 size-3" aria-hidden />
+    <Badge variant="outline" className={cn("gap-1 border-transparent capitalize", TONE[status])}>
+      <Icon className="size-3" aria-hidden />
       {status}
     </Badge>
   );
@@ -70,8 +70,8 @@ function CheckRow({ card, run, c }: { card: number; run: number; c: CheckResult 
   };
   return (
     <li className="flex flex-col gap-1 py-2 text-sm">
-      <div className="flex items-center gap-2">
-        <StatusBadge status={c.status} />
+      <div className="flex flex-wrap items-center gap-2">
+        <ResultBadge status={c.status} />
         <span className="font-medium">{c.name}</span>
         <code className="truncate font-mono text-xs text-muted-foreground">{c.command}</code>
       </div>
@@ -91,94 +91,82 @@ function CheckRow({ card, run, c }: { card: number; run: number; c: CheckResult 
 }
 
 /** Check results and Proof per run, why a stopped card stopped, and the send to review control. */
-export function ProvingPanel({
-  page,
-  onChanged,
-  onError,
-}: {
-  page: CardPage;
-  onChanged: () => void;
-  onError: (message: string) => void;
-}) {
+export function ProvingPanel({ page }: { page: CardPage }) {
   const { card, proving, criteria } = page;
-  const { repo, setRepo, folder, save } = useRepoFolder();
-  const [approve, setApprove] = useState(false);
+  const actions = useActions();
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   if (card.phase !== "proving" && !proving) return null;
   const unproved = criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
-  const prove = async () => {
-    if (!folder) {
-      onError("Enter the local folder of this repo first, so the Checks can run in the card's worktree.");
-      return;
-    }
+  const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
-    try {
-      save();
-      await engine.runProving(card.id, folder);
-      onChanged();
-    } catch (err) {
-      onError(`Could not start proving: ${String(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const send = async () => {
-    setBusy(true);
-    try {
-      await engine.sendToReview(card.id, approve);
-      onChanged();
-    } catch (err) {
-      onError(`Could not send to review: ${String(err)}`);
-    } finally {
-      setBusy(false);
-    }
+    await fn();
+    setBusy(false);
   };
 
   return (
     <section aria-label="Checks and Proof" className="flex flex-col gap-3">
-      <h3 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Checks and Proof</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Checks and Proof</h3>
+        {card.phase === "proving" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy || card.status === "running"} onClick={() => void run(() => actions.runProving(card.id))}>
+              Run proving
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || card.status === "running"}
+              onClick={() => (unproved.length > 0 ? setConfirm(true) : void run(() => actions.sendToReview(card.id, false)))}
+            >
+              {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
+            </Button>
+          </div>
+        )}
+      </div>
       {proving?.stopped && (
-        <p role="alert" className="rounded-md bg-status-warning-muted p-3 text-sm text-status-warning-fg">
+        <p role="alert" className="rounded-md border border-status-warning-border bg-status-warning-muted p-3 text-sm text-status-warning-fg">
           {proving.stopped}
         </p>
       )}
       {!proving || proving.runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing has been checked yet. Run proving to run the project's Checks.</p>
       ) : (
-        [...proving.runs].reverse().map((run) => (
-          <div key={run.number} className="rounded-md border p-3">
+        [...proving.runs].reverse().map((r) => (
+          <div key={r.number} className="rounded-lg border bg-card p-3 shadow-card">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Run {run.number}</span>
-              <StatusBadge status={run.passed ? "passed" : "failed"} />
+              <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Run {r.number}</span>
+              <ResultBadge status={r.passed ? "passed" : "failed"} />
             </div>
-            {run.explanation && <p className="mt-1 text-sm text-status-danger-fg">{run.explanation}</p>}
+            {r.explanation && <p className="mt-1 text-sm text-status-danger-fg">{r.explanation}</p>}
             <ul className="divide-y">
-              {run.checks.map((c) => (
-                <CheckRow key={c.name} card={card.id} run={run.number} c={c} />
+              {r.checks.map((c) => (
+                <CheckRow key={c.name} card={card.id} run={r.number} c={c} />
               ))}
             </ul>
-            {run.proofs.length > 0 && (
+            {r.proofs.length > 0 && (
               <ul className="mt-2 flex flex-col gap-1 border-t pt-2">
-                {run.proofs.map((p) => (
+                {r.proofs.map((p) => (
                   <li key={p.name} className="flex flex-wrap items-center gap-2 text-sm">
-                    <StatusBadge status={p.status} />
+                    <ResultBadge status={p.status} />
                     <span className="font-medium">{p.name}</span>
                     <span className="text-muted-foreground">{p.summary}</span>
-                    {p.files.filter((f) => f.endsWith(".png")).length > 0 && (
+                    {p.files.some((f) => f.endsWith(".png")) && (
                       <div className="flex w-full flex-wrap gap-2">
                         {p.files
                           .filter((f) => f.endsWith(".png"))
                           .map((f) => (
-                            <ProofImage key={f} card={card.id} run={run.number} link={f} />
+                            <ProofImage key={f} card={card.id} run={r.number} link={f} />
                           ))}
                       </div>
                     )}
-                    {p.files.filter((f) => !f.endsWith(".png")).map((f) => (
-                      <code key={f} className="font-mono text-xs text-muted-foreground">
-                        {f}
-                      </code>
-                    ))}
+                    {p.files
+                      .filter((f) => !f.endsWith(".png"))
+                      .map((f) => (
+                        <code key={f} className="font-mono text-xs text-muted-foreground">
+                          {f}
+                        </code>
+                      ))}
                   </li>
                 ))}
               </ul>
@@ -186,32 +174,7 @@ export function ProvingPanel({
           </div>
         ))
       )}
-      {card.phase === "proving" && (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor={`proving-repo-${card.id}`}>Local folder of this repo</Label>
-          <input
-            id={`proving-repo-${card.id}`}
-            value={repo}
-            onChange={(e) => setRepo(e.target.value)}
-            placeholder="/path/to/the/repo"
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm placeholder:text-muted-foreground"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" disabled={busy || card.status === "running"} onClick={() => void prove()}>
-              Run proving
-            </Button>
-            <Button size="sm" disabled={busy || card.status === "running" || (unproved.length > 0 && !approve)} onClick={() => void send()}>
-              Send to review
-            </Button>
-          </div>
-          {unproved.length > 0 && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={approve} onChange={(e) => setApprove(e.target.checked)} />
-              Criteria {unproved.map((c) => c.number).join(", ")} are not proved. I approve sending this to review anyway.
-            </label>
-          )}
-        </div>
-      )}
+      <SendAnywayConfirm open={confirm} onOpenChange={setConfirm} cardId={card.id} unproved={unproved} />
     </section>
   );
 }

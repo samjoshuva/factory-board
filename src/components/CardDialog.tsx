@@ -1,0 +1,495 @@
+import { useEffect, useState } from "react";
+import { ArrowLeft, ExternalLink, Link2, Play, RotateCcw, Send, ShieldAlert } from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { IconButton } from "@/components/ui/icon-button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
+import { ApprovalPanel } from "@/components/ApprovalPanel";
+import { GateNotice } from "@/components/Decisions";
+import { PlanPanel } from "@/components/PlanPanel";
+import { ProvingPanel } from "@/components/ProvingPanel";
+import { PullRequestPanel } from "@/components/PullRequestPanel";
+import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
+import { useActions } from "@/lib/actions";
+import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { cardLink, closeCard, useRoute } from "@/lib/route";
+import { useCardPage } from "@/lib/useCardPage";
+import { cn } from "@/lib/utils";
+import type { CardPage as Page, Criterion, CriterionState, Phase, TimelineEntry } from "@/lib/engine";
+
+const STATES: { value: CriterionState; label: string; tone: string }[] = [
+  { value: "pending", label: "Pending", tone: "bg-muted text-muted-foreground" },
+  { value: "proved", label: "Proved", tone: "bg-status-success-muted text-status-success-fg" },
+  { value: "unproved", label: "Unproved", tone: "bg-status-danger-muted text-status-danger-fg" },
+  { value: "not_applicable", label: "Not applicable", tone: "bg-status-info-muted text-status-info-fg" },
+];
+
+const KIND_LABEL: Record<string, string> = {
+  moved: "Moved",
+  move_refused: "Refused",
+  captured: "Captured",
+  imported: "Imported",
+  promoted: "Promoted",
+  comment: "Comment",
+  criterion_updated: "Criterion",
+  comments_delivered: "Delivered",
+  run_started: "Run started",
+  run_progress: "Progress",
+  run_ended: "Run ended",
+  run_cap_reached: "Cap reached",
+  gate_blocked: "Blocked",
+  gate_decision: "Decision",
+  plan_drafted: "Plan",
+  plan_approved: "Plan approved",
+  plan_denied: "Plan sent back",
+  proving_started: "Proving",
+  check_finished: "Check",
+  proof_recorded: "Proof",
+  proving_passed: "Proving passed",
+  proving_failed: "Proving failed",
+  sent_back: "Sent back",
+  unproved_approved: "Approved unproved",
+  pull_request_opened: "PR opened",
+  pull_request_updated: "PR updated",
+  pull_request_warning: "PR warning",
+  merge_gate_approved: "Gate approved",
+  pull_request_merged: "Merged",
+  merge_refused: "Merge refused",
+  autopilot: "Autopilot",
+  recovered: "Recovered",
+};
+
+const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
+
+const heading = "font-mono text-xs uppercase tracking-widest text-muted-foreground";
+
+const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const isLink = (text: string) => /^https?:\/\//.test(text);
+
+function CriterionRow({ cardId, c }: { cardId: number; c: Criterion }) {
+  const actions = useActions();
+  const [evidence, setEvidence] = useState(c.evidence ?? "");
+  useEffect(() => setEvidence(c.evidence ?? ""), [c.evidence]);
+  const tone = STATES.find((s) => s.value === c.state)?.tone ?? "";
+  return (
+    <li className="flex flex-col gap-2 py-3">
+      <div className="flex items-start gap-2 text-sm">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">{c.number}.</span>
+        <span className="flex-1">{c.text}</span>
+        <Badge variant="outline" className={cn("border-transparent", tone)}>
+          {STATES.find((s) => s.value === c.state)?.label}
+        </Badge>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 pl-5">
+        <Select value={c.state} onValueChange={(v) => void actions.setCriterion(cardId, c.number, v as CriterionState, evidence || null)}>
+          <SelectTrigger aria-label={`State of criterion ${c.number}`} className="h-8 w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {STATES.map((s) => (
+              <SelectItem key={s.value} value={s.value}>
+                {s.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Input
+          aria-label={`Evidence link for criterion ${c.number}`}
+          placeholder="Evidence link"
+          value={evidence}
+          className="h-8 min-w-0 flex-1"
+          onChange={(e) => setEvidence(e.target.value)}
+          onBlur={() => evidence !== (c.evidence ?? "") && void actions.setCriterion(cardId, c.number, c.state, evidence || null)}
+        />
+        {c.evidence && isLink(c.evidence) && (
+          <a href={c.evidence} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline underline-offset-4">
+            Open evidence <ExternalLink className="size-3" aria-hidden />
+          </a>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** A card cut off by a crash or a quit: the engine marked it Failed and recorded `recovered`. */
+function isRecovered(page: Page): boolean {
+  if (page.card.status !== "failed") return false;
+  const last = [...page.timeline].reverse().find((e) => e.kind.type !== "comment" && e.kind.type !== "autopilot");
+  return last?.kind.type === "recovered";
+}
+
+/** Calm banner for a recovered card: what happened, what is safe, and the commands that exist. */
+function RecoveryBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const { card } = page;
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<boolean>) => {
+    setBusy(true);
+    await fn();
+    setBusy(false);
+  };
+  let body: React.ReactNode;
+  let buttons: React.ReactNode = null;
+  if (card.phase === "building") {
+    body = "The app closed while the agent was building. Nothing was lost: the work and the agent's session are saved. Resume continues where it stopped; Restart starts the build again from the plan.";
+    buttons = (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => void run(() => actions.startRun(card.id, true))}>
+          <Play /> Resume
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.startRun(card.id, false))}>
+          <RotateCcw /> Restart the build
+        </Button>
+      </>
+    );
+  } else if (card.phase === "proving") {
+    body = "The app closed while the Checks ran. Nothing was lost. Proving has no session to resume, so run it again; the earlier results stay on the card.";
+    buttons = (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
+        <RotateCcw /> Run Proving again
+      </Button>
+    );
+  } else if (card.phase === "planning") {
+    body = "The app closed while the planning agent worked. Nothing was lost; planning simply runs again.";
+    buttons = (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
+        <RotateCcw /> Plan again
+      </Button>
+    );
+  } else {
+    body = "The app closed while this ran. Nothing was lost. The board has no command to restart a run in this phase; move the card back to Building or Planning with the Phase field, then start it from there.";
+  }
+  return (
+    <section aria-label="Recovered after the app closed" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
+      <div className="flex items-start gap-3">
+        <RotateCcw className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <div className="flex min-w-0 flex-col gap-1">
+          <h3 className="text-sm font-medium">Recovered after the app closed</h3>
+          <p className="text-sm text-muted-foreground">{body}</p>
+        </div>
+      </div>
+      {buttons && <div className="flex flex-wrap gap-2 pl-7">{buttons}</div>}
+    </section>
+  );
+}
+
+function Entry({ e }: { e: TimelineEntry }) {
+  return (
+    <li className="flex gap-3 py-2 text-sm">
+      <span className="w-28 shrink-0 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        {KIND_LABEL[e.kind.type] ?? e.kind.type}
+      </span>
+      <div className="min-w-0 flex-1">
+        {e.kind.type === "recovered" && <p className="font-medium">Recovered after the app closed</p>}
+        <p className={cn("whitespace-pre-wrap break-words", e.kind.type === "recovered" && "text-muted-foreground")}>{e.text}</p>
+        <p className="font-mono text-xs text-muted-foreground">
+          {when(e.at)}
+          {e.kind.type === "comment" && (e.delivered ? " · passed to the agent" : " · waiting for the next run")}
+        </p>
+      </div>
+    </li>
+  );
+}
+
+function CommentBox({ page }: { page: Page }) {
+  const actions = useActions();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const send = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!text.trim() || sending) return;
+    setSending(true);
+    const ok = await actions.comment(page.card.id, text);
+    setSending(false);
+    if (ok) setText("");
+  };
+  return (
+    <form onSubmit={send} className="flex flex-col gap-2" aria-label="Comment">
+      <label htmlFor={`comment-${page.card.id}`} className="text-sm font-medium">
+        Send an update or instruction
+      </label>
+      <Textarea
+        id={`comment-${page.card.id}`}
+        rows={2}
+        placeholder="Tell the agent what changed or what to do next"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" disabled={!text.trim() || sending}>
+          <Send /> Send comment
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          {page.pending_comments.length > 0
+            ? `${page.pending_comments.length} comment(s) will be passed to the agent on its next run.`
+            : "Recorded on the timeline and passed to the agent on its next run."}
+        </p>
+      </div>
+    </form>
+  );
+}
+
+function PromoteIdea({ page }: { page: Page }) {
+  const actions = useActions();
+  const [criteria, setCriteria] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      aria-label="Promote to ticket"
+      className="flex flex-col gap-2 rounded-lg border bg-card p-4 shadow-card"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const lines = criteria.split("\n").map((l) => l.trim()).filter(Boolean);
+        setBusy(true);
+        const ok = await actions.promote(page.card.id, lines);
+        setBusy(false);
+        if (ok) setCriteria("");
+      }}
+    >
+      <label htmlFor="criteria" className={heading}>
+        Acceptance criteria, one per line
+      </label>
+      <Textarea
+        id="criteria"
+        rows={3}
+        placeholder={"The toggle switches the theme\nThe choice survives a restart"}
+        value={criteria}
+        onChange={(e) => setCriteria(e.target.value)}
+      />
+      <Button type="submit" size="sm" className="self-start" disabled={!criteria.trim() || busy}>
+        Promote to ticket
+      </Button>
+    </form>
+  );
+}
+
+function Fields({ page }: { page: Page }) {
+  const { card } = page;
+  const board = useBoard();
+  const proved = page.criteria.filter((c) => c.state === "proved" || c.state === "not_applicable").length;
+  const rows: [string, React.ReactNode][] = [
+    ["Kind", <KindChip key="k" kind={card.kind} />],
+    [
+      "Phase",
+      <Select key="p" value={card.phase} onValueChange={(v) => void board.move(card.id, v as Phase)}>
+        <SelectTrigger aria-label="Phase" className="h-8 w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {PHASES.map((p) => (
+            <SelectItem key={p} value={p}>
+              {PHASE_LABEL[p]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>,
+    ],
+    ["Status", <StatusDot key="s" status={card.status} />],
+    ["Age", <Age key="a" createdAt={card.created_at} />],
+    ["Created", <span key="c" className="text-sm">{when(card.created_at)}</span>],
+  ];
+  if (page.criteria.length > 0) rows.push(["Criteria", <span key="cr" className="text-sm tabular-nums">{proved} of {page.criteria.length} proved</span>]);
+  if (page.pull_request) rows.push(["Pull request", <span key="pr" className="font-mono text-sm">#{page.pull_request.number}</span>]);
+  return (
+    <aside aria-label="Fields" className="lg:sticky lg:top-0 lg:self-start">
+      <h3 className={cn(heading, "mb-2")}>Fields</h3>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border bg-card p-4 shadow-card lg:grid-cols-1">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex flex-col gap-1">
+            <dt className={heading}>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </aside>
+  );
+}
+
+function BodySkeleton() {
+  return (
+    <div role="status" aria-label="Loading card" className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-36 w-full" />
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-4 w-32" />
+        <Skeleton className="h-24 w-full" />
+      </div>
+      <Skeleton className="hidden h-64 w-full lg:block" />
+      <span className="sr-only">Loading the card. It appears in a moment.</span>
+    </div>
+  );
+}
+
+function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: number) => void }) {
+  const { page, error, reload } = useCardPage(cardId, { pollMs: 4000 });
+  if (!page) {
+    return error ? (
+      <div className="p-5">
+        <ErrorState message={`Could not open this card: ${error}. Nothing was changed; sync the board and try again.`} onRetry={() => void reload()} />
+      </div>
+    ) : (
+      <BodySkeleton />
+    );
+  }
+  const { card } = page;
+  const waiting = page.timeline.length;
+  // A card waiting on a proving decision shows that panel first, with the other founder decisions.
+  const decidingProof = card.phase === "proving" && card.status === "needs_you";
+  return (
+    <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="flex min-w-0 flex-col gap-6">
+        {isRecovered(page) && <RecoveryBanner page={page} />}
+        {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
+        {card.kind === "idea" && <PromoteIdea page={page} />}
+        <PlanPanel page={page} />
+        <PullRequestPanel page={page} />
+        {decidingProof && <ProvingPanel page={page} />}
+        {card.kind === "retro" && page.retro && (
+          <section aria-label="Retro report" className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className={heading}>Retro report</h3>
+              <RunRetroButton />
+            </div>
+            <RetroPanel page={page} onOpenCard={onOpenCard} />
+          </section>
+        )}
+
+        {card.kind === "review" && (
+          <section aria-label="Tickets carried">
+            <h3 className={cn(heading, "mb-2")}>Tickets carried ({page.carries.length})</h3>
+            {page.carries.length === 0 ? (
+              <p className="text-sm text-muted-foreground">This review card carries no tickets yet. They appear here once the pull request lists them.</p>
+            ) : (
+              <ul className="divide-y rounded-lg border bg-card shadow-card">
+                {page.carries.map((t) => (
+                  <li key={t.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                    <CardNumber id={t.id} />
+                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{t.phase}</span>
+                    <Button variant="ghost" size="sm" onClick={() => onOpenCard(t.id)}>
+                      Open
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {card.kind !== "retro" && card.kind !== "review" && (
+          <section aria-label="Acceptance criteria">
+            <h3 className={cn(heading, "mb-1")}>Acceptance criteria</h3>
+            {page.criteria.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {card.kind === "idea"
+                  ? "An idea has no criteria yet. Write them above and promote it to a ticket."
+                  : "No numbered criteria were found. Add an Acceptance criteria list to the issue body and sync."}
+              </p>
+            ) : (
+              <ul className="divide-y">
+                {page.criteria.map((c) => (
+                  <CriterionRow key={c.number} cardId={card.id} c={c} />
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {!decidingProof && <ProvingPanel page={page} />}
+
+        <section aria-label="Timeline" className="flex flex-col gap-3">
+          <h3 className={heading}>Timeline ({waiting})</h3>
+          <CommentBox page={page} />
+          {page.timeline.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing has happened on this card yet. Comments, criterion changes and agent runs show up here.</p>
+          ) : (
+            <ol className="divide-y">
+              {[...page.timeline].reverse().map((e, i) => (
+                <Entry key={i} e={e} />
+              ))}
+            </ol>
+          )}
+        </section>
+      </div>
+      <Fields page={page} />
+    </div>
+  );
+}
+
+/** The card in a large Dialog over the page: Esc goes back, and `?card=<n>` deep-links to it. */
+export function CardDialog() {
+  const route = useRoute();
+  const [trail, setTrail] = useState<number[]>([]);
+  useEffect(() => setTrail([]), [route.card]);
+  const id = route.card;
+  const shown = trail.length > 0 ? trail[trail.length - 1] : id;
+  const { page } = useCardPage(shown);
+
+  return (
+    <Dialog open={id !== null} onOpenChange={(open) => !open && closeCard()}>
+      <DialogContent
+        className="flex h-[94vh] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:h-[94dvh]"
+        aria-describedby={undefined}
+      >
+        {shown !== null && (
+          <>
+            <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-5 py-3 pr-14">
+              {trail.length > 0 && (
+                <IconButton label="Back" dense onClick={() => setTrail(trail.slice(0, -1))}>
+                  <ArrowLeft />
+                </IconButton>
+              )}
+              <CardNumber id={shown} className="text-sm" />
+              <DialogTitle className="min-w-0 flex-1 basis-64 truncate text-lg leading-snug" title={page?.card.title}>
+                {page ? page.card.title : `Card #${shown}`}
+              </DialogTitle>
+              <DialogDescription className="sr-only">Card detail. Press Escape to go back to the page.</DialogDescription>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                {page && (
+                  <>
+                    <KindChip kind={page.card.kind} />
+                    <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{PHASE_LABEL[page.card.phase]}</span>
+                    <StatusDot status={page.card.status} />
+                    <Age createdAt={page.card.created_at} />
+                    <GateNotice page={page} />
+                    {page.pending_approval && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-status-warning-border bg-status-warning-muted px-2 py-0.5 text-xs text-status-warning-fg">
+                        <ShieldAlert className="size-3" aria-hidden />
+                        Approval pending
+                      </span>
+                    )}
+                  </>
+                )}
+                <IconButton
+                  label="Copy link"
+                  dense
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(cardLink(shown)).then(
+                      () => toast.success("Link copied", { description: `Opens #${shown} directly.` }),
+                      () => toast.error("Could not copy the link", { description: "Copy the address from the browser bar instead." }),
+                    );
+                  }}
+                >
+                  <Link2 />
+                </IconButton>
+              </div>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <CardBody cardId={shown} onOpenCard={(next) => setTrail([...trail, next])} />
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
