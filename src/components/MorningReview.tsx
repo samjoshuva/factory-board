@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { CardPage } from "@/components/CardPage";
 import { cn } from "@/lib/utils";
 import { engine, type Card, type MorningReview as Review, type SpecProgress } from "@/lib/engine";
 
@@ -157,7 +158,7 @@ export function MorningReview() {
           </section>
         </div>
       </aside>
-      <section className="flex flex-1 items-center justify-center p-6" aria-label="Decision">
+      <section className="flex flex-1 justify-center overflow-y-auto p-6" aria-label="Decision">
         {current ? (
           <div className="w-full max-w-lg">
             <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
@@ -177,14 +178,11 @@ export function MorningReview() {
                   Promote to ticket
                 </Button>
               </form>
-            ) : (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Decisions for this card arrive with planning. For now it waits in {current.phase}.
-              </p>
-            )}
+            ) : null}
+            <CardPage cardId={current.id} />
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">Select a card in the queue to see its decision.</p>
+          <p className="self-center text-sm text-muted-foreground">Select a card in the queue to see its decision.</p>
         )}
       </section>
     </div>

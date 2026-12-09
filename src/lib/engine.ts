@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type Phase = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
 export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
 
-export type CardKind = "idea" | "ticket" | "spec";
+export type CardKind = "idea" | "ticket" | "spec" | "review";
 
 export interface SpecProgress {
   id: number;
@@ -42,22 +42,51 @@ export interface Kanban {
   need_you: number;
 }
 
-export type TimelineKind =
-  | { type: "moved"; from: Phase; to: Phase; by: Mover }
-  | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string };
-
-export interface TimelineEntry {
-  at: number;
-  kind: TimelineKind;
-}
-
 export interface ConfigDraft {
   repo: string;
   text: string;
   notes: string[];
 }
 
+export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable";
+export type TimelineKind =
+  | { type: "moved"; from: Phase; to: Phase; by: Mover }
+  | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string }
+  | { type: "captured" }
+  | { type: "imported" }
+  | { type: "promoted" }
+  | { type: "comment" }
+  | { type: "criterion_updated" }
+  | { type: "comments_delivered" };
+
+export interface Criterion {
+  number: number;
+  text: string;
+  state: CriterionState;
+  evidence: string | null;
+}
+
+export interface TimelineEntry {
+  at: number;
+  kind: TimelineKind;
+  text: string;
+  delivered: boolean;
+}
+
+export interface CardPage {
+  card: Card;
+  criteria: Criterion[];
+  timeline: TimelineEntry[];
+  pending_comments: TimelineEntry[];
+  carries: Card[];
+}
+
 export const engine = {
+  cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
+  addComment: (card: number, text: string) =>
+    invoke("dispatch", { command: { type: "add_comment", card, text } }),
+  setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
+    invoke("dispatch", { command: { type: "set_criterion", card, number, state, evidence } }),
   pendingConfigs: async () =>
     (await invoke<{ pending_configs?: ConfigDraft[] }>("board_state")).pending_configs ?? [],
   proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),

@@ -75,3 +75,14 @@ succeeds with `Event::MoveRefused`, the card stays, and the refusal is written t
 timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
 recorded there too. `engine.kanban()` gives seven columns in order plus the need-you count;
 idle Review cards also show in the Morning review (`in_review`). Tests: `tests/moves.rs`.
+
+## Card page: criteria, timeline and comments
+
+`engine.card_page(card)` returns the card, its numbered criteria (read from the issue body's
+"Acceptance criteria" list, numbered or checkbox; state `pending`/`proved`/`unproved`/
+`not_applicable` plus an evidence link, set by `SetCriterion`), the timeline, and for a Review
+card the Tickets it carries (`CarryTickets`, which makes the card a `CardKind::Review`). The
+timeline is `BoardState.timelines` (shared with moves): moved, move refused, captured, imported, promoted, comment, criterion updated, comments
+delivered. `AddComment` records a comment; `engine.pending_comments(card)` returns those no
+agent run has taken yet, and the runner dispatches `MarkCommentsDelivered` once it has them.
+Tests: `tests/card_page.rs`.

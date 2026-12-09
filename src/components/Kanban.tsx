@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCheck, Circle, Hand, Loader, Lock, Pause, Play, type LucideIcon } from "lucide-react";
+import { CardPage } from "@/components/CardPage";
 import { cn } from "@/lib/utils";
 import { engine, type Card, type Kanban as KanbanData, type Phase, type Status } from "@/lib/engine";
 
@@ -44,12 +45,17 @@ const STATUS: Record<Status, { label: string; icon: LucideIcon; tone: string }> 
   blocked: { label: "Blocked", icon: Lock, tone: "text-muted-foreground" },
 };
 
-function KanbanCard({ card }: { card: Card }) {
+function KanbanCard({ card, onOpen }: { card: Card; onOpen: (id: number) => void }) {
   const s = STATUS[card.status];
   const Icon = s.icon;
   return (
     <li
       draggable
+      tabIndex={0}
+      role="button"
+      aria-label={`Open card #${card.id}: ${card.title}`}
+      onClick={() => onOpen(card.id)}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(card.id)}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", String(card.id));
         e.dataTransfer.effectAllowed = "move";
@@ -74,6 +80,8 @@ export function Kanban() {
   const [data, setData] = useState<KanbanData | null>(null);
   const [over, setOver] = useState<Phase | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -100,6 +108,7 @@ export function Kanban() {
       setError(`Could not move #${id} to ${PHASES[to].label}: ${String(err)}. The card stays where it was.`);
     }
     await load();
+    setVersion((v) => v + 1);
   };
 
   return (
@@ -123,6 +132,7 @@ export function Kanban() {
           {error}
         </p>
       )}
+      <div className="flex flex-1 overflow-hidden">
       <div className="flex flex-1 gap-3 overflow-x-auto p-4">
         {(data?.columns ?? []).map((col) => {
           const phase = PHASES[col.phase];
@@ -154,12 +164,25 @@ export function Kanban() {
               <p className={cn("mb-2 px-1 text-xs", kind.head)}>{kind.label}</p>
               <ul className="flex flex-1 flex-col gap-2 overflow-y-auto">
                 {col.cards.map((c) => (
-                  <KanbanCard key={c.id} card={c} />
+                  <KanbanCard key={c.id} card={c} onOpen={setOpen} />
                 ))}
               </ul>
             </section>
           );
         })}
+      </div>
+      {open !== null && (
+        <aside aria-label="Card page" className="w-[26rem] shrink-0 overflow-y-auto border-l p-4">
+          <button
+            type="button"
+            onClick={() => setOpen(null)}
+            className="mb-2 text-sm text-muted-foreground underline-offset-4 hover:underline"
+          >
+            Close card
+          </button>
+          <CardPage key={`${open}-${version}`} cardId={open} />
+        </aside>
+      )}
       </div>
     </div>
   );
