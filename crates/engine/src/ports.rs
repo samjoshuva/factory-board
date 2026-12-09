@@ -169,6 +169,43 @@ pub trait GitHub: Send + Sync {
     fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError>;
     /// Mark `issue` as blocked by another issue, given by database id.
     fn add_blocked_by(&self, issue: CardId, blocker_id: u64) -> Result<(), EngineError>;
+    /// Push a card's branch from its worktree. The board does this with the founder's login;
+    /// the agent never pushes in v1.
+    fn push_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
+    /// Open a draft pull request. Images in `spec.attachments` are uploaded through the GitHub
+    /// CLI's attachment support and the body's `./name` references are rewritten to the hosted
+    /// assets. A rejected upload is reported in the outcome and does not fail the call.
+    fn create_draft_pr(&self, spec: &PrSpec) -> Result<PrOutcome, EngineError>;
+    /// Replace the body of an open pull request (and upload its images the same way).
+    fn update_pr(&self, number: u64, spec: &PrSpec) -> Result<PrOutcome, EngineError>;
+}
+
+/// One image to attach to a pull request. The body references it as `./<name>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrAttachment {
+    pub name: String,
+    pub alt: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What the board asks GitHub to show as a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrSpec {
+    pub title: String,
+    pub body: String,
+    /// The card's branch.
+    pub head: String,
+    /// The branch the pull request merges into.
+    pub base: String,
+    pub attachments: Vec<PrAttachment>,
+}
+
+/// A pull request GitHub accepted. `rejected` names the attachments GitHub refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrOutcome {
+    pub number: u64,
+    pub url: String,
+    pub rejected: Vec<String>,
 }
 
 /// Read and write files in a connected repo (the project file, scripts, CI config, rules

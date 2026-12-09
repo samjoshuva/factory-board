@@ -5,7 +5,7 @@
 use std::process::Command;
 use std::sync::Mutex;
 
-use factory_board_engine::ports::{GitHub, IssueList, RemoteIssue, NOT_SIGNED_IN};
+use factory_board_engine::ports::{GitHub, IssueList, PrOutcome, PrSpec, RemoteIssue, NOT_SIGNED_IN};
 use factory_board_engine::{CardId, EngineError, IssueState};
 use serde_json::Value;
 
@@ -151,6 +151,97 @@ impl GitHub for GhCli {
         ])
         .map(|_| ())
     }
+
+    fn push_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
+        // The board pushes with the founder's own git and `gh` credentials, never the agent's.
+        let out = Command::new("git")
+            .args(["-C", worktree, "push", "--set-upstream", "origin", branch])
+            .output()
+            .map_err(|e| gh_err(&format!("could not run git: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(gh_err(&format!("could not push {branch}: {}", String::from_utf8_lossy(&out.stderr).trim())))
+        }
+    }
+
+    fn create_draft_pr(&self, spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let repo = self.repo()?;
+        let work = PrWork::new(spec)?;
+        let mut args: Vec<String> = ["pr", "create", "--draft", "--repo", &repo, "--head", &spec.head, "--base", &spec.base, "--title", &spec.title, "--body-file", "body.md"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        args.extend(work.attach_args(spec));
+        work.run(&args, spec)
+    }
+
+    fn update_pr(&self, number: u64, spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let repo = self.repo()?;
+        let work = PrWork::new(spec)?;
+        let mut args: Vec<String> = ["pr", "edit", &number.to_string(), "--repo", &repo, "--body-file", "body.md"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        args.extend(work.attach_args(spec));
+        work.run(&args, spec)
+    }
+}
+
+/// A scratch folder holding the body and the images, so `gh --attach ./name` finds them and
+/// rewrites the body's `./name` references to the hosted assets. Removed on drop.
+struct PrWork {
+    dir: std::path::PathBuf,
+}
+
+impl PrWork {
+    fn new(spec: &PrSpec) -> Result<Self, EngineError> {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("factory-board-pr-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| gh_err(&e.to_string()))?;
+        let work = Self { dir };
+        std::fs::write(work.dir.join("body.md"), &spec.body).map_err(|e| gh_err(&e.to_string()))?;
+        for a in &spec.attachments {
+            std::fs::write(work.dir.join(&a.name), &a.bytes).map_err(|e| gh_err(&e.to_string()))?;
+        }
+        Ok(work)
+    }
+
+    fn attach_args(&self, spec: &PrSpec) -> Vec<String> {
+        spec.attachments
+            .iter()
+            .flat_map(|a| ["--attach".to_string(), format!("./{}#{}", a.name, a.alt.replace('#', ""))])
+            .collect()
+    }
+
+    /// Run `gh`. When some uploads fail `gh` still makes or updates the PR, prints its URL and
+    /// exits non-zero: that is a warning (every attachment is then reported as not attached,
+    /// since `gh` does not say which), not a failure.
+    fn run(&self, args: &[String], spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let out = Command::new("gh")
+            .args(args)
+            .current_dir(&self.dir)
+            .output()
+            .map_err(|e| gh_err(&format!("could not run gh: {e}")))?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let url = stdout.lines().rev().find(|l| l.contains("/pull/")).map(|l| l.trim().to_string());
+        let number = url.as_deref().and_then(trailing_number).or_else(|| {
+            args.iter().position(|a| a == "edit").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok())
+        });
+        match (url, number) {
+            (Some(url), Some(number)) => {
+                let rejected = if out.status.success() { vec![] } else { spec.attachments.iter().map(|a| a.name.clone()).collect() };
+                Ok(PrOutcome { number, url, rejected })
+            }
+            _ => Err(gh_err(String::from_utf8_lossy(&out.stderr).trim())),
+        }
+    }
+}
+
+impl Drop for PrWork {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 fn parse_issue_number(json: &str) -> Result<CardId, EngineError> {
@@ -223,6 +314,22 @@ fn blocker_counts(text: &str) -> std::collections::HashMap<u64, u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use factory_board_engine::ports::PrAttachment;
+
+    #[test]
+    fn attachments_are_passed_with_alt_text_and_the_pr_number_is_read_from_its_url() {
+        let spec = PrSpec {
+            title: "t".into(),
+            body: "b".into(),
+            head: "h".into(),
+            base: "main".into(),
+            attachments: vec![PrAttachment { name: "ticket-7-after.png".into(), alt: "after #1".into(), bytes: vec![1] }],
+        };
+        let work = PrWork::new(&spec).unwrap();
+        assert_eq!(work.attach_args(&spec), vec!["--attach", "./ticket-7-after.png#after 1"]);
+        assert!(work.dir.join("ticket-7-after.png").exists() && work.dir.join("body.md").exists());
+        assert_eq!(trailing_number("https://github.com/o/r/pull/42"), Some(42));
+    }
 
     #[test]
     fn parses_a_list_reply_with_etag_skipping_pull_requests() {

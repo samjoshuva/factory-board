@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { PlanPanel, REPO_KEY } from "@/components/PlanPanel";
 import { ProvingPanel } from "@/components/ProvingPanel";
+import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { cn } from "@/lib/utils";
 import {
   engine,
@@ -335,6 +336,8 @@ export function CardPage({ cardId }: { cardId: number }) {
       <PlanPanel page={page} onChanged={() => void load()} onError={setError} />
 
       <ProvingPanel page={page} onChanged={() => void load()} onError={setError} />
+
+      <PullRequestPanel page={page} onChanged={() => void load()} onError={setError} />
 
       {page.pending_approval && (
         <ApprovalPanel

@@ -102,6 +102,9 @@ pub struct BoardState {
     /// Proving runs (Checks and Proof) by card, per run.
     #[serde(default)]
     pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,
+    /// Pull requests by Review card (the Review card's id is the pull request number).
+    #[serde(default)]
+    pub pull_requests: std::collections::BTreeMap<CardId, crate::pr::PullRequest>,
 }
 
 /// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
@@ -386,6 +389,12 @@ pub enum TimelineKind {
     SentBack,
     /// The founder sent the card to review with unproved criteria, on purpose.
     UnprovedApproved,
+    /// The board opened the draft pull request (on the Review card and every Ticket it carries).
+    PullRequestOpened,
+    /// A rework: the board edited the same pull request to show the latest run.
+    PullRequestUpdated,
+    /// Something about the pull request did not go through but did not fail it (an image).
+    PullRequestWarning,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -431,6 +440,9 @@ pub struct CardPage {
     pub plan: Option<Plan>,
     /// Proving runs: Check results with logs, Proof, retries and why it stopped.
     pub proving: Option<ProvingRecord>,
+    /// The pull request this card is (a Review card) or ships in (a Ticket), once opened.
+    #[serde(default)]
+    pub pull_request: Option<crate::pr::PullRequest>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -594,6 +606,13 @@ pub enum Command {
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
     SendToReview { card: CardId, approve_unproved: bool },
+    /// After Proving and the founder's send to review: the board (not the agent) pushes the
+    /// branch and opens one draft pull request for this Ticket and the Tickets its plan groups
+    /// with it. A Review card is created for it, carrying them. `repo` is the local checkout.
+    OpenPullRequest { card: CardId, repo: String },
+    /// A rework finished: push again and edit the same pull request so its body shows the
+    /// latest run and collapses the earlier ones. `card` is the Review card or a carried Ticket.
+    UpdatePullRequest { card: CardId, repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -632,6 +651,12 @@ pub enum Event {
     BuilderPicked { cards: Vec<CardId> },
     /// A Proving run ended. `explanation` is set when it did not pass.
     ProvingEnded { card: CardId, run: u32, passed: bool, explanation: Option<String> },
+    /// A draft pull request was opened; `review` is its Review card.
+    PullRequestOpened { review: CardId, url: String, tickets: Vec<CardId> },
+    /// The same pull request was edited after a rework.
+    PullRequestUpdated { review: CardId, url: String },
+    /// GitHub refused something (an image upload); the pull request itself went through.
+    PullRequestWarning { review: CardId, text: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
-    AgentMessage, AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RepoFiles,
+    AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
     CommandOutput, RunOutcome, RunRequest, RunResult, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::gates::{self, Verdict};
@@ -331,6 +331,28 @@ struct FakeRepo {
     writes: Vec<String>,
     fail_writes: bool,
     fail_listing: bool,
+    /// Issues and pull requests share one number space, as on GitHub.
+    next_number: CardId,
+    pull_requests: Vec<FakePr>,
+    pushes: Vec<(String, String)>,
+    reject_uploads: bool,
+    fail_push: bool,
+}
+
+/// A pull request as the fake GitHub holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakePr {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub body: String,
+    pub head: String,
+    pub base: String,
+    pub draft: bool,
+    /// Names of the images GitHub accepted, across all calls.
+    pub uploaded: Vec<String>,
+    /// How many times the body was replaced.
+    pub edits: u32,
 }
 
 impl Default for FakeGitHub {
@@ -345,6 +367,11 @@ impl Default for FakeGitHub {
                 writes: vec![],
                 fail_writes: false,
                 fail_listing: false,
+                next_number: 1,
+                pull_requests: vec![],
+                pushes: vec![],
+                reject_uploads: false,
+                fail_push: false,
             }),
         }
     }
@@ -360,11 +387,29 @@ impl FakeGitHub {
     pub fn fail_listing(&self, fail: bool) {
         self.inner.lock().unwrap().fail_listing = fail;
     }
+    /// GitHub refuses every image upload from now on (the pull request is still made).
+    pub fn reject_uploads(&self, reject: bool) {
+        self.inner.lock().unwrap().reject_uploads = reject;
+    }
+    pub fn fail_push(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_push = fail;
+    }
+    /// Pushes the board made: worktree and branch, in order.
+    pub fn pushes(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().pushes.clone()
+    }
+    pub fn pull_requests(&self) -> Vec<FakePr> {
+        self.inner.lock().unwrap().pull_requests.clone()
+    }
+    pub fn pull_request(&self, number: u64) -> FakePr {
+        self.pull_requests().into_iter().find(|p| p.number == number).expect("no such pull request")
+    }
     /// Someone files an issue on GitHub; returns its number.
     pub fn file_issue(&self, title: &str, body: &str, labels: &[&str]) -> CardId {
         let mut r = self.inner.lock().unwrap();
         r.version += 1;
-        let number = r.issues.len() as CardId + 1;
+        let number = r.next_number;
+        r.next_number += 1;
         r.issues.push(RemoteIssue {
             number,
             id: DATABASE_ID_OFFSET + number,
@@ -505,6 +550,72 @@ impl GitHub for FakeGitHub {
         r.writes.push(format!("add_blocked_by #{issue} <- id {blocker_id}"));
         r.version += 1;
         Ok(())
+    }
+    fn push_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_push {
+            return Err(EngineError::GitHub("could not push the branch".into()));
+        }
+        r.pushes.push((worktree.to_string(), branch.to_string()));
+        Ok(())
+    }
+    fn create_draft_pr(&self, spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let number = r.next_number;
+        r.next_number += 1;
+        r.pull_requests.push(FakePr {
+            number,
+            url: format!("https://github.com/fake/repo/pull/{number}"),
+            title: spec.title.clone(),
+            body: String::new(),
+            head: spec.head.clone(),
+            base: spec.base.clone(),
+            draft: true,
+            uploaded: vec![],
+            edits: 0,
+        });
+        let url = r.pull_requests.last().unwrap().url.clone();
+        let rejected = Self::apply_body(&mut r, number, spec);
+        Ok(PrOutcome { number, url, rejected })
+    }
+    fn update_pr(&self, number: u64, spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let Some(pr) = r.pull_requests.iter_mut().find(|p| p.number == number) else {
+            return Err(EngineError::GitHub(format!("no pull request #{number}")));
+        };
+        pr.edits += 1;
+        let url = pr.url.clone();
+        let rejected = Self::apply_body(&mut r, number, spec);
+        Ok(PrOutcome { number, url, rejected })
+    }
+}
+
+impl FakeGitHub {
+    /// Store the body, uploading images unless uploads are refused: each `./name` reference
+    /// becomes a hosted asset link, as `gh --attach` rewrites it.
+    fn apply_body(r: &mut FakeRepo, number: u64, spec: &PrSpec) -> Vec<String> {
+        let reject = r.reject_uploads;
+        let mut body = spec.body.clone();
+        let mut rejected = vec![];
+        let mut accepted = vec![];
+        for a in &spec.attachments {
+            if reject {
+                rejected.push(a.name.clone());
+            } else {
+                body = body.replace(&format!("./{}", a.name), &format!("https://github.com/user-attachments/assets/{}", a.name));
+                accepted.push(a.name.clone());
+            }
+        }
+        let pr = r.pull_requests.iter_mut().find(|p| p.number == number).unwrap();
+        pr.body = body;
+        pr.uploaded.extend(accepted);
+        rejected
     }
 }
 

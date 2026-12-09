@@ -195,6 +195,19 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_settings_never_allow_merging_or_carry_the_boards_gh_login() {
+        let s = settings_json("hook");
+        for rule in s["permissions"]["allow"].as_array().unwrap() {
+            let rule = rule.as_str().unwrap();
+            assert!(!rule.contains("merge") && !rule.contains("gh"), "allow rule {rule}");
+        }
+        let text = s.to_string();
+        for name in factory_board_engine::pr::BOARD_GH_ENV {
+            assert!(!text.contains(name), "{name} in the agent's settings");
+        }
+    }
+
+    #[test]
     fn the_hook_command_quotes_both_paths() {
         let c = hook_command(Path::new("/Apps/Factory Board"), Path::new("/tmp/it's/policy.json"));
         assert_eq!(c, "'/Apps/Factory Board' --gate-hook '/tmp/it'\\''s/policy.json'");

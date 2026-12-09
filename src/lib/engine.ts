@@ -73,7 +73,10 @@ export type TimelineKind =
   | { type: "proving_passed" }
   | { type: "proving_failed" }
   | { type: "sent_back" }
-  | { type: "unproved_approved" };
+  | { type: "unproved_approved" }
+  | { type: "pull_request_opened" }
+  | { type: "pull_request_updated" }
+  | { type: "pull_request_warning" };
 
 export type ResultStatus = "passed" | "failed" | "skipped";
 
@@ -167,6 +170,18 @@ export interface TimelineEntry {
   delivered: boolean;
 }
 
+/** The draft pull request the board opened. Its Review card has the same id as `number`. */
+export interface PullRequest {
+  number: number;
+  url: string;
+  branch: string;
+  base: string;
+  draft: boolean;
+  lead: number;
+  tickets: number[];
+  updates: number;
+}
+
 export interface CardPage {
   card: Card;
   criteria: Criterion[];
@@ -177,6 +192,7 @@ export interface CardPage {
   gated_paths: GatedPath[];
   plan: Plan | null;
   proving: ProvingRecord | null;
+  pull_request: PullRequest | null;
 }
 
 export const engine = {
@@ -194,6 +210,12 @@ export const engine = {
   /** Send a Proving card to Review. Unproved criteria need `approveUnproved`, recorded on the timeline. */
   sendToReview: (card: number, approveUnproved: boolean) =>
     invoke("dispatch", { command: { type: "send_to_review", card, approve_unproved: approveUnproved } }),
+  /** The board pushes the branch and opens the draft pull request for this Ticket and its plan's group. */
+  openPullRequest: (card: number, repo: string) =>
+    invoke("dispatch", { command: { type: "open_pull_request", card, repo } }),
+  /** After a rework: edit the same pull request to show the latest run. */
+  updatePullRequest: (card: number, repo: string) =>
+    invoke("dispatch", { command: { type: "update_pull_request", card, repo } }),
   /** The full text of a stored proof file, such as a check log. */
   proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),

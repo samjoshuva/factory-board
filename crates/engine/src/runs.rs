@@ -146,8 +146,20 @@ impl PreparedRun {
             max_turns: limits.max_turns_per_card.map(|c| c.saturating_sub(self.spent_turns)),
             max_budget_usd: limits.cost_usd_per_card.map(|c| (c - self.spent_cost).max(0.0)),
             use_api_key: self.config.agent.api_key_switch,
-            allowed_env: self.config.agent.allowed_env.clone(),
-            env: card_env(card, &self.database),
+            // The agent never sees the board's GitHub login, whatever the project file lists.
+            allowed_env: self
+                .config
+                .agent
+                .allowed_env
+                .iter()
+                .filter(|n| !crate::pr::BOARD_GH_ENV.contains(&n.as_str()))
+                .cloned()
+                .collect(),
+            env: {
+                let mut env = card_env(card, &self.database);
+                env.push(("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into()));
+                env
+            },
             gate: self.gate.clone(),
         };
 

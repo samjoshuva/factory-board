@@ -254,3 +254,28 @@ Unverified until this is run: that the installed `claude` carries the hook's std
   test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
+
+## Pull request and generated body
+
+`pr.rs`; tests in `tests/pull_request.rs` with `fakes.github` (`pull_requests()`, `pushes()`, `reject_uploads`).
+
+- After Proving and the founder's `SendToReview`, `OpenPullRequest { card, repo }` has the board (never the agent)
+  push the lead card's branch (`GitHub::push_branch`) and open one draft PR (`create_draft_pr`) into the project's
+  base branch. The group is the card plus its approved plan's `pr_group`; every member must be in Review. A Review
+  card is created whose id is the PR number (issues and PRs share one number space); it carries the group
+  (`BoardState.carries`, `BoardState.pull_requests`, `CardPage.pull_request` on the Review card and each Ticket).
+  The group shares the lead's branch: the other Tickets' own branches are not pushed (open point for grouped builds).
+- The body is generated, never hand-written, from stored records: `## Summary` (the plan's agent-written text,
+  labelled unverified), `## Tickets` (criteria with state and evidence; an unproved criterion is bold with the
+  founder's approval recorded, or "NOT approved"), `## Proof` (latest run's items and screenshots), `## Checks`,
+  `## Gates` (gated paths, gate grants, approved-unproved), `## Earlier runs` (always collapsed in `<details>`).
+- Screenshots (`.png` files of Proof items, at most 16 per Ticket) are read from the proof folder and passed as
+  `PrSpec.attachments`; the body references them as `./name`. The real adapter uses `gh pr create/edit --attach`,
+  which hosts them and rewrites the references. If GitHub rejects an upload, `PrOutcome.rejected` lists them and the
+  board records a `PullRequestWarning` on the timeline (Review card and Tickets) and an event; the command succeeds.
+- Rework: the founder moves a Ticket back, it is proved again (a new run) and sent to review, then
+  `UpdatePullRequest { card }` pushes again and edits the same PR: the latest run is shown, earlier runs collapse.
+- Credentials: the agent never gets the board's `gh` login (`pr::BOARD_GH_ENV` is stripped from `allowed_env`,
+  `GH_CONFIG_DIR` is pinned to a nonexistent folder) and merge is never allowed. See
+  `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
+- The real adapter is in the shell (`src-tauri/src/gh_cli.rs`, `git push` and `gh`); its calls are untested.

@@ -157,6 +157,7 @@ impl Engine {
             gated_paths: self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
             plan: self.state.plans.get(&card).cloned(),
             proving: self.state.proving.get(&card).cloned(),
+            pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
         })
     }
 
@@ -456,6 +457,8 @@ impl Engine {
             | Command::RunProving { .. }
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
+            Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
+            Command::UpdatePullRequest { card, repo } => self.update_pull_request(next, card, &repo),
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::MoveInReady { card, direction } => Self::move_in_ready(next, card, direction),
