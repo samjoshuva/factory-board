@@ -690,6 +690,8 @@ export function createMock() {
       return delay(undefined, 150);
     },
     connectRepo: async () => delay(undefined),
+    inspectRepo: async (folder) =>
+      delay({ github: "samjoshuva/" + (folder.split("/").filter(Boolean).pop() ?? "demo"), has_config: folder.includes("existing"), config_error: null }),
     sync: async () => delay(undefined),
   };
   // `?demo=error` makes every read fail, to see the error states.

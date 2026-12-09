@@ -54,6 +54,66 @@ fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> Resul
     Ok(events)
 }
 
+/// What the connect dialog needs to know about a folder: its GitHub remote (as `owner/name`) and
+/// whether it already has a valid project file. Read-only.
+#[derive(serde::Serialize)]
+struct RepoInspection {
+    github: Option<String>,
+    has_config: bool,
+    config_error: Option<String>,
+}
+
+fn github_slug(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
+    let rest = url
+        .strip_prefix("git@github.com:")
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| url.strip_prefix("https://github.com/"))
+        .or_else(|| url.strip_prefix("http://github.com/"))?;
+    let mut parts = rest.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    (!owner.is_empty() && !name.is_empty() && parts.next().is_none()).then(|| format!("{owner}/{name}"))
+}
+
+#[tauri::command]
+fn inspect_repo(engine: State<AppEngine>, folder: String) -> Result<RepoInspection, String> {
+    let path = std::path::Path::new(folder.trim());
+    if !path.is_dir() {
+        return Err(format!("{} is not a folder on this computer. Check the path and try again.", folder.trim()));
+    }
+    let out = std::process::Command::new("git")
+        .args(["-C", folder.trim(), "remote", "get-url", "origin"])
+        .output()
+        .map_err(|e| format!("could not run git ({e}). Install git and try again."))?;
+    let github = out.status.success().then(|| github_slug(&String::from_utf8_lossy(&out.stdout))).flatten();
+    let has_config = path.join("factory.toml").is_file();
+    let config_error = if has_config {
+        engine.0.lock().unwrap().project_config(folder.trim()).err().map(|e| e.to_string())
+    } else {
+        None
+    };
+    Ok(RepoInspection { github, has_config, config_error })
+}
+
+#[cfg(test)]
+mod inspect_tests {
+    use super::github_slug;
+
+    #[test]
+    fn reads_the_owner_and_name_from_common_remote_forms() {
+        for url in [
+            "https://github.com/samjoshuva/factory-board.git\n",
+            "git@github.com:samjoshuva/factory-board.git",
+            "ssh://git@github.com/samjoshuva/factory-board",
+            "https://github.com/samjoshuva/factory-board/",
+        ] {
+            assert_eq!(github_slug(url).as_deref(), Some("samjoshuva/factory-board"), "{url}");
+        }
+        assert_eq!(github_slug("https://gitlab.com/a/b.git"), None);
+        assert_eq!(github_slug("https://github.com/only-owner"), None);
+    }
+}
+
 #[tauri::command]
 fn board_state(engine: State<AppEngine>) -> BoardState {
     engine.0.lock().unwrap().state().clone()
@@ -418,6 +478,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             dispatch,
             board_state,
+            inspect_repo,
             morning_review,
             specs,
             kanban,

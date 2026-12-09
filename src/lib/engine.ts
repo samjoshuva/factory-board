@@ -265,6 +265,14 @@ export interface CardPage {
   retro: RetroRecord | null;
 }
 
+export interface RepoInspection {
+  /** `owner/name` of the folder's GitHub origin, or null when it has none. */
+  github: string | null;
+  has_config: boolean;
+  /** Plain-words problem with an existing project file, with its line and fix. */
+  config_error: string | null;
+}
+
 const tauriEngine = {
   /**
    * Run the Retro over the board's records (background). With `onlyIfDue` it is the clock tick:
@@ -337,6 +345,8 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
   captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
+  /** Read-only look at a local folder: its GitHub remote and whether it has a valid project file. */
+  inspectRepo: (folder: string) => invoke<RepoInspection>("inspect_repo", { folder }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),
 };
 

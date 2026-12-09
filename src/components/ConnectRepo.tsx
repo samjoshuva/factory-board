@@ -14,7 +14,7 @@ export function ConnectRepo() {
   const { connectOpen, setConnectOpen } = useUi();
   const [repo, setRepo] = useState(readRepoFolder);
   const [draft, setDraft] = useState<ConfigDraft | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -26,7 +26,7 @@ export function ConnectRepo() {
     if (connectOpen) {
       setRepo(readRepoFolder());
     } else {
-      setDone(false);
+      setDone(null);
       setError(null);
       setDraft(null);
     }
@@ -40,7 +40,7 @@ export function ConnectRepo() {
       await reload(repo.trim());
       toast.success(success);
     } catch (e) {
-      setError(`${failure} ${message(e)} Check the folder and try again; nothing was written.`);
+      setError(`${failure} ${message(e)}`);
     } finally {
       setBusy(false);
     }
@@ -52,8 +52,8 @@ export function ConnectRepo() {
         <DialogHeader>
           <DialogTitle>Connect a repo</DialogTitle>
           <DialogDescription>
-            The board drafts a project file from the repo's scripts, CI config and rules files. Nothing is written until
-            you approve it.
+            Enter the repo's folder. The board links it to its GitHub issues with your gh login, and drafts a project
+            file if it has none. Nothing is written until you approve it.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -61,13 +61,33 @@ export function ConnectRepo() {
           onSubmit={(e) => {
             e.preventDefault();
             const folder = repo.trim();
+            setDone(null);
+            setDraft(null);
             void run(
               async () => {
+                const found = await engine.inspectRepo(folder);
+                if (!found.github) {
+                  throw new Error(
+                    "This folder has no GitHub origin, so the board cannot sync its issues. Add one with 'git remote add origin <url>' and try again.",
+                  );
+                }
+                await engine.connectRepo(found.github);
                 writeRepoFolder(folder);
+                void engine.sync().catch(() => undefined);
+                if (found.config_error) {
+                  throw new Error(
+                    `Connected to ${found.github}, but its project file has a problem. ${found.config_error}`,
+                  );
+                }
+                if (found.has_config) {
+                  setDone(`Connected to ${found.github}. Its factory.toml is valid, so nothing needs drafting.`);
+                  return;
+                }
                 await engine.proposeConfig(folder);
+                setDone(`Connected to ${found.github}. It has no factory.toml yet: read the draft below, then approve it.`);
               },
-              "Could not draft the file.",
-              "Draft ready. Read it, then approve it.",
+              "Could not connect.",
+              "Connected. Syncing issues now.",
             );
           }}
         >
@@ -81,7 +101,7 @@ export function ConnectRepo() {
             {error}
           </p>
         )}
-        {done && <p className="text-sm text-muted-foreground">factory.toml was written to the repo. It is connected.</p>}
+        {done && <p className="text-sm text-muted-foreground">{done}</p>}
         {draft && (
           <div className="flex flex-col gap-3">
             <pre className="max-h-72 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs">{draft.text}</pre>
@@ -96,7 +116,7 @@ export function ConnectRepo() {
                 void run(
                   async () => {
                     await engine.approveConfig(draft.repo);
-                    setDone(true);
+                    setDone("factory.toml was written to the repo. It is connected.");
                   },
                   "Could not write the file.",
                   "factory.toml written. The repo is connected.",
