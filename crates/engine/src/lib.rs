@@ -8,6 +8,7 @@
 pub mod config;
 mod connect;
 mod engine;
+mod merge;
 mod plans;
 pub mod pr;
 mod proof_behaviour;

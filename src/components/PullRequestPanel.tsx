@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { GitPullRequestDraft } from "lucide-react";
+import { GitMerge, GitPullRequestDraft, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { REPO_KEY } from "@/components/PlanPanel";
@@ -37,6 +37,42 @@ export function PullRequestPanel({
     }
   };
 
+  const repoFolder = () => {
+    const repo = localStorage.getItem(REPO_KEY) ?? "";
+    if (!repo.trim()) onError("Enter the local folder of this repo on the Plan or Proving panel first.");
+    return repo;
+  };
+  const approveGate = async () => {
+    setBusy(true);
+    try {
+      await engine.approveMergeGate(card.id);
+      onChanged();
+    } catch (err) {
+      onError(`Could not approve the gate: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // The founder's click is the only way a merge starts. GitHub may still refuse it (branch
+  // protection); its reason is shown as it came and the card stays where it is.
+  const merge = async () => {
+    const repo = repoFolder();
+    if (!repo.trim()) return;
+    setBusy(true);
+    try {
+      const events = await engine.mergePullRequest(card.id, repo);
+      const refused = events.find((e) => e.type === "merge_refused");
+      if (refused) onError(`GitHub refused the merge: ${refused.reason ?? "no reason given"} Nothing changed.`);
+      onChanged();
+    } catch (err) {
+      onError(`Could not merge: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const canMerge = card.kind === "review" && card.phase === "review" && !!pr;
+  const gated = page.gated_paths.length > 0;
+
   if (!pr && !(card.kind === "ticket" && card.phase === "review")) return null;
   return (
     <section aria-label="Pull request" className="flex flex-col gap-2">
@@ -64,6 +100,33 @@ export function PullRequestPanel({
           <Button size="sm" disabled={busy} onClick={() => void act(false)}>
             Open draft pull request
           </Button>
+        </div>
+      )}
+      {canMerge && (
+        <div className="flex flex-col gap-2 border-t pt-2">
+          {gated && !page.merge_gate_approved && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <ShieldAlert className="size-4 text-status-warning-fg" aria-hidden />
+              <span className="text-muted-foreground">
+                This pull request changes gated paths. Approve them before you can merge.
+              </span>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => void approveGate()}>
+                Approve gated paths
+              </Button>
+            </div>
+          )}
+          {gated && page.merge_gate_approved && (
+            <p className="text-sm text-muted-foreground">You approved the gated paths for merging.</p>
+          )}
+          <div className="flex items-center gap-2">
+            <Button size="sm" disabled={busy || (gated && !page.merge_gate_approved)} onClick={() => void merge()}>
+              <GitMerge aria-hidden />
+              Merge pull request
+            </Button>
+            <span className="text-sm text-muted-foreground">
+              Uses the merge method set for {pr.base} in the project file. GitHub branch protection still applies.
+            </span>
+          </div>
         </div>
       )}
     </section>

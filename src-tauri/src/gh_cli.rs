@@ -5,6 +5,7 @@
 use std::process::Command;
 use std::sync::Mutex;
 
+use factory_board_engine::config::MergeMethod;
 use factory_board_engine::ports::{GitHub, IssueList, PrOutcome, PrSpec, RemoteIssue, NOT_SIGNED_IN};
 use factory_board_engine::{CardId, EngineError, IssueState};
 use serde_json::Value;
@@ -186,6 +187,26 @@ impl GitHub for GhCli {
         args.extend(work.attach_args(spec));
         work.run(&args, spec)
     }
+
+    fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        let n = number.to_string();
+        // The board opens pull requests as drafts and GitHub will not merge a draft. The
+        // founder's click is the decision that it is ready; a PR that is already ready is fine.
+        Self::ok(&["pr", "ready", &n, "--repo", &repo])?;
+        // GitHub's own refusal (branch protection, a failing check) is passed up as it came.
+        Self::ok(&["pr", "merge", &n, "--repo", &repo, &merge_flag(method)]).map(|_| ())
+    }
+
+    fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        Self::ok(&["issue", "close", &issue.to_string(), "--repo", &repo]).map(|_| ())
+    }
+}
+
+/// The `gh pr merge` flag for a method: `--squash`, `--merge` or `--rebase`.
+fn merge_flag(method: MergeMethod) -> String {
+    format!("--{}", method.as_str())
 }
 
 /// A scratch folder holding the body and the images, so `gh --attach ./name` finds them and
@@ -329,6 +350,13 @@ mod tests {
         assert_eq!(work.attach_args(&spec), vec!["--attach", "./ticket-7-after.png#after 1"]);
         assert!(work.dir.join("ticket-7-after.png").exists() && work.dir.join("body.md").exists());
         assert_eq!(trailing_number("https://github.com/o/r/pull/42"), Some(42));
+    }
+
+    #[test]
+    fn each_merge_method_is_passed_to_gh_as_its_own_flag() {
+        assert_eq!(merge_flag(MergeMethod::Squash), "--squash");
+        assert_eq!(merge_flag(MergeMethod::Merge), "--merge");
+        assert_eq!(merge_flag(MergeMethod::Rebase), "--rebase");
     }
 
     #[test]

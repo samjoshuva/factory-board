@@ -76,7 +76,10 @@ export type TimelineKind =
   | { type: "unproved_approved" }
   | { type: "pull_request_opened" }
   | { type: "pull_request_updated" }
-  | { type: "pull_request_warning" };
+  | { type: "pull_request_warning" }
+  | { type: "merge_gate_approved" }
+  | { type: "pull_request_merged" }
+  | { type: "merge_refused" };
 
 export type ResultStatus = "passed" | "failed" | "skipped";
 
@@ -193,6 +196,8 @@ export interface CardPage {
   plan: Plan | null;
   proving: ProvingRecord | null;
   pull_request: PullRequest | null;
+  /** Review card: every gated path has your approval for merging (true when nothing is gated). */
+  merge_gate_approved: boolean;
 }
 
 export const engine = {
@@ -216,6 +221,15 @@ export const engine = {
   /** After a rework: edit the same pull request to show the latest run. */
   updatePullRequest: (card: number, repo: string) =>
     invoke("dispatch", { command: { type: "update_pull_request", card, repo } }),
+  /** Approve the gated paths of a pull request. Recorded on the timeline; a gated diff cannot merge without it. */
+  approveMergeGate: (card: number) =>
+    invoke("dispatch", { command: { type: "approve_merge_gate", card } }),
+  /**
+   * Merge the pull request (founder's click only). Resolves with the events; a `merge_refused`
+   * event carries GitHub's own reason and means nothing changed.
+   */
+  mergePullRequest: (card: number, repo: string) =>
+    invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
   /** The full text of a stored proof file, such as a check log. */
   proofBytes: (card: number, run: number, name: string) => invoke<number[] | null>("proof_bytes", { card, run, name }),
   proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),

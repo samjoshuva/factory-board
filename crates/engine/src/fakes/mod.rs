@@ -7,6 +7,7 @@ use crate::ports::{
     AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
     CommandOutput, RunOutcome, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
+use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
 use crate::{BoardState, CardId, EngineError, IssueState, Ports};
 
@@ -428,6 +429,8 @@ struct FakeRepo {
     pushes: Vec<(String, String)>,
     reject_uploads: bool,
     fail_push: bool,
+    merge_refusal: Option<String>,
+    fail_close: bool,
 }
 
 /// A pull request as the fake GitHub holds it.
@@ -444,6 +447,9 @@ pub struct FakePr {
     pub uploaded: Vec<String>,
     /// How many times the body was replaced.
     pub edits: u32,
+    pub merged: bool,
+    /// `squash`, `merge` or `rebase`, as the board asked for it.
+    pub merge_method: Option<String>,
 }
 
 impl Default for FakeGitHub {
@@ -463,6 +469,8 @@ impl Default for FakeGitHub {
                 pushes: vec![],
                 reject_uploads: false,
                 fail_push: false,
+                merge_refusal: None,
+                fail_close: false,
             }),
         }
     }
@@ -484,6 +492,18 @@ impl FakeGitHub {
     }
     pub fn fail_push(&self, fail: bool) {
         self.inner.lock().unwrap().fail_push = fail;
+    }
+    /// GitHub refuses every merge with this message (branch protection, a failing check).
+    pub fn refuse_merge(&self, message: &str) {
+        self.inner.lock().unwrap().merge_refusal = Some(message.to_string());
+    }
+    /// GitHub stops refusing merges.
+    pub fn allow_merge(&self) {
+        self.inner.lock().unwrap().merge_refusal = None;
+    }
+    /// Closing an issue fails from now on (GitHub did not answer), while everything else works.
+    pub fn fail_close(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_close = fail;
     }
     /// Pushes the board made: worktree and branch, in order.
     pub fn pushes(&self) -> Vec<(String, String)> {
@@ -667,6 +687,8 @@ impl GitHub for FakeGitHub {
             draft: true,
             uploaded: vec![],
             edits: 0,
+            merged: false,
+            merge_method: None,
         });
         let url = r.pull_requests.last().unwrap().url.clone();
         let rejected = Self::apply_body(&mut r, number, spec);
@@ -684,6 +706,28 @@ impl GitHub for FakeGitHub {
         let url = pr.url.clone();
         let rejected = Self::apply_body(&mut r, number, spec);
         Ok(PrOutcome { number, url, rejected })
+    }
+    fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if let Some(message) = r.merge_refusal.clone() {
+            return Err(EngineError::GitHub(message));
+        }
+        let Some(pr) = r.pull_requests.iter_mut().find(|p| p.number == number) else {
+            return Err(EngineError::GitHub(format!("no pull request #{number}")));
+        };
+        if pr.merged {
+            return Err(EngineError::GitHub(format!("pull request #{number} is already merged")));
+        }
+        pr.merged = true;
+        pr.draft = false;
+        pr.merge_method = Some(method.as_str().to_string());
+        Ok(())
+    }
+    fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
+        if self.inner.lock().unwrap().fail_close {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        self.write(issue, format!("close_issue #{issue}"), |i| i.state = IssueState::Closed)
     }
 }
 

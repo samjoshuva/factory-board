@@ -383,7 +383,7 @@ impl Engine {
         group
     }
 
-    fn require_in_review(state: &BoardState, tickets: &[CardId]) -> Result<(), EngineError> {
+    pub(crate) fn require_in_review(state: &BoardState, tickets: &[CardId]) -> Result<(), EngineError> {
         for t in tickets {
             let card = state
                 .cards

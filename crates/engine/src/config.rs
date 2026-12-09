@@ -41,7 +41,12 @@ pub struct RepoSection {
 impl RepoSection {
     /// The merge method for a target branch; squash when the branch is not listed.
     pub fn merge_method_for(&self, branch: &str) -> &'static str {
-        self.merge_method.get(branch).copied().unwrap_or(MergeMethod::Squash).as_str()
+        self.merge_method_of(branch).as_str()
+    }
+
+    /// The same, as a value.
+    pub fn merge_method_of(&self, branch: &str) -> MergeMethod {
+        self.merge_method.get(branch).copied().unwrap_or(MergeMethod::Squash)
     }
 }
 
@@ -54,7 +59,7 @@ pub enum MergeMethod {
 }
 
 impl MergeMethod {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Squash => "squash",
             Self::Merge => "merge",

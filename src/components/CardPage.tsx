@@ -52,6 +52,9 @@ const KIND_LABEL: Record<string, string> = {
   proving_failed: "Proving failed",
   sent_back: "Sent back",
   unproved_approved: "Approved unproved",
+  merge_gate_approved: "Merge gate approved",
+  pull_request_merged: "Merged",
+  merge_refused: "Merge refused",
 };
 
 const GATE_LABEL: Record<Gate, string> = {

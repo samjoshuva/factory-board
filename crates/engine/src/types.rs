@@ -105,6 +105,9 @@ pub struct BoardState {
     /// Pull requests by Review card (the Review card's id is the pull request number).
     #[serde(default)]
     pub pull_requests: std::collections::BTreeMap<CardId, crate::pr::PullRequest>,
+    /// The gated paths the founder approved for merging, by Review card.
+    #[serde(default)]
+    pub merge_approvals: std::collections::BTreeMap<CardId, Vec<String>>,
 }
 
 /// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
@@ -395,6 +398,12 @@ pub enum TimelineKind {
     PullRequestUpdated,
     /// Something about the pull request did not go through but did not fail it (an image).
     PullRequestWarning,
+    /// The founder approved the gated paths of a pull request before merging.
+    MergeGateApproved,
+    /// The founder merged the pull request.
+    PullRequestMerged,
+    /// GitHub refused the merge; the card keeps its place.
+    MergeRefused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,6 +452,10 @@ pub struct CardPage {
     /// The pull request this card is (a Review card) or ships in (a Ticket), once opened.
     #[serde(default)]
     pub pull_request: Option<crate::pr::PullRequest>,
+    /// For a Review card: every gated path its Tickets touch has the founder's approval for
+    /// merging (also true when there is nothing gated).
+    #[serde(default)]
+    pub merge_gate_approved: bool,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -490,6 +503,8 @@ pub enum Write {
     AddSubIssue { parent: CardId, child: CardId },
     /// Make `blocker` block `issue` (sent with the blocker's database id).
     AddBlockedBy { issue: CardId, blocker: CardId },
+    /// Close an issue (a merge shipped it and GitHub could not be reached just then).
+    CloseIssue { issue: CardId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -613,6 +628,15 @@ pub enum Command {
     /// A rework finished: push again and edit the same pull request so its body shows the
     /// latest run and collapses the earlier ones. `card` is the Review card or a carried Ticket.
     UpdatePullRequest { card: CardId, repo: String },
+    /// The founder approves the gate badge on a Review card: the gated paths its Tickets touch
+    /// right now. Recorded on the timeline. Without it a gated diff cannot be merged.
+    ApproveMergeGate { card: CardId },
+    /// The founder merges a Review card's pull request, with the merge method the project file
+    /// sets for its target branch. Only the founder issues this; an agent has no way to. GitHub
+    /// branch protection is still the real guard: if GitHub refuses, the refusal is shown on
+    /// the card and nothing changes. After a merge the carried Tickets are Shipped and their
+    /// issues closed.
+    MergePullRequest { card: CardId, repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -657,6 +681,12 @@ pub enum Event {
     PullRequestUpdated { review: CardId, url: String },
     /// GitHub refused something (an image upload); the pull request itself went through.
     PullRequestWarning { review: CardId, text: String },
+    /// The founder approved the gate badge of a pull request.
+    MergeGateApproved { review: CardId },
+    /// The pull request was merged by the founder; these Tickets are Shipped.
+    PullRequestMerged { review: CardId, method: String, tickets: Vec<CardId> },
+    /// GitHub refused the merge (branch protection, a failing check). Nothing changed.
+    MergeRefused { review: CardId, reason: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

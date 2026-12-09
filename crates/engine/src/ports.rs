@@ -1,6 +1,7 @@
 //! Adapter traits the engine depends on. Real implementations live in the shell
 //! (or later crates); `fakes` holds the in-memory ones used by tests.
 
+use crate::config::MergeMethod;
 use crate::gates::{Gate, GatePolicy};
 use crate::{BoardState, CardId, EngineError, IssueState};
 
@@ -226,6 +227,12 @@ pub trait GitHub: Send + Sync {
     fn create_draft_pr(&self, spec: &PrSpec) -> Result<PrOutcome, EngineError>;
     /// Replace the body of an open pull request (and upload its images the same way).
     fn update_pr(&self, number: u64, spec: &PrSpec) -> Result<PrOutcome, EngineError>;
+    /// Merge a pull request with the given method, as the founder (their `gh` login). An
+    /// `Err` carries GitHub's own words, such as a branch protection message; the engine shows
+    /// it on the card and changes nothing.
+    fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError>;
+    /// Close an issue (a Ticket that shipped).
+    fn close_issue(&self, issue: CardId) -> Result<(), EngineError>;
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.

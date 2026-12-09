@@ -294,3 +294,12 @@ Unverified until this is run: that the installed `claude` carries the hook's std
   `_SERVE`, `_SEED`; no Playwright dependency in the app). PNG only, no video, at most 8 before-and-after pairs per
   Ticket (extras are ignored with a note item). A base that cannot be captured makes the item `Skipped` with the reason;
   no before is invented. A failing after capture fails the proof. Files: `ui/<name>-<before|after>-<theme>.png`.
+
+## Merge from the board
+
+`MergePullRequest { card, repo }` is the founder's one click on a Review card; no agent can issue it (the agent's mover refuses Review to Shipped, its guard denies `gh pr merge`, and a founder `MoveCard` to Shipped is refused for a card that has a pull request: use Merge). It asks GitHub to merge with the method `[repo.merge_method]` sets for the PR's target branch (`merge`, `squash` or `rebase`; squash when unlisted) through `GitHub::merge_pr`.
+
+- A gate badge (gated paths on any carried Ticket) must be approved first with `ApproveMergeGate`, recorded on the timeline. The approval covers the paths seen then; a rework that adds a gated path needs a new one.
+- GitHub branch protection is the real guard. If GitHub refuses, `Event::MergeRefused` and a `MergeRefused` timeline entry carry its words on the Review card and each Ticket; no phase, issue or record changes.
+- After a merge the Review card and every carried Ticket move to Shipped, the Ticket issues are closed (`GitHub::close_issue`; a close that fails is queued as `Write::CloseIssue` and sent by the next sync), and Spec rollups follow.
+- The real adapter runs `gh pr ready` then `gh pr merge --<method>` with the founder's login. Untested against live GitHub.

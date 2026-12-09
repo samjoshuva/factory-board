@@ -154,7 +154,16 @@ impl Engine {
             pending_comments: self.pending_comments(card),
             carries,
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
-            gated_paths: self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
+            // A Review card shows the badge of everything its Tickets touch.
+            gated_paths: match crate::pr::pull_request_of(&self.state, card).filter(|p| p.number == card) {
+                Some(pr) => crate::merge::gated_paths_of(&self.state, &pr.tickets),
+                None => self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
+            },
+            merge_gate_approved: self
+                .state
+                .pull_requests
+                .get(&card)
+                .is_some_and(|pr| crate::merge::gate_approved(&self.state, card, &pr.tickets)),
             plan: self.state.plans.get(&card).cloned(),
             proving: self.state.proving.get(&card).cloned(),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
@@ -307,6 +316,7 @@ impl Engine {
                 let at = self.ports.clock.now_unix();
                 let ready_now: Vec<CardId> = crate::plans::ordered_ready(next).iter().map(|c| c.id).collect();
                 let unproved = crate::proving::unproved_criteria(next, card);
+                let has_pr = crate::pr::pull_request_of(next, card).is_some();
                 let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
@@ -317,6 +327,8 @@ impl Engine {
                 let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
                 let refusal = if by == Mover::Agent {
                     agent_refusal(from, to)
+                } else if to == Phase::Shipped && has_pr {
+                    Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
                 } else if (from, to) == (Phase::Planning, Phase::Ready) && !plan_approved {
                     Some("Planning to Ready is the plan approval gate: approve the plan on the card (or plan it first)".to_string())
                 } else if (from, to) == (Phase::Proving, Phase::Review) && !unproved.is_empty() {
@@ -458,6 +470,8 @@ impl Engine {
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
+            Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
+            Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),
             Command::UpdatePullRequest { card, repo } => self.update_pull_request(next, card, &repo),
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
@@ -769,6 +783,7 @@ impl Engine {
                 }
                 Write::AddBlockedBy { issue, blocker } => Self::database_id(next, *blocker)
                     .and_then(|id| self.ports.github.add_blocked_by(*issue, id)),
+                Write::CloseIssue { issue } => self.ports.github.close_issue(*issue),
             };
             match sent {
                 Ok(()) => {
