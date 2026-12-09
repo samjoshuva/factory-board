@@ -3,11 +3,13 @@
 //! fakes here as later tickets land (store is real; GitHub is a local stand-in).
 
 mod claude_runner;
+mod clone;
 pub mod gate_hook;
 mod file_store;
 mod gh_cli;
 mod git_worktrees;
 mod keychain;
+mod local_repos;
 mod oauth_http;
 mod proof_folder;
 mod repo_files;
@@ -66,7 +68,7 @@ struct RepoInspection {
     config_error: Option<String>,
 }
 
-fn github_slug(url: &str) -> Option<String> {
+pub(crate) fn github_slug(url: &str) -> Option<String> {
     let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
     let rest = url
         .strip_prefix("git@github.com:")
@@ -115,6 +117,108 @@ mod inspect_tests {
         assert_eq!(github_slug("https://gitlab.com/a/b.git"), None);
         assert_eq!(github_slug("https://github.com/only-owner"), None);
     }
+}
+
+/// The repos the founder can choose from, filtered by `query`. Read-only. Runs off the UI
+/// thread: it makes up to three GitHub calls.
+#[tauri::command]
+async fn list_repos(app: AppHandle, query: Option<String>) -> Result<Vec<factory_board_engine::RepoChoice>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppEngine>().0.lock().unwrap().list_repos(query.as_deref()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Clones of `full_name` already on this computer: a bounded, read-only look at the usual
+/// project folders, matching each repo's origin.
+#[tauri::command]
+async fn find_local_clones(full_name: String) -> Result<Vec<local_repos::LocalClone>, String> {
+    let home = home_dir()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        local_repos::find_clones(&full_name, &local_repos::default_roots(&home), &github_slug)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+fn home_dir() -> Result<std::path::PathBuf, String> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or_else(|| "Could not find your home folder.".to_string())
+}
+
+/// Where Clone puts repos unless the founder picks another folder.
+#[tauri::command]
+fn default_clone_parent() -> Result<String, String> {
+    Ok(home_dir()?.join("factory-board").join("repos").to_string_lossy().into_owned())
+}
+
+/// The native folder picker. `None` when the founder cancels. The dialog is opened from Rust,
+/// so the window needs no dialog permission of its own.
+#[tauri::command]
+async fn choose_folder(app: AppHandle, start: Option<String>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_title("Choose a folder");
+        if let Some(dir) = start.filter(|s| std::path::Path::new(s).is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.blocking_pick_folder().map(|p| p.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Clone, serde::Serialize)]
+struct CloneProgress {
+    full_name: String,
+    stage: String,
+    percent: Option<u8>,
+}
+
+/// Clone `full_name` into `<dest_parent>/<name>` as the founder, in the background. Progress
+/// arrives on `clone-progress`. Refuses a folder that already has files in it. Resolves with the
+/// new folder's path.
+#[tauri::command]
+async fn clone_repo(
+    app: AppHandle,
+    gh: State<'_, Arc<GhCli>>,
+    job: State<'_, Arc<clone::CloneJob>>,
+    full_name: String,
+    dest_parent: Option<String>,
+) -> Result<String, String> {
+    let (_, name) = clone::valid_slug(&full_name)
+        .ok_or_else(|| format!("{full_name} is not a GitHub repo name like owner/name."))?;
+    let parent = match dest_parent.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => std::path::PathBuf::from(default_clone_parent()?),
+    };
+    if !parent.is_absolute() {
+        return Err("Choose a folder by its full path.".to_string());
+    }
+    let dest = clone::destination(&parent, name)?;
+    std::fs::create_dir_all(&parent).map_err(|e| format!("Could not create {}. {e}", parent.display()))?;
+    let cancel = job.begin().ok_or("A clone is already running. Wait for it, or cancel it first.")?;
+    let token = gh.token();
+    let (job, name_for_events, path) = ((*job).clone(), full_name.clone(), dest.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let outcome = clone::run_clone(&name_for_events, &path, token.as_deref(), &cancel, &mut |stage, percent| {
+            let _ = app.emit(
+                "clone-progress",
+                CloneProgress { full_name: name_for_events.clone(), stage: stage.to_string(), percent },
+            );
+        });
+        job.end();
+        outcome
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    result.map(|_| dest.to_string_lossy().into_owned())
+}
+
+/// Stop the running clone and remove what it had written.
+#[tauri::command]
+fn cancel_clone(job: State<Arc<clone::CloneJob>>) -> bool {
+    job.cancel()
 }
 
 /// Who the board acts as on GitHub. Answered from the shared auth service, not the engine, so
@@ -503,6 +607,7 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
@@ -513,7 +618,10 @@ pub fn run() {
             ports.tokens = tokens.clone();
             ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
             ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
-            ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
+            let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
+            ports.github = gh.clone();
+            app.manage(gh);
+            app.manage(Arc::new(clone::CloneJob::default()));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.clock = Arc::new(SystemClock);
             let runner = Arc::new(ClaudeRunner::default());
@@ -557,6 +665,12 @@ pub fn run() {
             dispatch,
             board_state,
             inspect_repo,
+            list_repos,
+            find_local_clones,
+            default_clone_parent,
+            choose_folder,
+            clone_repo,
+            cancel_clone,
             github_auth_status,
             github_login_start,
             github_login_poll,

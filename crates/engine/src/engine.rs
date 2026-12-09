@@ -101,6 +101,13 @@ impl Engine {
         self.auth.status()
     }
 
+    /// The repos the founder can pick to connect, filtered by `query`. Read-only; no command.
+    /// Repos the founder cannot push to are listed but marked not connectable, with the reason
+    /// in plain words: the board pushes branches and opens pull requests as the founder.
+    pub fn list_repos(&self, query: Option<&str>) -> Result<Vec<crate::RepoChoice>, EngineError> {
+        Ok(self.ports.github.list_repos(query)?.into_iter().map(crate::RepoChoice::from_summary).collect())
+    }
+
     pub fn state(&self) -> &BoardState {
         &self.state
     }
