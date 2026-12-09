@@ -11,7 +11,9 @@ mod repo_files;
 use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview};
+use factory_board_engine::{
+    BoardState, Command, Engine, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use claude_runner::ClaudeRunner;
@@ -75,6 +77,21 @@ fn stop_run(runner: State<Arc<ClaudeRunner>>, card: u64) -> bool {
     runner.stop(card)
 }
 
+#[tauri::command]
+fn specs(engine: State<AppEngine>) -> Vec<SpecProgress> {
+    engine.0.lock().unwrap().specs()
+}
+
+#[tauri::command]
+fn kanban(engine: State<AppEngine>) -> Kanban {
+    engine.0.lock().unwrap().kanban()
+}
+
+#[tauri::command]
+fn timeline(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
+    engine.0.lock().unwrap().timeline(card).to_vec()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -102,7 +119,9 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review, start_run, stop_run])
+        .invoke_handler(tauri::generate_handler![
+            dispatch, board_state, morning_review, specs, kanban, timeline, start_run, stop_run
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");
 }

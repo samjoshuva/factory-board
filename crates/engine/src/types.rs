@@ -29,6 +29,26 @@ pub enum Status {
     Blocked,
 }
 
+/// What kind of card this is. A Spec is a parent issue: it is kept on the board for its
+/// rollup but is never shown as a card in a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    #[default]
+    Idea,
+    Ticket,
+    Spec,
+}
+
+/// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecProgress {
+    pub id: CardId,
+    pub title: String,
+    pub shipped: usize,
+    pub total: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
     pub id: CardId,
@@ -36,6 +56,8 @@ pub struct Card {
     pub phase: Phase,
     #[serde(default)]
     pub status: Status,
+    #[serde(default)]
+    pub kind: CardKind,
     /// Unix seconds, from the injected clock.
     pub created_at: u64,
 }
@@ -53,6 +75,10 @@ pub struct BoardState {
     /// Agent runs by card: worktree, stored session, spend, progress.
     #[serde(default)]
     pub runs: std::collections::BTreeMap<CardId, RunRecord>,
+    /// Per-card timeline of what happened, oldest first. Append-only; moves and refused
+    /// moves are always recorded.
+    #[serde(default)]
+    pub timelines: std::collections::BTreeMap<CardId, Vec<TimelineEntry>>,
 }
 
 /// Where a card's agent run stands.
@@ -90,6 +116,44 @@ pub struct RunRecord {
     pub progress: Vec<String>,
 }
 
+/// Who asks for a move. The founder can always move a card; an agent only along allowed edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mover {
+    Founder,
+    Agent,
+}
+
+/// What a timeline entry records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TimelineKind {
+    Moved { from: Phase, to: Phase, by: Mover },
+    /// A move that was asked for and not allowed. The card stayed in `from`.
+    MoveRefused { from: Phase, to: Phase, by: Mover, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    /// Unix seconds, from the injected clock.
+    pub at: u64,
+    pub kind: TimelineKind,
+}
+
+/// One column of the Kanban view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanbanColumn {
+    pub phase: Phase,
+    pub cards: Vec<Card>,
+}
+
+/// The Kanban view: seven phase columns in order, and how many cards need the founder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kanban {
+    pub columns: Vec<KanbanColumn>,
+    pub need_you: usize,
+}
+
 /// Whether an issue is open or closed. GitHub always decides this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -102,6 +166,16 @@ pub enum IssueState {
 /// The GitHub-side fields of one card, mirrored locally.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct IssueMirror {
+    /// GitHub's database id, which the sub-issue and dependency write endpoints take.
+    /// Zero until the first pull has seen the issue.
+    #[serde(default)]
+    pub database_id: u64,
+    /// The parent issue (the Spec this belongs to), by issue number.
+    #[serde(default)]
+    pub parent: Option<CardId>,
+    /// Issues that must close first, by issue number.
+    #[serde(default)]
+    pub blocked_by: Vec<CardId>,
     pub state: IssueState,
     /// Labels on the issue, never including the `inbox` transport label.
     pub labels: Vec<String>,
@@ -121,6 +195,10 @@ pub enum Write {
     AddLabel { issue: CardId, label: String },
     RemoveLabel { issue: CardId, label: String },
     SetBody { issue: CardId, body: String },
+    /// Make `child` a sub-issue of `parent` (sent with the child's database id).
+    AddSubIssue { parent: CardId, child: CardId },
+    /// Make `blocker` block `issue` (sent with the blocker's database id).
+    AddBlockedBy { issue: CardId, blocker: CardId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -131,6 +209,10 @@ pub struct GithubSync {
     pub etag: Option<String>,
     pub outbox: Vec<Write>,
     pub issues: std::collections::BTreeMap<CardId, IssueMirror>,
+    /// Open or closed for every issue seen on the last pull, cards or not (blockers may
+    /// be issues that are not cards).
+    #[serde(default)]
+    pub issue_states: std::collections::BTreeMap<CardId, IssueState>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -159,6 +241,9 @@ pub struct MorningReview {
     pub inbox_ideas: Vec<Card>,
     pub ready: Vec<Card>,
     pub running: Vec<Card>,
+    /// Idle cards in the Review phase: waiting for the founder to merge or send back.
+    #[serde(default)]
+    pub in_review: Vec<Card>,
 }
 
 /// Everything a client can ask the engine to do.
@@ -177,6 +262,13 @@ pub enum Command {
     AddLabel { card: CardId, label: String },
     /// Settle a flagged body conflict.
     ResolveBodyConflict { card: CardId, keep: BodyChoice },
+    /// Promote an Idea to a Ticket. Needs at least one acceptance criterion; they are
+    /// written into the issue body as a numbered list.
+    PromoteToTicket { card: CardId, criteria: Vec<String> },
+    /// Make `child` a sub-issue of `parent`; the parent becomes a Spec.
+    AddSubIssue { parent: CardId, child: CardId },
+    /// `blocker` must close before `card` can start.
+    AddBlockedBy { card: CardId, blocker: CardId },
     /// Connect wizard: draft a project file for a repo. Writes nothing.
     ProposeConfig { repo: String },
     /// Approve the pending draft for a repo: writes the project file into it.
@@ -188,6 +280,9 @@ pub enum Command {
     ResumeRun { card: CardId, repo: String },
     /// Remove the card's worktree and its private database.
     TeardownRun { card: CardId, repo: String },
+    /// Move a card to a phase. The founder can always do this; an agent only moves a card
+    /// forward along an allowed edge (or Proving back to Building), never through a gate.
+    MoveCard { card: CardId, to: Phase, by: Mover },
 }
 
 /// Everything that happened because of a command.
@@ -210,6 +305,9 @@ pub enum Event {
     /// The run ended. `reason` is set unless it completed.
     RunEnded { card: CardId, state: RunState, reason: Option<String> },
     RunTornDown { card: CardId },
+    CardMoved { card: CardId, from: Phase, to: Phase, by: Mover },
+    /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
+    MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

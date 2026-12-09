@@ -2,26 +2,32 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { engine, type Card, type MorningReview as Review } from "@/lib/engine";
+import { engine, type Card, type MorningReview as Review, type SpecProgress } from "@/lib/engine";
 
 const GROUPS: { key: keyof Review; label: string; empty: string }[] = [
   { key: "needs_you", label: "Needs you", empty: "Nothing is waiting on you." },
   { key: "failed", label: "Failed", empty: "Nothing has failed." },
   { key: "inbox_ideas", label: "Inbox ideas", empty: "No ideas in the inbox." },
   { key: "ready", label: "Ready", empty: "Nothing is ready to build." },
+  { key: "in_review", label: "In review", empty: "Nothing is waiting for review." },
   { key: "running", label: "Running", empty: "Nothing is running." },
 ];
 
 export function MorningReview() {
   const [review, setReview] = useState<Review | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [specs, setSpecs] = useState<SpecProgress[]>([]);
+  const [criteria, setCriteria] = useState("");
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       setReview(await engine.morningReview());
+      setSpecs(await engine.specs());
       setError(null);
     } catch (e) {
       setError(`Could not load the board: ${String(e)}. Restart the app and try again.`);
@@ -41,6 +47,19 @@ export function MorningReview() {
       await load();
     } catch (err) {
       setError(`Could not capture the idea: ${String(err)}. Your text is still in the box; try again.`);
+    }
+  };
+
+  const promote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!current) return;
+    const lines = criteria.split("\n").map((l) => l.trim()).filter(Boolean);
+    try {
+      await engine.promoteToTicket(current.id, lines);
+      setCriteria("");
+      await load();
+    } catch (err) {
+      setError(`Could not promote the idea: ${String(err)}. Your criteria are still in the box.`);
     }
   };
 
@@ -99,6 +118,43 @@ export function MorningReview() {
               </section>
             );
           })}
+          <section className="px-3 py-3" aria-label="Specs">
+            <h2 className="mb-2 flex items-center justify-between font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              <span>Specs</span>
+              <span>{specs.length}</span>
+            </h2>
+            {specs.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No spec has tickets yet.</p>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {specs.map((s) => (
+                  <li key={s.id}>
+                    <div className="flex items-baseline justify-between gap-2 text-sm">
+                      <span className="truncate">
+                        <span className="font-mono text-xs text-muted-foreground">#{s.id}</span> {s.title}
+                      </span>
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        {s.shipped} of {s.total} shipped
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label={`${s.title} progress`}
+                      aria-valuemin={0}
+                      aria-valuemax={s.total}
+                      aria-valuenow={s.shipped}
+                      className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"
+                    >
+                      <div
+                        className="h-full bg-primary"
+                        style={{ width: `${s.total ? (s.shipped / s.total) * 100 : 0}%` }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
       </aside>
       <section className="flex flex-1 items-center justify-center p-6" aria-label="Decision">
@@ -108,9 +164,24 @@ export function MorningReview() {
               #{current.id} · {current.phase} · {current.status.replace("_", " ")}
             </p>
             <h2 className="mt-2 text-lg font-semibold">{current.title}</h2>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Decisions for this card arrive with planning. For now it waits in {current.phase}.
-            </p>
+            {current.kind === "idea" ? (
+              <form onSubmit={promote} className="mt-4 flex flex-col gap-2">
+                <Label htmlFor="criteria">Acceptance criteria, one per line</Label>
+                <Textarea
+                  id="criteria"
+                  placeholder={"The toggle switches the theme\nThe choice survives a restart"}
+                  value={criteria}
+                  onChange={(e) => setCriteria(e.target.value)}
+                />
+                <Button type="submit" className="self-start" disabled={!criteria.trim()}>
+                  Promote to ticket
+                </Button>
+              </form>
+            ) : (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Decisions for this card arrive with planning. For now it waits in {current.phase}.
+              </p>
+            )}
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">Select a card in the queue to see its decision.</p>

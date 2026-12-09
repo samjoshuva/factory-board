@@ -16,6 +16,7 @@ mod types;
 pub use engine::{Engine, Ports};
 pub use runs::{PreparedRun, RunReport};
 pub use types::{
-    BoardState, BodyChoice, Card, CardId, Command, ConfigDraft, EngineError, Event, GithubSync,
-    IssueMirror, IssueState, MorningReview, Phase, RunRecord, RunState, Status, Write,
+    BoardState, BodyChoice, Card, CardId, CardKind, Command, ConfigDraft, EngineError, Event,
+    GithubSync, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
+    RunRecord, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };

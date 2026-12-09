@@ -41,6 +41,17 @@ changed on both sides keeps the board's text, holds GitHub's in `body_conflict` 
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
 runs `Sync` every minute. Tests: `tests/github_sync.rs` with `FakeGitHub`.
 
+## Tickets, Specs and dependencies
+
+`PromoteToTicket` needs at least one non-empty criterion and writes them as a numbered list
+under "Acceptance criteria" in the issue body (Idea to Ticket, Inbox to Planning).
+`AddSubIssue` and `AddBlockedBy` queue outbox writes; both GitHub endpoints take the other
+issue's database id, which the mirror learns on each pull (`IssueMirror.database_id`). Pulls
+read parent and blockers back (local edges still in the outbox are kept). A parent of cards
+is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.specs()` gives
+its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
+Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
+
 ## Testing rule
 
 Test only through `dispatch`, `state` and `morning_review` with the fakes (see `tests/scenarios.rs`). Do not
@@ -105,3 +116,14 @@ Not run in tests or CI; needs a signed-in `claude`.
 4. Expect RunStarted, RunProgress lines, RunEnded. Check `<repo>-worktrees/card-N/hello.txt` exists.
 5. Call `stop_run` mid-run, then `start_run` with `resume: true`: the same session continues.
 6. Lower the caps to force a cap stop and read the reason. Then dispatch a `teardown_run` command and check the worktree folder is gone.
+
+## Moves and the Kanban view
+
+`MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
+it lands idle. An agent (`Mover::Agent`) may only take Inbox to Planning, Ready to Building,
+Building to Proving and Proving back to Building. The gates (Planning to Ready, Proving to
+Review, Review to Shipped) and everything backwards or skipping are refused: the command
+succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
+timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
+recorded there too. `engine.kanban()` gives seven columns in order plus the need-you count;
+idle Review cards also show in the Morning review (`in_review`). Tests: `tests/moves.rs`.

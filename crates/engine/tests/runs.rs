@@ -25,6 +25,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
         title: "Add dark mode".into(),
         phase: Phase::Ready,
         status: Status::Idle,
+        kind: Default::default(),
         created_at: 0,
     });
     fakes.repo.put("factory.toml", FACTORY_TOML);

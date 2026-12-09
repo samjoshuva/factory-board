@@ -1,0 +1,169 @@
+//! Manual and agent moves through the engine interface.
+
+use factory_board_engine::fakes::Fakes;
+use factory_board_engine::{
+    BoardState, Card, Command, Engine, Event, Mover, Phase, Status, TimelineKind,
+};
+
+fn board(phase: Phase, status: Status) -> Engine {
+    let fakes = Fakes::new();
+    *fakes.store.saved.lock().unwrap() = BoardState {
+        cards: vec![Card {
+            id: 1,
+            title: "A ticket".into(),
+            phase,
+            status,
+            created_at: 0,
+            kind: Default::default(),
+        }],
+        ..Default::default()
+    };
+    Engine::new(fakes.ports(100)).unwrap()
+}
+
+fn mv(engine: &mut Engine, to: Phase, by: Mover) -> Vec<Event> {
+    engine.dispatch(Command::MoveCard { card: 1, to, by }).unwrap()
+}
+
+fn phase(e: &Engine) -> Phase {
+    e.state().cards[0].phase
+}
+
+const ALL: [Phase; 7] = [
+    Phase::Inbox,
+    Phase::Planning,
+    Phase::Ready,
+    Phase::Building,
+    Phase::Proving,
+    Phase::Review,
+    Phase::Shipped,
+];
+
+#[test]
+fn the_founder_can_move_a_card_to_any_other_phase() {
+    for from in ALL {
+        for to in ALL.into_iter().filter(|t| *t != from) {
+            let mut e = board(from, Status::Idle);
+            mv(&mut e, to, Mover::Founder);
+            assert_eq!(phase(&e), to, "{from:?} -> {to:?}");
+        }
+    }
+}
+
+#[test]
+fn a_manual_move_is_recorded_on_the_timeline() {
+    let mut e = board(Phase::Planning, Status::NeedsYou);
+    let events = mv(&mut e, Phase::Building, Mover::Founder);
+
+    assert!(matches!(
+        events[0],
+        Event::CardMoved { card: 1, from: Phase::Planning, to: Phase::Building, .. }
+    ));
+    let entry = &e.timeline(1)[0];
+    assert_eq!(entry.at, 100);
+    assert_eq!(
+        entry.kind,
+        TimelineKind::Moved { from: Phase::Planning, to: Phase::Building, by: Mover::Founder }
+    );
+    assert_eq!(e.state().cards[0].status, Status::Idle, "a moved card starts idle in its new phase");
+}
+
+#[test]
+fn an_agent_moves_forward_along_allowed_edges_and_back_from_proving_to_building() {
+    let steps = [
+        (Phase::Inbox, Phase::Planning),
+        (Phase::Ready, Phase::Building),
+        (Phase::Building, Phase::Proving),
+        (Phase::Proving, Phase::Building),
+    ];
+    for (from, to) in steps {
+        let mut e = board(from, Status::Running);
+        mv(&mut e, to, Mover::Agent);
+        assert_eq!(phase(&e), to, "{from:?} -> {to:?}");
+    }
+}
+
+#[test]
+fn an_agent_move_that_skips_a_gate_is_refused_and_recorded() {
+    for (from, to) in [
+        (Phase::Planning, Phase::Ready),
+        (Phase::Proving, Phase::Review),
+        (Phase::Review, Phase::Shipped),
+    ] {
+        let mut e = board(from, Status::Running);
+        let events = mv(&mut e, to, Mover::Agent);
+
+        assert_eq!(phase(&e), from, "{from:?} -> {to:?} must not move");
+        assert!(matches!(events[0], Event::MoveRefused { .. }), "{events:?}");
+        let TimelineKind::MoveRefused { reason, .. } = &e.timeline(1)[0].kind else {
+            panic!("denial not on the timeline")
+        };
+        assert!(reason.contains("founder"), "reason should name the gate: {reason}");
+    }
+}
+
+#[test]
+fn an_agent_move_backwards_or_skipping_phases_is_refused() {
+    for (from, to) in [
+        (Phase::Building, Phase::Ready),
+        (Phase::Review, Phase::Building),
+        (Phase::Shipped, Phase::Inbox),
+        (Phase::Ready, Phase::Proving),
+        (Phase::Inbox, Phase::Shipped),
+    ] {
+        let mut e = board(from, Status::Running);
+        let events = mv(&mut e, to, Mover::Agent);
+        assert_eq!(phase(&e), from, "{from:?} -> {to:?}");
+        assert!(matches!(events[0], Event::MoveRefused { .. }));
+    }
+}
+
+#[test]
+fn moving_to_the_same_phase_or_an_unknown_card_is_an_error() {
+    let mut e = board(Phase::Ready, Status::Idle);
+    assert!(e.dispatch(Command::MoveCard { card: 1, to: Phase::Ready, by: Mover::Founder }).is_err());
+    assert!(e.dispatch(Command::MoveCard { card: 9, to: Phase::Building, by: Mover::Founder }).is_err());
+    assert!(e.timeline(1).is_empty());
+}
+
+#[test]
+fn the_kanban_has_seven_columns_with_every_card_and_a_need_you_count() {
+    let fakes = Fakes::new();
+    let card = |id, phase, status| Card {
+        id,
+        title: format!("c{id}"),
+        phase,
+        status,
+        created_at: 0,
+        kind: Default::default(),
+    };
+    *fakes.store.saved.lock().unwrap() = BoardState {
+        cards: vec![
+            card(1, Phase::Planning, Status::NeedsYou),
+            card(2, Phase::Review, Status::NeedsYou),
+            card(3, Phase::Review, Status::Idle),
+            card(4, Phase::Building, Status::Running),
+        ],
+        ..Default::default()
+    };
+    let e = Engine::new(fakes.ports(0)).unwrap();
+
+    let kanban = e.kanban();
+
+    assert_eq!(kanban.columns.len(), 7);
+    assert_eq!(kanban.columns[0].phase, Phase::Inbox);
+    assert_eq!(kanban.columns[6].phase, Phase::Shipped);
+    let review = kanban.columns.iter().find(|c| c.phase == Phase::Review).unwrap();
+    assert_eq!(review.cards.len(), 2, "Review cards show in the Kanban");
+    assert_eq!(kanban.need_you, 2);
+}
+
+#[test]
+fn a_card_waiting_in_review_is_in_the_morning_review_as_well_as_the_kanban() {
+    let e = board(Phase::Review, Status::Idle);
+    let review = e.morning_review();
+    assert_eq!(review.in_review.len(), 1);
+    let kanban = e.kanban();
+    let column = kanban.columns.iter().find(|c| c.phase == Phase::Review).unwrap();
+    assert_eq!(column.cards.len(), 1);
+}
