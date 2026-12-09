@@ -27,7 +27,18 @@ agent runner needs streaming.
 `engine.morning_review()` derives the queue from the board: Needs you, Failed, Running (by
 status, any phase), then Inbox ideas (idle in Inbox) and Ready (idle in Ready). Blocked and
 other idle cards are not queued. The shell's store is a JSON file in the app data dir; the
-GitHub adapter is still a local counter stand-in (`src-tauri/src/file_store.rs`).
+GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
+connected, new Ideas get local numbers from `LocalIssues`.
+
+## GitHub sync
+
+`ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag
+so an unchanged repo is a 304, imports issues labelled `inbox` as Ideas (label removed through
+the outbox), and merges per field: GitHub wins open or closed, labels are unioned, a body
+changed on both sides keeps the board's text, holds GitHub's in `body_conflict` and emits
+`BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
+oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
+runs `Sync` every minute. Tests: `tests/github_sync.rs` with `FakeGitHub`.
 
 ## Testing rule
 

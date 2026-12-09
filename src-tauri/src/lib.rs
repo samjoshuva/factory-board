@@ -3,6 +3,7 @@
 //! fakes here as later tickets land (store is real; GitHub is a local stand-in).
 
 mod file_store;
+mod gh_cli;
 
 use std::sync::{Arc, Mutex};
 
@@ -11,6 +12,7 @@ use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview};
 use tauri::{Manager, State};
 
 use file_store::{FileStore, LocalIssues};
+use gh_cli::GhCli;
 
 struct AppEngine(Mutex<Engine>);
 
@@ -35,9 +37,20 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
-            ports.github = Arc::new(LocalIssues::new(dir.join("issue-counter")));
+            ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
             ports.clock = Arc::new(SystemClock);
             app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
+            // Pull loop: once a minute, sync if a repo is connected. Errors surface on the
+            // next manual Sync; nothing is retried faster than the interval.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                let engine = handle.state::<AppEngine>();
+                let mut engine = engine.0.lock().unwrap();
+                if engine.state().github.repo.is_some() {
+                    let _ = engine.dispatch(Command::Sync);
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review])

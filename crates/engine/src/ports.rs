@@ -1,7 +1,7 @@
 //! Adapter traits the engine depends on. Real implementations live in the shell
 //! (or later crates); `fakes` holds the in-memory ones used by tests.
 
-use crate::{BoardState, CardId, EngineError};
+use crate::{BoardState, CardId, EngineError, IssueState};
 
 /// Starts the local agent command for one card and reports how it ended.
 pub trait AgentRunner: Send + Sync {
@@ -20,10 +20,41 @@ pub enum RunOutcome {
     Failed { reason: String },
 }
 
-/// The GitHub client. Issues are the source of truth for cards.
+/// Shown when `gh` has no login. Both the real adapter and the fake use it.
+pub const NOT_SIGNED_IN: &str =
+    "GitHub CLI is not signed in. Run `gh auth login` in a terminal, then connect again.";
+
+/// One issue as GitHub reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteIssue {
+    pub number: CardId,
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub state: IssueState,
+}
+
+/// Answer to a conditional list request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IssueList {
+    /// The ETag still matches; nothing changed.
+    NotModified,
+    Modified { etag: Option<String>, issues: Vec<RemoteIssue> },
+}
+
+/// The GitHub client. Issues are the source of truth for cards. It uses the existing `gh`
+/// login, so there is no token to hold. After `connect`, calls act on that repo.
 pub trait GitHub: Send + Sync {
+    /// Check `gh` is signed in and the repo is reachable, then target it.
+    /// Fails with a plain message (see [`NOT_SIGNED_IN`]) when there is no login.
+    fn connect(&self, repo: &str) -> Result<(), EngineError>;
     /// Create an issue and return its number.
     fn create_issue(&self, title: &str) -> Result<CardId, EngineError>;
+    /// List issues (open and closed, no pull requests). Sends `etag` as a conditional request.
+    fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError>;
+    fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError>;
+    fn remove_label(&self, issue: CardId, label: &str) -> Result<(), EngineError>;
+    fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError>;
 }
 
 /// Durable board state.

@@ -3,8 +3,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RunOutcome, RunRequest, Store};
-use crate::{BoardState, CardId, EngineError, Ports};
+use crate::ports::{
+    AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RunOutcome, RunRequest, Store,
+    NOT_SIGNED_IN,
+};
+use crate::{BoardState, CardId, EngineError, IssueState, Ports};
 
 /// Completes cleanly unless outcomes are scripted.
 #[derive(Default)]
@@ -20,16 +23,145 @@ impl AgentRunner for FakeAgentRunner {
     }
 }
 
-/// Hands out issue numbers from 1.
-#[derive(Default)]
+/// A fake GitHub repo: issues, labels, ETags and a log of writes. Methods that are not part
+/// of the [`GitHub`] port act as "someone else on GitHub" (the phone, the web UI).
 pub struct FakeGitHub {
-    pub issues: Mutex<Vec<String>>,
+    inner: Mutex<FakeRepo>,
 }
+
+struct FakeRepo {
+    signed_in: bool,
+    connected: Option<String>,
+    issues: Vec<RemoteIssue>,
+    /// Bumped on every change; the ETag is derived from it.
+    version: u64,
+    full_fetches: usize,
+    writes: Vec<String>,
+    fail_writes: bool,
+    fail_listing: bool,
+}
+
+impl Default for FakeGitHub {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(FakeRepo {
+                signed_in: true,
+                connected: None,
+                issues: vec![],
+                version: 1,
+                full_fetches: 0,
+                writes: vec![],
+                fail_writes: false,
+                fail_listing: false,
+            }),
+        }
+    }
+}
+
+impl FakeGitHub {
+    pub fn sign_out(&self) {
+        self.inner.lock().unwrap().signed_in = false;
+    }
+    pub fn fail_writes(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_writes = fail;
+    }
+    pub fn fail_listing(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_listing = fail;
+    }
+    /// Someone files an issue on GitHub; returns its number.
+    pub fn file_issue(&self, title: &str, body: &str, labels: &[&str]) -> CardId {
+        let mut r = self.inner.lock().unwrap();
+        r.version += 1;
+        let number = r.issues.len() as CardId + 1;
+        r.issues.push(RemoteIssue {
+            number,
+            title: title.into(),
+            body: body.into(),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            state: IssueState::Open,
+        });
+        number
+    }
+    /// Edit an issue on GitHub's side.
+    pub fn edit(&self, number: CardId, f: impl FnOnce(&mut RemoteIssue)) {
+        let mut r = self.inner.lock().unwrap();
+        r.version += 1;
+        f(r.issues.iter_mut().find(|i| i.number == number).expect("no such issue"));
+    }
+    pub fn issue(&self, number: CardId) -> RemoteIssue {
+        let r = self.inner.lock().unwrap();
+        r.issues.iter().find(|i| i.number == number).expect("no such issue").clone()
+    }
+    /// The repo the engine connected to.
+    pub fn connected_repo(&self) -> Option<String> {
+        self.inner.lock().unwrap().connected.clone()
+    }
+    /// Number of list requests that returned data (not 304).
+    pub fn full_fetches(&self) -> usize {
+        self.inner.lock().unwrap().full_fetches
+    }
+    /// Writes the engine sent, in order, e.g. `remove_label #3 inbox`.
+    pub fn writes(&self) -> Vec<String> {
+        self.inner.lock().unwrap().writes.clone()
+    }
+
+    fn write(
+        &self,
+        number: CardId,
+        line: String,
+        apply: impl FnOnce(&mut RemoteIssue),
+    ) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        r.writes.push(line);
+        r.version += 1;
+        let issue = r.issues.iter_mut().find(|i| i.number == number).expect("no such issue");
+        apply(issue);
+        Ok(())
+    }
+}
+
 impl GitHub for FakeGitHub {
+    fn connect(&self, repo: &str) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if !r.signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        r.connected = Some(repo.to_string());
+        Ok(())
+    }
     fn create_issue(&self, title: &str) -> Result<CardId, EngineError> {
-        let mut issues = self.issues.lock().unwrap();
-        issues.push(title.to_string());
-        Ok(issues.len() as CardId)
+        Ok(self.file_issue(title, "", &[]))
+    }
+    fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_listing {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let current = format!("v{}", r.version);
+        if etag == Some(current.as_str()) {
+            return Ok(IssueList::NotModified);
+        }
+        r.full_fetches += 1;
+        Ok(IssueList::Modified { etag: Some(current), issues: r.issues.clone() })
+    }
+    fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
+        let l = label.to_string();
+        self.write(issue, format!("add_label #{issue} {label}"), move |i| {
+            if !i.labels.contains(&l) {
+                i.labels.push(l)
+            }
+        })
+    }
+    fn remove_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
+        self.write(issue, format!("remove_label #{issue} {label}"), |i| {
+            i.labels.retain(|x| x != label)
+        })
+    }
+    fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError> {
+        self.write(issue, format!("set_body #{issue}"), |i| i.body = body.to_string())
     }
 }
 

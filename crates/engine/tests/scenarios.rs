@@ -41,6 +41,7 @@ fn the_morning_review_groups_cards_by_status_then_phase() {
             card(7, "done", Phase::Shipped, Status::Idle),
             card(8, "idea needing a decision", Phase::Inbox, Status::NeedsYou),
         ],
+        ..Default::default()
     };
     let engine = Engine::new(fakes.ports(0)).unwrap();
 

@@ -22,4 +22,6 @@ export interface MorningReview {
 export const engine = {
   morningReview: () => invoke<MorningReview>("morning_review"),
   captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
+  connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
+  sync: () => invoke("dispatch", { command: { type: "sync" } }),
 };

@@ -1,7 +1,13 @@
 use std::sync::Arc;
 
-use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, Store};
-use crate::{BoardState, Card, Command, EngineError, Event, MorningReview, Phase, Status};
+use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, Store};
+use crate::{
+    BoardState, BodyChoice, Card, CardId, Command, EngineError, Event, IssueMirror, MorningReview,
+    Phase, Status, Write,
+};
+
+/// The label that marks an issue as a captured thought. Removed from GitHub on import.
+const INBOX_LABEL: &str = "inbox";
 
 /// The injected adapters.
 #[derive(Clone)]
@@ -16,13 +22,15 @@ pub struct Ports {
 pub struct Engine {
     ports: Ports,
     state: BoardState,
+    /// Whether the GitHub adapter has been pointed at the saved repo in this run.
+    connected: bool,
 }
 
 impl Engine {
     /// Build an engine, loading saved state from the store.
     pub fn new(ports: Ports) -> Result<Self, EngineError> {
         let state = ports.store.load()?;
-        Ok(Self { ports, state })
+        Ok(Self { ports, state, connected: false })
     }
 
     pub fn state(&self) -> &BoardState {
@@ -56,14 +64,18 @@ impl Engine {
         Ok(events)
     }
 
-    fn apply(&self, next: &mut BoardState, command: Command) -> Result<Vec<Event>, EngineError> {
+    fn apply(&mut self, next: &mut BoardState, command: Command) -> Result<Vec<Event>, EngineError> {
         match command {
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();
                 if title.is_empty() {
                     return Err(EngineError::Invalid("an idea needs a title".into()));
                 }
+                self.ensure_connected(next)?;
                 let id = self.ports.github.create_issue(&title)?;
+                if next.github.repo.is_some() {
+                    next.github.issues.insert(id, IssueMirror::default());
+                }
                 let card = Card {
                     id,
                     title,
@@ -74,6 +86,165 @@ impl Engine {
                 next.cards.push(card.clone());
                 Ok(vec![Event::CardCaptured { card }])
             }
+            Command::ConnectRepo { repo } => {
+                let repo = repo.trim().to_string();
+                let mut parts = repo.split('/');
+                let valid = matches!((parts.next(), parts.next(), parts.next()),
+                    (Some(o), Some(n), None) if !o.is_empty() && !n.is_empty());
+                if !valid {
+                    return Err(EngineError::Invalid(
+                        "a repo is written owner/name, for example me/app".into(),
+                    ));
+                }
+                self.ports.github.connect(&repo)?;
+                self.connected = true;
+                next.github.repo = Some(repo.clone());
+                next.github.etag = None;
+                Ok(vec![Event::RepoConnected { repo }])
+            }
+            Command::Sync => self.sync(next),
+            Command::SetBody { card, body } => {
+                let mirror = Self::mirror_mut(next, card)?;
+                mirror.body = body.clone();
+                next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
+                next.github.outbox.push(Write::SetBody { issue: card, body });
+                Ok(vec![])
+            }
+            Command::AddLabel { card, label } => {
+                let mirror = Self::mirror_mut(next, card)?;
+                if !mirror.labels.contains(&label) {
+                    mirror.labels.push(label.clone());
+                }
+                next.github.outbox.push(Write::AddLabel { issue: card, label });
+                Ok(vec![])
+            }
+            Command::ResolveBodyConflict { card, keep } => {
+                let mirror = Self::mirror_mut(next, card)?;
+                let Some(theirs) = mirror.body_conflict.take() else {
+                    return Err(EngineError::Invalid("that card has no body conflict".into()));
+                };
+                if keep == BodyChoice::GitHub {
+                    mirror.body = theirs;
+                } else {
+                    let body = mirror.body.clone();
+                    next.github.outbox.push(Write::SetBody { issue: card, body });
+                }
+                Ok(vec![])
+            }
         }
+    }
+
+    fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
+        next.github
+            .issues
+            .get_mut(&card)
+            .ok_or_else(|| EngineError::Invalid("that card has no GitHub issue to edit".into()))
+    }
+
+    /// Point the adapter at the saved repo once per run (also checks the `gh` login).
+    fn ensure_connected(&mut self, next: &BoardState) -> Result<(), EngineError> {
+        if let (Some(repo), false) = (&next.github.repo, self.connected) {
+            self.ports.github.connect(repo)?;
+            self.connected = true;
+        }
+        Ok(())
+    }
+
+    /// One pull: fetch if changed, import `inbox` issues, merge field by field, then send
+    /// pending writes one at a time. A failed write stops the run and leaves the rest queued.
+    fn sync(&mut self, next: &mut BoardState) -> Result<Vec<Event>, EngineError> {
+        if next.github.repo.is_none() {
+            return Err(EngineError::Invalid("connect a GitHub repo first".into()));
+        }
+        self.ensure_connected(next)?;
+        let list = self.ports.github.list_issues(next.github.etag.as_deref())?;
+        let mut events = vec![];
+        let mut imported = 0;
+
+        if let IssueList::Modified { etag, issues } = list {
+            for remote in issues {
+                let id = remote.number;
+                let labels: Vec<String> =
+                    remote.labels.iter().filter(|l| *l != INBOX_LABEL).cloned().collect();
+                if let Some(card) = next.cards.iter_mut().find(|c| c.id == id) {
+                    card.title = remote.title.clone();
+                    let mirror = next.github.issues.entry(id).or_insert_with(|| IssueMirror {
+                        body: remote.body.clone(),
+                        synced_body: remote.body.clone(),
+                        ..Default::default()
+                    });
+                    // GitHub wins open or closed.
+                    mirror.state = remote.state;
+                    // Labels are unioned; local additions are pushed by the outbox.
+                    for l in labels {
+                        if !mirror.labels.contains(&l) {
+                            mirror.labels.push(l);
+                        }
+                    }
+                    // Body text is never merged. If only one side changed, that side wins.
+                    if remote.body != mirror.synced_body {
+                        let board_changed = mirror.body != mirror.synced_body;
+                        mirror.synced_body = remote.body.clone();
+                        next.github
+                            .outbox
+                            .retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == id));
+                        if !board_changed || mirror.body == remote.body {
+                            mirror.body = remote.body.clone();
+                        } else {
+                            mirror.body_conflict = Some(remote.body.clone());
+                            events.push(Event::BodyConflictFlagged { card: id });
+                        }
+                    }
+                } else if remote.labels.iter().any(|l| l == INBOX_LABEL) {
+                    let card = Card {
+                        id,
+                        title: remote.title.clone(),
+                        phase: Phase::Inbox,
+                        status: Status::Idle,
+                        created_at: self.ports.clock.now_unix(),
+                    };
+                    next.cards.push(card.clone());
+                    next.github.issues.insert(
+                        id,
+                        IssueMirror {
+                            state: remote.state,
+                            labels,
+                            body: remote.body.clone(),
+                            synced_body: remote.body,
+                            body_conflict: None,
+                        },
+                    );
+                    next.github.outbox.push(Write::RemoveLabel { issue: id, label: INBOX_LABEL.into() });
+                    events.push(Event::IdeaImported { card });
+                    imported += 1;
+                }
+            }
+            next.github.etag = etag;
+        }
+
+        let mut error = None;
+        while let Some(write) = next.github.outbox.first().cloned() {
+            let sent = match &write {
+                Write::AddLabel { issue, label } => self.ports.github.add_label(*issue, label),
+                Write::RemoveLabel { issue, label } => self.ports.github.remove_label(*issue, label),
+                Write::SetBody { issue, body } => self.ports.github.set_body(*issue, body),
+            };
+            match sent {
+                Ok(()) => {
+                    next.github.outbox.remove(0);
+                    if let Write::SetBody { issue, body } = write {
+                        if let Some(m) = next.github.issues.get_mut(&issue) {
+                            m.synced_body = body;
+                        }
+                    }
+                }
+                Err(e) => {
+                    error = Some(e.to_string());
+                    break;
+                }
+            }
+        }
+        events.push(Event::Synced { imported, pending_writes: next.github.outbox.len(), error });
+        Ok(events)
     }
 }

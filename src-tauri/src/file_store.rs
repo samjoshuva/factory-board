@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use factory_board_engine::ports::{GitHub, Store};
+use factory_board_engine::ports::Store;
 use factory_board_engine::{BoardState, CardId, EngineError};
 
 /// Board state as one JSON file, written atomically (temp file then rename).
@@ -54,8 +54,8 @@ impl LocalIssues {
     }
 }
 
-impl GitHub for LocalIssues {
-    fn create_issue(&self, _title: &str) -> Result<CardId, EngineError> {
+impl LocalIssues {
+    pub fn create_issue(&self, _title: &str) -> Result<CardId, EngineError> {
         let _guard = self.lock.lock().unwrap();
         let err = |e: &dyn std::fmt::Display| EngineError::GitHub(e.to_string());
         let last: CardId = fs::read_to_string(&self.counter)
@@ -87,7 +87,7 @@ mod tests {
         let ports = || {
             let mut p = Fakes::new().ports(7);
             p.store = Arc::new(FileStore::new(dir.join("board.json")));
-            p.github = Arc::new(LocalIssues::new(dir.join("issue-counter")));
+            p.github = Arc::new(crate::gh_cli::GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
             p
         };
 

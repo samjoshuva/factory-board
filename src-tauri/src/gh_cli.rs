@@ -1,0 +1,185 @@
+//! The real GitHub adapter: shells out to the `gh` CLI under the founder's existing login.
+//! No token is read, stored or passed. Tests for sync use the engine's fake GitHub; the
+//! unit tests here only cover parsing of `gh` output.
+
+use std::process::Command;
+use std::sync::Mutex;
+
+use factory_board_engine::ports::{GitHub, IssueList, RemoteIssue, NOT_SIGNED_IN};
+use factory_board_engine::{CardId, EngineError, IssueState};
+use serde_json::Value;
+
+use crate::file_store::LocalIssues;
+
+pub struct GhCli {
+    repo: Mutex<Option<String>>,
+    /// Used for new Ideas while no repo is connected.
+    local: LocalIssues,
+}
+
+impl GhCli {
+    pub fn new(local: LocalIssues) -> Self {
+        Self { repo: Mutex::new(None), local }
+    }
+
+    fn repo(&self) -> Result<String, EngineError> {
+        self.repo.lock().unwrap().clone().ok_or_else(|| gh_err("no repo connected"))
+    }
+
+    fn run(args: &[&str], stdin_free: bool) -> Result<std::process::Output, EngineError> {
+        let _ = stdin_free;
+        Command::new("gh").args(args).output().map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                gh_err("the GitHub CLI (`gh`) is not installed. Install it from https://cli.github.com, then run `gh auth login`.")
+            } else {
+                gh_err(&e.to_string())
+            }
+        })
+    }
+
+    fn ok(args: &[&str]) -> Result<String, EngineError> {
+        let out = Self::run(args, true)?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(gh_err(String::from_utf8_lossy(&out.stderr).trim()))
+        }
+    }
+}
+
+fn gh_err(msg: &str) -> EngineError {
+    EngineError::GitHub(msg.to_string())
+}
+
+impl GitHub for GhCli {
+    fn connect(&self, repo: &str) -> Result<(), EngineError> {
+        let out = Self::run(&["auth", "status"], true)?;
+        if !out.status.success() {
+            return Err(gh_err(NOT_SIGNED_IN));
+        }
+        Self::ok(&["repo", "view", repo, "--json", "nameWithOwner"])
+            .map_err(|e| gh_err(&format!("cannot open {repo} with your gh login ({e})")))?;
+        *self.repo.lock().unwrap() = Some(repo.to_string());
+        Ok(())
+    }
+
+    fn create_issue(&self, title: &str) -> Result<CardId, EngineError> {
+        let Ok(repo) = self.repo() else {
+            return self.local.create_issue(title);
+        };
+        let out = Self::ok(&[
+            "api", "--method", "POST", &format!("repos/{repo}/issues"), "-f",
+            &format!("title={title}"),
+        ])?;
+        parse_issue_number(&out)
+    }
+
+    fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError> {
+        let repo = self.repo()?;
+        let url = format!("repos/{repo}/issues?state=all&per_page=100&sort=updated&direction=desc");
+        let header = etag.map(|e| format!("If-None-Match: {e}"));
+        let mut args = vec!["api", "-i"];
+        if let Some(h) = &header {
+            args.extend(["-H", h]);
+        }
+        args.push(&url);
+        let out = Self::run(&args, true)?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        // `gh api` exits non-zero on 304 but still prints the headers.
+        if text.starts_with("HTTP/") && text.lines().next().is_some_and(|l| l.contains(" 304")) {
+            return Ok(IssueList::NotModified);
+        }
+        if !out.status.success() {
+            return Err(gh_err(String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        parse_list_response(&text)
+    }
+
+    fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        Self::ok(&[
+            "api", "--method", "POST", &format!("repos/{repo}/issues/{issue}/labels"), "-f",
+            &format!("labels[]={label}"),
+        ])
+        .map(|_| ())
+    }
+
+    fn remove_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        match Self::ok(&[
+            "api", "--method", "DELETE", &format!("repos/{repo}/issues/{issue}/labels/{label}"),
+        ]) {
+            // Already gone is fine.
+            Err(EngineError::GitHub(m)) if m.contains("404") => Ok(()),
+            other => other.map(|_| ()),
+        }
+    }
+
+    fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        Self::ok(&[
+            "api", "--method", "PATCH", &format!("repos/{repo}/issues/{issue}"), "-f",
+            &format!("body={body}"),
+        ])
+        .map(|_| ())
+    }
+}
+
+fn parse_issue_number(json: &str) -> Result<CardId, EngineError> {
+    serde_json::from_str::<Value>(json)
+        .ok()
+        .and_then(|v| v["number"].as_u64())
+        .ok_or_else(|| gh_err("GitHub's reply did not include an issue number"))
+}
+
+/// Parse `gh api -i` output: status line, headers, blank line, JSON array of issues.
+fn parse_list_response(text: &str) -> Result<IssueList, EngineError> {
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .or_else(|| text.split_once("\n\n"))
+        .ok_or_else(|| gh_err("unexpected reply from gh"))?;
+    let etag = head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.eq_ignore_ascii_case("etag").then(|| v.trim().to_string())
+    });
+    let items: Vec<Value> =
+        serde_json::from_str(body).map_err(|e| gh_err(&format!("unreadable issue list: {e}")))?;
+    let issues = items
+        .iter()
+        .filter(|i| i.get("pull_request").is_none())
+        .filter_map(|i| {
+            Some(RemoteIssue {
+                number: i["number"].as_u64()?,
+                title: i["title"].as_str()?.to_string(),
+                body: i["body"].as_str().unwrap_or("").to_string(),
+                labels: i["labels"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|l| l["name"].as_str().map(String::from))
+                    .collect(),
+                state: if i["state"] == "closed" { IssueState::Closed } else { IssueState::Open },
+            })
+        })
+        .collect();
+    Ok(IssueList::Modified { etag, issues })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_a_list_reply_with_etag_skipping_pull_requests() {
+        let text = "HTTP/2.0 200 OK\nEtag: W/\"abc\"\nContent-Type: application/json\n\n[\
+            {\"number\":3,\"title\":\"Idea\",\"body\":null,\"state\":\"closed\",\"labels\":[{\"name\":\"inbox\"}]},\
+            {\"number\":4,\"title\":\"A PR\",\"body\":\"x\",\"state\":\"open\",\"labels\":[],\"pull_request\":{}}]";
+        let IssueList::Modified { etag, issues } = parse_list_response(text).unwrap() else {
+            panic!("expected data")
+        };
+        assert_eq!(etag.as_deref(), Some("W/\"abc\""));
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].labels, vec!["inbox".to_string()]);
+        assert_eq!(issues[0].state, IssueState::Closed);
+        assert_eq!(issues[0].body, "");
+    }
+}

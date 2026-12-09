@@ -44,6 +44,60 @@ pub struct Card {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardState {
     pub cards: Vec<Card>,
+    /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
+    #[serde(default)]
+    pub github: GithubSync,
+}
+
+/// Whether an issue is open or closed. GitHub always decides this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueState {
+    #[default]
+    Open,
+    Closed,
+}
+
+/// The GitHub-side fields of one card, mirrored locally.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct IssueMirror {
+    pub state: IssueState,
+    /// Labels on the issue, never including the `inbox` transport label.
+    pub labels: Vec<String>,
+    /// The body as the board shows it (may hold local edits not yet on GitHub).
+    pub body: String,
+    /// The body as last seen on GitHub; tells us who changed it since.
+    pub synced_body: String,
+    /// Set when GitHub's body and the board's body both changed. Holds GitHub's version;
+    /// the board's body is kept. Never merged automatically.
+    pub body_conflict: Option<String>,
+}
+
+/// A local write waiting to be sent to GitHub. Sent serially, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Write {
+    AddLabel { issue: CardId, label: String },
+    RemoveLabel { issue: CardId, label: String },
+    SetBody { issue: CardId, body: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GithubSync {
+    /// The connected repo as `owner/name`.
+    pub repo: Option<String>,
+    /// ETag of the last full issue list, sent back as a conditional request.
+    pub etag: Option<String>,
+    pub outbox: Vec<Write>,
+    pub issues: std::collections::BTreeMap<CardId, IssueMirror>,
+}
+
+/// Which body wins when a body conflict is resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyChoice {
+    Board,
+    GitHub,
 }
 
 /// The queue on the Morning review screen. Each card is in at most one group; blocked
@@ -63,6 +117,16 @@ pub struct MorningReview {
 pub enum Command {
     /// Capture a thought as an Idea card (creates the GitHub issue).
     CaptureIdea { title: String },
+    /// Connect a repo (`owner/name`) through the existing `gh` login.
+    ConnectRepo { repo: String },
+    /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
+    Sync,
+    /// Edit a card's issue body on the board (sent to GitHub on the next sync).
+    SetBody { card: CardId, body: String },
+    /// Add a label to a card's issue (sent to GitHub on the next sync).
+    AddLabel { card: CardId, label: String },
+    /// Settle a flagged body conflict.
+    ResolveBodyConflict { card: CardId, keep: BodyChoice },
 }
 
 /// Everything that happened because of a command.
@@ -70,6 +134,13 @@ pub enum Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     CardCaptured { card: Card },
+    RepoConnected { repo: String },
+    /// A card was created from an `inbox` issue.
+    IdeaImported { card: Card },
+    /// The body changed on both sides; the board's body was kept and GitHub's is held aside.
+    BodyConflictFlagged { card: CardId },
+    /// A sync finished. `error` is set if sending writes stopped early; the rest stay queued.
+    Synced { imported: usize, pending_writes: usize, error: Option<String> },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
