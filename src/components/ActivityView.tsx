@@ -293,9 +293,9 @@ export function ActivityView() {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-6">
         <h1 className="text-xl font-semibold">Activity</h1>
-        <p aria-live="polite" className="min-w-0 flex-1 text-sm text-muted-foreground">
+        <div aria-live="polite" className="min-w-0 flex-1 text-sm text-muted-foreground">
           {data === null ? (error ? "" : <Skeleton className="h-4 w-40" />) : `${data.running.length} running now`}
-        </p>
+        </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         {error && !data ? (
