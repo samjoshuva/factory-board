@@ -36,6 +36,14 @@ _Avoid_: State
 A move between phases that only the founder can approve.
 _Avoid_: Checkpoint, approval step
 
+**Check**:
+A named command a project declares as part of done. It passes or fails, and its result is stored on the Review card.
+_Avoid_: Test, gate
+
+**Proof kind**:
+The type of evidence a ticket needs: UI, performance, behaviour or data, or none.
+_Avoid_: Proof type
+
 **Proof**:
 The before-and-after screenshots or metrics that show what a ticket changed.
 _Avoid_: Evidence, results
