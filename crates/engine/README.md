@@ -279,3 +279,18 @@ Unverified until this is run: that the installed `claude` carries the hook's std
   `GH_CONFIG_DIR` is pinned to a nonexistent folder) and merge is never allowed. See
   `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
 - The real adapter is in the shell (`src-tauri/src/gh_cli.rs`, `git push` and `gh`); its calls are untested.
+
+- Performance proof (`proof_performance.rs`, `tests/performance_proof.rs`; `[proof.performance]`: `build`, `run`,
+  `warmup`, `runs`, optional `criteria`): the base branch is built and measured in a throwaway checkout
+  (`Worktrees::run_series_on_base`), then the worktree; `run` prints one number as its last line, on the card's
+  private database (`{db}`). Warm-up runs are dropped. The item reports median, spread (highest minus lowest), run count
+  and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
+  rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
+  `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.
+- UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, `capture`, optional `serve`, `seed`, `viewport`
+  (default phone width 390x844), `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before
+  image on a throwaway checkout of the base branch and an after image in the worktree, via `Worktrees::capture_screenshot`
+  (the real adapter runs the recipe's `capture` command with `FACTORY_SHOT_OUT`, `_URL`, `_VIEWPORT`, `_THEME`, `_ROLE`,
+  `_SERVE`, `_SEED`; no Playwright dependency in the app). PNG only, no video, at most 8 before-and-after pairs per
+  Ticket (extras are ignored with a note item). A base that cannot be captured makes the item `Skipped` with the reason;
+  no before is invented. A failing after capture fails the proof. Files: `ui/<name>-<before|after>-<theme>.png`.

@@ -119,6 +119,12 @@ fn proof_text(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Re
     Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
 }
 
+/// The bytes of a stored proof file (a screenshot), by card, run and name.
+#[tauri::command]
+fn proof_bytes(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<Vec<u8>>, String> {
+    engine.0.lock().unwrap().proof_file(card, run, &name).map_err(|e| e.to_string())
+}
+
 /// The builder: start Building on the top Ready cards whose blockers are closed, up to the
 /// concurrency limit, each in the background like `start_run`. Returns the cards it started.
 #[tauri::command]
@@ -249,6 +255,7 @@ pub fn run() {
             plan_card,
             run_proving,
             proof_text,
+            proof_bytes,
             run_builder,
             decide_gate,
             stop_run

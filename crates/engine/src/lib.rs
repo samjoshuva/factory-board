@@ -11,6 +11,8 @@ mod engine;
 mod plans;
 pub mod pr;
 mod proof_behaviour;
+mod proof_performance;
+mod proof_ui;
 mod proving;
 mod runs;
 pub mod fakes;
@@ -23,6 +25,7 @@ pub use gates::{Gate, GatePolicy};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use pr::PullRequest;
 pub use proof_behaviour::BehaviourProof;
+pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use runs::{PreparedRun, RunReport};
 pub use types::{
