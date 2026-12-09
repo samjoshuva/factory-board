@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use factory_board_engine::ports::{CommandOutput, WorktreeInfo, Worktrees};
+use factory_board_engine::ports::{CommandOutput, ScreenshotRequest, WorktreeInfo, Worktrees};
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -161,6 +161,61 @@ impl Worktrees for GitWorktrees {
         result
     }
 
+    fn capture_screenshot(
+        &self,
+        worktree: &str,
+        base_branch: Option<&str>,
+        shot: &ScreenshotRequest,
+        env: &[(String, String)],
+    ) -> Result<Vec<u8>, EngineError> {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let out_file = std::env::temp_dir().join(format!("factory-board-shot-{}-{stamp}.png", std::process::id()));
+        let mut vars: Vec<(String, String)> = env.to_vec();
+        vars.push(("FACTORY_SHOT_OUT".into(), out_file.to_string_lossy().into()));
+        vars.push(("FACTORY_SHOT_URL".into(), shot.url.clone()));
+        vars.push(("FACTORY_SHOT_VIEWPORT".into(), shot.viewport.clone()));
+        vars.push(("FACTORY_SHOT_THEME".into(), shot.theme.clone()));
+        vars.push(("FACTORY_SHOT_ROLE".into(), shot.role.clone()));
+        if let Some(v) = &shot.serve {
+            vars.push(("FACTORY_SHOT_SERVE".into(), v.clone()));
+        }
+        if let Some(v) = &shot.seed {
+            vars.push(("FACTORY_SHOT_SEED".into(), v.clone()));
+        }
+        let run = |dir: &str| -> Result<Vec<u8>, EngineError> {
+            let out = sh_output(dir, &shot.command, &vars)?;
+            if !out.success {
+                let lines: Vec<&str> = out.output.lines().filter(|l| !l.trim().is_empty()).collect();
+                let tail = lines[lines.len().saturating_sub(5)..].join(" | ");
+                return Err(err(format!("the capture command `{}` failed: {tail}", shot.command)));
+            }
+            std::fs::read(&out_file)
+                .map_err(|_| err(format!("the capture command `{}` did not write $FACTORY_SHOT_OUT", shot.command)))
+        };
+        let result = match base_branch {
+            None => run(worktree),
+            Some(base) => {
+                let tmp = std::env::temp_dir().join(format!("factory-board-shotbase-{}-{stamp}", std::process::id()));
+                let tmp_s = tmp.to_string_lossy().to_string();
+                let co = git(worktree, &["worktree", "add", "--detach", &tmp_s, base])?;
+                if !co.status.success() {
+                    return Err(err(format!("could not check out {base}: {}", stderr(&co))));
+                }
+                let modules = Path::new(worktree).join("node_modules");
+                if modules.exists() {
+                    #[cfg(unix)]
+                    let _ = std::os::unix::fs::symlink(&modules, tmp.join("node_modules"));
+                }
+                let r = run(&tmp_s);
+                let _ = git(worktree, &["worktree", "remove", "--force", &tmp_s]);
+                let _ = git(worktree, &["worktree", "prune"]);
+                r
+            }
+        };
+        let _ = std::fs::remove_file(&out_file);
+        result
+    }
+
     fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError> {
         let out = git(repo, &["worktree", "remove", "--force", worktree])?;
         if out.status.success() || !Path::new(worktree).exists() {
@@ -197,6 +252,28 @@ mod tests {
         let out = GitWorktrees.run_check(dir.to_str().unwrap(), "echo hello; echo bad >&2; exit 2", &[]).unwrap();
         assert!(!out.success);
         assert!(out.output.contains("hello") && out.output.contains("bad"), "{}", out.output);
+    }
+
+    #[test]
+    fn a_failing_capture_command_is_a_clear_error_and_a_working_one_returns_its_file() {
+        let dir = std::env::temp_dir();
+        let d = dir.to_str().unwrap();
+        let shot = |command: &str| ScreenshotRequest {
+            scenario: "home".into(),
+            url: "http://localhost:1".into(),
+            serve: None,
+            seed: None,
+            command: command.into(),
+            viewport: "390x844".into(),
+            theme: "dark".into(),
+            role: "member".into(),
+        };
+        let e = GitWorktrees.capture_screenshot(d, None, &shot("echo playwright missing >&2; exit 1"), &[]).unwrap_err();
+        assert!(e.to_string().contains("playwright missing"), "{e}");
+        let bytes = GitWorktrees
+            .capture_screenshot(d, None, &shot("printf \"$FACTORY_SHOT_THEME\" > \"$FACTORY_SHOT_OUT\""), &[])
+            .unwrap();
+        assert_eq!(bytes, b"dark");
     }
 
     #[test]

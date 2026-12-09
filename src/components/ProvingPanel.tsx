@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, CircleSlash, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,39 @@ function StatusBadge({ status }: { status: ResultStatus }) {
       <Icon className="mr-1 size-3" aria-hidden />
       {status}
     </Badge>
+  );
+}
+
+/** A stored PNG from the proof folder, fetched through the engine. */
+function ProofImage({ card, run, link }: { card: number; run: number; link: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const name = link.split(`run-${run}/`)[1] ?? "";
+  useEffect(() => {
+    let made: string | null = null;
+    let live = true;
+    engine
+      .proofBytes(card, run, name)
+      .then((bytes) => {
+        if (!live || !bytes) return;
+        made = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+        setUrl(made);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [card, run, name]);
+  const label = name.replace(/^ui\//, "").replace(/\.png$/, "").replace(/-/g, " ");
+  return (
+    <figure className="flex w-28 flex-col gap-1">
+      {url ? (
+        <img src={url} alt={label} className="w-full rounded-md border" />
+      ) : (
+        <div className="aspect-[9/19] w-full rounded-md border bg-muted" aria-hidden />
+      )}
+      <figcaption className="font-mono text-xs uppercase tracking-wider text-muted-foreground">{label}</figcaption>
+    </figure>
   );
 }
 
@@ -132,7 +165,16 @@ export function ProvingPanel({
                     <StatusBadge status={p.status} />
                     <span className="font-medium">{p.name}</span>
                     <span className="text-muted-foreground">{p.summary}</span>
-                    {p.files.map((f) => (
+                    {p.files.filter((f) => f.endsWith(".png")).length > 0 && (
+                      <div className="flex w-full flex-wrap gap-2">
+                        {p.files
+                          .filter((f) => f.endsWith(".png"))
+                          .map((f) => (
+                            <ProofImage key={f} card={card.id} run={run.number} link={f} />
+                          ))}
+                      </div>
+                    )}
+                    {p.files.filter((f) => !f.endsWith(".png")).map((f) => (
                       <code key={f} className="font-mono text-xs text-muted-foreground">
                         {f}
                       </code>

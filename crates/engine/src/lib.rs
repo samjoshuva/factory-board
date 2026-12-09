@@ -10,6 +10,7 @@ mod connect;
 mod engine;
 mod plans;
 mod proof_behaviour;
+mod proof_ui;
 mod proving;
 mod runs;
 pub mod fakes;

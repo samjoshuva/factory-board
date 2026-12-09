@@ -254,3 +254,10 @@ Unverified until this is run: that the installed `claude` carries the hook's std
   test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
+- UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, `capture`, optional `serve`, `seed`, `viewport`
+  (default phone width 390x844), `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before
+  image on a throwaway checkout of the base branch and an after image in the worktree, via `Worktrees::capture_screenshot`
+  (the real adapter runs the recipe's `capture` command with `FACTORY_SHOT_OUT`, `_URL`, `_VIEWPORT`, `_THEME`, `_ROLE`,
+  `_SERVE`, `_SEED`; no Playwright dependency in the app). PNG only, no video, at most 8 before-and-after pairs per
+  Ticket (extras are ignored with a note item). A base that cannot be captured makes the item `Skipped` with the reason;
+  no before is invented. A failing after capture fails the proof. Files: `ui/<name>-<before|after>-<theme>.png`.

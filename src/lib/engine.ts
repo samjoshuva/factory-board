@@ -195,6 +195,7 @@ export const engine = {
   sendToReview: (card: number, approveUnproved: boolean) =>
     invoke("dispatch", { command: { type: "send_to_review", card, approve_unproved: approveUnproved } }),
   /** The full text of a stored proof file, such as a check log. */
+  proofBytes: (card: number, run: number, name: string) => invoke<number[] | null>("proof_bytes", { card, run, name }),
   proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */

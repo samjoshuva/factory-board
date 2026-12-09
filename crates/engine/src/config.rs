@@ -142,6 +142,13 @@ pub struct ScreenshotRecipe {
     pub themes: Vec<String>,
     #[serde(default = "default_role")]
     pub role: String,
+    /// Command that takes one screenshot (for example a Playwright script). It gets
+    /// FACTORY_SHOT_OUT (PNG path), FACTORY_SHOT_URL, FACTORY_SHOT_VIEWPORT, FACTORY_SHOT_THEME,
+    /// FACTORY_SHOT_ROLE, and FACTORY_SHOT_SERVE / FACTORY_SHOT_SEED when set.
+    pub capture: Option<String>,
+    /// Numbers of the acceptance criteria this proof settles when it passes.
+    #[serde(default)]
+    pub criteria: Vec<u32>,
 }
 
 fn default_viewport() -> String {
