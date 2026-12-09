@@ -57,6 +57,16 @@ pub trait GitHub: Send + Sync {
     fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError>;
 }
 
+/// Read and write files in a connected repo (the project file, scripts, CI config, rules
+/// files). Paths are relative to the repo root.
+pub trait RepoFiles: Send + Sync {
+    fn exists(&self, repo: &str, path: &str) -> Result<bool, EngineError>;
+    fn read(&self, repo: &str, path: &str) -> Result<Option<String>, EngineError>;
+    /// File names directly inside a folder; empty when the folder is missing.
+    fn list(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError>;
+    fn write(&self, repo: &str, path: &str, text: &str) -> Result<(), EngineError>;
+}
+
 /// Durable board state.
 pub trait Store: Send + Sync {
     fn load(&self) -> Result<BoardState, EngineError>;

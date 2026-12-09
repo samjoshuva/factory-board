@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
-    AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RunOutcome, RunRequest, Store,
-    NOT_SIGNED_IN,
+    AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RepoFiles, RunOutcome,
+    RunRequest, Store, NOT_SIGNED_IN,
 };
 use crate::{BoardState, CardId, EngineError, IssueState, Ports};
 
@@ -206,12 +206,53 @@ impl ProofFolder for InMemoryProofFolder {
     }
 }
 
+/// An in-memory repo. Paths are relative to the repo root; the repo path is ignored, so a
+/// fake holds one repo.
+#[derive(Default)]
+pub struct FakeRepoFiles {
+    files: Mutex<BTreeMap<String, String>>,
+}
+impl FakeRepoFiles {
+    pub fn put(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().insert(path.into(), text.into());
+    }
+    pub fn get(&self, path: &str) -> Option<String> {
+        self.files.lock().unwrap().get(path).cloned()
+    }
+}
+impl RepoFiles for FakeRepoFiles {
+    fn exists(&self, _repo: &str, path: &str) -> Result<bool, EngineError> {
+        let prefix = format!("{path}/");
+        Ok(self.files.lock().unwrap().keys().any(|k| k == path || k.starts_with(&prefix)))
+    }
+    fn read(&self, _repo: &str, path: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.get(path))
+    }
+    fn list(&self, _repo: &str, dir: &str) -> Result<Vec<String>, EngineError> {
+        let prefix = format!("{dir}/");
+        Ok(self
+            .files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .filter(|rest| !rest.contains('/'))
+            .map(String::from)
+            .collect())
+    }
+    fn write(&self, _repo: &str, path: &str, text: &str) -> Result<(), EngineError> {
+        self.put(path, text);
+        Ok(())
+    }
+}
+
 /// All fakes wired together; keep the concrete handles to script or inspect them.
 pub struct Fakes {
     pub agent: Arc<FakeAgentRunner>,
     pub github: Arc<FakeGitHub>,
     pub store: Arc<InMemoryStore>,
     pub proof: Arc<InMemoryProofFolder>,
+    pub repo: Arc<FakeRepoFiles>,
 }
 
 impl Fakes {
@@ -221,6 +262,7 @@ impl Fakes {
             github: Arc::default(),
             store: Arc::default(),
             proof: Arc::default(),
+            repo: Arc::default(),
         }
     }
 
@@ -231,6 +273,7 @@ impl Fakes {
             store: self.store.clone(),
             clock: Arc::new(FixedClock(now)),
             proof: self.proof.clone(),
+            repo: self.repo.clone(),
         }
     }
 }

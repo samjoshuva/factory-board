@@ -1,0 +1,149 @@
+//! The connect wizard: drafts a project file from a repo's scripts, CI config and rules
+//! files. It only reads; the draft is written when the founder approves it.
+
+use crate::config::{self, line_problems};
+use crate::ports::RepoFiles;
+use crate::{ConfigDraft, EngineError};
+
+fn quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn list(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|i| quote(i)).collect::<Vec<_>>().join(", "))
+}
+
+fn slug(command: &str) -> String {
+    let s: String = command
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    s.split('-').filter(|p| !p.is_empty()).take(4).collect::<Vec<_>>().join("-")
+}
+
+pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineError> {
+    if files.exists(repo, config::CONFIG_FILE)? {
+        return Err(EngineError::Invalid(format!(
+            "{} already exists in this repo. Edit it directly; the connect wizard only drafts a new one.",
+            config::CONFIG_FILE
+        )));
+    }
+    let mut notes = vec![
+        "The base branch is assumed to be main with squash merges. Change it if the repo differs."
+            .to_string(),
+    ];
+    let mut setup: Vec<String> = Vec::new();
+    let mut checks: Vec<(String, String)> = Vec::new();
+
+    // package.json scripts.
+    if let Some(pkg) = files.read(repo, "package.json")? {
+        let pm = if files.exists(repo, "pnpm-lock.yaml")? {
+            "pnpm"
+        } else if files.exists(repo, "yarn.lock")? {
+            "yarn"
+        } else {
+            "npm"
+        };
+        setup.push(format!("{pm} install"));
+        match serde_json::from_str::<serde_json::Value>(&pkg) {
+            Ok(v) => {
+                for name in ["typecheck", "lint", "test", "build"] {
+                    if v["scripts"].get(name).is_some() {
+                        checks.push((name.to_string(), format!("{pm} run {name}")));
+                    }
+                }
+            }
+            Err(_) => notes.push("package.json could not be read as JSON, so its scripts were skipped.".into()),
+        }
+    }
+    if files.exists(repo, "Cargo.toml")? {
+        checks.push(("rust".into(), "cargo test".into()));
+    }
+
+    // CI workflows: carry over check-like commands not already present.
+    let mut workflows = files.list(repo, ".github/workflows")?;
+    workflows.sort();
+    for wf in workflows.iter().filter(|w| w.ends_with(".yml") || w.ends_with(".yaml")) {
+        let Some(text) = files.read(repo, &format!(".github/workflows/{wf}"))? else { continue };
+        for line in text.lines() {
+            let Some(cmd) = line.trim_start().trim_start_matches("- ").strip_prefix("run:") else { continue };
+            let cmd = cmd.trim().trim_matches(|c| c == '"' || c == '\'');
+            if cmd.is_empty() || cmd.starts_with('|') || cmd.starts_with('>') {
+                continue;
+            }
+            let looks_like_check = ["test", "lint", "build", "check", "clippy", "fmt", "typecheck"]
+                .iter()
+                .any(|w| cmd.contains(w));
+            let is_install = cmd.contains("install") || cmd.starts_with("npm ci");
+            if !looks_like_check || is_install || checks.iter().any(|(_, c)| c == cmd) {
+                continue;
+            }
+            if let Some(why) = line_problems(cmd).first() {
+                notes.push(format!("Skipped a CI command in {wf}: {why}"));
+                continue;
+            }
+            checks.push((slug(cmd), cmd.to_string()));
+            notes.push(format!("Added check \"{cmd}\" from {wf}."));
+        }
+    }
+    // A CI line that was skipped for a secret must not make the draft invalid, and a
+    // repeated command by a different spelling is already covered above.
+    let mut seen = Vec::new();
+    checks.retain(|(n, _)| {
+        let fresh = !seen.contains(n);
+        seen.push(n.clone());
+        fresh
+    });
+
+    // Rules files.
+    let mut rules = Vec::new();
+    for f in ["CLAUDE.md", "AGENTS.md"] {
+        if files.exists(repo, f)? {
+            rules.push(f.to_string());
+        }
+    }
+
+    // Gate paths.
+    let mut migrations = Vec::new();
+    for d in ["supabase/migrations", "prisma/migrations", "db/migrations", "migrations", "drizzle"] {
+        if files.exists(repo, d)? {
+            migrations.push(format!("{d}/**"));
+        }
+    }
+    let mut auth = Vec::new();
+    for d in ["src/auth", "app/auth", "src/lib/auth", "lib/auth"] {
+        if files.exists(repo, d)? {
+            auth.push(format!("{d}/**"));
+        }
+    }
+    if migrations.is_empty() {
+        notes.push("No migrations folder was found; add migration paths if the repo has any.".into());
+    }
+    if auth.is_empty() {
+        notes.push("No auth folder was found; add auth and permission paths if the repo has any.".into());
+    }
+    if checks.is_empty() {
+        notes.push("No test, lint or build commands were found; add the checks that define done.".into());
+    }
+
+    let mut t = String::new();
+    t.push_str("# Factory Board project file. Never put secret values or production database addresses here.\n\n");
+    t.push_str("[repo]\nbase_branch = \"main\"\n\n[repo.merge_method]\nmain = \"squash\"\n\n");
+    t.push_str("[agent]\nagent = \"claude\"\napi_key_switch = false\nallowed_env = [\"PATH\", \"HOME\"]\n\n");
+    t.push_str(&format!("[worktree]\nsetup = {}\nteardown = []\n\n", list(&setup)));
+    for (name, command) in &checks {
+        t.push_str(&format!("[[checks]]\nname = {}\ncommand = {}\n\n", quote(name), quote(command)));
+    }
+    t.push_str("# Proof recipes: add a screenshot or performance recipe when a ticket needs one.\n");
+    t.push_str("# [[proof.screenshot]]\n# name = \"home\"\n# url = \"http://localhost:5173\"\n\n");
+    t.push_str(&format!(
+        "[gates]\nmigration_paths = {}\nauth_paths = {}\n\n",
+        list(&migrations),
+        list(&auth)
+    ));
+    t.push_str("[limits]\nconcurrency = 1\nretries = 2\n\n");
+    t.push_str(&format!("[instructions]\nfiles = {}\n", list(&rules)));
+
+    config::parse(&t).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
+    Ok(ConfigDraft { repo: repo.to_string(), text: t, notes })
+}

@@ -47,6 +47,9 @@ pub struct BoardState {
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
+    /// Project files drafted by the connect wizard and waiting for approval.
+    #[serde(default)]
+    pub pending_configs: Vec<ConfigDraft>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -100,6 +103,15 @@ pub enum BodyChoice {
     GitHub,
 }
 
+/// A drafted project file. Nothing is written to the repo until it is approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigDraft {
+    pub repo: String,
+    pub text: String,
+    /// Plain-language remarks on what was assumed, added or skipped.
+    pub notes: Vec<String>,
+}
+
 /// The queue on the Morning review screen. Each card is in at most one group; blocked
 /// cards and cards that are idle outside Inbox and Ready are not in the queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +139,10 @@ pub enum Command {
     AddLabel { card: CardId, label: String },
     /// Settle a flagged body conflict.
     ResolveBodyConflict { card: CardId, keep: BodyChoice },
+    /// Connect wizard: draft a project file for a repo. Writes nothing.
+    ProposeConfig { repo: String },
+    /// Approve the pending draft for a repo: writes the project file into it.
+    ApproveConfig { repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -141,6 +157,8 @@ pub enum Event {
     BodyConflictFlagged { card: CardId },
     /// A sync finished. `error` is set if sending writes stopped early; the rest stay queued.
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
+    ConfigProposed { draft: ConfigDraft },
+    ConfigApproved { repo: String, path: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

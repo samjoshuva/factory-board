@@ -4,6 +4,7 @@
 
 mod file_store;
 mod gh_cli;
+mod repo_files;
 
 use std::sync::{Arc, Mutex};
 
@@ -38,6 +39,7 @@ pub fn run() {
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
             ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
+            ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.clock = Arc::new(SystemClock);
             app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
             // Pull loop: once a minute, sync if a repo is connected. Errors surface on the
