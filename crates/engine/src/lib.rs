@@ -11,6 +11,7 @@ mod engine;
 mod plans;
 mod proof_behaviour;
 mod proof_performance;
+mod proof_ui;
 mod proving;
 mod runs;
 pub mod fakes;

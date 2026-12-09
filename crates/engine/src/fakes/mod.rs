@@ -202,6 +202,8 @@ struct FakeWorktreeState {
     /// Scripted measurements (performance proof), consumed one per run.
     measures: Vec<ScriptedMeasure>,
     commits: Option<(String, String)>,
+    capture_error: Option<String>,
+    base_capture_error: Option<String>,
 }
 
 struct ScriptedMeasure {
@@ -280,6 +282,14 @@ impl FakeWorktrees {
     /// Set the commits `commit_ids` reports: base branch tip, card head.
     pub fn set_commits(&self, base: &str, head: &str) {
         self.inner.lock().unwrap().commits = Some((base.into(), head.into()));
+    }
+    /// Make every screenshot capture fail with this output.
+    pub fn fail_capture(&self, why: &str) {
+        self.inner.lock().unwrap().capture_error = Some(why.into());
+    }
+    /// Make screenshot capture on the base branch fail with this reason.
+    pub fn fail_base_capture(&self, why: &str) {
+        self.inner.lock().unwrap().base_capture_error = Some(why.into());
     }
     /// Make any command containing this text fail.
     pub fn fail_commands_containing(&self, text: &str) {
@@ -368,6 +378,24 @@ impl Worktrees for FakeWorktrees {
     }
     fn commit_ids(&self, _worktree: &str, _base: &str) -> Result<(String, String), EngineError> {
         Ok(self.inner.lock().unwrap().commits.clone().unwrap_or(("aaaaaaa".into(), "bbbbbbb".into())))
+    }
+    fn capture_screenshot(
+        &self,
+        worktree: &str,
+        base: Option<&str>,
+        shot: &crate::ports::ScreenshotRequest,
+        _env: &[(String, String)],
+    ) -> Result<Vec<u8>, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
+        s.commands.push(format!("{worktree} capture{place}: {} {} {} {}", shot.scenario, shot.theme, shot.viewport, shot.role));
+        let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or_else(|| s.capture_error.clone());
+        if let Some(why) = why {
+            return Err(EngineError::Invalid(why));
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(format!("{}/{}/{}", base.unwrap_or("worktree"), shot.scenario, shot.theme).bytes());
+        Ok(png)
     }
     fn remove(&self, _repo: &str, worktree: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().worktrees.retain(|w| w != worktree);
@@ -605,6 +633,10 @@ impl InMemoryProofFolder {
             .get(&(card, run))
             .and_then(|m| m.get(name))
             .map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+    /// A stored file's bytes, for assertions.
+    pub fn bytes(&self, card: CardId, run: u32, name: &str) -> Option<Vec<u8>> {
+        self.files.lock().unwrap().get(&(card, run)).and_then(|m| m.get(name)).cloned()
     }
     /// Every file of every card and run, as `card/run/name`.
     pub fn everything(&self) -> Vec<String> {

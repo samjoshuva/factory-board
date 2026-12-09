@@ -121,6 +121,17 @@ pub trait Worktrees: Send + Sync {
     ) -> Result<SeriesOutput, EngineError>;
     /// The commits a proof compares: (base branch tip, card branch head), as short ids.
     fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError>;
+    /// Take one screenshot of the app (UI proof). With `base_branch` set, of a throwaway
+    /// checkout of that branch (the "before"); otherwise of the card's worktree. Returns PNG
+    /// bytes. `Err` carries the reason it could not be captured (recipe command missing or
+    /// failing, app would not start). Separate from [`Worktrees::run_check`].
+    fn capture_screenshot(
+        &self,
+        worktree: &str,
+        base_branch: Option<&str>,
+        shot: &ScreenshotRequest,
+        env: &[(String, String)],
+    ) -> Result<Vec<u8>, EngineError>;
 }
 
 /// A build and then the same measuring command run several times, as [`Worktrees::run_series_on_base`]
@@ -129,6 +140,22 @@ pub trait Worktrees: Send + Sync {
 pub struct SeriesOutput {
     pub build: CommandOutput,
     pub runs: Vec<CommandOutput>,
+}
+
+/// One screenshot to take, from the project's fixed `[[proof.screenshot]]` recipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenshotRequest {
+    /// The recipe's name.
+    pub scenario: String,
+    pub url: String,
+    pub serve: Option<String>,
+    pub seed: Option<String>,
+    /// The recipe's capture command. It must write a PNG to `$FACTORY_SHOT_OUT`.
+    pub command: String,
+    /// Width x height, such as `390x844`.
+    pub viewport: String,
+    pub theme: String,
+    pub role: String,
 }
 
 /// What a Check or proof command did: its exit result and everything it printed.
