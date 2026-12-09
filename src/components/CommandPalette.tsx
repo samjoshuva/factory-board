@@ -1,0 +1,147 @@
+import { useState } from "react";
+import {
+  Activity,
+  Columns3,
+  Hammer,
+  Inbox,
+  Keyboard,
+  Layers,
+  Lightbulb,
+  Palette,
+  Play,
+  Plug,
+  Repeat2,
+  Rows3,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from "@/components/ui/command";
+import { CardNumber } from "@/components/card-bits";
+import { KIND_META } from "@/components/card-bits";
+import { useActions } from "@/lib/actions";
+import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { useDensity } from "@/lib/prefs";
+import { navigate, openCard, type View } from "@/lib/route";
+import { useTheme } from "@/lib/theme";
+import { focusCapture, useUi } from "@/lib/ui";
+
+const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
+  { view: "review", label: "Morning review", icon: Inbox, keys: "g r" },
+  { view: "kanban", label: "Kanban", icon: Columns3, keys: "g k" },
+  { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
+  { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
+];
+
+/** Cmd+K: search cards by number or title, jump to views, run quick actions. */
+export function CommandPalette() {
+  const { paletteOpen, setPaletteOpen, setConnectOpen, setSheetOpen, toggleActivity } = useUi();
+  const { cards, capture } = useBoard();
+  const actions = useActions();
+  const theme = useTheme();
+  const [density, setDensity] = useDensity();
+  const [query, setQuery] = useState("");
+
+  const done = (fn: () => void) => () => {
+    setPaletteOpen(false);
+    setQuery("");
+    // Let the dialog release focus before the action moves it.
+    setTimeout(fn, 0);
+  };
+  const q = query.trim();
+  // With nothing typed, show the newest cards only; typing searches all of them.
+  const list = q ? cards : [...cards].sort((a, b) => b.id - a.id).slice(0, 6);
+
+  return (
+    <CommandDialog
+      open={paletteOpen}
+      onOpenChange={(open) => {
+        setPaletteOpen(open);
+        if (!open) setQuery("");
+      }}
+      title="Command palette"
+      description="Search cards by number or title, jump to a view, or run an action."
+    >
+      <CommandInput placeholder="Search cards by number or title, or type a command" value={query} onValueChange={setQuery} />
+      <CommandList>
+        <CommandEmpty>No card or command matches. Try a card number such as 12.</CommandEmpty>
+        <CommandGroup heading="Cards">
+          {list.map((c) => {
+            const Icon = KIND_META[c.kind].icon;
+            return (
+              <CommandItem key={c.id} value={`#${c.id} ${c.title} ${c.kind} ${c.status}`} onSelect={done(() => openCard(c.id))}>
+                <Icon aria-hidden />
+                <CardNumber id={c.id} />
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                <span className="font-mono text-xs text-muted-foreground">{PHASE_LABEL[c.phase]}</span>
+              </CommandItem>
+            );
+          })}
+        </CommandGroup>
+        <CommandGroup heading="Go to">
+          {GO.map((g) => (
+            <CommandItem key={g.view} value={`go to ${g.label}`} onSelect={done(() => navigate(g.view))}>
+              <g.icon aria-hidden />
+              {g.label}
+              <CommandShortcut>{g.keys}</CommandShortcut>
+            </CommandItem>
+          ))}
+        </CommandGroup>
+        <CommandGroup heading="Actions">
+          {q.length > 2 && (
+            <CommandItem
+              value={`capture idea ${q}`}
+              onSelect={done(() => {
+                void capture(q);
+              })}
+            >
+              <Lightbulb aria-hidden />
+              <span className="truncate">Capture idea: {q}</span>
+            </CommandItem>
+          )}
+          <CommandItem value="capture idea" onSelect={done(focusCapture)}>
+            <Lightbulb aria-hidden />
+            Capture idea
+            <CommandShortcut>c</CommandShortcut>
+          </CommandItem>
+          <CommandItem value="run builder" onSelect={done(() => void actions.runBuilder())}>
+            <Hammer aria-hidden />
+            Run builder
+          </CommandItem>
+          <CommandItem value="run retro now" onSelect={done(() => void actions.runRetro())}>
+            <Play aria-hidden />
+            Run retro now
+          </CommandItem>
+          <CommandItem value="connect repo" onSelect={done(() => setConnectOpen(true))}>
+            <Plug aria-hidden />
+            Connect repo
+          </CommandItem>
+          <CommandItem value="toggle theme light dark system" onSelect={done(theme.next)}>
+            <Palette aria-hidden />
+            Toggle theme (now {theme.choice})
+          </CommandItem>
+          <CommandItem value="toggle density compact comfortable" onSelect={done(() => setDensity(density === "compact" ? "comfortable" : "compact"))}>
+            <Rows3 aria-hidden />
+            Switch to {density === "compact" ? "comfortable" : "compact"} density
+          </CommandItem>
+          <CommandItem value="toggle run activity panel" onSelect={done(toggleActivity)}>
+            <Activity aria-hidden />
+            Toggle run activity
+            <CommandShortcut>a</CommandShortcut>
+          </CommandItem>
+          <CommandItem value="keyboard shortcuts help" onSelect={done(() => setSheetOpen(true))}>
+            <Keyboard aria-hidden />
+            Show keyboard shortcuts
+            <CommandShortcut>?</CommandShortcut>
+          </CommandItem>
+        </CommandGroup>
+      </CommandList>
+    </CommandDialog>
+  );
+}

@@ -1,0 +1,143 @@
+import { useCallback, useMemo } from "react";
+import { toast } from "sonner";
+import { useBoard } from "@/lib/board";
+import { engine, type CriterionState, type GateDecision } from "@/lib/engine";
+import { repoForRun } from "@/lib/repoFolder";
+import { useUi } from "@/lib/ui";
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Every decision the founder can make, in one place. Each one runs the engine command, then
+ * says what happened in a toast (success, or what failed and what to do next) and refreshes the
+ * board. They resolve true on success so a caller keeps typed text when it is false.
+ */
+export function useActions() {
+  const { refresh } = useBoard();
+  const { setConnectOpen } = useUi();
+
+  const attempt = useCallback(
+    async (run: () => Promise<unknown>, ok: { title: string; description?: string }, failTitle: string, hint: string) => {
+      try {
+        await run();
+        toast.success(ok.title, ok.description ? { description: ok.description } : undefined);
+        await refresh(true);
+        return true;
+      } catch (e) {
+        toast.error(failTitle, { description: `${message(e)} ${hint}` });
+        await refresh(true);
+        return false;
+      }
+    },
+    [refresh],
+  );
+
+  /** The repo folder an agent runs in; asks the founder to connect one when there is none. */
+  const needRepo = useCallback((): string | null => {
+    const repo = repoForRun();
+    if (repo) return repo;
+    toast.error("Connect a repo first", {
+      description: "The agent needs the local folder of the repo to run in.",
+      action: { label: "Connect a repo", onClick: () => setConnectOpen(true) },
+    });
+    return null;
+  }, [setConnectOpen]);
+
+  return useMemo(
+    () => ({
+      needRepo,
+      approvePlan: (card: number) =>
+        attempt(() => engine.approvePlan(card), { title: `Plan approved for #${card}`, description: "The card is Ready to build." }, `Could not approve the plan for #${card}`, "Nothing changed; try again."),
+      denyPlan: (card: number, note: string) =>
+        attempt(() => engine.denyPlan(card, note), { title: `Plan sent back for #${card}`, description: "It stays in Planning; the next plan uses your note." }, `Could not send the plan back for #${card}`, "Your note is still in the box; try again."),
+      decideGate: async (card: number, decision: GateDecision) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        const title =
+          decision.type === "deny" ? `Denied for #${card}` : decision.type === "approve_once" ? `Approved once for #${card}` : `Approved for #${card}`;
+        const description = decision.type === "deny" ? "The agent gets your note on its next run." : "The run resumes where it stopped.";
+        return attempt(() => engine.decideGate(card, repo, decision), { title, description }, `Could not record your decision on #${card}`, "The action is still waiting for you; try again.");
+      },
+      sendToReview: (card: number, approveUnproved: boolean) =>
+        attempt(() => engine.sendToReview(card, approveUnproved), { title: `#${card} sent to Review` }, `Could not send #${card} to Review`, "The card stays in Proving."),
+      approveMergeGate: (card: number) =>
+        attempt(() => engine.approveMergeGate(card), { title: "Gated paths approved", description: "You can merge now." }, "Could not approve the gated paths", "Nothing changed; try again."),
+      merge: async (card: number, pr: number) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        try {
+          const events = await engine.mergePullRequest(card, repo);
+          const refused = events.find((e) => e.type === "merge_refused");
+          if (refused) {
+            toast.error(`GitHub refused the merge of #${pr}`, {
+              description: `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`,
+            });
+            await refresh(true);
+            return false;
+          }
+          toast.success(`Merged pull request #${pr}`, { description: "Its tickets are Shipped." });
+          await refresh(true);
+          return true;
+        } catch (e) {
+          toast.error(`Could not merge #${pr}`, { description: `${message(e)} Nothing changed; try again.` });
+          return false;
+        }
+      },
+      openPullRequest: async (card: number) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        return attempt(() => engine.openPullRequest(card, repo), { title: "Draft pull request opened" }, `Could not open the pull request for #${card}`, "Check the repo folder and try again.");
+      },
+      updatePullRequest: async (card: number) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        return attempt(() => engine.updatePullRequest(card, repo), { title: "Pull request updated" }, "Could not update the pull request", "Try again.");
+      },
+      runBuilder: async () => {
+        const repo = needRepo();
+        if (!repo) return false;
+        try {
+          const started = await engine.runBuilder(repo);
+          if (started.length === 0) {
+            toast.info("The builder started nothing", { description: "No Ready card is free: each is blocked, or the concurrency limit is reached." });
+          } else {
+            toast.success(`Builder started ${started.map((id) => `#${id}`).join(", ")}`, { description: "Progress shows in Run activity." });
+          }
+          await refresh(true);
+          return true;
+        } catch (e) {
+          toast.error("Could not start the builder", { description: `${message(e)} Check the repo folder and try again.` });
+          return false;
+        }
+      },
+      runRetro: async () => {
+        const repo = needRepo();
+        if (!repo) return false;
+        return attempt(() => engine.runRetro(repo, false), { title: "Retro started", description: "Its card appears under Needs you when the report is ready." }, "Could not start the Retro", "Check the repo folder and try again.");
+      },
+      planCard: async (card: number) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        return attempt(() => engine.planCard(card, repo), { title: `Planning started for #${card}` }, `Could not start planning for #${card}`, "Try again.");
+      },
+      runProving: async (card: number) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        return attempt(() => engine.runProving(card, repo), { title: `Proving started for #${card}` }, `Could not start proving for #${card}`, "Try again.");
+      },
+      promote: (card: number, criteria: string[]) =>
+        attempt(() => engine.promoteToTicket(card, criteria), { title: `#${card} promoted to a ticket`, description: `${criteria.length} criteria. It is in Planning.` }, `Could not promote #${card}`, "Your criteria are still in the box; try again."),
+      comment: (card: number, text: string) =>
+        attempt(() => engine.addComment(card, text), { title: "Comment sent", description: "The agent gets it on its next run." }, "Could not send the comment", "Your text is still in the box; try again."),
+      setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
+        attempt(() => engine.setCriterion(card, number, state, evidence), { title: `Criterion ${number} saved` }, `Could not update criterion ${number}`, "Try again."),
+      approveProposal: (retro: number, number: number) =>
+        attempt(() => engine.approveProposal(retro, number), { title: `Proposal ${number} approved` }, `Could not approve proposal ${number}`, "Try again."),
+      rejectProposal: (retro: number, number: number) =>
+        attempt(() => engine.rejectProposal(retro, number), { title: `Proposal ${number} rejected` }, `Could not reject proposal ${number}`, "Try again."),
+      shipRetro: (retro: number, project: string) =>
+        attempt(() => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not ship the changes", "Try again."),
+    }),
+    [attempt, needRepo, refresh],
+  );
+}

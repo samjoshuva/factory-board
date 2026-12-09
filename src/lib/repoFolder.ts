@@ -1,23 +1,29 @@
-import { useState } from "react";
+import { isDemo } from "@/lib/engine";
+import { readPref, useRawPref, writePref } from "@/lib/prefs";
 
 const REPO_KEY = "factory-board.repo-folder";
+const DEMO_REPO = "/demo/factory-demo";
 
 /** The saved local folder of the repo, trimmed; empty when none is saved. */
 export function readRepoFolder(): string {
-  return (localStorage.getItem(REPO_KEY) ?? "").trim();
+  return (readPref(REPO_KEY) ?? "").trim();
 }
 
-/**
- * The repo folder the founder typed, shared by every panel that needs it. `repo` is the raw
- * input value; `folder` is the trimmed value to use; `save()` stores the trimmed value and
- * returns it.
- */
+export function writeRepoFolder(folder: string) {
+  writePref(REPO_KEY, folder.trim());
+}
+
+/** The connected repo folder, reactive. */
 export function useRepoFolder() {
-  const [repo, setRepo] = useState(readRepoFolder);
-  const folder = repo.trim();
-  const save = () => {
-    localStorage.setItem(REPO_KEY, folder);
-    return folder;
-  };
-  return { repo, setRepo, folder, save };
+  return useRawPref(REPO_KEY).trim();
+}
+
+/** The folder an agent action runs in. Demo mode has no real folder, so it borrows a placeholder. */
+export function repoForRun(): string {
+  return readRepoFolder() || (isDemo ? DEMO_REPO : "");
+}
+
+export function repoName(folder: string): string {
+  const parts = folder.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? folder;
 }
