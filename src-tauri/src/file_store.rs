@@ -98,7 +98,9 @@ mod tests {
         second.dispatch(Command::CaptureIdea { title: "two".into() }).unwrap();
 
         let ids: Vec<_> = second.state().cards.iter().map(|c| (c.id, c.title.clone())).collect();
-        assert_eq!(ids, vec![(1, "one".to_string()), (2, "two".to_string())]);
+        // No repo is connected, so the counter's numbers go in the local id space.
+        let base = factory_board_engine::LOCAL_ID_BASE;
+        assert_eq!(ids, vec![(base + 1, "one".to_string()), (base + 2, "two".to_string())]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

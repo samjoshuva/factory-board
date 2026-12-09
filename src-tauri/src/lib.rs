@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::auth::{GithubAuthService, GithubAuthStatus, LoginPoll, LoginStart};
 use factory_board_engine::{
-    Activity, AutopilotStatus, BoardState, CardPage, Command, Engine, Event, GateDecision, Kanban, MorningReview,
-    SpecProgress, TimelineEntry,
+    Activity, AutopilotStatus, BoardState, CardPage, Command, Engine, Event, GateDecision, ImportFilter, Kanban,
+    MorningReview, RepoLabel, SpecProgress, SyncStatus, TimelineEntry,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
@@ -29,6 +29,96 @@ use gh_cli::GhCli;
 use git_worktrees::GitWorktrees;
 
 struct AppEngine(Mutex<Engine>);
+
+/// What the sidebar shows about sync. Kept outside the engine lock so it can be read while a
+/// pass is running (a pass holds the engine for as long as GitHub takes to answer).
+#[derive(Clone, serde::Serialize)]
+struct SyncSnapshot {
+    status: SyncStatus,
+    syncing: bool,
+    /// The connected repo, or none (the sidebar then says Not connected).
+    repo: Option<String>,
+    filter: ImportFilter,
+}
+
+#[derive(Default)]
+struct SyncShared(Mutex<Option<SyncSnapshot>>);
+
+static SYNC_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn snapshot_of(engine: &Engine, syncing: bool) -> SyncSnapshot {
+    let github = &engine.state().github;
+    SyncSnapshot {
+        status: engine.sync_status(),
+        syncing,
+        repo: github.repo.clone(),
+        filter: github.import_filter.clone(),
+    }
+}
+
+fn announce_sync(app: &AppHandle, snapshot: SyncSnapshot) {
+    *app.state::<SyncShared>().0.lock().unwrap() = Some(snapshot.clone());
+    let _ = app.emit("sync-status", snapshot);
+}
+
+/// One pull through the same path as the `Sync` command (failures are recorded in the board by
+/// the engine), then tell the UI. The background loop and `sync_now` both come here. A pass
+/// already running is not doubled; its snapshot comes back instead.
+fn run_sync_pass(app: &AppHandle) -> SyncSnapshot {
+    use std::sync::atomic::Ordering;
+    let shared = app.state::<SyncShared>();
+    if SYNC_BUSY.swap(true, Ordering::SeqCst) {
+        let current = shared.0.lock().unwrap().clone();
+        return current.unwrap_or_else(|| snapshot_of(&app.state::<AppEngine>().0.lock().unwrap(), true));
+    }
+    let last = shared.0.lock().unwrap().clone();
+    if let Some(mut s) = last {
+        s.syncing = true;
+        announce_sync(app, s);
+    }
+    let engine = app.state::<AppEngine>();
+    let snapshot = {
+        let mut engine = engine.0.lock().unwrap();
+        if engine.state().github.repo.is_some() {
+            if let Ok(events) = engine.dispatch(Command::Sync) {
+                for e in &events {
+                    publish(app, e);
+                }
+            }
+        }
+        snapshot_of(&engine, false)
+    };
+    SYNC_BUSY.store(false, Ordering::SeqCst);
+    announce_sync(app, snapshot.clone());
+    snapshot
+}
+
+#[tauri::command]
+fn sync_status(app: AppHandle, engine: State<AppEngine>, shared: State<SyncShared>) -> SyncSnapshot {
+    if let Some(s) = shared.0.lock().unwrap().clone() {
+        return s;
+    }
+    let _ = &app;
+    snapshot_of(&engine.0.lock().unwrap(), false)
+}
+
+/// Run one pull now, off the UI thread, and return how it went.
+#[tauri::command]
+async fn sync_now(app: AppHandle) -> Result<SyncSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || run_sync_pass(&app)).await.map_err(|e| e.to_string())
+}
+
+/// Labels of the repo with open issue counts, from the last full pull (no network).
+#[tauri::command]
+fn repo_labels(engine: State<AppEngine>) -> Vec<RepoLabel> {
+    engine.0.lock().unwrap().repo_labels()
+}
+
+/// How many new cards a filter would import, from the last full pull (no network).
+#[tauri::command]
+fn import_preview(engine: State<AppEngine>, filter: ImportFilter) -> Option<usize> {
+    engine.0.lock().unwrap().import_preview(&filter)
+}
 
 /// Send an engine event to the UI on `run-event`. A `needs_you` event also raises a native
 /// notification (the engine says it once per card entering Needs you or Failed). The shell decides
@@ -524,17 +614,16 @@ pub fn run() {
             app.manage(runner);
             let engine = Engine::new(ports)?;
             app.manage(engine.github_auth());
+            let initial = snapshot_of(&engine, false);
+            app.manage(SyncShared(Mutex::new(Some(initial))));
             app.manage(AppEngine(Mutex::new(engine)));
-            // Pull loop: once a minute, sync if a repo is connected. Errors surface on the
-            // next manual Sync; nothing is retried faster than the interval.
+            // Pull loop: once a minute, sync if a repo is connected. A failure is recorded in the
+            // board (and shown in the sidebar) by the same path as the Sync now button; nothing
+            // is retried faster than the interval. The UI hears `sync-status` after every pass.
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(60));
-                let engine = handle.state::<AppEngine>();
-                let mut engine = engine.0.lock().unwrap();
-                if engine.state().github.repo.is_some() {
-                    let _ = engine.dispatch(Command::Sync);
-                }
+                run_sync_pass(&handle);
             });
             // Autopilot loop: every 30 seconds, if it is on for the connected project, one pass
             // (the first a few seconds after start). Cards the engine has newly put in Needs you or
@@ -582,7 +671,11 @@ pub fn run() {
             stop_run,
             set_autopilot,
             autopilot_status,
-            activity
+            activity,
+            sync_status,
+            sync_now,
+            repo_labels,
+            import_preview
         ])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");

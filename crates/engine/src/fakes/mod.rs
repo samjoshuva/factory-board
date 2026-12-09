@@ -448,6 +448,9 @@ struct FakeRepo {
     fail_push: bool,
     merge_refusal: Option<String>,
     fail_close: bool,
+    /// Numbers handed out before any repo is connected (the real adapter's counter file).
+    local_counter: CardId,
+    local_numbers: bool,
 }
 
 /// A pull request as the fake GitHub holds it.
@@ -488,12 +491,19 @@ impl Default for FakeGitHub {
                 fail_push: false,
                 merge_refusal: None,
                 fail_close: false,
+                local_counter: 0,
+                local_numbers: false,
             }),
         }
     }
 }
 
 impl FakeGitHub {
+    /// Before a repo is connected, `create_issue` hands out numbers from a local counter
+    /// without filing anything, as the real adapter does (its `issue-counter` file).
+    pub fn local_issue_numbers(&self, on: bool) {
+        self.inner.lock().unwrap().local_numbers = on;
+    }
     pub fn sign_out(&self) {
         self.inner.lock().unwrap().signed_in = false;
     }
@@ -618,6 +628,13 @@ impl GitHub for FakeGitHub {
         Ok(())
     }
     fn create_issue(&self, title: &str) -> Result<CardId, EngineError> {
+        {
+            let mut r = self.inner.lock().unwrap();
+            if r.connected.is_none() && r.local_numbers {
+                r.local_counter += 1;
+                return Ok(r.local_counter);
+            }
+        }
         Ok(self.file_issue(title, "", &[]))
     }
     fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError> {

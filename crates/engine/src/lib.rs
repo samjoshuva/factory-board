@@ -21,6 +21,7 @@ mod proving;
 mod recovery;
 pub mod retro;
 mod runs;
+pub mod sync;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
@@ -41,6 +42,7 @@ pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
+pub use sync::{ImportFilter, ImportMode, RepoLabel, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,

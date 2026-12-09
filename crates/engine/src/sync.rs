@@ -1,0 +1,489 @@
+//! GitHub sync: one pull, what it imports, and how the board can tell it is alive.
+//!
+//! `Command::Sync` is one pass: fetch the issue list if it changed (ETag), turn the issues the
+//! [`ImportFilter`] picks into cards, merge fields on cards that already exist, then send the
+//! outbox. Every pass (changed, unchanged or failed) leaves a [`SyncStatus`] in
+//! `BoardState.github`, so the UI can show when sync last ran and why it failed.
+//!
+//! Cards captured before a repo was connected live in a reserved id space (`LOCAL_ID_BASE`
+//! and up) so they never share a number with a real issue; a board saved before that rule
+//! gets its local Ideas moved there on the first pull.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ports::{IssueList, RemoteIssue};
+use crate::{
+    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, IssueMirror, IssueState, Phase, Status,
+    TimelineKind, Write,
+};
+
+/// The label that marks an issue as a captured thought. Removed from GitHub on import, but
+/// only in [`ImportMode::Inbox`].
+pub const INBOX_LABEL: &str = "inbox";
+
+/// Cards with ids at or above this are local only (captured before a repo was connected).
+/// Real issue numbers are far below it. The UI shows them as `L-n`.
+pub const LOCAL_ID_BASE: CardId = 1_000_000_000_000;
+
+/// Which issues become cards.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportMode {
+    /// Issues labelled `inbox`; the label is removed from the issue on import.
+    #[default]
+    Inbox,
+    /// Issues carrying any of these labels. Nothing on GitHub is changed.
+    Labels(Vec<String>),
+    /// Every open issue. Nothing on GitHub is changed.
+    AllOpen,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImportFilter {
+    pub mode: ImportMode,
+    /// Also import closed issues, as Shipped cards.
+    #[serde(default)]
+    pub include_closed: bool,
+}
+
+/// How the last pass ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncResult {
+    /// GitHub had nothing new (304) and nothing was left to send.
+    Unchanged,
+    /// The pass imported this many new cards (0 when only fields changed).
+    Imported(usize),
+    /// The pass failed; a plain message that says what to do.
+    Error(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SyncStatus {
+    pub last_attempt_at: Option<u64>,
+    pub last_success_at: Option<u64>,
+    pub last_result: Option<SyncResult>,
+    /// Issues GitHub listed on the last full pull.
+    pub issues_seen: usize,
+    /// Cards imported from GitHub since the repo was connected.
+    pub imported_total: usize,
+    pub pending_writes: usize,
+}
+
+/// A label on the repo with the number of open issues that carry it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoLabel {
+    pub name: String,
+    pub count: usize,
+}
+
+/// Turn a raw failure into a sentence with a next step.
+fn plain_error(e: &EngineError) -> String {
+    let text = e.to_string();
+    let lower = text.to_lowercase();
+    if lower.contains("gh auth login") || lower.contains("not signed in") || lower.contains("401") || lower.contains("bad credentials") {
+        format!("GitHub sign-in is not working. Sign in again, then retry. ({text})")
+    } else if lower.contains("rate limit") {
+        format!("GitHub is rate limiting the board. Wait a few minutes, then retry. ({text})")
+    } else if lower.contains("404") || lower.contains("not found") {
+        format!("The repo could not be opened. Check the repo name and your access, then retry. ({text})")
+    } else {
+        format!("Could not reach GitHub. Check your connection, then retry. ({text})")
+    }
+}
+
+fn has_label(labels: &[String], wanted: &str) -> bool {
+    labels.iter().any(|l| l.eq_ignore_ascii_case(wanted))
+}
+
+impl ImportFilter {
+    /// Would this issue become a card?
+    pub fn picks(&self, labels: &[String], state: IssueState) -> bool {
+        let closed = state == IssueState::Closed;
+        match &self.mode {
+            // The original rule: the label alone decides (a closed one lands in Inbox).
+            ImportMode::Inbox => has_label(labels, INBOX_LABEL),
+            ImportMode::Labels(wanted) => {
+                wanted.iter().any(|w| has_label(labels, w)) && (!closed || self.include_closed)
+            }
+            ImportMode::AllOpen => !closed || self.include_closed,
+        }
+    }
+}
+
+impl Engine {
+    /// When and how the last pulls went.
+    pub fn sync_status(&self) -> SyncStatus {
+        self.state.github.sync_status.clone()
+    }
+
+    /// The repo's labels with the number of open issues carrying each, from the last full pull.
+    /// Most used first.
+    pub fn repo_labels(&self) -> Vec<RepoLabel> {
+        let g = &self.state.github;
+        let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+        for (n, labels) in &g.issue_labels {
+            if g.issue_states.get(n) == Some(&IssueState::Closed) {
+                continue;
+            }
+            for l in labels {
+                *counts.entry(l).or_default() += 1;
+            }
+        }
+        let mut out: Vec<RepoLabel> =
+            counts.into_iter().map(|(name, count)| RepoLabel { name: name.to_string(), count }).collect();
+        out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
+    /// How many issues the filter would turn into new cards, from the last full pull.
+    /// `None` before the first one.
+    pub fn import_preview(&self, filter: &ImportFilter) -> Option<usize> {
+        let g = &self.state.github;
+        if g.issue_states.is_empty() {
+            return None;
+        }
+        Some(
+            g.issue_states
+                .iter()
+                .filter(|(n, _)| !self.state.cards.iter().any(|c| c.id == **n && !is_local(&self.state, c)))
+                .filter(|(n, state)| {
+                    filter.picks(g.issue_labels.get(n).map(Vec::as_slice).unwrap_or(&[]), **state)
+                })
+                .count(),
+        )
+    }
+
+    pub(crate) fn set_import_filter(
+        &mut self,
+        next: &mut BoardState,
+        filter: ImportFilter,
+    ) -> Result<Vec<Event>, EngineError> {
+        let filter = match filter.mode {
+            ImportMode::Labels(l) => {
+                let labels: Vec<String> =
+                    l.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                if labels.is_empty() {
+                    return Err(EngineError::Invalid("pick at least one label to import".into()));
+                }
+                ImportFilter { mode: ImportMode::Labels(labels), include_closed: filter.include_closed }
+            }
+            _ => filter,
+        };
+        if next.github.import_filter != filter {
+            next.github.import_filter = filter;
+            // Start from scratch: the same list now yields different cards.
+            next.github.etag = None;
+        }
+        Ok(vec![])
+    }
+
+    /// `Command::Sync`. A failed pass keeps everything else as it was and records why.
+    pub(crate) fn sync_command(&mut self, emit: &mut dyn FnMut(&Event)) -> Result<Vec<Event>, EngineError> {
+        if self.state.github.repo.is_none() {
+            return Err(EngineError::Invalid("connect a GitHub repo first".into()));
+        }
+        let mut next = self.state.clone();
+        match self.sync(&mut next) {
+            Ok(events) => {
+                Self::refresh_derived(&mut next);
+                self.ports.store.save(&next)?;
+                self.state = next;
+                for e in &events {
+                    emit(e);
+                }
+                Ok(events)
+            }
+            Err(e) => {
+                let mut kept = self.state.clone();
+                let now = self.ports.clock.now_unix();
+                let s = &mut kept.github.sync_status;
+                s.last_attempt_at = Some(now);
+                s.last_result = Some(SyncResult::Error(plain_error(&e)));
+                s.pending_writes = kept.github.outbox.len();
+                self.ports.store.save(&kept)?;
+                self.state = kept;
+                Err(e)
+            }
+        }
+    }
+
+    /// One pull: fetch if changed, import what the filter picks, merge field by field, then
+    /// send pending writes one at a time. A failed write stops the run and leaves the rest
+    /// queued.
+    pub(crate) fn sync(&mut self, next: &mut BoardState) -> Result<Vec<Event>, EngineError> {
+        if next.github.repo.is_none() {
+            return Err(EngineError::Invalid("connect a GitHub repo first".into()));
+        }
+        self.ensure_connected(next)?;
+        let now = self.ports.clock.now_unix();
+        let list = self.ports.github.list_issues(next.github.etag.as_deref())?;
+        let mut events = vec![];
+        let mut imported = 0;
+        let mut fetched = false;
+        let filter = next.github.import_filter.clone();
+        let inbox_mode = filter.mode == ImportMode::Inbox;
+
+        if let IssueList::Modified { etag, issues } = list {
+            fetched = true;
+            // Local Ideas from before the repo was connected must not share a number with a
+            // real issue (or be overwritten by one).
+            migrate_local_cards(next);
+            next.github.issue_states = issues.iter().map(|i| (i.number, i.state)).collect();
+            next.github.issue_labels =
+                issues.iter().filter(|i| !i.labels.is_empty()).map(|i| (i.number, i.labels.clone())).collect();
+            let remotes = issues.clone();
+            for remote in issues {
+                let id = remote.number;
+                // In Inbox mode the label is removed from GitHub, so the board forgets it too.
+                let labels: Vec<String> = remote
+                    .labels
+                    .iter()
+                    .filter(|l| !(inbox_mode && l.as_str() == INBOX_LABEL))
+                    .cloned()
+                    .collect();
+                let existing = next.cards.iter().position(|c| c.id == id && !is_local(next, c));
+                if let Some(pos) = existing {
+                    next.cards[pos].title = remote.title.clone();
+                    merge_into_card(next, &remote, labels);
+                    if let Some(conflict) = body_conflict(next, &remote) {
+                        events.push(conflict);
+                    }
+                } else if filter.picks(&remote.labels, remote.state) {
+                    let closed = remote.state == IssueState::Closed;
+                    // A closed issue is Shipped history (an `inbox` one without the switch keeps
+                    // the original behaviour: an Idea in Inbox).
+                    let shipped = closed && filter.include_closed;
+                    let card = Card {
+                        id,
+                        title: remote.title.clone(),
+                        phase: if shipped { Phase::Shipped } else { Phase::Inbox },
+                        status: Status::Idle,
+                        kind: CardKind::Idea,
+                        created_at: now,
+                    };
+                    next.cards.push(card.clone());
+                    next.github.issues.insert(
+                        id,
+                        IssueMirror {
+                            database_id: remote.id,
+                            parent: remote.parent,
+                            blocked_by: remote.blocked_by.clone(),
+                            state: remote.state,
+                            labels,
+                            body: remote.body.clone(),
+                            synced_body: remote.body.clone(),
+                            body_conflict: None,
+                        },
+                    );
+                    if inbox_mode {
+                        next.github.outbox.push(Write::RemoveLabel { issue: id, label: INBOX_LABEL.into() });
+                    }
+                    let text = if shipped {
+                        "Imported from GitHub (already closed)"
+                    } else if inbox_mode {
+                        "Imported from GitHub as an idea"
+                    } else {
+                        "Imported from GitHub as an idea (not changed on GitHub)"
+                    };
+                    self.record(next, id, TimelineKind::Imported, text);
+                    events.push(Event::IdeaImported { card });
+                    imported += 1;
+                }
+            }
+            // A parent of a card that is not a card yet is a Spec: keep it for its rollup.
+            let parents: Vec<CardId> = next.github.issues.values().filter_map(|m| m.parent).collect();
+            for p in parents {
+                if next.cards.iter().any(|c| c.id == p) {
+                    continue;
+                }
+                if let Some(remote) = remotes.iter().find(|r| r.number == p) {
+                    next.cards.push(Card {
+                        id: p,
+                        title: remote.title.clone(),
+                        phase: Phase::Inbox,
+                        status: Status::Idle,
+                        kind: CardKind::Spec,
+                        created_at: now,
+                    });
+                    next.github.issues.insert(
+                        p,
+                        IssueMirror {
+                            database_id: remote.id,
+                            state: remote.state,
+                            labels: remote
+                                .labels
+                                .iter()
+                                .filter(|l| !(inbox_mode && l.as_str() == INBOX_LABEL))
+                                .cloned()
+                                .collect(),
+                            body: remote.body.clone(),
+                            synced_body: remote.body.clone(),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            next.github.etag = etag;
+            next.github.sync_status.imported_total += imported;
+        }
+        let mut error = None;
+        while let Some(write) = next.github.outbox.first().cloned() {
+            let sent = match &write {
+                Write::AddLabel { issue, label } => self.ports.github.add_label(*issue, label),
+                Write::RemoveLabel { issue, label } => self.ports.github.remove_label(*issue, label),
+                Write::SetBody { issue, body } => self.ports.github.set_body(*issue, body),
+                Write::AddSubIssue { parent, child } => {
+                    Self::database_id(next, *child).and_then(|id| self.ports.github.add_sub_issue(*parent, id))
+                }
+                Write::AddBlockedBy { issue, blocker } => Self::database_id(next, *blocker)
+                    .and_then(|id| self.ports.github.add_blocked_by(*issue, id)),
+                Write::CloseIssue { issue } => self.ports.github.close_issue(*issue),
+            };
+            match sent {
+                Ok(()) => {
+                    next.github.outbox.remove(0);
+                    if let Write::SetBody { issue, body } = write {
+                        if let Some(m) = next.github.issues.get_mut(&issue) {
+                            m.synced_body = body;
+                        }
+                    }
+                }
+                Err(e) => {
+                    error = Some(e.to_string());
+                    break;
+                }
+            }
+        }
+        let pending = next.github.outbox.len();
+        let s = &mut next.github.sync_status;
+        s.last_attempt_at = Some(now);
+        s.issues_seen = next.github.issue_states.len();
+        s.pending_writes = pending;
+        match &error {
+            Some(msg) => {
+                s.last_result = Some(SyncResult::Error(format!(
+                    "{pending} change(s) could not be sent to GitHub and will be retried. ({msg})"
+                )));
+            }
+            None => {
+                s.last_success_at = Some(now);
+                s.last_result = Some(if imported > 0 {
+                    SyncResult::Imported(imported)
+                } else if fetched {
+                    SyncResult::Imported(0)
+                } else {
+                    SyncResult::Unchanged
+                });
+            }
+        }
+        events.push(Event::Synced { imported, pending_writes: pending, error });
+        Ok(events)
+    }
+}
+
+/// Is this card one that exists only on this board (no GitHub issue behind it)?
+pub(crate) fn is_local(state: &BoardState, card: &Card) -> bool {
+    card.id >= LOCAL_ID_BASE
+        || state.github.local_cards.contains(&card.id)
+        // Boards saved before the reserved space: an Idea with no mirror was captured before
+        // a repo was connected (connected captures and imports always have one).
+        || (card.kind == CardKind::Idea && !state.github.issues.contains_key(&card.id))
+}
+
+/// Merge a remote issue into the card it belongs to.
+fn merge_into_card(next: &mut BoardState, remote: &RemoteIssue, labels: Vec<String>) {
+    let id = remote.number;
+    let pending_parent = next.github.outbox.iter().find_map(|w| match w {
+        Write::AddSubIssue { parent, child } if *child == id => Some(*parent),
+        _ => None,
+    });
+    let mut blockers = remote.blocked_by.clone();
+    for w in &next.github.outbox {
+        if let Write::AddBlockedBy { issue, blocker } = w {
+            if *issue == id && !blockers.contains(blocker) {
+                blockers.push(*blocker);
+            }
+        }
+    }
+    let mirror = next.github.issues.entry(id).or_insert_with(|| IssueMirror {
+        body: remote.body.clone(),
+        synced_body: remote.body.clone(),
+        ..Default::default()
+    });
+    // GitHub wins open or closed.
+    mirror.state = remote.state;
+    mirror.database_id = remote.id;
+    mirror.parent = pending_parent.or(remote.parent);
+    mirror.blocked_by = blockers;
+    // Labels are unioned; local additions are pushed by the outbox.
+    for l in labels {
+        if !mirror.labels.contains(&l) {
+            mirror.labels.push(l);
+        }
+    }
+}
+
+/// Body text is never merged. If only one side changed, that side wins; both changed keeps the
+/// board's text and holds GitHub's in `body_conflict`.
+fn body_conflict(next: &mut BoardState, remote: &RemoteIssue) -> Option<Event> {
+    let id = remote.number;
+    let mirror = next.github.issues.get_mut(&id)?;
+    if remote.body == mirror.synced_body {
+        return None;
+    }
+    let board_changed = mirror.body != mirror.synced_body;
+    mirror.synced_body = remote.body.clone();
+    let mut flagged = None;
+    if !board_changed || mirror.body == remote.body {
+        mirror.body = remote.body.clone();
+    } else {
+        mirror.body_conflict = Some(remote.body.clone());
+        flagged = Some(Event::BodyConflictFlagged { card: id });
+    }
+    next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == id));
+    flagged
+}
+
+/// Move Ideas captured before the repo was connected into the local id space.
+fn migrate_local_cards(next: &mut BoardState) {
+    let legacy: Vec<CardId> = next
+        .cards
+        .iter()
+        .filter(|c| c.id < LOCAL_ID_BASE && is_local(next, c))
+        .map(|c| c.id)
+        .collect();
+    for old in legacy {
+        remap_card(next, old, LOCAL_ID_BASE + old);
+    }
+}
+
+/// Give a card a new id everywhere the board refers to it.
+fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
+    fn rekey<V>(m: &mut std::collections::BTreeMap<CardId, V>, old: CardId, new: CardId) {
+        if let Some(v) = m.remove(&old) {
+            m.insert(new, v);
+        }
+    }
+    let swap = |id: &mut CardId| {
+        if *id == old {
+            *id = new;
+        }
+    };
+    next.cards.iter_mut().filter(|c| c.id == old).for_each(|c| c.id = new);
+    rekey(&mut next.timelines, old, new);
+    rekey(&mut next.runs, old, new);
+    rekey(&mut next.gates, old, new);
+    rekey(&mut next.criteria, old, new);
+    rekey(&mut next.plans, old, new);
+    rekey(&mut next.proving, old, new);
+    rekey(&mut next.merge_approvals, old, new);
+    rekey(&mut next.carries, old, new);
+    next.carries.values_mut().for_each(|v| v.iter_mut().for_each(swap));
+    next.ready_order.iter_mut().for_each(swap);
+    next.ledger.iter_mut().filter(|l| l.card == old).for_each(|l| l.card = new);
+    next.github.local_cards.retain(|c| *c != old);
+    if !next.github.local_cards.contains(&new) {
+        next.github.local_cards.push(new);
+    }
+}

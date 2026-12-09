@@ -547,6 +547,20 @@ pub struct GithubSync {
     /// (The OAuth token itself is never here: it lives only in the token store.)
     #[serde(default)]
     pub client_id: Option<String>,
+    /// Which issues become cards (see `sync.rs`). Default: only those labelled `inbox`.
+    #[serde(default)]
+    pub import_filter: crate::sync::ImportFilter,
+    /// When and how the last pulls went, for the sidebar.
+    #[serde(default)]
+    pub sync_status: crate::sync::SyncStatus,
+    /// Labels of every issue seen on the last full pull (issues without labels are absent),
+    /// for the label picker and the import preview.
+    #[serde(default)]
+    pub issue_labels: std::collections::BTreeMap<CardId, Vec<String>>,
+    /// Cards captured before any repo was connected: their ids are in the reserved local
+    /// space and can never equal an issue number.
+    #[serde(default)]
+    pub local_cards: Vec<CardId>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -590,6 +604,8 @@ pub enum Command {
     ConnectRepo { repo: String },
     /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
     Sync,
+    /// Choose which issues become cards. The next pull starts from scratch (no ETag).
+    SetImportFilter { filter: crate::sync::ImportFilter },
     /// Edit a card's issue body on the board (sent to GitHub on the next sync).
     SetBody { card: CardId, body: String },
     /// Add a label to a card's issue (sent to GitHub on the next sync).

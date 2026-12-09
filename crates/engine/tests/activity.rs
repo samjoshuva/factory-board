@@ -131,6 +131,8 @@ fn time_per_phase_and_the_average_from_inbox_to_shipped_come_from_the_timelines(
         let mut engine = Engine::new(fakes.ports(now)).unwrap();
         engine.dispatch(command).unwrap();
     };
+    // Connected, so the ideas get real issue numbers (1, 2) rather than local ids.
+    step(900, Command::ConnectRepo { repo: "me/app".into() });
     step(1_000, Command::CaptureIdea { title: "one".into() });
     step(1_600, Command::MoveCard { card: 1, to: Phase::Planning, by: Mover::Founder });
     step(2_600, Command::MoveCard { card: 1, to: Phase::Building, by: Mover::Founder });
