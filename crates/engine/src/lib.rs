@@ -19,6 +19,7 @@ mod proof_performance;
 mod proof_ui;
 mod proving;
 mod recovery;
+mod repos;
 pub mod retro;
 mod runs;
 pub mod sync;
@@ -37,6 +38,7 @@ pub use autopilot::{
     AutopilotAction, AutopilotHeld, AutopilotPass, AutopilotReport, AutopilotState, AutopilotStatus, AutopilotWork,
 };
 pub use pr::PullRequest;
+pub use repos::RepoChoice;
 pub use proof_behaviour::BehaviourProof;
 pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};

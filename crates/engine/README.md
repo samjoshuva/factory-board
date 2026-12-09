@@ -66,6 +66,19 @@ passes it as `GH_TOKEN` in the child environment of every `gh` and `git push` it
 token it uses the `gh` login. The agent's environment strips `BOARD_GH_ENV` and never receives
 it. Tests: `tests/oauth.rs`.
 
+## Choosing a repo
+
+`GitHub::list_repos(query)` (read-only) returns `RepoSummary` (`full_name`, `description`,
+`private`, `default_branch`, `updated_at`, `permission` admin/push/pull, `archived`).
+`Engine::list_repos(query)` is the command-less accessor the picker reads: it wraps each repo in
+a `RepoChoice` with `connectable` and a plain `reason` (read-only access or archived), and fails
+with `NOT_SIGNED_IN` or GitHub's own plain message (a rate limit). `ports::filter_repos`
+(case-insensitive on name and description) is shared by the real adapter and `FakeGitHub`
+(`set_repos`, `fail_repo_listing`). The real adapter reads `user/repos` (owner, collaborator and
+organization member, sorted by push) up to three pages and filters client-side. Tests:
+`tests/repos.rs`. Local clone search, the folder picker and `clone` are shell concerns
+(`src-tauri/src/{local_repos,clone}.rs`) with no engine behaviour.
+
 ## Tickets, Specs and dependencies
 
 `PromoteToTicket` needs at least one non-empty criterion and writes them as a numbered list

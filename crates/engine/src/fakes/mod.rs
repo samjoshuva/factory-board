@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::ports::{
     AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
-    CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+    filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
@@ -451,6 +451,8 @@ struct FakeRepo {
     /// Numbers handed out before any repo is connected (the real adapter's counter file).
     local_counter: CardId,
     local_numbers: bool,
+    repos: Vec<RepoSummary>,
+    repo_listing_failure: Option<String>,
 }
 
 /// A pull request as the fake GitHub holds it.
@@ -493,6 +495,8 @@ impl Default for FakeGitHub {
                 fail_close: false,
                 local_counter: 0,
                 local_numbers: false,
+                repos: vec![],
+                repo_listing_failure: None,
             }),
         }
     }
@@ -531,6 +535,14 @@ impl FakeGitHub {
     /// Closing an issue fails from now on (GitHub did not answer), while everything else works.
     pub fn fail_close(&self, fail: bool) {
         self.inner.lock().unwrap().fail_close = fail;
+    }
+    /// The repos the founder can see on GitHub, in the order GitHub lists them.
+    pub fn set_repos(&self, repos: Vec<RepoSummary>) {
+        self.inner.lock().unwrap().repos = repos;
+    }
+    /// Listing repos fails with this message (a rate limit, no answer) until cleared.
+    pub fn fail_repo_listing(&self, message: Option<&str>) {
+        self.inner.lock().unwrap().repo_listing_failure = message.map(String::from);
     }
     /// Pushes the board made: worktree and branch, in order.
     pub fn pushes(&self) -> Vec<(String, String)> {
@@ -616,6 +628,16 @@ impl FakeGitHub {
 }
 
 impl GitHub for FakeGitHub {
+    fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError> {
+        let r = self.inner.lock().unwrap();
+        if !r.signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        if let Some(m) = &r.repo_listing_failure {
+            return Err(EngineError::GitHub(m.clone()));
+        }
+        Ok(filter_repos(r.repos.clone(), query))
+    }
     fn cli_login(&self) -> Option<String> {
         self.inner.lock().unwrap().signed_in.then(|| "gh-user".to_string())
     }

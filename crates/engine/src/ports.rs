@@ -195,6 +195,43 @@ pub struct RemoteIssue {
     pub state: IssueState,
 }
 
+/// What the signed-in founder may do in a repo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepoPermission {
+    Admin,
+    Push,
+    Pull,
+}
+
+/// One repo the founder can see on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RepoSummary {
+    /// `owner/name`.
+    pub full_name: String,
+    pub description: Option<String>,
+    pub private: bool,
+    pub default_branch: String,
+    /// ISO 8601, when the repo last changed.
+    pub updated_at: String,
+    pub permission: RepoPermission,
+    pub archived: bool,
+}
+
+/// Keep the repos whose name or description contains `query` (case-insensitive). No query, or
+/// a blank one, keeps all. Shared by the real adapter and the fake so they filter alike.
+pub fn filter_repos(repos: Vec<RepoSummary>, query: Option<&str>) -> Vec<RepoSummary> {
+    let q = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty());
+    let Some(q) = q else { return repos };
+    repos
+        .into_iter()
+        .filter(|r| {
+            r.full_name.to_lowercase().contains(&q)
+                || r.description.as_deref().is_some_and(|d| d.to_lowercase().contains(&q))
+        })
+        .collect()
+}
+
 /// Answer to a conditional list request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssueList {
@@ -242,6 +279,11 @@ pub trait GitHub: Send + Sync {
     fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError>;
     /// Close an issue (a Ticket that shipped).
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError>;
+    /// The repos the founder can see (owned, collaborated on, or through an organization), most
+    /// recently pushed first, filtered by `query` on name and description. Read-only. Fails
+    /// with [`NOT_SIGNED_IN`] when there is no login, and with a plain message when GitHub
+    /// refuses (a rate limit, no answer).
+    fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError>;
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.

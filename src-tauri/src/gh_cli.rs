@@ -11,7 +11,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use factory_board_engine::config::MergeMethod;
-use factory_board_engine::ports::{GitHub, IssueList, PrOutcome, PrSpec, RemoteIssue, TokenStore, NOT_SIGNED_IN};
+use factory_board_engine::ports::{
+    filter_repos, GitHub, IssueList, PrOutcome, PrSpec, RemoteIssue, RepoPermission, RepoSummary, TokenStore, NOT_SIGNED_IN,
+};
 use factory_board_engine::{CardId, EngineError, IssueState};
 use serde_json::Value;
 
@@ -47,7 +49,7 @@ impl GhCli {
         Self { repo: Mutex::new(None), local, tokens }
     }
 
-    fn token(&self) -> Option<String> {
+    pub fn token(&self) -> Option<String> {
         self.tokens.get().ok().flatten().map(|t| t.token)
     }
 
@@ -257,6 +259,78 @@ impl GitHub for GhCli {
         let repo = self.repo()?;
         self.ok(&["issue", "close", &issue.to_string(), "--repo", &repo]).map(|_| ())
     }
+
+    fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError> {
+        // Read-only. Up to three pages of 100, most recently pushed first, then filtered here:
+        // GitHub's search cannot cover owned, collaborator and organization repos in one query.
+        if !self.run(&["auth", "status"])?.status.success() {
+            return Err(gh_err(NOT_SIGNED_IN));
+        }
+        let mut all = Vec::new();
+        for page in 1..=REPO_PAGES {
+            let url = format!(
+                "user/repos?per_page={REPO_PAGE_SIZE}&sort=pushed&affiliation=owner,collaborator,organization_member&page={page}"
+            );
+            let out = self.run(&["api", &url])?;
+            if !out.status.success() {
+                let said = redact(String::from_utf8_lossy(&out.stderr).trim(), self.token().as_deref());
+                return Err(gh_err(&plain_repo_error(&said)));
+            }
+            let batch = parse_repos(&String::from_utf8_lossy(&out.stdout))?;
+            let full = batch.len() >= REPO_PAGE_SIZE;
+            all.extend(batch);
+            if !full {
+                break;
+            }
+        }
+        Ok(filter_repos(all, query))
+    }
+}
+
+const REPO_PAGE_SIZE: usize = 100;
+const REPO_PAGES: usize = 3;
+
+/// Plain words for a failed repo listing.
+fn plain_repo_error(said: &str) -> String {
+    let lower = said.to_lowercase();
+    if lower.contains("rate limit") || lower.contains("abuse") || lower.contains("secondary") {
+        "GitHub is limiting requests right now. Wait a few minutes, then retry.".to_string()
+    } else if lower.contains("401") || lower.contains("bad credentials") || lower.contains("auth login") {
+        "GitHub did not accept your sign-in. Sign in with GitHub again, then retry.".to_string()
+    } else if lower.contains("error connecting") || lower.contains("could not resolve") || lower.contains("timeout") {
+        "Could not reach GitHub. Check your internet connection, then retry.".to_string()
+    } else if said.is_empty() {
+        "GitHub did not answer. Retry in a moment.".to_string()
+    } else {
+        format!("Could not load your repos from GitHub. {said}")
+    }
+}
+
+/// The repos in a `user/repos` reply. Permission is the strongest one GitHub reports.
+fn parse_repos(json: &str) -> Result<Vec<RepoSummary>, EngineError> {
+    let items: Vec<Value> = serde_json::from_str(json).map_err(|e| gh_err(&format!("unreadable repo list: {e}")))?;
+    Ok(items
+        .iter()
+        .filter_map(|r| {
+            let p = &r["permissions"];
+            let permission = if p["admin"] == true {
+                RepoPermission::Admin
+            } else if p["push"] == true || p["maintain"] == true {
+                RepoPermission::Push
+            } else {
+                RepoPermission::Pull
+            };
+            Some(RepoSummary {
+                full_name: r["full_name"].as_str()?.to_string(),
+                description: r["description"].as_str().filter(|d| !d.is_empty()).map(String::from),
+                private: r["private"] == true,
+                default_branch: r["default_branch"].as_str().unwrap_or("main").to_string(),
+                updated_at: r["pushed_at"].as_str().or(r["updated_at"].as_str()).unwrap_or("").to_string(),
+                permission,
+                archived: r["archived"] == true,
+            })
+        })
+        .collect())
 }
 
 /// The `gh pr merge` flag for a method: `--squash`, `--merge` or `--rebase`.
@@ -436,6 +510,30 @@ mod tests {
         assert_eq!(parse_cli_login("github.com\n  \u{2713} Logged in to github.com account octocat (keyring)\n").as_deref(), Some("octocat"));
         assert_eq!(parse_cli_login("\u{2713} Logged in to github.com as octo-cat (oauth_token)").as_deref(), Some("octo-cat"));
         assert_eq!(parse_cli_login("You are not logged in"), None);
+    }
+
+    #[test]
+    fn parses_a_repo_list_with_the_strongest_permission() {
+        let json = r#"[
+          {"full_name":"o/a","description":"A thing","private":true,"default_branch":"trunk","pushed_at":"2026-12-01T10:00:00Z","updated_at":"2026-11-01T10:00:00Z","permissions":{"admin":true,"push":true,"pull":true}},
+          {"full_name":"o/b","description":"","private":false,"default_branch":"main","pushed_at":null,"updated_at":"2026-11-01T10:00:00Z","permissions":{"admin":false,"maintain":true,"push":false,"pull":true}},
+          {"full_name":"o/c","description":null,"private":false,"archived":true,"permissions":{"pull":true}},
+          {"description":"no name"}]"#;
+        let repos = parse_repos(json).unwrap();
+        assert_eq!(repos.len(), 3);
+        assert_eq!((repos[0].permission, repos[0].private, repos[0].default_branch.as_str()), (RepoPermission::Admin, true, "trunk"));
+        assert_eq!(repos[0].updated_at, "2026-12-01T10:00:00Z");
+        assert_eq!((repos[1].permission, repos[1].description.clone()), (RepoPermission::Push, None));
+        assert_eq!(repos[1].updated_at, "2026-11-01T10:00:00Z");
+        assert_eq!((repos[2].permission, repos[2].archived), (RepoPermission::Pull, true));
+    }
+
+    #[test]
+    fn repo_listing_failures_are_plain() {
+        assert!(plain_repo_error("gh: API rate limit exceeded for user (HTTP 403)").contains("limiting requests"));
+        assert!(plain_repo_error("HTTP 401: Bad credentials").contains("Sign in with GitHub again"));
+        assert!(plain_repo_error("error connecting to api.github.com").contains("internet connection"));
+        assert!(plain_repo_error("").contains("did not answer"));
     }
 
     #[test]

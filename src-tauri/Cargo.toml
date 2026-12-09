@@ -20,3 +20,4 @@ tauri-plugin-notification = "2"
 ureq = { version = "2", features = ["json"] }
 keyring = { version = "3", features = ["apple-native"] }
 dotenvy = "0.15"
+tauri-plugin-dialog = "2"

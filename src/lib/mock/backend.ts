@@ -24,6 +24,7 @@ import type {
   TimelineEntry,
   TimelineKind,
 } from "../engine";
+import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, type Rec } from "./seed";
 
 const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
@@ -697,8 +698,11 @@ export function createMock() {
       return delay(undefined, 150);
     },
     connectRepo: async () => delay(undefined),
-    inspectRepo: async (folder) =>
-      delay({ github: "samjoshuva/" + (folder.split("/").filter(Boolean).pop() ?? "demo"), has_config: folder.includes("existing"), config_error: null }),
+    inspectRepo: async (folder) => {
+      const github = demoFolderSlug(folder);
+      if (!folder.startsWith("/")) throw new Error(`${folder.trim()} is not a folder on this computer. Check the path and try again.`);
+      return delay({ github, has_config: folder.includes("billing"), config_error: null });
+    },
     sync: async () => delay(undefined),
   };
   // `?demo=error` makes every read fail, to see the error states.
@@ -868,11 +872,13 @@ export function createMock() {
     syncRepo = repo;
     pushSync();
   };
+  const repos = createRepos(flag, () => authVia !== "signed_out");
 
   return {
     engine,
     sync,
     githubAuth,
+    repos,
     autopilot: {
       set: async (repo: string, enabled: boolean): Promise<AutopilotStatus> => {
         if (enabled && !repo.trim()) throw new Error("Connect a repo first: autopilot needs its factory.toml.");
