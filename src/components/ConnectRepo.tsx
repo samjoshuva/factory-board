@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { GithubSignIn } from "@/components/GithubSignIn";
 import { engine, type ConfigDraft } from "@/lib/engine";
 import { readRepoFolder, writeRepoFolder } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
@@ -48,14 +49,16 @@ export function ConnectRepo() {
 
   return (
     <Dialog open={connectOpen} onOpenChange={setConnectOpen}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Connect a repo</DialogTitle>
           <DialogDescription>
-            Enter the repo's folder. The board links it to its GitHub issues with your gh login, and drafts a project
-            file if it has none. Nothing is written until you approve it.
+            Sign in to GitHub, then enter the repo's folder. The board links it to its GitHub issues and drafts a
+            project file if it has none. Nothing is written until you approve it.
           </DialogDescription>
         </DialogHeader>
+        <GithubSignIn active={connectOpen} />
+        <h3 className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Step 2 · Choose the repo folder</h3>
         <form
           className="flex gap-2"
           onSubmit={(e) => {

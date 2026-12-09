@@ -23,6 +23,7 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useBoard } from "@/lib/board";
 import { isDemo } from "@/lib/engine";
+import { useGithubAuth } from "@/lib/useGithubAuth";
 import { useDensity, type Density } from "@/lib/prefs";
 import { repoName, useRepoFolder } from "@/lib/repoFolder";
 import { navigate, useRoute, type View } from "@/lib/route";
@@ -75,6 +76,7 @@ export function Sidebar() {
   const theme = useTheme();
   const [density, setDensity] = useDensity();
   const folder = useRepoFolder();
+  const auth = useGithubAuth();
   const need = review?.needs_you.length ?? 0;
   const counts: Partial<Record<View, number>> = { specs: specs?.length };
 
@@ -176,7 +178,7 @@ export function Sidebar() {
         )}
         {collapsed ? (
           <>
-            <IconButton label={folder ? `Connected: ${repoName(folder)}` : "Connect a repo"} tooltipSide="right" onClick={() => setConnectOpen(true)}>
+            <IconButton label={`${folder ? `Connected: ${repoName(folder)}` : "Connect a repo"}. ${auth.status?.summary ?? ""}`.trim()} tooltipSide="right" onClick={() => setConnectOpen(true)}>
               <span className="relative">
                 <Plug />
                 <span className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full", folder ? "bg-status-success" : "bg-muted-foreground")} aria-hidden />
@@ -191,6 +193,8 @@ export function Sidebar() {
           </>
         ) : (
           <>
+            <Tooltip>
+              <TooltipTrigger asChild>
             <Button variant="outline" onClick={() => setConnectOpen(true)} className="h-auto w-full justify-start gap-2 px-2.5 py-2 text-left">
               <Plug className="text-muted-foreground" aria-hidden />
               {folder ? (
@@ -205,6 +209,9 @@ export function Sidebar() {
                 <span className="flex-1 font-medium">Connect a repo</span>
               )}
             </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{auth.status?.summary ?? "GitHub sign-in status unknown"}</TooltipContent>
+            </Tooltip>
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Theme</span>
               <SegmentedControl<ThemeChoice> label="Theme" value={theme.choice} onChange={theme.setChoice} options={THEME_OPTIONS} />

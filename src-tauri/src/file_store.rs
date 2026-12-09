@@ -87,7 +87,7 @@ mod tests {
         let ports = || {
             let mut p = Fakes::new().ports(7);
             p.store = Arc::new(FileStore::new(dir.join("board.json")));
-            p.github = Arc::new(crate::gh_cli::GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
+            p.github = Arc::new(crate::gh_cli::GhCli::new(LocalIssues::new(dir.join("issue-counter")), Fakes::new().tokens));
             p
         };
 

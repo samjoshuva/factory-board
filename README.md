@@ -7,3 +7,31 @@ Status: planning. The work is charted as a Wayfinder map in this repo's issues (
 The board's own `factory.toml` has an empty `[worktree] teardown` because this repo has no database: there is no per-card database to drop, so a finished card removes only its worktree. A project with a database sets `setup = ["createdb {db}"]` and `teardown = ["dropdb --if-exists {db}"]` (see `crates/engine/README.md`).
 
 Design lineage: the phase and gate model is borrowed from Mastra Factory (resting / working / terminal phases, human gates, one skill per column). No Mastra code is used.
+
+## Sign in with GitHub
+
+The connect dialog's first step signs the board in to GitHub with OAuth, using the **Device Flow** (RFC 8628): the app shows a one-time code, you type it on GitHub and approve, and the board gets a token. A desktop app cannot keep a client secret, and the Device Flow needs none: only a public Client ID. The board never ships one, so you register your own OAuth App once. If you skip it, connecting still works with your `gh` login exactly as before.
+
+### One-time setup (about two minutes)
+
+1. On GitHub open **Settings > Developer settings > OAuth Apps > New OAuth App** (direct link: https://github.com/settings/developers).
+2. Application name: anything, for example `Factory Board (mine)`. Homepage URL: any URL (for example this repo's). Authorization callback URL: any URL (for example `http://localhost`); the Device Flow does not use it.
+3. Tick **Enable Device Flow**, then **Register application**.
+4. Copy the **Client ID**. It is public. Do not generate a client secret; none is used.
+5. Give the Client ID to the board in one of three ways (first match wins; an empty value counts as not set):
+   - the environment variable `FACTORY_BOARD_GITHUB_CLIENT_ID`;
+   - a `.env` file at the repo root: copy `.env.example` to `.env` and fill in the value. `pnpm tauri dev` reads it (a real environment variable wins over `.env`). `.env` is git-ignored, never commit it;
+   - paste it into the connect dialog, which saves it as an app setting (the Client ID is not a secret).
+6. Restart `pnpm tauri dev` if you set it in the environment or `.env`, open **Connect a repo**, press **Sign in with GitHub**, press **Open GitHub**, type the code, and approve. The dialog says `Signed in as @you via OAuth`.
+
+### What the token can do, and where it lives
+
+- Scope: `repo`, which is read and write on your repositories (issues, branches, pull requests, merges). The board asks for nothing else.
+- Storage: the macOS Keychain, service `app.factoryboard.desktop`, account `github-oauth`. It is never written to the board file, events, timelines, logs or error messages.
+- Use: when a token exists, the board passes it as `GH_TOKEN` to the `gh` and `git` commands it runs for you (opening and merging pull requests, issues, sync, pushing a card's branch). The `gh` CLI must still be installed. With no token it falls back to the `gh` login.
+- The agent never sees it. The agent's environment is built from a short allow list, `GH_TOKEN`, `GITHUB_TOKEN` and friends are always removed, and its `gh` is pointed at an empty config folder. Tests assert this with an OAuth token present.
+
+### Sign out and revoke
+
+- **Sign out** in the connect dialog deletes the token from the Keychain. Your `gh` login is untouched and becomes the fallback.
+- To revoke it on GitHub as well, open https://github.com/settings/applications, find your OAuth App, and press **Revoke**.

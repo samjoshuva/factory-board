@@ -50,6 +50,12 @@ pub struct Ports {
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
     pub worktrees: Arc<dyn Worktrees>,
+    /// GitHub OAuth Device Flow (Sign in with GitHub).
+    pub auth: Arc<dyn crate::ports::GitHubAuth>,
+    /// Where the OAuth token is kept. Only the shell's adapters and the auth service touch it.
+    pub tokens: Arc<dyn crate::ports::TokenStore>,
+    /// The OAuth App client id from `FACTORY_BOARD_GITHUB_CLIENT_ID`, read by the shell.
+    pub env_client_id: Option<String>,
 }
 
 pub struct Engine {
@@ -61,6 +67,7 @@ pub struct Engine {
     connected: bool,
     /// Cards already announced as needing the founder (see `recovery.rs`).
     pub(crate) notified: std::collections::BTreeSet<CardId>,
+    auth: Arc<crate::auth::GithubAuthService>,
 }
 
 impl Engine {
@@ -69,10 +76,29 @@ impl Engine {
         let state = ports.store.load()?;
         // Cards already waiting for the founder are old news; ones recovery fails now are new.
         let notified = crate::recovery::attention(&state);
+        let auth = Arc::new(crate::auth::GithubAuthService::new(
+            ports.auth.clone(),
+            ports.tokens.clone(),
+            ports.github.clone(),
+            ports.clock.clone(),
+            ports.env_client_id.clone(),
+            state.github.client_id.clone(),
+        ));
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth };
         engine.recover()?;
         Ok(engine)
+    }
+
+    /// The sign-in service. Shared, so the shell can poll GitHub without holding the engine
+    /// (a network call under the engine lock would freeze the board).
+    pub fn github_auth(&self) -> Arc<crate::auth::GithubAuthService> {
+        self.auth.clone()
+    }
+
+    /// Who the board acts as on GitHub: the OAuth token when there is one, else the gh login.
+    pub fn github_auth_status(&self) -> crate::auth::GithubAuthStatus {
+        self.auth.status()
     }
 
     pub fn state(&self) -> &BoardState {
@@ -258,6 +284,21 @@ impl Engine {
         match command {
             Command::AutopilotTick { repo } => {
                 return self.autopilot_blocking(&repo, emit);
+            }
+            // Sign-in commands change no board state: they only talk to the auth service.
+            Command::StartGithubLogin => {
+                return Ok(vec![Event::GithubLoginStarted { login: self.auth.start()? }]);
+            }
+            Command::PollGithubLogin => {
+                return Ok(vec![Event::GithubLoginPolled { poll: self.auth.poll()? }]);
+            }
+            Command::CancelGithubLogin => {
+                self.auth.cancel();
+                return Ok(vec![]);
+            }
+            Command::SignOutGithub => {
+                self.auth.sign_out()?;
+                return Ok(vec![Event::GithubSignedOut]);
             }
             Command::StartRun { card, repo, prompt } => {
                 return self.run_blocking(card, &repo, prompt, false, emit);
@@ -555,6 +596,12 @@ impl Engine {
                 next.github.etag = None;
                 Ok(vec![Event::RepoConnected { repo }])
             }
+            Command::SetGithubClientId { client_id } => {
+                let id = Some(client_id.trim().to_string()).filter(|s| !s.is_empty());
+                next.github.client_id = id.clone();
+                self.auth.set_saved_client_id(id.clone());
+                Ok(vec![Event::GithubClientIdSaved { saved: id.is_some() }])
+            }
             Command::Sync => self.sync(next),
             Command::SetBody { card, body } => {
                 let mirror = Self::mirror_mut(next, card)?;
@@ -635,6 +682,11 @@ impl Engine {
                 }
                 Ok(vec![])
             }
+            // Answered in `dispatch_inner` before any state is cloned.
+            Command::StartGithubLogin
+            | Command::PollGithubLogin
+            | Command::CancelGithubLogin
+            | Command::SignOutGithub => Ok(vec![]),
         }
     }
 

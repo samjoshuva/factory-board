@@ -7,12 +7,15 @@ pub mod gate_hook;
 mod file_store;
 mod gh_cli;
 mod git_worktrees;
+mod keychain;
+mod oauth_http;
 mod proof_folder;
 mod repo_files;
 
 use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
+use factory_board_engine::auth::{GithubAuthService, GithubAuthStatus, LoginPoll, LoginStart};
 use factory_board_engine::{
     Activity, AutopilotStatus, BoardState, CardPage, Command, Engine, Event, GateDecision, Kanban, MorningReview,
     SpecProgress, TimelineEntry,
@@ -112,6 +115,67 @@ mod inspect_tests {
         assert_eq!(github_slug("https://gitlab.com/a/b.git"), None);
         assert_eq!(github_slug("https://github.com/only-owner"), None);
     }
+}
+
+/// Who the board acts as on GitHub. Answered from the shared auth service, not the engine, so
+/// asking `gh` who it is never holds up the board.
+#[tauri::command]
+fn github_auth_status(auth: State<Arc<GithubAuthService>>) -> GithubAuthStatus {
+    auth.status()
+}
+
+/// Start Sign in with GitHub: returns the one-time code to type on GitHub.
+#[tauri::command]
+fn github_login_start(auth: State<Arc<GithubAuthService>>) -> Result<LoginStart, String> {
+    auth.start().map_err(|e| e.to_string())
+}
+
+/// Poll the sign-in once. The network call happens here, outside the engine lock.
+#[tauri::command]
+fn github_login_poll(auth: State<Arc<GithubAuthService>>) -> Result<LoginPoll, String> {
+    auth.poll().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn github_login_cancel(auth: State<Arc<GithubAuthService>>) {
+    auth.cancel();
+}
+
+/// Remove the OAuth token from the Keychain. The gh login is untouched.
+#[tauri::command]
+fn github_sign_out(auth: State<Arc<GithubAuthService>>) -> Result<GithubAuthStatus, String> {
+    auth.sign_out().map_err(|e| e.to_string())?;
+    Ok(auth.status())
+}
+
+/// Save the OAuth App's public client id (empty clears it).
+#[tauri::command]
+fn set_github_client_id(engine: State<AppEngine>, client_id: String) -> Result<(), String> {
+    engine
+        .0
+        .lock()
+        .unwrap()
+        .dispatch(Command::SetGithubClientId { client_id })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Open a page in the founder's browser. Only the few GitHub pages the board links to are
+/// allowed (the device-code page, app settings, the setup steps), all on github.com over HTTPS.
+#[tauri::command]
+fn open_in_browser(url: String) -> Result<(), String> {
+    let allowed = [
+        "https://github.com/login/device",
+        "https://github.com/settings/applications",
+        "https://github.com/settings/developers",
+        "https://github.com/samjoshuva/factory-board#sign-in-with-github",
+    ];
+    let ok = allowed.iter().any(|a| url == *a || url.strip_prefix(a).is_some_and(|r| r.starts_with('?')));
+    if !ok {
+        return Err("The board only opens GitHub's sign-in and settings pages from here.".into());
+    }
+    std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -431,13 +495,25 @@ fn run_autopilot_pass(app: &AppHandle) {
 }
 
 pub fn run() {
+    // In dev, read the repo-root `.env` (see `.env.example`). Missing is fine, and variables
+    // already set in the real environment win. An empty value counts as not set.
+    if cfg!(debug_assertions) {
+        let _ = dotenvy::from_path("../.env");
+        let _ = dotenvy::dotenv();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
-            ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
+            // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
+            let tokens: Arc<dyn factory_board_engine::ports::TokenStore> =
+                Arc::new(keychain::KeychainTokenStore::new());
+            ports.tokens = tokens.clone();
+            ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
+            ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
+            ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.clock = Arc::new(SystemClock);
             let runner = Arc::new(ClaudeRunner::default());
@@ -446,7 +522,9 @@ pub fn run() {
             // Proof lives in the app data folder, never in a project repo.
             ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
             app.manage(runner);
-            app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
+            let engine = Engine::new(ports)?;
+            app.manage(engine.github_auth());
+            app.manage(AppEngine(Mutex::new(engine)));
             // Pull loop: once a minute, sync if a repo is connected. Errors surface on the
             // next manual Sync; nothing is retried faster than the interval.
             let handle = app.handle().clone();
@@ -479,6 +557,13 @@ pub fn run() {
             dispatch,
             board_state,
             inspect_repo,
+            github_auth_status,
+            github_login_start,
+            github_login_poll,
+            github_login_cancel,
+            github_sign_out,
+            set_github_client_id,
+            open_in_browser,
             morning_review,
             specs,
             kanban,

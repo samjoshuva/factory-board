@@ -543,6 +543,10 @@ pub struct GithubSync {
     /// be issues that are not cards).
     #[serde(default)]
     pub issue_states: std::collections::BTreeMap<CardId, IssueState>,
+    /// The OAuth App's client id, saved from the connect dialog. A public value, not a secret.
+    /// (The OAuth token itself is never here: it lives only in the token store.)
+    #[serde(default)]
+    pub client_id: Option<String>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -684,6 +688,16 @@ pub enum Command {
     /// when autopilot is off. Blocks until the work it starts ends; the shell uses
     /// `Engine::autopilot_next` instead so the board stays usable.
     AutopilotTick { repo: String },
+    /// Start Sign in with GitHub (OAuth Device Flow): ask GitHub for a one-time code.
+    StartGithubLogin,
+    /// Poll the sign-in once. On approval the token goes to the token store, never to the board.
+    PollGithubLogin,
+    /// Forget a sign-in under way.
+    CancelGithubLogin,
+    /// Remove the OAuth token. The gh login, if any, is untouched.
+    SignOutGithub,
+    /// Save the OAuth App's public client id (an empty id clears it).
+    SetGithubClientId { client_id: String },
 }
 
 /// Everything that happened because of a command.
@@ -747,6 +761,12 @@ pub enum Event {
     AutopilotTicked { did: usize },
     /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
     NeedsYou { card: CardId, reason: String },
+    /// A sign-in started: the code to type on GitHub.
+    GithubLoginStarted { login: crate::auth::LoginStart },
+    /// One poll of a sign-in under way.
+    GithubLoginPolled { poll: crate::auth::LoginPoll },
+    GithubSignedOut,
+    GithubClientIdSaved { saved: bool },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

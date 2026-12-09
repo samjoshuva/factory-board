@@ -1,12 +1,17 @@
-//! The real GitHub adapter: shells out to the `gh` CLI under the founder's existing login.
-//! No token is read, stored or passed. Tests for sync use the engine's fake GitHub; the
-//! unit tests here only cover parsing of `gh` output.
+//! The real GitHub adapter: shells out to the `gh` CLI and `git` as the founder.
+//!
+//! When the founder has signed in with GitHub (OAuth), the token from the token store is passed
+//! as `GH_TOKEN` in the environment of each child this adapter starts, and nowhere else (never
+//! on a command line, in a log or in an error). With no token it behaves exactly as it always
+//! did: the `gh` CLI's own login. The agent's environment is built elsewhere and never gets it.
+//! Tests for sync use the engine's fake GitHub; the unit tests here only cover parsing of `gh`
+//! output and how the token is handed to a child.
 
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use factory_board_engine::config::MergeMethod;
-use factory_board_engine::ports::{GitHub, IssueList, PrOutcome, PrSpec, RemoteIssue, NOT_SIGNED_IN};
+use factory_board_engine::ports::{GitHub, IssueList, PrOutcome, PrSpec, RemoteIssue, TokenStore, NOT_SIGNED_IN};
 use factory_board_engine::{CardId, EngineError, IssueState};
 use serde_json::Value;
 
@@ -16,19 +21,42 @@ pub struct GhCli {
     repo: Mutex<Option<String>>,
     /// Used for new Ideas while no repo is connected.
     local: LocalIssues,
+    /// Where the founder's OAuth token lives, if they signed in with GitHub.
+    tokens: Arc<dyn TokenStore>,
+}
+
+/// Point a child process at the founder's OAuth token, when there is one. The token goes in
+/// the child's environment only. Without a token the child is left as it was.
+fn with_token(mut cmd: Command, token: Option<&str>) -> Command {
+    if let Some(t) = token {
+        cmd.env("GH_TOKEN", t);
+    }
+    cmd
+}
+
+/// Take a token out of text before it is shown or stored anywhere.
+fn redact(text: &str, token: Option<&str>) -> String {
+    match token {
+        Some(t) if !t.is_empty() => text.replace(t, "***"),
+        _ => text.to_string(),
+    }
 }
 
 impl GhCli {
-    pub fn new(local: LocalIssues) -> Self {
-        Self { repo: Mutex::new(None), local }
+    pub fn new(local: LocalIssues, tokens: Arc<dyn TokenStore>) -> Self {
+        Self { repo: Mutex::new(None), local, tokens }
+    }
+
+    fn token(&self) -> Option<String> {
+        self.tokens.get().ok().flatten().map(|t| t.token)
     }
 
     fn repo(&self) -> Result<String, EngineError> {
         self.repo.lock().unwrap().clone().ok_or_else(|| gh_err("no repo connected"))
     }
 
-    fn run(args: &[&str]) -> Result<std::process::Output, EngineError> {
-        Command::new("gh").args(args).output().map_err(|e| {
+    fn run(&self, args: &[&str]) -> Result<std::process::Output, EngineError> {
+        with_token(Command::new("gh"), self.token().as_deref()).args(args).output().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 gh_err("the GitHub CLI (`gh`) is not installed. Install it from https://cli.github.com, then run `gh auth login`.")
             } else {
@@ -37,12 +65,12 @@ impl GhCli {
         })
     }
 
-    fn ok(args: &[&str]) -> Result<String, EngineError> {
-        let out = Self::run(args)?;
+    fn ok(&self, args: &[&str]) -> Result<String, EngineError> {
+        let out = self.run(args)?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
-            Err(gh_err(String::from_utf8_lossy(&out.stderr).trim()))
+            Err(gh_err(&redact(String::from_utf8_lossy(&out.stderr).trim(), self.token().as_deref())))
         }
     }
 }
@@ -52,12 +80,32 @@ fn gh_err(msg: &str) -> EngineError {
 }
 
 impl GitHub for GhCli {
+    /// The `gh` CLI's own login, with any token in this app's environment set aside so the
+    /// answer is about `gh`, not about the OAuth token.
+    fn cli_login(&self) -> Option<String> {
+        let mut cmd = Command::new("gh");
+        cmd.env_remove("GH_TOKEN").env_remove("GITHUB_TOKEN");
+        let status = cmd.args(["auth", "status"]).output().ok()?;
+        if !status.status.success() {
+            return None;
+        }
+        let text = format!("{}{}", String::from_utf8_lossy(&status.stdout), String::from_utf8_lossy(&status.stderr));
+        if let Some(login) = parse_cli_login(&text) {
+            return Some(login);
+        }
+        let mut cmd = Command::new("gh");
+        cmd.env_remove("GH_TOKEN").env_remove("GITHUB_TOKEN");
+        let out = cmd.args(["api", "user", "--jq", ".login"]).output().ok()?;
+        let login = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !login.is_empty()).then_some(login)
+    }
+
     fn connect(&self, repo: &str) -> Result<(), EngineError> {
-        let out = Self::run(&["auth", "status"])?;
+        let out = self.run(&["auth", "status"])?;
         if !out.status.success() {
             return Err(gh_err(NOT_SIGNED_IN));
         }
-        Self::ok(&["repo", "view", repo, "--json", "nameWithOwner"])
+        self.ok(&["repo", "view", repo, "--json", "nameWithOwner"])
             .map_err(|e| gh_err(&format!("cannot open {repo} with your gh login ({e})")))?;
         *self.repo.lock().unwrap() = Some(repo.to_string());
         Ok(())
@@ -67,7 +115,7 @@ impl GitHub for GhCli {
         let Ok(repo) = self.repo() else {
             return self.local.create_issue(title);
         };
-        let out = Self::ok(&[
+        let out = self.ok(&[
             "api", "--method", "POST", &format!("repos/{repo}/issues"), "-f",
             &format!("title={title}"),
         ])?;
@@ -83,7 +131,7 @@ impl GitHub for GhCli {
             args.extend(["-H", h]);
         }
         args.push(&url);
-        let out = Self::run(&args)?;
+        let out = self.run(&args)?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         // `gh api` exits non-zero on 304 but still prints the headers.
         if text.starts_with("HTTP/") && text.lines().next().is_some_and(|l| l.contains(" 304")) {
@@ -98,7 +146,7 @@ impl GitHub for GhCli {
             let counts = blocker_counts(&text);
             for issue in issues.iter_mut().filter(|i| counts.get(&i.number).copied().unwrap_or(0) > 0) {
                 let url = format!("repos/{repo}/issues/{}/dependencies/blocked_by", issue.number);
-                issue.blocked_by = parse_numbers(&Self::ok(&["api", &url])?);
+                issue.blocked_by = parse_numbers(&self.ok(&["api", &url])?);
             }
         }
         Ok(list)
@@ -106,7 +154,7 @@ impl GitHub for GhCli {
 
     fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError> {
         let repo = self.repo()?;
-        Self::ok(&[
+        self.ok(&[
             "api", "--method", "POST", &format!("repos/{repo}/issues/{parent}/sub_issues"), "-F",
             &format!("sub_issue_id={child_id}"),
         ])
@@ -115,7 +163,7 @@ impl GitHub for GhCli {
 
     fn add_blocked_by(&self, issue: CardId, blocker_id: u64) -> Result<(), EngineError> {
         let repo = self.repo()?;
-        Self::ok(&[
+        self.ok(&[
             "api", "--method", "POST",
             &format!("repos/{repo}/issues/{issue}/dependencies/blocked_by"), "-F",
             &format!("issue_id={blocker_id}"),
@@ -125,7 +173,7 @@ impl GitHub for GhCli {
 
     fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
         let repo = self.repo()?;
-        Self::ok(&[
+        self.ok(&[
             "api", "--method", "POST", &format!("repos/{repo}/issues/{issue}/labels"), "-f",
             &format!("labels[]={label}"),
         ])
@@ -134,7 +182,7 @@ impl GitHub for GhCli {
 
     fn remove_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
         let repo = self.repo()?;
-        match Self::ok(&[
+        match self.ok(&[
             "api", "--method", "DELETE", &format!("repos/{repo}/issues/{issue}/labels/{label}"),
         ]) {
             // Already gone is fine.
@@ -145,7 +193,7 @@ impl GitHub for GhCli {
 
     fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError> {
         let repo = self.repo()?;
-        Self::ok(&[
+        self.ok(&[
             "api", "--method", "PATCH", &format!("repos/{repo}/issues/{issue}"), "-f",
             &format!("body={body}"),
         ])
@@ -153,15 +201,23 @@ impl GitHub for GhCli {
     }
 
     fn push_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
-        // The board pushes with the founder's own git and `gh` credentials, never the agent's.
-        let out = Command::new("git")
+        // The board pushes as the founder, never as the agent. With an OAuth token, git asks
+        // `gh` for credentials and `gh` answers from `GH_TOKEN`; without one, git uses whatever
+        // helper the founder already has.
+        let token = self.token();
+        let mut cmd = with_token(Command::new("git"), token.as_deref());
+        if token.is_some() {
+            cmd.args(["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]);
+        }
+        let out = cmd
             .args(["-C", worktree, "push", "--set-upstream", "origin", branch])
             .output()
             .map_err(|e| gh_err(&format!("could not run git: {e}")))?;
         if out.status.success() {
             Ok(())
         } else {
-            Err(gh_err(&format!("could not push {branch}: {}", String::from_utf8_lossy(&out.stderr).trim())))
+            let why = redact(String::from_utf8_lossy(&out.stderr).trim(), token.as_deref());
+            Err(gh_err(&format!("could not push {branch}: {why}")))
         }
     }
 
@@ -173,7 +229,7 @@ impl GitHub for GhCli {
             .map(|s| s.to_string())
             .collect();
         args.extend(work.attach_args(spec));
-        work.run(&args, spec)
+        work.run(&args, spec, self.token().as_deref())
     }
 
     fn update_pr(&self, number: u64, spec: &PrSpec) -> Result<PrOutcome, EngineError> {
@@ -184,7 +240,7 @@ impl GitHub for GhCli {
             .map(|s| s.to_string())
             .collect();
         args.extend(work.attach_args(spec));
-        work.run(&args, spec)
+        work.run(&args, spec, self.token().as_deref())
     }
 
     fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError> {
@@ -192,14 +248,14 @@ impl GitHub for GhCli {
         let n = number.to_string();
         // The board opens pull requests as drafts and GitHub will not merge a draft. The
         // founder's click is the decision that it is ready; a PR that is already ready is fine.
-        Self::ok(&["pr", "ready", &n, "--repo", &repo])?;
+        self.ok(&["pr", "ready", &n, "--repo", &repo])?;
         // GitHub's own refusal (branch protection, a failing check) is passed up as it came.
-        Self::ok(&["pr", "merge", &n, "--repo", &repo, &merge_flag(method)]).map(|_| ())
+        self.ok(&["pr", "merge", &n, "--repo", &repo, &merge_flag(method)]).map(|_| ())
     }
 
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
         let repo = self.repo()?;
-        Self::ok(&["issue", "close", &issue.to_string(), "--repo", &repo]).map(|_| ())
+        self.ok(&["issue", "close", &issue.to_string(), "--repo", &repo]).map(|_| ())
     }
 }
 
@@ -237,8 +293,8 @@ impl PrWork {
     /// Run `gh`. When some uploads fail `gh` still makes or updates the PR, prints its URL and
     /// exits non-zero: that is a warning (every attachment is then reported as not attached,
     /// since `gh` does not say which), not a failure.
-    fn run(&self, args: &[String], spec: &PrSpec) -> Result<PrOutcome, EngineError> {
-        let out = Command::new("gh")
+    fn run(&self, args: &[String], spec: &PrSpec, token: Option<&str>) -> Result<PrOutcome, EngineError> {
+        let out = with_token(Command::new("gh"), token)
             .args(args)
             .current_dir(&self.dir)
             .output()
@@ -253,7 +309,7 @@ impl PrWork {
                 let rejected = if out.status.success() { vec![] } else { spec.attachments.iter().map(|a| a.name.clone()).collect() };
                 Ok(PrOutcome { number, url, rejected })
             }
-            _ => Err(gh_err(String::from_utf8_lossy(&out.stderr).trim())),
+            _ => Err(gh_err(&redact(String::from_utf8_lossy(&out.stderr).trim(), token))),
         }
     }
 }
@@ -306,6 +362,19 @@ fn parse_list_response(text: &str) -> Result<IssueList, EngineError> {
     Ok(IssueList::Modified { etag, issues })
 }
 
+/// The login in `gh auth status` output: "account octocat" (current gh) or "as octocat" (older).
+fn parse_cli_login(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let l = l.trim();
+        if !l.contains("Logged in to") {
+            return None;
+        }
+        let words: Vec<&str> = l.split_whitespace().collect();
+        let i = words.iter().position(|w| *w == "account" || *w == "as")?;
+        words.get(i + 1).map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-').to_string())
+    })
+}
+
 fn trailing_number(url: &str) -> Option<u64> {
     url.rsplit('/').next()?.parse().ok()
 }
@@ -349,6 +418,24 @@ mod tests {
         assert_eq!(work.attach_args(&spec), vec!["--attach", "./ticket-7-after.png#after 1"]);
         assert!(work.dir.join("ticket-7-after.png").exists() && work.dir.join("body.md").exists());
         assert_eq!(trailing_number("https://github.com/o/r/pull/42"), Some(42));
+    }
+
+    #[test]
+    fn the_oauth_token_goes_to_the_child_environment_and_nowhere_else() {
+        let envs = |c: &Command| c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect::<Vec<_>>();
+        let with = with_token(Command::new("gh"), Some("gho_secret"));
+        assert_eq!(envs(&with), vec![("GH_TOKEN".to_string(), Some("gho_secret".to_string()))]);
+        // No token: the child is untouched, so the gh login is used exactly as before.
+        assert!(envs(&with_token(Command::new("gh"), None)).is_empty());
+        assert_eq!(redact("bad credentials gho_secret", Some("gho_secret")), "bad credentials ***");
+        assert_eq!(redact("plain", None), "plain");
+    }
+
+    #[test]
+    fn reads_the_gh_login_from_auth_status() {
+        assert_eq!(parse_cli_login("github.com\n  \u{2713} Logged in to github.com account octocat (keyring)\n").as_deref(), Some("octocat"));
+        assert_eq!(parse_cli_login("\u{2713} Logged in to github.com as octo-cat (oauth_token)").as_deref(), Some("octo-cat"));
+        assert_eq!(parse_cli_login("You are not logged in"), None);
     }
 
     #[test]

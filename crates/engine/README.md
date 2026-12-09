@@ -17,7 +17,7 @@ let state: &BoardState = engine.state();         // current board
 
 ## Adapters (`ports.rs`)
 
-`AgentRunner`, `Worktrees`, `GitHub`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
+`AgentRunner`, `Worktrees`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
 through `Ports`. `fakes` has an in-memory version of each (`Fakes::new().ports(now)`); fakes are
 scriptable (for example `FakeAgentRunner.scripted`). Traits are synchronous. The agent runner is
 streaming through a callback: `run(request, sink)` calls the sink per message and the sink answers
@@ -40,6 +40,25 @@ changed on both sides keeps the board's text, holds GitHub's in `body_conflict` 
 `BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
 runs `Sync` every minute. Tests: `tests/github_sync.rs` with `FakeGitHub`.
+
+## Sign in with GitHub (OAuth Device Flow)
+
+Ports `GitHubAuth` (`request_device_code`, `poll_token`, `user_login`) and `TokenStore`
+(`get`, `set`, `clear`), with `FakeGitHubAuth` (scripted polls) and `InMemoryTokenStore` in
+`fakes`. The behaviour is in `auth.rs`; `Engine::github_auth()` hands out the shared service so
+the shell can poll without holding the engine. Commands: `StartGithubLogin` (code and
+verification URL, scope `repo`), `PollGithubLogin` (`LoginPoll`: `pending`, `slow_down` with the
+new interval, `signed_in` with the login, `denied`, `expired`, each with a plain message),
+`CancelGithubLogin`, `SignOutGithub`, `SetGithubClientId`. Query: `github_auth_status()` (signed
+in via `oauth`, via `gh_cli`, or `signed_out`; OAuth wins). The client id comes from
+`Ports.env_client_id` (the shell reads `FACTORY_BOARD_GITHUB_CLIENT_ID`) or the saved setting;
+empty counts as unset and `StartGithubLogin` then fails with `auth::NO_CLIENT_ID`.
+
+The token is never in `BoardState`, an event, a timeline or an error: on approval it goes
+straight from `poll_token` to the `TokenStore`, and only the login comes back. The real `GhCli`
+passes it as `GH_TOKEN` in the child environment of every `gh` and `git push` it runs; with no
+token it uses the `gh` login. The agent's environment strips `BOARD_GH_ENV` and never receives
+it. Tests: `tests/oauth.rs`.
 
 ## Tickets, Specs and dependencies
 

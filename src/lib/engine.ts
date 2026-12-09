@@ -439,3 +439,49 @@ export function onNeedsYou(cb: (notice: NeedsYou) => void): () => void {
   });
   return () => void pending.then((off) => off());
 }
+
+// --- Sign in with GitHub (OAuth Device Flow) ---
+
+/** How the board is signed in to GitHub. OAuth wins over the gh CLI login. */
+export type AuthVia = "oauth" | "gh_cli" | "signed_out";
+
+export interface GithubAuthStatus {
+  via: AuthVia;
+  login: string | null;
+  /** Whether an OAuth App client id is known (env var, `.env` or the saved setting). */
+  client_id_set: boolean;
+  /** One plain line, such as "Signed in as @octocat via OAuth". */
+  summary: string;
+}
+
+/** The one-time code to type on GitHub. The secret half never reaches the UI. */
+export interface LoginStart {
+  user_code: string;
+  verification_uri: string;
+  /** Seconds between polls. */
+  interval: number;
+  expires_in: number;
+}
+
+export type LoginPoll =
+  | { status: "pending"; interval: number }
+  | { status: "slow_down"; interval: number }
+  | { status: "signed_in"; login: string }
+  | { status: "denied"; message: string }
+  | { status: "expired"; message: string };
+
+/** The README section that explains registering the OAuth App. */
+export const OAUTH_SETUP_URL = "https://github.com/samjoshuva/factory-board#sign-in-with-github";
+
+export const githubAuth = {
+  status: (): Promise<GithubAuthStatus> => (mock ? mock.githubAuth.status() : invoke<GithubAuthStatus>("github_auth_status")),
+  start: (): Promise<LoginStart> => (mock ? mock.githubAuth.start() : invoke<LoginStart>("github_login_start")),
+  poll: (): Promise<LoginPoll> => (mock ? mock.githubAuth.poll() : invoke<LoginPoll>("github_login_poll")),
+  cancel: (): Promise<void> => (mock ? mock.githubAuth.cancel() : invoke<void>("github_login_cancel")),
+  /** Remove the OAuth token. The gh login, if any, stays. */
+  signOut: (): Promise<GithubAuthStatus> => (mock ? mock.githubAuth.signOut() : invoke<GithubAuthStatus>("github_sign_out")),
+  setClientId: (clientId: string): Promise<void> =>
+    mock ? mock.githubAuth.setClientId(clientId) : invoke<void>("set_github_client_id", { clientId }),
+  /** Open one of GitHub's pages in the founder's browser (the shell allows only a few). */
+  openInBrowser: (url: string): Promise<void> => (mock ? mock.githubAuth.openInBrowser(url) : invoke<void>("open_in_browser", { url })),
+};
