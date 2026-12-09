@@ -102,7 +102,7 @@ function RunsChart({ data }: { data: Activity }) {
                 <span>{max}</span>
                 <span>0</span>
               </div>
-              <ol className="grid h-44 min-w-0 flex-1 grid-cols-[repeat(14,minmax(0,1fr))]gap-1 border-b" aria-label="Runs per day, last 14 days">
+              <ol className="grid h-44 min-w-0 flex-1 grid-cols-[repeat(14,minmax(0,1fr))] gap-1 border-b" aria-label="Runs per day, last 14 days">
                 {days.map((d) => {
                   const n = d.agent_runs + d.proving_runs;
                   const text = `${dayLabel(d.day)}: ${d.agent_runs} agent ${d.agent_runs === 1 ? "run" : "runs"}, ${d.proving_runs} Proving ${d.proving_runs === 1 ? "run" : "runs"}`;
@@ -163,7 +163,7 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
                   <TableHead className="text-right">Proving</TableHead>
                   <TableHead className="text-right">Turns</TableHead>
                   <TableHead className="text-right">Spend</TableHead>
-                  <TableHead className="text-right">In phase</TableHead>
+                  <TableHead className="whitespace-nowrap text-right">In phase</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -294,7 +294,7 @@ export function ActivityView() {
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-6">
         <h1 className="text-xl font-semibold">Activity</h1>
         <p aria-live="polite" className="min-w-0 flex-1 text-sm text-muted-foreground">
-          {data === null ? <Skeleton className="h-4 w-40" /> : `${data.running.length} running now`}
+          {data === null ? (error ? "" : <Skeleton className="h-4 w-40" />) : `${data.running.length} running now`}
         </p>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">

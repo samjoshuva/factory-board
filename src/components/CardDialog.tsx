@@ -450,37 +450,39 @@ export function CardDialog() {
                 </IconButton>
               )}
               <CardNumber id={shown} className="text-sm" />
-              <DialogTitle className="min-w-0 flex-1 basis-64 truncate text-lg leading-snug">
+              <DialogTitle className="min-w-0 flex-1 basis-64 truncate text-lg leading-snug" title={page?.card.title}>
                 {page ? page.card.title : `Card #${shown}`}
               </DialogTitle>
               <DialogDescription className="sr-only">Card detail. Press Escape to go back to the page.</DialogDescription>
-              {page && (
-                <>
-                  <KindChip kind={page.card.kind} />
-                  <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{PHASE_LABEL[page.card.phase]}</span>
-                  <StatusDot status={page.card.status} />
-                  <Age createdAt={page.card.created_at} />
-                  <GateNotice page={page} />
-                  {page.pending_approval && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-status-warning-border bg-status-warning-muted px-2 py-0.5 text-xs text-status-warning-fg">
-                      <ShieldAlert className="size-3" aria-hidden />
-                      Approval pending
-                    </span>
-                  )}
-                </>
-              )}
-              <IconButton
-                label="Copy link"
-                dense
-                onClick={() => {
-                  void navigator.clipboard?.writeText(cardLink(shown)).then(
-                    () => toast.success("Link copied", { description: `Opens #${shown} directly.` }),
-                    () => toast.error("Could not copy the link", { description: "Copy the address from the browser bar instead." }),
-                  );
-                }}
-              >
-                <Link2 />
-              </IconButton>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                {page && (
+                  <>
+                    <KindChip kind={page.card.kind} />
+                    <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{PHASE_LABEL[page.card.phase]}</span>
+                    <StatusDot status={page.card.status} />
+                    <Age createdAt={page.card.created_at} />
+                    <GateNotice page={page} />
+                    {page.pending_approval && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-status-warning-border bg-status-warning-muted px-2 py-0.5 text-xs text-status-warning-fg">
+                        <ShieldAlert className="size-3" aria-hidden />
+                        Approval pending
+                      </span>
+                    )}
+                  </>
+                )}
+                <IconButton
+                  label="Copy link"
+                  dense
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(cardLink(shown)).then(
+                      () => toast.success("Link copied", { description: `Opens #${shown} directly.` }),
+                      () => toast.error("Could not copy the link", { description: "Copy the address from the browser bar instead." }),
+                    );
+                  }}
+                >
+                  <Link2 />
+                </IconButton>
+              </div>
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <CardBody cardId={shown} onOpenCard={(next) => setTrail([...trail, next])} />

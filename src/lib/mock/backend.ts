@@ -278,6 +278,7 @@ export function createMock() {
       const r = get(id);
       if (r.card.kind !== "ticket" || touched.has(id)) continue;
       place(r, "building", "running");
+      log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
       buildTicks.set(id, 0);
       log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
       log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
@@ -492,6 +493,7 @@ export function createMock() {
         if (started.length >= 2) break;
         const r = get(id);
         place(r, "building", "running");
+        log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
         log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
         log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
         started.push(id);
@@ -690,6 +692,15 @@ export function createMock() {
     connectRepo: async () => delay(undefined),
     sync: async () => delay(undefined),
   };
+  // `?demo=error` makes every read fail, to see the error states.
+  const broken = new URLSearchParams(location.search).get("demo") === "error";
+  const fail = () => Promise.reject(new Error("The demo engine is set to fail (?demo=error)"));
+  if (broken) {
+    for (const name of ["morningReview", "kanban", "specs", "cardPage", "timeline"] as const) {
+      (engine as Record<string, unknown>)[name] = fail;
+    }
+  }
+
   return {
     engine,
     autopilot: {
@@ -705,9 +716,9 @@ export function createMock() {
         pushStatus();
         return delay(apStatus(), 60);
       },
-      status: async () => delay(apStatus(), 40),
+      status: async () => (broken ? fail() : delay(apStatus(), 40)),
     },
-    activity: async () => delay(activityNow(), 80),
+    activity: async () => (broken ? fail() : delay(activityNow(), 80)),
     onStatus: (cb: (s: AutopilotStatus) => void) => {
       statusListeners.add(cb);
       return () => void statusListeners.delete(cb);

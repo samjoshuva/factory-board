@@ -50,14 +50,14 @@ export function RetroView() {
           </div>
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-6 lg:flex-row">
-            <Tray className="shrink-0 self-start lg:w-64">
+            <Tray className="shrink-0 lg:w-64 lg:self-start">
               <TrayHeader>
                 <span>History</span>
                 <span>{retros.length}</span>
               </TrayHeader>
-              <ul className="flex flex-col gap-1 rounded-lg border bg-card p-1" aria-label="Retro history">
+              <ul className="flex flex-col gap-1 rounded-lg border bg-card p-1 max-lg:flex-row max-lg:flex-wrap" aria-label="Retro history">
                 {retros.map((r) => (
-                  <li key={r.id}>
+                  <li key={r.id} className="max-lg:min-w-52 max-lg:flex-1">
                     <Button
                       variant={r.id === selected ? "secondary" : "ghost"}
                       aria-current={r.id === selected ? "true" : undefined}

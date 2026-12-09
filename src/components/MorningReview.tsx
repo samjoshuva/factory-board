@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Hammer, Plug, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
@@ -89,12 +89,13 @@ export function MorningReview() {
         <h1 className="text-xl font-semibold">Morning review</h1>
         <div aria-live="polite" className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
           {review === null ? (
-            <Skeleton className="h-4 w-48 max-w-full" />
+            error ? "The board did not load." : <Skeleton className="h-4 w-48 max-w-full" />
           ) : counts.length === 0 ? (
             firstVisit ? "The board is empty." : "All clear. Nothing needs you."
           ) : (
             counts.map(({ band, n }, i) => (
-              <span key={band.key} className="whitespace-nowrap">
+              <Fragment key={band.key}>
+              <span className="whitespace-nowrap">
                 <Button
                   variant="link"
                   onClick={() => jump(band)}
@@ -103,8 +104,9 @@ export function MorningReview() {
                   <span className={cn("size-2 rounded-full", band.dot)} aria-hidden />
                   {band.clause(n)}
                 </Button>
-                {i < counts.length - 1 ? ", " : "."}
-              </span>
+                {i < counts.length - 1 ? "," : "."}
+              </span>{" "}
+              </Fragment>
             ))
           )}
         </div>

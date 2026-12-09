@@ -10,7 +10,7 @@ import { useAutopilot } from "@/lib/autopilot";
 import { openCard } from "@/lib/route";
 import type { AutopilotHeld } from "@/lib/engine";
 
-const SHOWN = 4;
+const SHOWN = 3;
 
 /** One row of chrome: the Autopilot switch, with what it does in a tooltip. */
 export function AutopilotSwitch() {
@@ -97,7 +97,7 @@ export function AutopilotTray() {
       <Card className="grid divide-y overflow-hidden md:grid-cols-3 md:divide-x md:divide-y-0">
         <Column label="Did recently" count={recent.length} empty={status.enabled ? "Nothing yet. It checks the board every few seconds." : "Nothing recently."}>
           <ul className="flex flex-col gap-2.5">
-            {recent.slice(0, 5).map((a, i) => (
+            {recent.slice(0, 4).map((a, i) => (
               <li key={`${a.at}-${a.card}-${i}`} className="flex flex-col gap-0.5 text-sm">
                 <span className="flex items-baseline gap-2">
                   <CardNumber id={a.card} />
