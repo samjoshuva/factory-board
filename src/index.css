@@ -1,0 +1,12 @@
+@import "../design-tokens/fonts.css";
+@import "../design-tokens/tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-canvas font-sans text-foreground antialiased;
+  }
+}
