@@ -9,7 +9,9 @@ mod repo_files;
 use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview, SpecProgress};
+use factory_board_engine::{
+    BoardState, CardPage, Command, Engine, Event, MorningReview, SpecProgress, TimelineEntry,
+};
 use tauri::{Manager, State};
 
 use file_store::{FileStore, LocalIssues};
@@ -37,6 +39,16 @@ fn specs(engine: State<AppEngine>) -> Vec<SpecProgress> {
     engine.0.lock().unwrap().specs()
 }
 
+#[tauri::command]
+fn card_page(engine: State<AppEngine>, card: u64) -> Result<CardPage, String> {
+    engine.0.lock().unwrap().card_page(card).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pending_comments(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
+    engine.0.lock().unwrap().pending_comments(card)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -60,7 +72,14 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review, specs])
+        .invoke_handler(tauri::generate_handler![
+            dispatch,
+            board_state,
+            morning_review,
+            specs,
+            card_page,
+            pending_comments
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");
 }

@@ -38,6 +38,8 @@ pub enum CardKind {
     Idea,
     Ticket,
     Spec,
+    /// The card for one pull request; carries Tickets that ship together.
+    Review,
 }
 
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
@@ -72,6 +74,86 @@ pub struct BoardState {
     /// Project files drafted by the connect wizard and waiting for approval.
     #[serde(default)]
     pub pending_configs: Vec<ConfigDraft>,
+    /// Per-card timeline of recorded entries, oldest first.
+    #[serde(default)]
+    pub timelines: std::collections::BTreeMap<CardId, Vec<TimelineEntry>>,
+    /// Proof state of each numbered criterion (absent means pending), by card then number.
+    #[serde(default)]
+    pub criteria: std::collections::BTreeMap<CardId, std::collections::BTreeMap<u32, CriterionProgress>>,
+    /// Tickets each Review card carries.
+    #[serde(default)]
+    pub carries: std::collections::BTreeMap<CardId, Vec<CardId>>,
+}
+
+/// Where an acceptance criterion stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CriterionState {
+    #[default]
+    Pending,
+    Proved,
+    Unproved,
+    NotApplicable,
+}
+
+impl CriterionState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Proved => "proved",
+            Self::Unproved => "unproved",
+            Self::NotApplicable => "not applicable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CriterionProgress {
+    pub state: CriterionState,
+    /// A link to the proof (screenshot, metric, run).
+    pub evidence: Option<String>,
+}
+
+/// One numbered acceptance criterion as the card page shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Criterion {
+    pub number: u32,
+    pub text: String,
+    pub state: CriterionState,
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimelineKind {
+    Captured,
+    Promoted,
+    Comment,
+    CriterionUpdated,
+    CommentsDelivered,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    /// Unix seconds, from the injected clock.
+    pub at: u64,
+    pub kind: TimelineKind,
+    pub text: String,
+    /// Comments only: true once passed to an agent run.
+    #[serde(default)]
+    pub delivered: bool,
+}
+
+/// Everything the card page shows for one card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardPage {
+    pub card: Card,
+    pub criteria: Vec<Criterion>,
+    pub timeline: Vec<TimelineEntry>,
+    /// Comments not yet passed to an agent run.
+    pub pending_comments: Vec<TimelineEntry>,
+    /// For a Review card, the Tickets it carries.
+    pub carries: Vec<Card>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -190,6 +272,14 @@ pub enum Command {
     ProposeConfig { repo: String },
     /// Approve the pending draft for a repo: writes the project file into it.
     ApproveConfig { repo: String },
+    /// Set a criterion's state and evidence link; recorded on the timeline.
+    SetCriterion { card: CardId, number: u32, state: CriterionState, evidence: Option<String> },
+    /// Send an update or instruction. Recorded on the timeline and kept for the next agent run.
+    AddComment { card: CardId, text: String },
+    /// An agent run has taken the pending comments; the queue empties, the timeline stays.
+    MarkCommentsDelivered { card: CardId },
+    /// Make `review` a Review card carrying `tickets`.
+    CarryTickets { review: CardId, tickets: Vec<CardId> },
 }
 
 /// Everything that happened because of a command.
@@ -206,6 +296,7 @@ pub enum Event {
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
+    CommentAdded { card: CardId, at: u64 },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

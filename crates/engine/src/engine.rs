@@ -4,7 +4,8 @@ use crate::config::{self, ProjectConfig};
 use crate::connect;
 use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, RepoFiles, Store};
 use crate::{
-    BoardState, BodyChoice, Card, CardId, CardKind, Command, EngineError, Event, IssueMirror,
+    BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress,
+    EngineError, Event, IssueMirror, TimelineEntry, TimelineKind,
     IssueState, MorningReview, Phase, SpecProgress, Status, Write,
 };
 
@@ -66,6 +67,54 @@ impl Engine {
             group.push(card.clone());
         }
         review
+    }
+
+    /// Everything the card page shows for one card.
+    pub fn card_page(&self, card: CardId) -> Result<CardPage, EngineError> {
+        let c = self.state.cards.iter().find(|c| c.id == card).ok_or_else(|| Self::no_card(card))?;
+        let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+        let progress = self.state.criteria.get(&card);
+        let criteria = parse_criteria(body)
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let number = i as u32 + 1;
+                let p = progress.and_then(|p| p.get(&number)).cloned().unwrap_or_default();
+                Criterion { number, text, state: p.state, evidence: p.evidence }
+            })
+            .collect();
+        let carries = self
+            .state
+            .carries
+            .get(&card)
+            .map(|ids| ids.iter().filter_map(|id| self.state.cards.iter().find(|c| c.id == *id).cloned()).collect())
+            .unwrap_or_default();
+        Ok(CardPage {
+            card: c.clone(),
+            criteria,
+            timeline: self.state.timelines.get(&card).cloned().unwrap_or_default(),
+            pending_comments: self.pending_comments(card),
+            carries,
+        })
+    }
+
+    /// Comments on a card that no agent run has taken yet, oldest first. The agent runner
+    /// reads this when it starts and dispatches `MarkCommentsDelivered` once it has them.
+    pub fn pending_comments(&self, card: CardId) -> Vec<TimelineEntry> {
+        self.state
+            .timelines
+            .get(&card)
+            .map(|t| t.iter().filter(|e| e.kind == TimelineKind::Comment && !e.delivered).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn no_card(card: CardId) -> EngineError {
+        EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board."))
+    }
+
+    fn record(&self, next: &mut BoardState, card: CardId, kind: TimelineKind, text: impl Into<String>) {
+        let at = self.ports.clock.now_unix();
+        next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
     }
 
     /// Progress of every Spec: shipped (closed or in Shipped) of total child cards.
@@ -130,6 +179,75 @@ impl Engine {
                 self.ports.repo.write(&repo, config::CONFIG_FILE, &draft.text)?;
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
+            Command::SetCriterion { card, number, state, evidence } => {
+                if !next.cards.iter().any(|c| c.id == card) {
+                    return Err(Self::no_card(card));
+                }
+                let body = next.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default();
+                if number == 0 || number as usize > parse_criteria(&body).len() {
+                    return Err(EngineError::Invalid(format!(
+                        "criterion {number} does not exist on card #{card}. Fix: pick a number from the list on the card page."
+                    )));
+                }
+                let evidence = evidence.map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
+                let note = match &evidence {
+                    Some(link) => format!("Criterion {number} marked {} ({link})", state.label()),
+                    None => format!("Criterion {number} marked {}", state.label()),
+                };
+                next.criteria.entry(card).or_default().insert(number, CriterionProgress { state, evidence });
+                self.record(next, card, TimelineKind::CriterionUpdated, note);
+                Ok(vec![])
+            }
+            Command::AddComment { card, text } => {
+                if !next.cards.iter().any(|c| c.id == card) {
+                    return Err(Self::no_card(card));
+                }
+                let text = text.trim().to_string();
+                if text.is_empty() {
+                    return Err(EngineError::Invalid("a comment is empty. Fix: write the update or instruction first.".into()));
+                }
+                self.record(next, card, TimelineKind::Comment, text);
+                Ok(vec![Event::CommentAdded { card, at: self.ports.clock.now_unix() }])
+            }
+            Command::MarkCommentsDelivered { card } => {
+                if !next.cards.iter().any(|c| c.id == card) {
+                    return Err(Self::no_card(card));
+                }
+                let mut n = 0;
+                for e in next.timelines.entry(card).or_default().iter_mut() {
+                    if e.kind == TimelineKind::Comment && !e.delivered {
+                        e.delivered = true;
+                        n += 1;
+                    }
+                }
+                if n > 0 {
+                    self.record(next, card, TimelineKind::CommentsDelivered, format!("{n} comment(s) passed to the agent"));
+                }
+                Ok(vec![])
+            }
+            Command::CarryTickets { review, tickets } => {
+                if !next.cards.iter().any(|c| c.id == review) {
+                    return Err(Self::no_card(review));
+                }
+                for t in &tickets {
+                    if *t == review {
+                        return Err(EngineError::Invalid("a review card cannot carry itself. Fix: list only the tickets in the pull request.".into()));
+                    }
+                    if !next.cards.iter().any(|c| c.id == *t) {
+                        return Err(Self::no_card(*t));
+                    }
+                }
+                let list = next.carries.entry(review).or_default();
+                for t in tickets {
+                    if !list.contains(&t) {
+                        list.push(t);
+                    }
+                }
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == review) {
+                    c.kind = CardKind::Review;
+                }
+                Ok(vec![])
+            }
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();
                 if title.is_empty() {
@@ -149,6 +267,7 @@ impl Engine {
                     created_at: self.ports.clock.now_unix(),
                 };
                 next.cards.push(card.clone());
+                self.record(next, id, TimelineKind::Captured, "Captured as an idea");
                 Ok(vec![Event::CardCaptured { card }])
             }
             Command::ConnectRepo { repo } => {
@@ -207,6 +326,7 @@ impl Engine {
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
                 c.phase = Phase::Planning;
+                self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
                 Ok(vec![])
             }
             Command::AddSubIssue { parent, child } => {
@@ -387,6 +507,7 @@ impl Engine {
                         },
                     );
                     next.github.outbox.push(Write::RemoveLabel { issue: id, label: INBOX_LABEL.into() });
+                    self.record(next, id, TimelineKind::Captured, "Imported from GitHub as an idea");
                     events.push(Event::IdeaImported { card });
                     imported += 1;
                 }
@@ -453,4 +574,31 @@ impl Engine {
         events.push(Event::Synced { imported, pending_writes: next.github.outbox.len(), error });
         Ok(events)
     }
+}
+
+/// The criteria under an "Acceptance criteria" heading: numbered items or checkbox bullets,
+/// until the next heading. Numbers are positions, starting at 1.
+fn parse_criteria(body: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut inside = false;
+    for line in body.lines() {
+        let t = line.trim();
+        if t.starts_with('#') {
+            inside = t.trim_start_matches('#').trim().eq_ignore_ascii_case("acceptance criteria");
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let text = if let Some(r) = t.strip_prefix("- [ ]").or_else(|| t.strip_prefix("- [x]")).or_else(|| t.strip_prefix("- [X]")) {
+            Some(r)
+        } else {
+            let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+            if digits > 0 { t[digits..].strip_prefix(". ").or_else(|| t[digits..].strip_prefix(") ")) } else { None }
+        };
+        if let Some(text) = text.map(str::trim).filter(|x| !x.is_empty()) {
+            out.push(text.to_string());
+        }
+    }
+    out
 }

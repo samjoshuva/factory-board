@@ -64,3 +64,14 @@ holds a secret value or a database that is not on this machine. The wizard is a 
 `ProposeConfig { repo }` drafts a file from `package.json`, `Cargo.toml`, CI workflows and rules files
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
+
+## Card page: criteria, timeline and comments
+
+`engine.card_page(card)` returns the card, its numbered criteria (read from the issue body's
+"Acceptance criteria" list, numbered or checkbox; state `pending`/`proved`/`unproved`/
+`not_applicable` plus an evidence link, set by `SetCriterion`), the timeline, and for a Review
+card the Tickets it carries (`CarryTickets`, which makes the card a `CardKind::Review`). The
+timeline is `BoardState.timelines`: captured, promoted, comment, criterion updated, comments
+delivered. `AddComment` records a comment; `engine.pending_comments(card)` returns those no
+agent run has taken yet, and the runner dispatches `MarkCommentsDelivered` once it has them.
+Tests: `tests/card_page.rs`.

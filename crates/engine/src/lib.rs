@@ -14,6 +14,6 @@ mod types;
 
 pub use engine::{Engine, Ports};
 pub use types::{
-    BoardState, BodyChoice, Card, CardId, CardKind, Command, ConfigDraft, EngineError, Event,
-    GithubSync, IssueMirror, IssueState, MorningReview, Phase, SpecProgress, Status, Write,
+    BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, ConfigDraft, Criterion,
+    CriterionProgress, CriterionState, EngineError, Event, GithubSync, TimelineEntry, TimelineKind, IssueMirror, IssueState, MorningReview, Phase, SpecProgress, Status, Write,
 };
