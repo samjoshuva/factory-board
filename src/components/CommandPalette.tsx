@@ -1,6 +1,8 @@
 import { useState } from "react";
 import {
   Activity,
+  Bot,
+  ChartColumnBig,
   Columns3,
   Hammer,
   Inbox,
@@ -26,6 +28,7 @@ import {
 import { CardNumber } from "@/components/card-bits";
 import { KIND_META } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";
+import { useAutopilot } from "@/lib/autopilot";
 import { PHASE_LABEL, useBoard } from "@/lib/board";
 import { useDensity } from "@/lib/prefs";
 import { navigate, openCard, type View } from "@/lib/route";
@@ -36,6 +39,7 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "review", label: "Morning review", icon: Inbox, keys: "g r" },
   { view: "kanban", label: "Kanban", icon: Columns3, keys: "g k" },
   { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
+  { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
 ];
 
@@ -44,6 +48,7 @@ export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, setConnectOpen, setSheetOpen, toggleActivity } = useUi();
   const { cards, capture } = useBoard();
   const actions = useActions();
+  const pilot = useAutopilot();
   const theme = useTheme();
   const [density, setDensity] = useDensity();
   const [query, setQuery] = useState("");
@@ -109,6 +114,15 @@ export function CommandPalette() {
             <Lightbulb aria-hidden />
             Capture idea
             <CommandShortcut>c</CommandShortcut>
+          </CommandItem>
+          <CommandItem value="toggle autopilot on off" onSelect={done(() => void pilot.toggle())}>
+            <Bot aria-hidden />
+            Toggle autopilot (now {pilot.status?.enabled ? "on" : "off"})
+          </CommandItem>
+          <CommandItem value="show activity spend runs" onSelect={done(() => navigate("activity"))}>
+            <ChartColumnBig aria-hidden />
+            Show activity
+            <CommandShortcut>g a</CommandShortcut>
           </CommandItem>
           <CommandItem value="run builder" onSelect={done(() => void actions.runBuilder())}>
             <Hammer aria-hidden />

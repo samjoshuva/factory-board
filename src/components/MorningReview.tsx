@@ -5,6 +5,7 @@ import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Activity } from "lucide-react";
+import { AutopilotSwitch, AutopilotTray } from "@/components/AutopilotPanel";
 import { CaptureBox } from "@/components/CaptureBox";
 import { ErrorState } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
@@ -107,6 +108,7 @@ export function MorningReview() {
             ))
           )}
         </div>
+        <AutopilotSwitch />
         <CaptureBox className="w-full sm:w-72" />
         <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
           <Activity />
@@ -135,6 +137,7 @@ export function MorningReview() {
           </div>
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
+            <AutopilotTray />
             {BANDS.map((band) => {
               const cards = review[band.key];
               if (cards.length === 0) {

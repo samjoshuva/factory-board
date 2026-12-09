@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ExternalLink, Link2, Send, ShieldAlert } from "lucide-react";
+import { ArrowLeft, ExternalLink, Link2, Play, RotateCcw, Send, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,6 +61,8 @@ const KIND_LABEL: Record<string, string> = {
   merge_gate_approved: "Gate approved",
   pull_request_merged: "Merged",
   merge_refused: "Merge refused",
+  autopilot: "Autopilot",
+  recovered: "Recovered",
 };
 
 const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
@@ -115,6 +117,68 @@ function CriterionRow({ cardId, c }: { cardId: number; c: Criterion }) {
   );
 }
 
+/** A card cut off by a crash or a quit: the engine marked it Failed and recorded `recovered`. */
+function isRecovered(page: Page): boolean {
+  if (page.card.status !== "failed") return false;
+  const last = [...page.timeline].reverse().find((e) => e.kind.type !== "comment" && e.kind.type !== "autopilot");
+  return last?.kind.type === "recovered";
+}
+
+/** Calm banner for a recovered card: what happened, what is safe, and the commands that exist. */
+function RecoveryBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const { card } = page;
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<boolean>) => {
+    setBusy(true);
+    await fn();
+    setBusy(false);
+  };
+  let body: React.ReactNode;
+  let buttons: React.ReactNode = null;
+  if (card.phase === "building") {
+    body = "The app closed while the agent was building. Nothing was lost: the work and the agent's session are saved. Resume continues where it stopped; Restart starts the build again from the plan.";
+    buttons = (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => void run(() => actions.startRun(card.id, true))}>
+          <Play /> Resume
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.startRun(card.id, false))}>
+          <RotateCcw /> Restart the build
+        </Button>
+      </>
+    );
+  } else if (card.phase === "proving") {
+    body = "The app closed while the Checks ran. Nothing was lost. Proving has no session to resume, so run it again; the earlier results stay on the card.";
+    buttons = (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
+        <RotateCcw /> Run Proving again
+      </Button>
+    );
+  } else if (card.phase === "planning") {
+    body = "The app closed while the planning agent worked. Nothing was lost; planning simply runs again.";
+    buttons = (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
+        <RotateCcw /> Plan again
+      </Button>
+    );
+  } else {
+    body = "The app closed while this ran. Nothing was lost. The board has no command to restart a run in this phase; move the card back to Building or Planning with the Phase field, then start it from there.";
+  }
+  return (
+    <section aria-label="Recovered after the app closed" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
+      <div className="flex items-start gap-3">
+        <RotateCcw className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <div className="flex min-w-0 flex-col gap-1">
+          <h3 className="text-sm font-medium">Recovered after the app closed</h3>
+          <p className="text-sm text-muted-foreground">{body}</p>
+        </div>
+      </div>
+      {buttons && <div className="flex flex-wrap gap-2 pl-7">{buttons}</div>}
+    </section>
+  );
+}
+
 function Entry({ e }: { e: TimelineEntry }) {
   return (
     <li className="flex gap-3 py-2 text-sm">
@@ -122,7 +186,8 @@ function Entry({ e }: { e: TimelineEntry }) {
         {KIND_LABEL[e.kind.type] ?? e.kind.type}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="whitespace-pre-wrap break-words">{e.text}</p>
+        {e.kind.type === "recovered" && <p className="font-medium">Recovered after the app closed</p>}
+        <p className={cn("whitespace-pre-wrap break-words", e.kind.type === "recovered" && "text-muted-foreground")}>{e.text}</p>
         <p className="font-mono text-xs text-muted-foreground">
           {when(e.at)}
           {e.kind.type === "comment" && (e.delivered ? " · passed to the agent" : " · waiting for the next run")}
@@ -283,6 +348,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
   return (
     <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="flex min-w-0 flex-col gap-6">
+        {isRecovered(page) && <RecoveryBanner page={page} />}
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

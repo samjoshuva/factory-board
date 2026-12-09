@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { createMockEngine } from "./mock/backend";
+import { listen } from "@tauri-apps/api/event";
+import { createMock } from "./mock/backend";
 
 export type Phase = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
 export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
@@ -85,7 +86,9 @@ export type TimelineKind =
   | { type: "pull_request_warning" }
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
-  | { type: "merge_refused" };
+  | { type: "merge_refused" }
+  | { type: "autopilot" }
+  | { type: "recovered" };
 
 export type ResultStatus = "passed" | "failed" | "skipped";
 
@@ -274,6 +277,12 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "reject_proposal", retro, number } }),
   /** Make the approved changes for one project (background): one card, one pull request. */
   shipRetroChanges: (retro: number, repo: string) => invoke("ship_retro_changes", { retro, repo }),
+  /**
+   * Start (or resume) a card's agent run in the background. `resume` continues the stored session
+   * (after a crash or a stop); without it the run starts fresh. Progress arrives on `run-event`.
+   */
+  startRun: (card: number, repo: string, prompt: string | null, resume: boolean) =>
+    invoke("start_run", { card, repo, prompt, resume }),
   /** Run the planning agent in the repo checkout (background). Progress arrives on `run-event`. */
   planCard: (card: number, repo: string) => invoke("plan_card", { card, repo }),
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
@@ -336,7 +345,9 @@ export type Engine = typeof tauriEngine;
 /** True outside the Tauri shell (a plain browser): the board runs on seeded in-memory demo data. */
 export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window);
 
-export const engine: Engine = isDemo ? createMockEngine() : tauriEngine;
+const mock = isDemo ? createMock() : null;
+
+export const engine: Engine = mock ? mock.engine : tauriEngine;
 
 // --- Autopilot, activity and needs-you notices (additive) ---
 
@@ -389,7 +400,32 @@ export interface Activity {
 
 export const autopilot = {
   /** `repo` is the local checkout folder. Turning it on needs a readable factory.toml. */
-  set: (repo: string, enabled: boolean) => invoke<AutopilotStatus>("set_autopilot", { repo, enabled }),
-  status: () => invoke<AutopilotStatus>("autopilot_status"),
+  set: (repo: string, enabled: boolean): Promise<AutopilotStatus> =>
+    mock ? mock.autopilot.set(repo, enabled) : invoke<AutopilotStatus>("set_autopilot", { repo, enabled }),
+  status: (): Promise<AutopilotStatus> => (mock ? mock.autopilot.status() : invoke<AutopilotStatus>("autopilot_status")),
 };
-export const activity = () => invoke<Activity>("activity");
+export const activity = (): Promise<Activity> => (mock ? mock.activity() : invoke<Activity>("activity"));
+
+/** A card newly needs the founder: from the engine's `needs_you` run-event (or the demo's simulation). */
+export interface NeedsYou {
+  card: number;
+  reason: string;
+}
+
+/** Subscribe to autopilot status pushes. In a plain browser the demo backend pushes them. Returns an unsubscribe. */
+export function onAutopilotStatus(cb: (status: AutopilotStatus) => void): () => void {
+  if (mock) return mock.onStatus(cb);
+  const pending = listen<AutopilotStatus>("autopilot-status", (e) => cb(e.payload));
+  return () => void pending.then((off) => off());
+}
+
+/** Subscribe to `needs_you` events (the Tauri `run-event` stream, filtered). Returns an unsubscribe. */
+export function onNeedsYou(cb: (notice: NeedsYou) => void): () => void {
+  if (mock) return mock.onNeedsYou(cb);
+  const pending = listen<{ type: string; card?: number; reason?: string }>("run-event", (e) => {
+    if (e.payload.type === "needs_you" && typeof e.payload.card === "number") {
+      cb({ card: e.payload.card, reason: e.payload.reason ?? "It needs a decision from you." });
+    }
+  });
+  return () => void pending.then((off) => off());
+}

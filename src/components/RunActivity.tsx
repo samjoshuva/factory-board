@@ -2,35 +2,35 @@ import { Hammer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Missing } from "@/components/ActivityView";
 import { CardNumber } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";
+import { spanOf, usd } from "@/lib/age";
 import { PHASE_LABEL, useBoard } from "@/lib/board";
-import { openCard } from "@/lib/route";
+import { navigate, openCard } from "@/lib/route";
 import { useUi } from "@/lib/ui";
+import { useActivity } from "@/lib/useActivity";
 import { useCardPage } from "@/lib/useCardPage";
-import type { Card, TimelineEntry } from "@/lib/engine";
+import type { Card, CardActivity, RunningCard, TimelineEntry } from "@/lib/engine";
 
 const RUN_KINDS = new Set(["run_started", "run_progress", "run_ended", "run_cap_reached"]);
 
 const clock = (at: number) => new Date(at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
-function since(at: number) {
-  const m = Math.max(0, Math.floor((Date.now() / 1000 - at) / 60));
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
-function RunItem({ card }: { card: Card }) {
+function RunItem({ card, running, spent }: { card: Card; running: RunningCard | undefined; spent: CardActivity | undefined }) {
   const { page } = useCardPage(card.id, { pollMs: 4000 });
   const lines: TimelineEntry[] = page ? page.timeline.filter((e) => RUN_KINDS.has(e.kind.type)) : [];
-  const started = [...lines].reverse().find((e) => e.kind.type === "run_started");
   const shown = lines.slice(-4);
+  const startedAt = running?.started_at ?? [...lines].reverse().find((e) => e.kind.type === "run_started")?.at ?? null;
   return (
     <li className="flex flex-col gap-2 rounded-lg border bg-card p-3 shadow-card">
       <div className="flex items-center gap-2">
         <CardNumber id={card.id} />
         <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{PHASE_LABEL[card.phase]}</span>
         <span className="flex-1" />
-        {started && <span className="font-mono text-xs tabular-nums text-muted-foreground">Running {since(started.at)}</span>}
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          {startedAt ? `Running ${spanOf(Date.now() / 1000 - startedAt)}` : <Missing name="Run time" why="The engine did not report when this run started." />}
+        </span>
       </div>
       <Button variant="ghost" onClick={() => openCard(card.id)} className="h-auto justify-start p-0 text-left text-sm font-medium hover:bg-transparent hover:underline">
         <span className="line-clamp-2 whitespace-normal">{card.title}</span>
@@ -52,20 +52,23 @@ function RunItem({ card }: { card: Card }) {
           ))}
         </ol>
       )}
-      <p className="font-mono text-xs tabular-nums text-muted-foreground">{lines.length} run {lines.length === 1 ? "line" : "lines"}</p>
+      <p className="font-mono text-xs tabular-nums text-muted-foreground">
+        {spent ? `${usd(spent.cost_usd)} · ${spent.turns} turns on finished runs` : "No finished runs on this card yet"}
+      </p>
     </li>
   );
 }
 
 /**
- * Run activity: the cards running now, each with the last lines of its run record. The engine
- * reports no spend, turn count or cap, so none are shown, and it has no stop command, so there
- * is no Stop button.
+ * Run activity: the cards running now, each with the last lines of its run record and what its
+ * finished runs cost, from the engine's activity figures. The engine has no per-run turn cap to
+ * show, and no stop command in the UI, so there is no cap or Stop button.
  */
 export function RunActivity() {
   const { cards, kanban } = useBoard();
   const { toggleActivity } = useUi();
   const actions = useActions();
+  const { data } = useActivity();
   const running = cards.filter((c) => c.status === "running");
   const ready = kanban?.columns.find((c) => c.phase === "ready")?.cards.length ?? 0;
   return (
@@ -93,12 +96,26 @@ export function RunActivity() {
         ) : (
           <ul className="flex flex-col gap-3">
             {running.map((c) => (
-              <RunItem key={c.id} card={c} />
+              <RunItem key={c.id} card={c} running={data?.running.find((r) => r.card === c.id)} spent={data?.cards.find((a) => a.card === c.id)} />
             ))}
           </ul>
         )}
       </div>
-      <footer className="border-t px-4 py-2 font-mono text-xs text-muted-foreground">Spend, turns and caps are not reported yet</footer>
+      <footer className="flex items-center gap-2 border-t px-4 py-2 font-mono text-xs tabular-nums text-muted-foreground">
+        {data ? (
+          <>
+            <span>Today {usd(data.spend.today)}</span>
+            <span aria-hidden>·</span>
+            <span>Week {usd(data.spend.this_week)}</span>
+          </>
+        ) : (
+          <Skeleton className="h-3 w-32" />
+        )}
+        <span className="flex-1" />
+        <Button variant="link" size="sm" className="h-auto p-0 font-mono text-xs" onClick={() => navigate("activity")}>
+          All activity
+        </Button>
+      </footer>
     </aside>
   );
 }

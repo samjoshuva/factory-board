@@ -110,6 +110,17 @@ export function useActions() {
           return false;
         }
       },
+      /** After a crash: continue the stored session (`resume`), or start the build run again. */
+      startRun: async (card: number, resume: boolean) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        return attempt(
+          () => engine.startRun(card, repo, null, resume),
+          { title: resume ? `Resumed #${card}` : `Restarted #${card}`, description: "Progress shows in Run activity." },
+          `Could not ${resume ? "resume" : "restart"} #${card}`,
+          "The card is still Failed; try again.",
+        );
+      },
       runRetro: async () => {
         const repo = needRepo();
         if (!repo) return false;

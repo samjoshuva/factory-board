@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ConnectRepo } from "@/components/ConnectRepo";
@@ -11,6 +12,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { SpecsView } from "@/components/SpecsView";
 import { Toaster } from "@/components/ui/sonner";
 import { AppTooltipProvider } from "@/components/ui/tooltip";
+import { AutopilotProvider } from "@/lib/autopilot";
 import { BoardProvider } from "@/lib/board";
 import { engine } from "@/lib/engine";
 import { readRepoFolder } from "@/lib/repoFolder";
@@ -45,6 +47,7 @@ function Shell() {
           {view === "review" && <MorningReview />}
           {view === "kanban" && <Kanban />}
           {view === "specs" && <SpecsView />}
+          {view === "activity" && <ActivityView />}
           {view === "retro" && <RetroView />}
         </main>
         {activityOpen && <RunActivity />}
@@ -63,7 +66,9 @@ export function App() {
     <AppTooltipProvider>
       <BoardProvider>
         <UiProvider>
-          <Shell />
+          <AutopilotProvider>
+            <Shell />
+          </AutopilotProvider>
         </UiProvider>
       </BoardProvider>
     </AppTooltipProvider>

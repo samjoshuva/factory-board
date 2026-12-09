@@ -349,6 +349,28 @@ export function seedBoard(now: number): Seed {
   );
 
   recs.push(
+    rec(card(20, "ticket", "building", "failed", "Cache the board snapshot between refreshes", ago(3, 6)), {
+      criteria: [crit(1, "A refresh with no changes does not rebuild the snapshot")],
+      plan: {
+        summary: "Keep the last snapshot keyed by the board version and reuse it when the version is unchanged.",
+        proof_kinds: ["behaviour_or_data"],
+        pr_group: [20],
+        state: "approved",
+        notes: [],
+        approved_at: ago(2, 22),
+      },
+      timeline: [
+        entry(ago(3, 6), { type: "captured" }, "Captured: Cache the board snapshot between refreshes"),
+        entry(ago(2, 22), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+        entry(now - 5 * HOUR, { type: "run_started" }, "Building started in worktree card-20."),
+        entry(now - 5 * HOUR + 600, { type: "run_progress" }, "Editing src/lib/board.tsx."),
+        entry(now - 5 * HOUR + 1500, { type: "run_progress" }, "Running the board scenarios."),
+        entry(now - 2 * HOUR, { type: "recovered" }, "The app closed while this ran; resume or retry."),
+      ],
+    }),
+  );
+
+  recs.push(
     rec(card(19, "spec", "building", "idle", "Harden the webhook endpoint", ago(7)), {
       criteria: [crit(1, "Abuse of one key cannot slow the others")],
     }),

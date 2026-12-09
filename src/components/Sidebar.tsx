@@ -1,4 +1,5 @@
 import {
+  ChartColumnBig,
   Columns3,
   Factory,
   Inbox,
@@ -43,6 +44,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { view: "kanban", label: "Kanban", icon: Columns3, shortcut: "g k" },
       { view: "specs", label: "Specs", icon: Layers, shortcut: "g s" },
+      { view: "activity", label: "Activity", icon: ChartColumnBig, shortcut: "g a" },
     ],
   },
   { label: "Improve", items: [{ view: "retro", label: "Retro", icon: Repeat2, shortcut: "g t" }] },
