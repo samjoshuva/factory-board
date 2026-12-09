@@ -3,11 +3,30 @@ use serde::{Deserialize, Serialize};
 /// A card is the board's view of one GitHub issue; its id is the issue number.
 pub type CardId = u64;
 
-/// The column a card is in. Only the phases needed so far; later tickets add more.
+/// The column a card is in. Resting: Inbox, Ready, Review. Working: Planning, Building,
+/// Proving. Terminal: Shipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
-    Idea,
+    Inbox,
+    Planning,
+    Ready,
+    Building,
+    Proving,
+    Review,
+    Shipped,
+}
+
+/// A card's condition inside its phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Idle,
+    Running,
+    NeedsYou,
+    Failed,
+    Blocked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +34,8 @@ pub struct Card {
     pub id: CardId,
     pub title: String,
     pub phase: Phase,
+    #[serde(default)]
+    pub status: Status,
     /// Unix seconds, from the injected clock.
     pub created_at: u64,
 }
@@ -23,6 +44,17 @@ pub struct Card {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardState {
     pub cards: Vec<Card>,
+}
+
+/// The queue on the Morning review screen. Each card is in at most one group; blocked
+/// cards and cards that are idle outside Inbox and Ready are not in the queue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MorningReview {
+    pub needs_you: Vec<Card>,
+    pub failed: Vec<Card>,
+    pub inbox_ideas: Vec<Card>,
+    pub ready: Vec<Card>,
+    pub running: Vec<Card>,
 }
 
 /// Everything a client can ask the engine to do.

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, Store};
-use crate::{BoardState, Card, Command, EngineError, Event, Phase};
+use crate::{BoardState, Card, Command, EngineError, Event, MorningReview, Phase, Status};
 
 /// The injected adapters.
 #[derive(Clone)]
@@ -29,6 +29,23 @@ impl Engine {
         &self.state
     }
 
+    /// The Morning review queue, derived from the board. Status wins over phase.
+    pub fn morning_review(&self) -> MorningReview {
+        let mut review = MorningReview::default();
+        for card in &self.state.cards {
+            let group = match (card.status, card.phase) {
+                (Status::NeedsYou, _) => &mut review.needs_you,
+                (Status::Failed, _) => &mut review.failed,
+                (Status::Running, _) => &mut review.running,
+                (Status::Idle, Phase::Inbox) => &mut review.inbox_ideas,
+                (Status::Idle, Phase::Ready) => &mut review.ready,
+                _ => continue,
+            };
+            group.push(card.clone());
+        }
+        review
+    }
+
     /// The single entry point: apply a command, persist, return the events it caused.
     /// On error the state is unchanged.
     pub fn dispatch(&mut self, command: Command) -> Result<Vec<Event>, EngineError> {
@@ -50,7 +67,8 @@ impl Engine {
                 let card = Card {
                     id,
                     title,
-                    phase: Phase::Idea,
+                    phase: Phase::Inbox,
+                    status: Status::Idle,
                     created_at: self.ports.clock.now_unix(),
                 };
                 next.cards.push(card.clone());

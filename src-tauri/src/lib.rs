@@ -1,12 +1,16 @@
 //! Thin Tauri shell. It owns no behaviour: it holds one `Engine` and exposes
-//! `dispatch` and `board_state` to the UI. Real adapters replace the fakes here
-//! as later tickets land.
+//! `dispatch`, `board_state` and `morning_review` to the UI. Real adapters replace the
+//! fakes here as later tickets land (store is real; GitHub is a local stand-in).
 
-use std::sync::Mutex;
+mod file_store;
+
+use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{BoardState, Command, Engine, Event};
-use tauri::State;
+use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview};
+use tauri::{Manager, State};
+
+use file_store::{FileStore, LocalIssues};
 
 struct AppEngine(Mutex<Engine>);
 
@@ -20,12 +24,33 @@ fn board_state(engine: State<AppEngine>) -> BoardState {
     engine.0.lock().unwrap().state().clone()
 }
 
+#[tauri::command]
+fn morning_review(engine: State<AppEngine>) -> MorningReview {
+    engine.0.lock().unwrap().morning_review()
+}
+
 pub fn run() {
-    // Scaffold: fakes until the real adapters exist.
-    let engine = Engine::new(Fakes::new().ports(0)).expect("engine starts");
     tauri::Builder::default()
-        .manage(AppEngine(Mutex::new(engine)))
-        .invoke_handler(tauri::generate_handler![dispatch, board_state])
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let mut ports = Fakes::new().ports(0);
+            ports.store = Arc::new(FileStore::new(dir.join("board.json")));
+            ports.github = Arc::new(LocalIssues::new(dir.join("issue-counter")));
+            ports.clock = Arc::new(SystemClock);
+            app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");
+}
+
+struct SystemClock;
+impl factory_board_engine::ports::Clock for SystemClock {
+    fn now_unix(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
 }

@@ -11,4 +11,6 @@ pub mod ports;
 mod types;
 
 pub use engine::{Engine, Ports};
-pub use types::{BoardState, Card, CardId, Command, EngineError, Event, Phase};
+pub use types::{
+    BoardState, Card, CardId, Command, EngineError, Event, MorningReview, Phase, Status,
+};
