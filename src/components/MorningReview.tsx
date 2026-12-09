@@ -12,6 +12,7 @@ const GROUPS: { key: keyof Review; label: string; empty: string }[] = [
   { key: "failed", label: "Failed", empty: "Nothing has failed." },
   { key: "inbox_ideas", label: "Inbox ideas", empty: "No ideas in the inbox." },
   { key: "ready", label: "Ready", empty: "Nothing is ready to build." },
+  { key: "in_review", label: "In review", empty: "Nothing is waiting for review." },
   { key: "running", label: "Running", empty: "Nothing is running." },
 ];
 

@@ -5,10 +5,38 @@ use crate::connect;
 use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, RepoFiles, Store};
 use crate::{
     BoardState, BodyChoice, Card, CardId, CardKind, Command, EngineError, Event, IssueMirror,
-    IssueState, MorningReview, Phase, SpecProgress, Status, Write,
+    IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase, SpecProgress, Status,
+    TimelineEntry, TimelineKind, Write,
 };
 
 /// The label that marks an issue as a captured thought. Removed from GitHub on import.
+/// The phases in board order.
+const PHASES: [Phase; 7] = [
+    Phase::Inbox,
+    Phase::Planning,
+    Phase::Ready,
+    Phase::Building,
+    Phase::Proving,
+    Phase::Review,
+    Phase::Shipped,
+];
+
+/// Why an agent may not make this move, or None if it may. Agents go forward along
+/// the edges below; Proving back to Building is the one way back. Three edges are gates
+/// and need the founder.
+fn agent_refusal(from: Phase, to: Phase) -> Option<String> {
+    use Phase::*;
+    match (from, to) {
+        (Planning, Ready) | (Proving, Review) | (Review, Shipped) => {
+            Some(format!("{from:?} to {to:?} is a gate: only the founder can approve it"))
+        }
+        (Inbox, Planning) | (Ready, Building) | (Building, Proving) | (Proving, Building) => None,
+        _ => Some(format!(
+            "agents move cards forward along allowed edges only (and Proving back to Building); {from:?} to {to:?} is not one"
+        )),
+    }
+}
+
 const INBOX_LABEL: &str = "inbox";
 
 /// The injected adapters.
@@ -61,11 +89,32 @@ impl Engine {
                 (Status::Running, _) => &mut review.running,
                 (Status::Idle, Phase::Inbox) => &mut review.inbox_ideas,
                 (Status::Idle, Phase::Ready) => &mut review.ready,
+                (Status::Idle, Phase::Review) => &mut review.in_review,
                 _ => continue,
             };
             group.push(card.clone());
         }
         review
+    }
+
+    /// The Kanban view: seven phase columns in order. Specs are not cards in a column.
+    pub fn kanban(&self) -> Kanban {
+        let cards = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
+        Kanban {
+            columns: PHASES
+                .iter()
+                .map(|&phase| KanbanColumn {
+                    phase,
+                    cards: cards().filter(|c| c.phase == phase).cloned().collect(),
+                })
+                .collect(),
+            need_you: cards().filter(|c| c.status == Status::NeedsYou).count(),
+        }
+    }
+
+    /// A card's timeline, oldest first.
+    pub fn timeline(&self, card: CardId) -> &[TimelineEntry] {
+        self.state.timelines.get(&card).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// Progress of every Spec: shipped (closed or in Shipped) of total child cards.
@@ -113,6 +162,29 @@ impl Engine {
 
     fn apply(&mut self, next: &mut BoardState, command: Command) -> Result<Vec<Event>, EngineError> {
         match command {
+            Command::MoveCard { card, to, by } => {
+                let at = self.ports.clock.now_unix();
+                let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else {
+                    return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
+                };
+                let from = c.phase;
+                if from == to {
+                    return Err(EngineError::Invalid(format!("card #{card} is already in {to:?}")));
+                }
+                let refusal = if by == Mover::Agent { agent_refusal(from, to) } else { None };
+                let timeline = next.timelines.entry(card).or_default();
+                if let Some(reason) = refusal {
+                    timeline.push(TimelineEntry {
+                        at,
+                        kind: TimelineKind::MoveRefused { from, to, by, reason: reason.clone() },
+                    });
+                    return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
+                }
+                c.phase = to;
+                c.status = Status::Idle;
+                timeline.push(TimelineEntry { at, kind: TimelineKind::Moved { from, to, by } });
+                Ok(vec![Event::CardMoved { card, from, to, by }])
+            }
             Command::ProposeConfig { repo } => {
                 let draft = connect::draft(self.ports.repo.as_ref(), &repo)?;
                 next.pending_configs.retain(|d| d.repo != repo);

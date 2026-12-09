@@ -27,6 +27,28 @@ export interface MorningReview {
   inbox_ideas: Card[];
   ready: Card[];
   running: Card[];
+  in_review: Card[];
+}
+
+export type Mover = "founder" | "agent";
+
+export interface KanbanColumn {
+  phase: Phase;
+  cards: Card[];
+}
+
+export interface Kanban {
+  columns: KanbanColumn[];
+  need_you: number;
+}
+
+export type TimelineKind =
+  | { type: "moved"; from: Phase; to: Phase; by: Mover }
+  | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string };
+
+export interface TimelineEntry {
+  at: number;
+  kind: TimelineKind;
 }
 
 export interface ConfigDraft {
@@ -41,6 +63,10 @@ export const engine = {
   proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),
   approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
+  kanban: () => invoke<Kanban>("kanban"),
+  timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),
+  moveCard: (card: number, to: Phase) =>
+    invoke("dispatch", { command: { type: "move_card", card, to, by: "founder" } }),
   specs: () => invoke<SpecProgress[]>("specs"),
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),

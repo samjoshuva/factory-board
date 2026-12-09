@@ -64,3 +64,14 @@ holds a secret value or a database that is not on this machine. The wizard is a 
 `ProposeConfig { repo }` drafts a file from `package.json`, `Cargo.toml`, CI workflows and rules files
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
+
+## Moves and the Kanban view
+
+`MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
+it lands idle. An agent (`Mover::Agent`) may only take Inbox to Planning, Ready to Building,
+Building to Proving and Proving back to Building. The gates (Planning to Ready, Proving to
+Review, Review to Shipped) and everything backwards or skipping are refused: the command
+succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
+timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
+recorded there too. `engine.kanban()` gives seven columns in order plus the need-you count;
+idle Review cards also show in the Morning review (`in_review`). Tests: `tests/moves.rs`.

@@ -9,7 +9,7 @@ mod repo_files;
 use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview, SpecProgress};
+use factory_board_engine::{BoardState, Command, Engine, Event, Kanban, MorningReview, SpecProgress, TimelineEntry};
 use tauri::{Manager, State};
 
 use file_store::{FileStore, LocalIssues};
@@ -37,6 +37,16 @@ fn specs(engine: State<AppEngine>) -> Vec<SpecProgress> {
     engine.0.lock().unwrap().specs()
 }
 
+#[tauri::command]
+fn kanban(engine: State<AppEngine>) -> Kanban {
+    engine.0.lock().unwrap().kanban()
+}
+
+#[tauri::command]
+fn timeline(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
+    engine.0.lock().unwrap().timeline(card).to_vec()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -60,7 +70,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review, specs])
+        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review, specs, kanban, timeline])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");
 }

@@ -1,8 +1,16 @@
 import { useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Columns3, Inbox, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConnectRepo } from "@/components/ConnectRepo";
+import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
+
+type View = "review" | "kanban";
+
+const VIEWS: { key: View; label: string; icon: typeof Inbox }[] = [
+  { key: "review", label: "Morning review", icon: Inbox },
+  { key: "kanban", label: "Kanban", icon: Columns3 },
+];
 
 function useTheme() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
@@ -17,11 +25,25 @@ function useTheme() {
 
 export function App() {
   const { dark, toggle } = useTheme();
+  const [view, setView] = useState<View>("review");
   return (
     <div className="flex h-screen flex-col p-2">
       <main className="flex flex-1 flex-col overflow-hidden rounded-lg border bg-background shadow-card">
-        <header className="flex items-center justify-between border-b px-6 py-3">
-          <h1 className="text-lg font-semibold">Morning review</h1>
+        <header className="flex items-center justify-between gap-4 border-b px-6 py-3">
+          <nav aria-label="Views" className="flex items-center gap-1">
+            {VIEWS.map(({ key, label, icon: Icon }) => (
+              <Button
+                key={key}
+                variant={view === key ? "secondary" : "ghost"}
+                size="sm"
+                aria-current={view === key ? "page" : undefined}
+                onClick={() => setView(key)}
+              >
+                <Icon />
+                {label}
+              </Button>
+            ))}
+          </nav>
           <ConnectRepo />
           <Button
             variant="ghost"
@@ -32,7 +54,7 @@ export function App() {
             {dark ? <Sun /> : <Moon />}
           </Button>
         </header>
-        <MorningReview />
+        {view === "review" ? <MorningReview /> : <Kanban />}
       </main>
     </div>
   );

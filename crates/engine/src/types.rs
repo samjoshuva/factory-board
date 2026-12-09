@@ -72,6 +72,48 @@ pub struct BoardState {
     /// Project files drafted by the connect wizard and waiting for approval.
     #[serde(default)]
     pub pending_configs: Vec<ConfigDraft>,
+    /// Per-card timeline of what happened, oldest first. Append-only; moves and refused
+    /// moves are always recorded.
+    #[serde(default)]
+    pub timelines: std::collections::BTreeMap<CardId, Vec<TimelineEntry>>,
+}
+
+/// Who asks for a move. The founder can always move a card; an agent only along allowed edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mover {
+    Founder,
+    Agent,
+}
+
+/// What a timeline entry records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TimelineKind {
+    Moved { from: Phase, to: Phase, by: Mover },
+    /// A move that was asked for and not allowed. The card stayed in `from`.
+    MoveRefused { from: Phase, to: Phase, by: Mover, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    /// Unix seconds, from the injected clock.
+    pub at: u64,
+    pub kind: TimelineKind,
+}
+
+/// One column of the Kanban view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KanbanColumn {
+    pub phase: Phase,
+    pub cards: Vec<Card>,
+}
+
+/// The Kanban view: seven phase columns in order, and how many cards need the founder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kanban {
+    pub columns: Vec<KanbanColumn>,
+    pub need_you: usize,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -161,6 +203,9 @@ pub struct MorningReview {
     pub inbox_ideas: Vec<Card>,
     pub ready: Vec<Card>,
     pub running: Vec<Card>,
+    /// Idle cards in the Review phase: waiting for the founder to merge or send back.
+    #[serde(default)]
+    pub in_review: Vec<Card>,
 }
 
 /// Everything a client can ask the engine to do.
@@ -190,6 +235,9 @@ pub enum Command {
     ProposeConfig { repo: String },
     /// Approve the pending draft for a repo: writes the project file into it.
     ApproveConfig { repo: String },
+    /// Move a card to a phase. The founder can always do this; an agent only moves a card
+    /// forward along an allowed edge (or Proving back to Building), never through a gate.
+    MoveCard { card: CardId, to: Phase, by: Mover },
 }
 
 /// Everything that happened because of a command.
@@ -206,6 +254,9 @@ pub enum Event {
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
+    CardMoved { card: CardId, from: Phase, to: Phase, by: Mover },
+    /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
+    MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
