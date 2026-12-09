@@ -40,6 +40,17 @@ changed on both sides keeps the board's text, holds GitHub's in `body_conflict` 
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
 runs `Sync` every minute. Tests: `tests/github_sync.rs` with `FakeGitHub`.
 
+## Tickets, Specs and dependencies
+
+`PromoteToTicket` needs at least one non-empty criterion and writes them as a numbered list
+under "Acceptance criteria" in the issue body (Idea to Ticket, Inbox to Planning).
+`AddSubIssue` and `AddBlockedBy` queue outbox writes; both GitHub endpoints take the other
+issue's database id, which the mirror learns on each pull (`IssueMirror.database_id`). Pulls
+read parent and blockers back (local edges still in the outbox are kept). A parent of cards
+is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.specs()` gives
+its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
+Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
+
 ## Testing rule
 
 Test only through `dispatch`, `state` and `morning_review` with the fakes (see `tests/scenarios.rs`). Do not

@@ -6,7 +6,7 @@ use factory_board_engine::{
 };
 
 fn card(id: u64, title: &str, phase: Phase, status: Status) -> Card {
-    Card { id, title: title.into(), phase, status, created_at: 0 }
+    Card { id, title: title.into(), phase, status, created_at: 0, kind: Default::default() }
 }
 
 fn titles(cards: &[Card]) -> Vec<&str> {

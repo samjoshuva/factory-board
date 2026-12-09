@@ -92,7 +92,35 @@ impl GitHub for GhCli {
         if !out.status.success() {
             return Err(gh_err(String::from_utf8_lossy(&out.stderr).trim()));
         }
-        parse_list_response(&text)
+        let mut list = parse_list_response(&text)?;
+        // The list only carries a blocker count, so read blockers for issues that have some.
+        if let IssueList::Modified { issues, .. } = &mut list {
+            let counts = blocker_counts(&text);
+            for issue in issues.iter_mut().filter(|i| counts.get(&i.number).copied().unwrap_or(0) > 0) {
+                let url = format!("repos/{repo}/issues/{}/dependencies/blocked_by", issue.number);
+                issue.blocked_by = parse_numbers(&Self::ok(&["api", &url])?);
+            }
+        }
+        Ok(list)
+    }
+
+    fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        Self::ok(&[
+            "api", "--method", "POST", &format!("repos/{repo}/issues/{parent}/sub_issues"), "-F",
+            &format!("sub_issue_id={child_id}"),
+        ])
+        .map(|_| ())
+    }
+
+    fn add_blocked_by(&self, issue: CardId, blocker_id: u64) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        Self::ok(&[
+            "api", "--method", "POST",
+            &format!("repos/{repo}/issues/{issue}/dependencies/blocked_by"), "-F",
+            &format!("issue_id={blocker_id}"),
+        ])
+        .map(|_| ())
     }
 
     fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
@@ -150,6 +178,9 @@ fn parse_list_response(text: &str) -> Result<IssueList, EngineError> {
         .filter_map(|i| {
             Some(RemoteIssue {
                 number: i["number"].as_u64()?,
+                id: i["id"].as_u64().unwrap_or(0),
+                parent: i["parent_issue_url"].as_str().and_then(trailing_number),
+                blocked_by: vec![],
                 title: i["title"].as_str()?.to_string(),
                 body: i["body"].as_str().unwrap_or("").to_string(),
                 labels: i["labels"]
@@ -162,6 +193,31 @@ fn parse_list_response(text: &str) -> Result<IssueList, EngineError> {
         })
         .collect();
     Ok(IssueList::Modified { etag, issues })
+}
+
+fn trailing_number(url: &str) -> Option<u64> {
+    url.rsplit('/').next()?.parse().ok()
+}
+
+/// Issue numbers in a JSON array of issues.
+fn parse_numbers(json: &str) -> Vec<CardId> {
+    serde_json::from_str::<Vec<Value>>(json)
+        .map(|v| v.iter().filter_map(|i| i["number"].as_u64()).collect())
+        .unwrap_or_default()
+}
+
+/// How many blockers each listed issue has, from the list's dependency summary.
+fn blocker_counts(text: &str) -> std::collections::HashMap<u64, u64> {
+    let body = text.split_once("\r\n\r\n").or_else(|| text.split_once("\n\n")).map(|p| p.1).unwrap_or("");
+    serde_json::from_str::<Vec<Value>>(body)
+        .map(|v| {
+            v.iter()
+                .filter_map(|i| {
+                    Some((i["number"].as_u64()?, i["issue_dependencies_summary"]["blocked_by"].as_u64()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -181,5 +237,13 @@ mod tests {
         assert_eq!(issues[0].labels, vec!["inbox".to_string()]);
         assert_eq!(issues[0].state, IssueState::Closed);
         assert_eq!(issues[0].body, "");
+    }
+
+    #[test]
+    fn reads_database_id_and_parent_from_a_list_reply() {
+        let text = "HTTP/2.0 200 OK\nEtag: \"e\"\n\n[{\"number\":7,\"id\":991,\"title\":\"T\",\"body\":\"\",\"state\":\"open\",\"labels\":[],\"parent_issue_url\":\"https://api.github.com/repos/o/r/issues/5\",\"issue_dependencies_summary\":{\"blocked_by\":2}}]";
+        let IssueList::Modified { issues, .. } = parse_list_response(text).unwrap() else { panic!() };
+        assert_eq!((issues[0].id, issues[0].parent), (991, Some(5)));
+        assert_eq!(blocker_counts(text)[&7], 2);
     }
 }

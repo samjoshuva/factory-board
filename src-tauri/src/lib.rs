@@ -8,7 +8,7 @@ mod gh_cli;
 use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview};
+use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview, SpecProgress};
 use tauri::{Manager, State};
 
 use file_store::{FileStore, LocalIssues};
@@ -29,6 +29,11 @@ fn board_state(engine: State<AppEngine>) -> BoardState {
 #[tauri::command]
 fn morning_review(engine: State<AppEngine>) -> MorningReview {
     engine.0.lock().unwrap().morning_review()
+}
+
+#[tauri::command]
+fn specs(engine: State<AppEngine>) -> Vec<SpecProgress> {
+    engine.0.lock().unwrap().specs()
 }
 
 pub fn run() {
@@ -53,7 +58,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review])
+        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review, specs])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");
 }

@@ -23,6 +23,9 @@ impl AgentRunner for FakeAgentRunner {
     }
 }
 
+/// Fake database ids differ from issue numbers, so a write that passes the wrong one fails.
+const DATABASE_ID_OFFSET: u64 = 5000;
+
 /// A fake GitHub repo: issues, labels, ETags and a log of writes. Methods that are not part
 /// of the [`GitHub`] port act as "someone else on GitHub" (the phone, the web UI).
 pub struct FakeGitHub {
@@ -75,6 +78,9 @@ impl FakeGitHub {
         let number = r.issues.len() as CardId + 1;
         r.issues.push(RemoteIssue {
             number,
+            id: DATABASE_ID_OFFSET + number,
+            parent: None,
+            blocked_by: vec![],
             title: title.into(),
             body: body.into(),
             labels: labels.iter().map(|l| l.to_string()).collect(),
@@ -91,6 +97,20 @@ impl FakeGitHub {
     pub fn issue(&self, number: CardId) -> RemoteIssue {
         let r = self.inner.lock().unwrap();
         r.issues.iter().find(|i| i.number == number).expect("no such issue").clone()
+    }
+    /// Someone makes `child` a sub-issue of `parent` on GitHub.
+    pub fn link_sub_issue(&self, parent: CardId, child: CardId) {
+        self.edit(child, |i| i.parent = Some(parent));
+    }
+    /// Someone marks `issue` as blocked by `blocker` on GitHub.
+    pub fn block(&self, issue: CardId, blocker: CardId) {
+        self.edit(issue, |i| i.blocked_by.push(blocker));
+    }
+    pub fn database_id(&self, number: CardId) -> u64 {
+        self.issue(number).id
+    }
+    pub fn parent_of(&self, number: CardId) -> Option<CardId> {
+        self.issue(number).parent
     }
     /// The repo the engine connected to.
     pub fn connected_repo(&self) -> Option<String> {
@@ -162,6 +182,40 @@ impl GitHub for FakeGitHub {
     }
     fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError> {
         self.write(issue, format!("set_body #{issue}"), |i| i.body = body.to_string())
+    }
+    fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        if !r.issues.iter().any(|i| i.number == parent) {
+            return Err(EngineError::GitHub(format!("no issue #{parent}")));
+        }
+        let Some(child) = r.issues.iter_mut().find(|i| i.id == child_id) else {
+            return Err(EngineError::GitHub(format!("no issue has database id {child_id}")));
+        };
+        child.parent = Some(parent);
+        r.writes.push(format!("add_sub_issue #{parent} <- id {child_id}"));
+        r.version += 1;
+        Ok(())
+    }
+    fn add_blocked_by(&self, issue: CardId, blocker_id: u64) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let Some(blocker) = r.issues.iter().find(|i| i.id == blocker_id).map(|i| i.number) else {
+            return Err(EngineError::GitHub(format!("no issue has database id {blocker_id}")));
+        };
+        let Some(target) = r.issues.iter_mut().find(|i| i.number == issue) else {
+            return Err(EngineError::GitHub(format!("no issue #{issue}")));
+        };
+        if !target.blocked_by.contains(&blocker) {
+            target.blocked_by.push(blocker);
+        }
+        r.writes.push(format!("add_blocked_by #{issue} <- id {blocker_id}"));
+        r.version += 1;
+        Ok(())
     }
 }
 

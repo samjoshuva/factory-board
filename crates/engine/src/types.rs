@@ -29,6 +29,26 @@ pub enum Status {
     Blocked,
 }
 
+/// What kind of card this is. A Spec is a parent issue: it is kept on the board for its
+/// rollup but is never shown as a card in a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    #[default]
+    Idea,
+    Ticket,
+    Spec,
+}
+
+/// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecProgress {
+    pub id: CardId,
+    pub title: String,
+    pub shipped: usize,
+    pub total: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
     pub id: CardId,
@@ -36,6 +56,8 @@ pub struct Card {
     pub phase: Phase,
     #[serde(default)]
     pub status: Status,
+    #[serde(default)]
+    pub kind: CardKind,
     /// Unix seconds, from the injected clock.
     pub created_at: u64,
 }
@@ -61,6 +83,16 @@ pub enum IssueState {
 /// The GitHub-side fields of one card, mirrored locally.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct IssueMirror {
+    /// GitHub's database id, which the sub-issue and dependency write endpoints take.
+    /// Zero until the first pull has seen the issue.
+    #[serde(default)]
+    pub database_id: u64,
+    /// The parent issue (the Spec this belongs to), by issue number.
+    #[serde(default)]
+    pub parent: Option<CardId>,
+    /// Issues that must close first, by issue number.
+    #[serde(default)]
+    pub blocked_by: Vec<CardId>,
     pub state: IssueState,
     /// Labels on the issue, never including the `inbox` transport label.
     pub labels: Vec<String>,
@@ -80,6 +112,10 @@ pub enum Write {
     AddLabel { issue: CardId, label: String },
     RemoveLabel { issue: CardId, label: String },
     SetBody { issue: CardId, body: String },
+    /// Make `child` a sub-issue of `parent` (sent with the child's database id).
+    AddSubIssue { parent: CardId, child: CardId },
+    /// Make `blocker` block `issue` (sent with the blocker's database id).
+    AddBlockedBy { issue: CardId, blocker: CardId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -90,6 +126,10 @@ pub struct GithubSync {
     pub etag: Option<String>,
     pub outbox: Vec<Write>,
     pub issues: std::collections::BTreeMap<CardId, IssueMirror>,
+    /// Open or closed for every issue seen on the last pull, cards or not (blockers may
+    /// be issues that are not cards).
+    #[serde(default)]
+    pub issue_states: std::collections::BTreeMap<CardId, IssueState>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -127,6 +167,13 @@ pub enum Command {
     AddLabel { card: CardId, label: String },
     /// Settle a flagged body conflict.
     ResolveBodyConflict { card: CardId, keep: BodyChoice },
+    /// Promote an Idea to a Ticket. Needs at least one acceptance criterion; they are
+    /// written into the issue body as a numbered list.
+    PromoteToTicket { card: CardId, criteria: Vec<String> },
+    /// Make `child` a sub-issue of `parent`; the parent becomes a Spec.
+    AddSubIssue { parent: CardId, child: CardId },
+    /// `blocker` must close before `card` can start.
+    AddBlockedBy { card: CardId, blocker: CardId },
 }
 
 /// Everything that happened because of a command.

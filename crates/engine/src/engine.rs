@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, Store};
 use crate::{
-    BoardState, BodyChoice, Card, CardId, Command, EngineError, Event, IssueMirror, MorningReview,
-    Phase, Status, Write,
+    BoardState, BodyChoice, Card, CardId, CardKind, Command, EngineError, Event, IssueMirror,
+    IssueState, MorningReview, Phase, SpecProgress, Status, Write,
 };
 
 /// The label that marks an issue as a captured thought. Removed from GitHub on import.
@@ -40,7 +40,7 @@ impl Engine {
     /// The Morning review queue, derived from the board. Status wins over phase.
     pub fn morning_review(&self) -> MorningReview {
         let mut review = MorningReview::default();
-        for card in &self.state.cards {
+        for card in self.state.cards.iter().filter(|c| c.kind != CardKind::Spec) {
             let group = match (card.status, card.phase) {
                 (Status::NeedsYou, _) => &mut review.needs_you,
                 (Status::Failed, _) => &mut review.failed,
@@ -54,11 +54,44 @@ impl Engine {
         review
     }
 
+    /// Progress of every Spec: shipped (closed or in Shipped) of total child cards.
+    /// Specs are not cards in a column; this is how a client shows them.
+    pub fn specs(&self) -> Vec<SpecProgress> {
+        let issues = &self.state.github.issues;
+        self.state
+            .cards
+            .iter()
+            .filter(|c| c.kind == CardKind::Spec)
+            .map(|spec| {
+                let children: Vec<&Card> = self
+                    .state
+                    .cards
+                    .iter()
+                    .filter(|c| issues.get(&c.id).is_some_and(|m| m.parent == Some(spec.id)))
+                    .collect();
+                let shipped = children
+                    .iter()
+                    .filter(|c| {
+                        c.phase == Phase::Shipped
+                            || issues.get(&c.id).is_some_and(|m| m.state == IssueState::Closed)
+                    })
+                    .count();
+                SpecProgress {
+                    id: spec.id,
+                    title: spec.title.clone(),
+                    shipped,
+                    total: children.len(),
+                }
+            })
+            .collect()
+    }
+
     /// The single entry point: apply a command, persist, return the events it caused.
     /// On error the state is unchanged.
     pub fn dispatch(&mut self, command: Command) -> Result<Vec<Event>, EngineError> {
         let mut next = self.state.clone();
         let events = self.apply(&mut next, command)?;
+        Self::refresh_derived(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
         Ok(events)
@@ -81,6 +114,7 @@ impl Engine {
                     title,
                     phase: Phase::Inbox,
                     status: Status::Idle,
+                    kind: CardKind::Idea,
                     created_at: self.ports.clock.now_unix(),
                 };
                 next.cards.push(card.clone());
@@ -118,6 +152,56 @@ impl Engine {
                 next.github.outbox.push(Write::AddLabel { issue: card, label });
                 Ok(vec![])
             }
+            Command::PromoteToTicket { card, criteria } => {
+                let criteria: Vec<String> =
+                    criteria.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+                if criteria.is_empty() {
+                    return Err(EngineError::Invalid(
+                        "a ticket needs at least one acceptance criterion".into(),
+                    ));
+                }
+                let is_idea = next.cards.iter().any(|c| c.id == card && c.kind == CardKind::Idea);
+                if !is_idea {
+                    return Err(EngineError::Invalid("only an idea can be promoted".into()));
+                }
+                let mirror = Self::mirror_mut(next, card)?;
+                let list: Vec<String> =
+                    criteria.iter().enumerate().map(|(i, c)| format!("{}. {c}", i + 1)).collect();
+                let section = format!("## Acceptance criteria\n{}", list.join("\n"));
+                mirror.body =
+                    if mirror.body.trim().is_empty() { section } else { format!("{}\n\n{section}", mirror.body.trim_end()) };
+                let body = mirror.body.clone();
+                next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
+                next.github.outbox.push(Write::SetBody { issue: card, body });
+                let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
+                c.kind = CardKind::Ticket;
+                c.phase = Phase::Planning;
+                Ok(vec![])
+            }
+            Command::AddSubIssue { parent, child } => {
+                if parent == child {
+                    return Err(EngineError::Invalid("a card cannot be its own parent".into()));
+                }
+                Self::mirror_mut(next, parent)?;
+                let m = Self::mirror_mut(next, child)?;
+                if m.parent != Some(parent) {
+                    m.parent = Some(parent);
+                    next.github.outbox.push(Write::AddSubIssue { parent, child });
+                }
+                Ok(vec![])
+            }
+            Command::AddBlockedBy { card, blocker } => {
+                if card == blocker {
+                    return Err(EngineError::Invalid("a card cannot block itself".into()));
+                }
+                Self::mirror_mut(next, blocker)?;
+                let m = Self::mirror_mut(next, card)?;
+                if !m.blocked_by.contains(&blocker) {
+                    m.blocked_by.push(blocker);
+                    next.github.outbox.push(Write::AddBlockedBy { issue: card, blocker });
+                }
+                Ok(vec![])
+            }
             Command::ResolveBodyConflict { card, keep } => {
                 let mirror = Self::mirror_mut(next, card)?;
                 let Some(theirs) = mirror.body_conflict.take() else {
@@ -130,6 +214,41 @@ impl Engine {
                     next.github.outbox.push(Write::SetBody { issue: card, body });
                 }
                 Ok(vec![])
+            }
+        }
+    }
+
+    /// GitHub's database id for an issue; unknown until a pull has seen it.
+    fn database_id(next: &BoardState, issue: CardId) -> Result<u64, EngineError> {
+        match next.github.issues.get(&issue).map(|m| m.database_id) {
+            Some(id) if id != 0 => Ok(id),
+            _ => Err(EngineError::GitHub(format!(
+                "issue #{issue} has no GitHub id yet; it is read on the next pull"
+            ))),
+        }
+    }
+
+    /// Recompute what follows from the mirror: parents become Specs, and a card with an open
+    /// blocker is blocked until the blocker closes.
+    fn refresh_derived(next: &mut BoardState) {
+        let parents: Vec<CardId> = next.github.issues.values().filter_map(|m| m.parent).collect();
+        let github = &next.github;
+        let blocker_open = |b: &CardId| {
+            let state = github.issue_states.get(b).or_else(|| github.issues.get(b).map(|m| &m.state));
+            state != Some(&IssueState::Closed)
+        };
+        for card in next.cards.iter_mut() {
+            if parents.contains(&card.id) {
+                card.kind = CardKind::Spec;
+            }
+            if card.kind == CardKind::Spec {
+                continue;
+            }
+            let open = github.issues.get(&card.id).is_some_and(|m| m.blocked_by.iter().any(blocker_open));
+            match (open, card.status) {
+                (true, Status::Idle) => card.status = Status::Blocked,
+                (false, Status::Blocked) => card.status = Status::Idle,
+                _ => {}
             }
         }
     }
@@ -162,6 +281,8 @@ impl Engine {
         let mut imported = 0;
 
         if let IssueList::Modified { etag, issues } = list {
+            next.github.issue_states = issues.iter().map(|i| (i.number, i.state)).collect();
+            let remotes = issues.clone();
             for remote in issues {
                 let id = remote.number;
                 let labels: Vec<String> =
@@ -175,6 +296,22 @@ impl Engine {
                     });
                     // GitHub wins open or closed.
                     mirror.state = remote.state;
+                    mirror.database_id = remote.id;
+                    // Edges: GitHub's view, plus any local edge still waiting in the outbox.
+                    let pending_parent = next.github.outbox.iter().find_map(|w| match w {
+                        Write::AddSubIssue { parent, child } if *child == id => Some(*parent),
+                        _ => None,
+                    });
+                    mirror.parent = pending_parent.or(remote.parent);
+                    let mut blockers = remote.blocked_by.clone();
+                    for w in &next.github.outbox {
+                        if let Write::AddBlockedBy { issue, blocker } = w {
+                            if *issue == id && !blockers.contains(blocker) {
+                                blockers.push(*blocker);
+                            }
+                        }
+                    }
+                    mirror.blocked_by = blockers;
                     // Labels are unioned; local additions are pushed by the outbox.
                     for l in labels {
                         if !mirror.labels.contains(&l) {
@@ -201,12 +338,16 @@ impl Engine {
                         title: remote.title.clone(),
                         phase: Phase::Inbox,
                         status: Status::Idle,
+                        kind: CardKind::Idea,
                         created_at: self.ports.clock.now_unix(),
                     };
                     next.cards.push(card.clone());
                     next.github.issues.insert(
                         id,
                         IssueMirror {
+                            database_id: remote.id,
+                            parent: remote.parent,
+                            blocked_by: remote.blocked_by.clone(),
                             state: remote.state,
                             labels,
                             body: remote.body.clone(),
@@ -219,6 +360,35 @@ impl Engine {
                     imported += 1;
                 }
             }
+            // A parent of a card that is not a card yet is a Spec: keep it for its rollup.
+            let parents: Vec<CardId> =
+                next.github.issues.values().filter_map(|m| m.parent).collect();
+            for p in parents {
+                if next.cards.iter().any(|c| c.id == p) {
+                    continue;
+                }
+                if let Some(remote) = remotes.iter().find(|r| r.number == p) {
+                    next.cards.push(Card {
+                        id: p,
+                        title: remote.title.clone(),
+                        phase: Phase::Inbox,
+                        status: Status::Idle,
+                        kind: CardKind::Spec,
+                        created_at: self.ports.clock.now_unix(),
+                    });
+                    next.github.issues.insert(
+                        p,
+                        IssueMirror {
+                            database_id: remote.id,
+                            state: remote.state,
+                            labels: remote.labels.iter().filter(|l| *l != INBOX_LABEL).cloned().collect(),
+                            body: remote.body.clone(),
+                            synced_body: remote.body.clone(),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
             next.github.etag = etag;
         }
 
@@ -228,6 +398,11 @@ impl Engine {
                 Write::AddLabel { issue, label } => self.ports.github.add_label(*issue, label),
                 Write::RemoveLabel { issue, label } => self.ports.github.remove_label(*issue, label),
                 Write::SetBody { issue, body } => self.ports.github.set_body(*issue, body),
+                Write::AddSubIssue { parent, child } => {
+                    Self::database_id(next, *child).and_then(|id| self.ports.github.add_sub_issue(*parent, id))
+                }
+                Write::AddBlockedBy { issue, blocker } => Self::database_id(next, *blocker)
+                    .and_then(|id| self.ports.github.add_blocked_by(*issue, id)),
             };
             match sent {
                 Ok(()) => {

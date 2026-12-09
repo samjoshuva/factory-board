@@ -28,6 +28,12 @@ pub const NOT_SIGNED_IN: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteIssue {
     pub number: CardId,
+    /// GitHub's database id (not the issue number).
+    pub id: u64,
+    /// Parent issue number, if this is a sub-issue.
+    pub parent: Option<CardId>,
+    /// Issue numbers of the issues blocking this one (open or closed).
+    pub blocked_by: Vec<CardId>,
     pub title: String,
     pub body: String,
     pub labels: Vec<String>,
@@ -55,6 +61,10 @@ pub trait GitHub: Send + Sync {
     fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError>;
     fn remove_label(&self, issue: CardId, label: &str) -> Result<(), EngineError>;
     fn set_body(&self, issue: CardId, body: &str) -> Result<(), EngineError>;
+    /// Add a sub-issue to `parent`. GitHub takes the child's database id, not its number.
+    fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError>;
+    /// Mark `issue` as blocked by another issue, given by database id.
+    fn add_blocked_by(&self, issue: CardId, blocker_id: u64) -> Result<(), EngineError>;
 }
 
 /// Durable board state.
