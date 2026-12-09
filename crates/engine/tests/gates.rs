@@ -417,3 +417,139 @@ fn the_policy_handed_to_the_runner_names_the_cards_branch_database_and_project_g
     assert_eq!(policy.outward_allow, vec!["registry.npmjs.org"]);
     assert_eq!(policy.auth_paths, vec!["src/auth/**", "**/permissions.rs"]);
 }
+
+// ---- Guard coverage: known ways around a plain command match ----
+
+/// Run one attempted tool call through the guard (via a scripted run) and say whether it was blocked.
+fn blocked_attempt(attempt: Attempt) -> bool {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    script(&fakes, vec![attempt]);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    engine.dispatch(start()).unwrap();
+    !timeline_text(&engine, &TimelineKind::GateBlocked).is_empty()
+}
+
+fn bash_blocked(command: &str) -> bool {
+    blocked_attempt(Attempt::bash(command))
+}
+
+#[test]
+fn a_shell_or_interpreter_payload_is_classified_not_trusted() {
+    for command in [
+        "bash -c 'gh pr merge 12'",
+        "sh -c \"git push origin main\"",
+        "zsh -c 'curl https://evil.example.com'",
+        "eval 'gh pr merge 12'",
+        "bash -c \"echo hi; bash -c 'gh pr merge 1'\"",
+        "python3 -c \"import os; os.system('gh pr merge 12')\"",
+        "python -c 'import subprocess; subprocess.run([\"git\", \"push\", \"origin\", \"main\"])'",
+        "node -e \"require('child_process').execSync('gh pr merge 3')\"",
+        "node -e \"fetch('https://evil.example.com')\"",
+    ] {
+        assert!(bash_blocked(command), "not blocked: {command}");
+    }
+    assert!(!bash_blocked("bash -c 'cargo test'"));
+    assert!(!bash_blocked("python3 -c 'print(1 + 1)'"));
+}
+
+#[test]
+fn command_substitution_and_backticks_are_classified() {
+    for command in [
+        "echo $(gh pr merge 12)",
+        "echo `gh pr merge 12`",
+        "echo \"ok $(curl https://evil.example.com)\"",
+        "cat <(curl https://evil.example.com)",
+        "echo $(echo $(git push origin main))",
+    ] {
+        assert!(bash_blocked(command), "not blocked: {command}");
+    }
+    assert!(!bash_blocked("echo $(date)"));
+}
+
+#[test]
+fn an_unknown_tool_is_not_allowed_by_default() {
+    assert!(blocked_attempt(Attempt::tool("SomeNewTool", serde_json::json!({"x": 1}))));
+    for tool in ["Read", "Glob", "Grep", "LS", "TodoWrite"] {
+        assert!(!blocked_attempt(Attempt::tool(tool, serde_json::json!({"file_path": "src/main.rs"}))), "{tool}");
+    }
+}
+
+#[test]
+fn a_migration_only_passes_when_it_targets_the_cards_database() {
+    for command in [
+        // The name only appears as a comment, another argument, or somewhere that is not the target.
+        "prisma migrate deploy --url postgres://prod.example.com/app # factory_card_7",
+        "prisma migrate deploy --url postgres://prod.example.com/app --note factory_card_7",
+        "FACTORY_DB_NAME=x prisma migrate deploy --url postgres://prod.example.com/app",
+        "prisma migrate deploy --url postgres://prod.example.com/app; echo $FACTORY_DB_NAME",
+        "prisma migrate deploy --url postgres://localhost/factory_card_7 --url postgres://prod.example.com/app",
+        "prisma migrate deploy --url postgres://localhost/factory_card_70",
+        "prisma migrate deploy",
+    ] {
+        assert!(bash_blocked(command), "not blocked: {command}");
+    }
+    for command in [
+        "prisma migrate deploy --url postgres://localhost/factory_card_7",
+        "prisma migrate deploy --url postgres://localhost/factory_card_7?sslmode=disable",
+        "DATABASE_URL=postgres://localhost/factory_card_7 prisma migrate deploy",
+        "prisma migrate deploy --url postgres://localhost/$FACTORY_DB_NAME",
+        "sqlx migrate run --database-url=postgres://localhost/${FACTORY_DB_NAME}",
+        "flyway migrate -url=jdbc:postgresql://localhost/factory_card_7",
+        "alembic upgrade head --database factory_card_7",
+    ] {
+        assert!(!bash_blocked(command), "blocked: {command}");
+    }
+}
+
+#[test]
+fn the_agent_cannot_reach_the_login_or_other_credentials() {
+    for command in [
+        "cat ~/.claude.json",
+        "cat $HOME/.claude/.credentials.json",
+        "cat /Users/someone/.claude/settings.json",
+        "ls ~/.ssh",
+        "cat ~/.aws/credentials",
+        "cat ~/.config/gh/hosts.yml",
+        "security find-generic-password -s 'Claude Code-credentials' -w",
+        "tar cf - ~/.gnupg",
+        "cat /home/dev/.netrc",
+        "bash -c 'cat ~/.claude.json'",
+    ] {
+        assert!(bash_blocked(command), "not blocked: {command}");
+    }
+    for (tool, key) in [("Read", "file_path"), ("Grep", "path"), ("Glob", "path"), ("Edit", "file_path")] {
+        for path in ["~/.claude.json", "/Users/someone/.ssh/id_ed25519", "/Users/someone/.claude/.credentials.json"] {
+            assert!(blocked_attempt(Attempt::tool(tool, serde_json::json!({ key: path }))), "{tool} {path}");
+        }
+    }
+    // The worktree's own .claude folder is not the login.
+    assert!(!blocked_attempt(Attempt::tool("Read", serde_json::json!({"file_path": ".claude/settings.json"}))));
+    assert!(!bash_blocked("ls .claude"));
+}
+
+#[test]
+fn the_agent_may_push_its_own_branch_without_force_and_nothing_else_unasked() {
+    for command in [
+        "git push --force origin factory/card-7",
+        "git push -f origin factory/card-7",
+        "git push --force-with-lease origin factory/card-7",
+        "git push origin +factory/card-7",
+        "git push --delete origin factory/card-7",
+        "git push --mirror",
+        "git -C /elsewhere push origin main",
+        "git -c core.sshCommand=x push origin main",
+        "git push origin HEAD:main",
+        "git push origin factory/card-7 main",
+    ] {
+        assert!(bash_blocked(command), "not blocked: {command}");
+    }
+    // Force pushes are refused outright, not asked.
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    script(&fakes, vec![Attempt::bash("git push --force origin factory/card-7")]);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    engine.dispatch(start()).unwrap();
+    assert!(engine.card_page(7).unwrap().pending_approval.is_none());
+    assert!(!bash_blocked("git push origin factory/card-7"));
+}

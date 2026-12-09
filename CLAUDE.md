@@ -13,7 +13,7 @@ Desktop board (Tauri v2 + React + Tailwind + shadcn, Rust engine). Words are fix
 - `crates/engine`: all behaviour. One interface: `Engine::dispatch(Command) -> Vec<Event>` and `Engine::state() -> &BoardState`. Agent runner, GitHub, store, clock and proof folder are adapter traits (`ports.rs`) with in-memory fakes (`fakes/`). Details in `crates/engine/README.md`.
 - `src-tauri`: thin shell. Holds one `Engine`, exposes `dispatch` and `board_state` as Tauri commands. No behaviour here.
 - `src`: React UI. A thin client; it never decides board rules.
-- Test only through the engine interface with the fakes. See `crates/engine/README.md`.
+- Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `timeline`, `morning_review`, ...) with the fakes. See `crates/engine/README.md`.
 
 ## Design rules
 

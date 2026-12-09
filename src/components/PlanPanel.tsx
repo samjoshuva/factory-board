@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { engine, type CardPage as Page, type ProofKind } from "@/lib/engine";
 
-export const REPO_KEY = "factory-board.repo-folder";
+import { useRepoFolder } from "@/lib/repoFolder";
 
 const PROOF_LABEL: Record<ProofKind, string> = {
   ui: "UI",
@@ -30,7 +30,7 @@ export function PlanPanel({
 }) {
   const { card, plan } = page;
   const [note, setNote] = useState("");
-  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? "");
+  const { repo, setRepo, folder, save } = useRepoFolder();
   const [busy, setBusy] = useState(false);
 
   if (!plan && card.phase !== "planning") return null;
@@ -49,12 +49,12 @@ export function PlanPanel({
   };
 
   const planIt = () => {
-    if (!repo.trim()) {
+    if (!folder) {
       onError("Enter the local folder of this repo first, so the planning agent can read it.");
       return;
     }
-    localStorage.setItem(REPO_KEY, repo.trim());
-    void run(() => engine.planCard(card.id, repo.trim()), "Could not start planning");
+    save();
+    void run(() => engine.planCard(card.id, folder), "Could not start planning");
   };
 
   const planning = card.phase === "planning";

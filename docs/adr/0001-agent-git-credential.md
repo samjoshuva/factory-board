@@ -52,6 +52,8 @@ asks before `git push` of any branch except the card's and denies pushing the ba
      out for the agent although `HOME` is passed through (`pr::AGENT_GH_CONFIG_DIR`).
    - The agent's settings allow no merge command and none of the variables above; the gate
      denies `gh pr merge` outright (not approvable) and asks the founder before `gh pr create`.
+     The gate asks before `git push` of any branch but the card's own, and denies pushing the base
+     branch and any force, delete or mirror push (the guard's `classify_push`).
      Tests: `crates/engine/tests/pull_request.rs` (credential scenario) and
      `src-tauri/src/gate_hook.rs` (settings).
 
@@ -75,6 +77,18 @@ merge. Still to confirm on the first real repo (dpaperwork):
 Until that is confirmed, the guard (the gate refuses pushing the base branch and force pushes)
 is the only enforced limit on the agent's branch, and v1 avoids the question by giving the
 agent no push credential.
+
+## Residual risk: the Claude login and `HOME`
+
+The agent runs as the founder's OS user with `HOME` passed through, because `claude` finds its
+own login there (`~/.claude`, `~/.claude.json`, the macOS keychain item). Giving it a different
+`HOME` would sign it out, so that is not an option. What stops the agent reading the login is a
+fence, not a wall: Claude Code deny rules (`Read(~/.claude/**)`, `Read(~/.claude.json)`,
+`Read(~/.ssh/**)`, ... which Claude Code also applies to `cat`/`head`/`tail`/`sed`/`tee`) plus the
+guard's text check on Bash commands and tool paths. A script the agent writes and runs that opens
+those files itself, or a `cd ~` followed by a relative path, is not seen. The same holds for the
+deploy key if it is ever provisioned. If this is not acceptable, the next step is an OS-level
+sandbox (`sandbox.filesystem.denyRead`), which is not built.
 
 ## Consequences
 

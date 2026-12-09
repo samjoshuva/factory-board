@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, History, Play, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { REPO_KEY } from "@/components/PlanPanel";
+import { readRepoFolder } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 import { engine, type CardPage, type Proposal, type ProposalTarget, type Verdict } from "@/lib/engine";
 
@@ -41,7 +41,7 @@ export function RunRetroButton({ variant = "ghost" }: { variant?: "ghost" | "sec
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const run = async () => {
-    const repo = (localStorage.getItem(REPO_KEY) ?? "").trim();
+    const repo = readRepoFolder();
     if (!repo) {
       setNote("Enter the local folder of your repo on a Plan panel first, so the Retro knows the project.");
       return;

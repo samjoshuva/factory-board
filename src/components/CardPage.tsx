@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { PlanPanel, REPO_KEY } from "@/components/PlanPanel";
+import { useRepoFolder } from "@/lib/repoFolder";
+import { PlanPanel } from "@/components/PlanPanel";
 import { ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { RetroPanel } from "@/components/RetroPanel";
@@ -78,19 +79,19 @@ function ApprovalPanel({
   onDecided: () => void;
   onError: (message: string) => void;
 }) {
-  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? "");
+  const { repo, setRepo, folder, save } = useRepoFolder();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
   const decide = async (decision: GateDecision) => {
-    if (!repo.trim()) {
+    if (!folder) {
       onError("Enter the local folder of this repo first, so the run can continue where it stopped.");
       return;
     }
     setBusy(true);
     try {
-      localStorage.setItem(REPO_KEY, repo.trim());
-      await engine.decideGate(cardId, repo.trim(), decision);
+      save();
+      await engine.decideGate(cardId, folder, decision);
       setNote("");
       onDecided();
     } catch (err) {

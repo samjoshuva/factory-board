@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CardPage } from "@/components/CardPage";
-import { REPO_KEY } from "@/components/PlanPanel";
+import { useRepoFolder } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 import { engine, type Card, type MorningReview as Review, type SpecProgress } from "@/lib/engine";
 
@@ -25,7 +25,7 @@ export function MorningReview() {
   const [criteria, setCriteria] = useState("");
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? "");
+  const { repo, setRepo, folder, save } = useRepoFolder();
 
   const load = useCallback(async () => {
     try {
@@ -63,13 +63,13 @@ export function MorningReview() {
   };
 
   const runBuilder = async () => {
-    if (!repo.trim()) {
+    if (!folder) {
       setError("Enter the local folder of this repo first, so the builder knows where to build.");
       return;
     }
     try {
-      localStorage.setItem(REPO_KEY, repo.trim());
-      const started = await engine.runBuilder(repo.trim());
+      save();
+      const started = await engine.runBuilder(folder);
       setError(
         started.length === 0
           ? "The builder started nothing: no Ready card is free (blocked, or the concurrency limit is reached)."

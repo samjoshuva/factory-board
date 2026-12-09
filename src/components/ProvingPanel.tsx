@@ -3,7 +3,7 @@ import { CheckCircle2, CircleSlash, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { REPO_KEY } from "@/components/PlanPanel";
+import { useRepoFolder } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 import { engine, type CardPage, type CheckResult, type ResultStatus } from "@/lib/engine";
 
@@ -101,21 +101,21 @@ export function ProvingPanel({
   onError: (message: string) => void;
 }) {
   const { card, proving, criteria } = page;
-  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? "");
+  const { repo, setRepo, folder, save } = useRepoFolder();
   const [approve, setApprove] = useState(false);
   const [busy, setBusy] = useState(false);
   if (card.phase !== "proving" && !proving) return null;
   const unproved = criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
   const prove = async () => {
-    if (!repo.trim()) {
+    if (!folder) {
       onError("Enter the local folder of this repo first, so the Checks can run in the card's worktree.");
       return;
     }
     setBusy(true);
     try {
-      localStorage.setItem(REPO_KEY, repo.trim());
-      await engine.runProving(card.id, repo.trim());
+      save();
+      await engine.runProving(card.id, folder);
       onChanged();
     } catch (err) {
       onError(`Could not start proving: ${String(err)}`);

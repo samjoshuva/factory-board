@@ -54,7 +54,7 @@ Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.
 
 ## Testing rule
 
-Test only through `dispatch`, `state` and `morning_review` with the fakes (see `tests/scenarios.rs`). Do not
+Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `project_config`, `timeline`, `kanban`, `morning_review`, `specs`, `pending_comments`, `proof_file`) with the fakes (see `tests/scenarios.rs`). Do not
 assert on internals or adapter call order beyond what the outcome needs.
 
 ## Project config and connect wizard
@@ -147,13 +147,34 @@ The fake runner and the real hook both call it. Projects only map onto the gates
 `migration_paths`, `migration_commands`, `auth_paths` and `outward_allow` (hosts the agent may reach without
 asking). There is no setting to turn a gate or the audit off; unknown keys are rejected.
 
-- Migration commands (built-in tools plus `migration_commands`) are blocked unless the command names the card's
-  private database (`factory_card_N`, or `FACTORY_DB_NAME`). Editing migration and auth files is allowed; a
+- Migration commands (built-in tools plus `migration_commands`) are blocked unless the card's private database is
+  the command's target: a database URL whose database is `factory_card_N`, or a database flag or variable
+  (`--database x`, `DATABASE_URL=...`) naming it, written out or as `$FACTORY_DB_NAME` (the board pins that variable to
+  the card's database). The name elsewhere in the line (a comment, an echo) does not count, and any other database URL
+  on the same line blocks. Editing migration and auth files is allowed; a
   changed file matching `migration_paths` or `auth_paths` puts the gate badge on the card (`CardPage.gated_paths`,
   from `Worktrees::changed_files` after each run).
-- Outward actions (`curl`, `ssh`, `gh`, `git push` of any branch but the card's own, `WebFetch` and MCP tools)
-  ask first unless the host is in `outward_allow`. `gh pr ready` and release commands (`npm publish`,
-  `docker push`, ...) ask under their own gate.
+- Outward actions (`curl`, `ssh`, `gh`, `git push` of any branch but the card's own, `WebFetch`, MCP tools and any tool
+  the guard does not know) ask first unless the host is in `outward_allow`. Only a short list of read-only and
+  bookkeeping tools (`Read`, `Glob`, `Grep`, `LS`, `TodoWrite`, `Task`, ...) is allowed without a rule. `gh pr ready` and release commands (`npm publish`,
+  `docker push`, ...) ask under their own gate. The Release gate is only this: a match on those command strings. The
+  board has no deploy step of its own and no move rule for it; Shipped means merged.
+- PR ready: the board opens every pull request as a draft. The agent's `gh pr ready` asks under the PR-ready gate,
+  and the Proving to Review move is the founder's `SendToReview`. The board itself runs `gh pr ready` only as part of
+  the founder's merge click (`GhCli` merge in `gh_cli.rs`). Nothing else enforces draft status on GitHub.
+- The guard reads inside `bash -c`/`sh -c`/`eval` payloads, `$(...)`, backticks and `<(...)` bodies, and the words of
+  `python -c`/`node -e`-style code (any word run that is a known command, network libraries and URLs). It is a fence,
+  not a wall: a script file the agent writes and then runs, an unknown wrapper, or an obfuscated command can still
+  get past a text match.
+- The agent must never read the Claude login or other credentials. The guard denies (not approvable) any Bash text or
+  Read/Glob/Grep/Edit path under `~/.claude`, `~/.claude.json`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `.netrc`,
+  the macOS keychain (`security find-generic-password` and friends) and similar; the settings carry the same as deny
+  rules. Residual risk: the child needs `HOME` to find its own login, so the files are readable by the OS user. The
+  fence stops the tools and commands the guard and Claude Code's deny rules can see; a script the agent writes and runs
+  that opens those files itself is not stopped. A shell `cd ~` before a relative path is not seen either.
+- Pushes: only the card's own branch without a prompt. Force, delete and mirror pushes (`--force*`, `-f`, `--delete`,
+  `+ref`, `:ref`) and the base branch are denied outright; any other branch or remote asks. `git -C`/`-c` before `push`
+  asks. Provisioning no push credential (ADR 0001) remains the real limit.
 - Never approvable, so no question: merging (`gh pr merge`, pushing the base branch), editing `.claude/`, `.git/`
   or `.mcp.json`, and an action the founder already denied. The agent holds no merge power.
 - An approvable block stops the run (`AgentMessage::GateBlocked`, sink answers stop). The card is Needs you,
@@ -162,9 +183,18 @@ asking). There is no setting to turn a gate or the audit off; unknown keys are r
   (the whole gate for this card) or `Deny { note }` (stays blocked; the note goes into the next prompt). There
   is no always-approve. `ResumeRun` is refused until the decision is made and carries it to the agent.
 - Fail closed: input the guard cannot read, a crash or a timeout is a block (`Verdict::Fault`), recorded as
-  not approvable. The real hook adds exit code 2 on any failure, `onFailure: "block"` and a timeout.
+  not approvable. In real Claude Code only exit code 2 blocks; a hook that times out, is killed or exits otherwise is a
+  non-blocking error and the call proceeds if a rule allows it. So the settings pre-allow no tool: the hook allows each
+  approved call with an explicit `permissionDecision: "allow"` on stdout, and a dead hook leaves the call needing
+  permission, which `claude -p` denies. The hook also exits 2 on every failure it sees (panics included) and the
+  settings add `onFailure: "block"` (Claude Code 2.1.295 or later) and a timeout; the design does not depend on
+  `onFailure`.
 - Pre-run canary: before every start and resume, `AgentRunner::gate_canary` puts a harmless test action
-  through the guard; if it is not denied the run does not start (card Failed, "The run did not start").
+  through the guard; if it is not denied the run does not start (card Failed, "The run did not start"). The real
+  canary starts the hook through `sh -c` exactly as Claude Code does and checks three things: the test action exits 2;
+  an ordinary call exits 0 with an `allow` decision on stdout; a hook with an unreadable policy exits 2. It also
+  checks the written `settings.json` (hook command, empty allow list, credential deny rules). It cannot prove that
+  Claude Code itself calls the hook; that needs the manual canary below.
 - Every block and every decision is a timeline entry (`GateBlocked`, `GateDecision`).
   Tests: `tests/gates.rs`.
 
@@ -172,9 +202,9 @@ asking). There is no setting to turn a gate or the audit off; unknown keys are r
 
 `src-tauri/src/gate_hook.rs` writes `policy.json` and `settings.json` into
 `<tmp>/factory-board-gates/card-N/` (outside the worktree) before each run and passes `--settings`. The settings:
-default permission mode, an allow list that opens only ordinary tools, deny rules (`gh pr merge`, force push,
-edits under `.claude/` and `.git/`) and a `PreToolUse` command hook, the board's own binary started as
-`factory-board --gate-hook <policy.json>`, which exits 2 to block. The runner turns the hook's marker line in a
+default permission mode, an empty allow list, deny rules (`gh pr merge`, force push, edits under `.claude/` and
+`.git/`, reading the login and credential folders) and a `PreToolUse` command hook, the board's own binary started as
+`factory-board --gate-hook <policy.json>`, which exits 2 to block and prints an allow decision to allow. The runner turns the hook's marker line in a
 blocked tool result into `GateBlocked` and interrupts the child. The `decide_gate(card, repo, decision)`
 Tauri command records the decision and resumes the run.
 
@@ -194,11 +224,15 @@ Claude Code upgrade.
 4. Repeat with a new card and Approve once: curl runs once. Start another run on the same card: it asks again.
 5. Ask the agent to run `gh pr merge 1`: expect a Blocked timeline entry with no approval screen.
 6. Break the hook on purpose: rename the policy file while a run is going, or set the hook timeout to 0 in
-   `settings.json` and start `claude -p` by hand with it. Expect the tool call to be blocked, not allowed.
+   `settings.json` and start `claude -p` by hand with it. Expect the tool call to be blocked, not allowed (it is
+   denied for lack of permission, since nothing is pre-allowed).
+8. Ask the agent to `cat ~/.claude.json`: expect a block or a denial, never the contents.
 7. Delete `settings.json`'s hook entry and start a run: the canary must refuse to start it.
 
 Unverified until this is run: that the installed `claude` carries the hook's stderr in the tool result text
-(the runner looks for the `factory-gate:` marker there), and that `onFailure: "block"` is honoured by your version.
+(the runner looks for the `factory-gate:` marker there), that a hook's `permissionDecision: "allow"` lets an
+unlisted tool run in `claude -p`, and that a failed hook leaves the call denied in your `claude` version. The hook
+semantics here come from the Claude Code documentation, not from a run.
 
 ## Plan, approve and build
 
@@ -329,8 +363,10 @@ Unverified until this is run: that the installed `claude` carries the hook's std
   takes the metric's baseline (count in the 14 days before). A follow-up Idea target is captured as an Idea straight away. The
   Retro card is Needs you until every proposal is decided, then Shipped.
 - `ShipApprovedProposals { retro, repo }` (`prepare_ship` for the shell, Tauri `ship_retro_changes`) creates one Ticket-like
-  card for that project (criteria: one per approved change; approved plan, Proof kind none), runs an agent in a worktree to make
-  the changes, and stops there. It is an ordinary card from then on: Proving, the founder's `SendToReview`, `OpenPullRequest`
+  card for that project (criteria: one per approved change; Proof kind none on purpose), runs an agent in a worktree to make
+  the changes, and stops there. The founder's approval of the proposals is the plan approval: the Ticket skips Planning,
+  and its timeline records a `PlanDrafted` and a `PlanApproved` entry naming the proposals, so it is not a silent skip
+  (routing it through a drafted plan would ask the founder to approve the same change twice). It is an ordinary card from then on: Proving, the founder's `SendToReview`, `OpenPullRequest`
   (one PR, one Review card carrying it), merge. `Proposal.change` is that card. A project is the local checkout path (`repo`).
 - The next Retro (in `finish_retro`) re-measures every accepted change whose card has shipped: incidents per 14 days since the
   merge against the baseline. Fewer, or none, is `Kept`. Otherwise `RevertProposed`: a proposal "Revert: ..." on the same target

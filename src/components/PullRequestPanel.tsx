@@ -2,7 +2,7 @@ import { useState } from "react";
 import { GitMerge, GitPullRequestDraft, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { REPO_KEY } from "@/components/PlanPanel";
+import { readRepoFolder } from "@/lib/repoFolder";
 import { engine, type CardPage } from "@/lib/engine";
 
 /**
@@ -21,7 +21,7 @@ export function PullRequestPanel({
   const { card, pull_request: pr } = page;
   const [busy, setBusy] = useState(false);
   const act = async (update: boolean) => {
-    const repo = localStorage.getItem(REPO_KEY) ?? "";
+    const repo = readRepoFolder();
     if (!repo.trim()) {
       onError("Enter the local folder of this repo on the Plan or Proving panel first.");
       return;
@@ -38,7 +38,7 @@ export function PullRequestPanel({
   };
 
   const repoFolder = () => {
-    const repo = localStorage.getItem(REPO_KEY) ?? "";
+    const repo = readRepoFolder();
     if (!repo.trim()) onError("Enter the local folder of this repo on the Plan or Proving panel first.");
     return repo;
   };

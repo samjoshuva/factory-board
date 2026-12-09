@@ -9,7 +9,7 @@ use factory_board_engine::retro::{
 };
 use factory_board_engine::{
     parse_retro, Card, CardKind, CheckResult, Command, Engine, Event, Mover, Phase, ProvingRecord, ProvingRun,
-    ResultStatus, Status, TimelineEntry, TimelineKind,
+    ProofKind, ResultStatus, Status, TimelineEntry, TimelineKind,
 };
 
 const DAY: u64 = 86_400;
@@ -424,6 +424,12 @@ fn approved_proposals_ship_as_one_ordinary_review_card_per_project() {
     assert_eq!(page.card.kind, CardKind::Ticket);
     assert_eq!(page.card.phase, Phase::Building);
     assert_eq!(page.criteria.len(), 2, "one criterion per approved change");
+    let timeline = engine.timeline(ticket);
+    assert!(
+        timeline.iter().any(|e| e.kind == TimelineKind::PlanApproved && e.text.contains("proposals 1, 2") && e.text.contains("none")),
+        "the proposal approval is recorded as the plan approval"
+    );
+    assert_eq!(engine.state().plans[&ticket].proof_kinds, vec![ProofKind::None]);
     assert!(engine.dispatch(Command::ShipApprovedProposals { retro, repo: REPO.into() }).is_err(), "nothing left to ship");
 
     // The normal gates: Proving, the founder's send to review, then one PR and its Review card.

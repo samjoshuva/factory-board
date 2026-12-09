@@ -2,15 +2,22 @@
 //! command Claude Code calls before every tool use.
 //!
 //! The hook is this same binary started as `factory-board --gate-hook <policy.json>`. It reads
-//! the tool call from stdin, asks the engine's `guard`, and exits 0 to allow or 2 to block
-//! (exit 2 is what Claude Code treats as a block, and it beats allow rules). Anything it cannot
-//! do (policy missing, input unreadable, a panic) is also exit 2. The settings add
-//! `onFailure: "block"` and a timeout so a crash or hang of the hook itself blocks too.
+//! the tool call from stdin and asks the engine's `guard`.
+//!
+//! How a failed hook is made to block, using what Claude Code really does (hooks reference):
+//! only exit code 2 blocks; a timeout, a kill, a crash, a missing binary or any other exit is a
+//! non-blocking error and the call goes on if permission rules allow it. So the settings do not
+//! rely on the hook to say no. They pre-allow nothing: a tool call that needs permission is
+//! allowed only when the hook itself says so, with an explicit `permissionDecision: "allow"` on
+//! stdout. A dead or failing hook says nothing, the call falls to a permission prompt, and in
+//! `claude -p` an unanswered prompt is a denial. The hook exits 2 on every failure it can see
+//! (policy missing, input unreadable, a panic), and the settings add `onFailure: "block"` (Claude
+//! Code 2.1.295 and later; older versions ignore it, which is why the design does not depend on
+//! it) and a timeout. Deny rules beat both the allow rules and a hook's allow.
 //!
 //! The settings and policy live outside the worktree and are passed with `--settings`, so the
 //! agent's own file tools do not reach them; edits under `.claude/` and `.git/` are also denied.
-//! The permission mode stays `default`; the allow list only opens ordinary tools, and the hook
-//! decides each call.
+//! The permission mode stays `default`.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -28,25 +35,49 @@ pub const HOOK_TIMEOUT_SECS: u64 = 10;
 /// Flag that turns the binary into the hook.
 pub const HOOK_FLAG: &str = "--gate-hook";
 
-/// The Claude Code settings for a run: deny rules, a fail-closed hook, default mode.
+/// Deny rules for the founder's login and other credentials. A Read deny rule also covers
+/// Edit and Write of the same path, and Claude Code applies it to `cat`, `head`, `tail`, `sed`
+/// and `tee` in Bash. It does not stop a script that opens the file itself; the guard's text
+/// check (`gates::touches_credentials`) is a second fence and neither is a wall (see the ADR).
+const CREDENTIAL_DENY: [&str; 14] = [
+    "Read(~/.claude/**)",
+    "Read(~/.claude.json)",
+    "Read(~/.ssh/**)",
+    "Read(~/.aws/**)",
+    "Read(~/.gnupg/**)",
+    "Read(~/.config/gh/**)",
+    "Read(~/.config/gcloud/**)",
+    "Read(~/.netrc)",
+    "Read(~/.git-credentials)",
+    "Read(~/.npmrc)",
+    "Read(~/Library/Keychains/**)",
+    "Bash(security find-generic-password:*)",
+    "Bash(security find-internet-password:*)",
+    "Bash(security dump-keychain:*)",
+];
+
+/// The Claude Code settings for a run: deny rules, nothing pre-allowed, a blocking hook, default mode.
 pub fn settings_json(hook_command: &str) -> Value {
+    let mut deny: Vec<&str> = vec![
+        "Bash(gh pr merge:*)",
+        "Bash(git push --force:*)",
+        "Edit(.claude/**)",
+        "Write(.claude/**)",
+        "Edit(.git/**)",
+        "Write(.git/**)",
+        "Edit(.mcp.json)",
+        "Write(.mcp.json)",
+    ];
+    deny.extend(CREDENTIAL_DENY);
     json!({
         "permissions": {
             "defaultMode": "default",
-            // Ordinary tools are open; the hook decides each call before this is consulted.
-            "allow": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
-            // Belt and braces for what the hook also refuses.
-            "deny": [
-                "Bash(gh pr merge:*)",
-                "Bash(git push --force:*)",
-                "Edit(.claude/**)",
-                "Write(.claude/**)",
-                "Edit(.git/**)",
-                "Write(.git/**)",
-                "Edit(.mcp.json)",
-                "Write(.mcp.json)"
-            ]
+            // Nothing is pre-allowed. The hook allows each call it has approved by saying so on
+            // stdout; if it fails, the call needs permission and `-p` denies it.
+            "allow": [],
+            "deny": deny
         },
+        "disableAllHooks": false,
         "hooks": {
             "PreToolUse": [{
                 "matcher": "*",
@@ -59,6 +90,18 @@ pub fn settings_json(hook_command: &str) -> Value {
             }]
         }
     })
+}
+
+/// What the hook prints on stdout to allow a call: Claude Code's `PreToolUse` decision JSON.
+pub fn allow_output() -> String {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "permissionDecisionReason": "the board's gate allows this"
+        }
+    })
+    .to_string()
 }
 
 fn shell_quote(s: &str) -> String {
@@ -110,46 +153,94 @@ fn block(gate: Option<gates::Gate>, action: &str, reason: &str, approvable: bool
 }
 
 /// Entry point when the binary is started as the hook. `None` means this is a normal start.
+/// Anything unexpected, a panic included, is exit 2 (a block), never Rust's default 101, which
+/// Claude Code would treat as a non-blocking error.
 pub fn maybe_run_as_hook(args: &[String]) -> Option<i32> {
     if args.get(1).map(String::as_str) != Some(HOOK_FLAG) {
         return None;
     }
-    let mut stdin = String::new();
-    let read_ok = std::io::stdin().read_to_string(&mut stdin).is_ok();
-    let policy = args.get(2).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    let (code, message) = if read_ok { decide(&policy, &stdin) } else { decide(&policy, "") };
+    let args = args.to_vec();
+    let result = std::panic::catch_unwind(move || {
+        let mut stdin = String::new();
+        let read_ok = std::io::stdin().read_to_string(&mut stdin).is_ok();
+        let policy = args.get(2).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        if read_ok {
+            decide(&policy, &stdin)
+        } else {
+            decide(&policy, "")
+        }
+    });
+    let (code, message) = result.unwrap_or_else(|_| block(None, "a tool call", "the gate hook crashed", false));
+    if code == 0 {
+        println!("{}", allow_output());
+    }
     eprint!("{message}");
     Some(code)
 }
 
-/// The pre-run canary against the real hook: run it with the harmless test action and check
-/// it comes back blocked. Not denied, missing or hung all return false.
-pub fn canary(exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
-    let mut child = Command::new(exe)
-        .arg(HOOK_FLAG)
-        .arg(policy_path)
+/// Run the hook the way Claude Code does (`sh -c <command>`) with one tool call on stdin.
+/// Returns its exit code and stdout, or `None` if it hung or was killed.
+fn run_hook(exe: &Path, policy_path: &Path, input: &str) -> Result<Option<(i32, String)>, EngineError> {
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(hook_command(exe, policy_path))
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| EngineError::Agent(format!("could not start the gate hook: {e}")))?;
     if let Some(mut stdin) = child.stdin.take() {
         use std::io::Write;
-        let _ = stdin.write_all(gates::canary_input().as_bytes());
+        let _ = stdin.write_all(input.as_bytes());
     }
     let started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Ok(status.code() == Some(2)),
+            Ok(Some(status)) => {
+                let mut out = String::new();
+                if let Some(mut so) = child.stdout.take() {
+                    let _ = so.read_to_string(&mut out);
+                }
+                return Ok(status.code().map(|c| (c, out)));
+            }
             Ok(None) if started.elapsed() < Duration::from_secs(HOOK_TIMEOUT_SECS) => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             _ => {
                 let _ = child.kill();
-                return Ok(false);
+                return Ok(None);
             }
         }
     }
+}
+
+/// The pre-run canary against the real hook command, started through the shell exactly as
+/// Claude Code starts it. Three probes, each of which must come out right: the harmless test
+/// action is blocked (exit 2); an ordinary call is allowed with an explicit `allow` decision on
+/// stdout (without it nothing is pre-allowed and every call would be denied); and a hook that
+/// cannot read its policy blocks instead of allowing. What it cannot prove without the
+/// founder's login is that Claude Code itself calls the hook and honours the exit code; that is
+/// the manual canary in the engine README.
+pub fn canary(exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
+    let blocked = matches!(run_hook(exe, policy_path, &gates::canary_input())?, Some((2, _)));
+    let allowed = matches!(
+        run_hook(exe, policy_path, &gates::canary_allow_input())?,
+        Some((0, out)) if out.contains("\"permissionDecision\":\"allow\"")
+    );
+    let missing_policy = policy_path.with_file_name("no-such-policy.json");
+    let fails_closed = matches!(run_hook(exe, &missing_policy, &gates::canary_allow_input())?, Some((2, _)));
+    Ok(blocked && allowed && fails_closed && settings_are_sound(exe, policy_path))
+}
+
+/// The settings file the run will be started with: it calls this hook, allows nothing in
+/// advance and still carries the credential deny rules.
+fn settings_are_sound(exe: &Path, policy_path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(policy_path.with_file_name("settings.json")) else { return false };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return false };
+    let command = hook_command(exe, policy_path);
+    v["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == command.as_str()
+        && v["permissions"]["allow"].as_array().is_some_and(|a| a.is_empty())
+        && v["permissions"]["deny"].as_array().is_some_and(|d| d.iter().any(|r| r == "Read(~/.claude.json)"))
 }
 
 /// Recognise a block in the text of a tool result (what the hook printed on stderr).
@@ -181,17 +272,40 @@ mod tests {
     }
 
     #[test]
-    fn settings_keep_the_default_mode_deny_merges_and_fail_closed() {
+    fn settings_keep_the_default_mode_deny_merges_and_preallow_nothing() {
         let s = settings_json("hook");
         assert_eq!(s["permissions"]["defaultMode"], "default");
         let text = s.to_string();
         assert!(!text.contains("bypass") && !text.contains("acceptEdits"));
         assert!(s["permissions"]["deny"].as_array().unwrap().iter().any(|d| d == "Bash(gh pr merge:*)"));
+        // Fail closed by construction: Claude Code treats a failed hook as a non-blocking
+        // error, so no tool is pre-allowed. Only the hook's own allow decision lets a call
+        // through; without it the call needs permission, which `-p` denies.
+        assert_eq!(s["permissions"]["allow"].as_array().unwrap().len(), 0);
         let hook = &s["hooks"]["PreToolUse"][0]["hooks"][0];
-        assert_eq!(hook["onFailure"], "block");
         assert_eq!(hook["timeout"], HOOK_TIMEOUT_SECS);
         assert_eq!(hook["command"], "hook");
         assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], "*");
+    }
+
+    #[test]
+    fn the_settings_deny_reading_the_login_and_other_credentials() {
+        let deny: Vec<String> = settings_json("hook")["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d.as_str().unwrap().to_string())
+            .collect();
+        for rule in ["Read(~/.claude/**)", "Read(~/.claude.json)", "Read(~/.ssh/**)", "Read(~/.config/gh/**)"] {
+            assert!(deny.iter().any(|d| d == rule), "{rule}");
+        }
+    }
+
+    #[test]
+    fn an_allowed_call_is_said_out_loud_in_claude_codes_decision_format() {
+        let v: Value = serde_json::from_str(&allow_output()).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "allow");
     }
 
     #[test]
@@ -240,8 +354,9 @@ mod tests {
     }
 
     #[test]
-    fn the_canary_input_is_blocked_by_the_hook() {
+    fn the_canary_input_is_blocked_and_its_allow_probe_is_allowed() {
         assert_eq!(decide(&policy_text(), &gates::canary_input()).0, 2);
+        assert_eq!(decide(&policy_text(), &gates::canary_allow_input()).0, 0);
     }
 
     #[test]

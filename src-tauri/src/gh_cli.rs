@@ -27,8 +27,7 @@ impl GhCli {
         self.repo.lock().unwrap().clone().ok_or_else(|| gh_err("no repo connected"))
     }
 
-    fn run(args: &[&str], stdin_free: bool) -> Result<std::process::Output, EngineError> {
-        let _ = stdin_free;
+    fn run(args: &[&str]) -> Result<std::process::Output, EngineError> {
         Command::new("gh").args(args).output().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 gh_err("the GitHub CLI (`gh`) is not installed. Install it from https://cli.github.com, then run `gh auth login`.")
@@ -39,7 +38,7 @@ impl GhCli {
     }
 
     fn ok(args: &[&str]) -> Result<String, EngineError> {
-        let out = Self::run(args, true)?;
+        let out = Self::run(args)?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
@@ -54,7 +53,7 @@ fn gh_err(msg: &str) -> EngineError {
 
 impl GitHub for GhCli {
     fn connect(&self, repo: &str) -> Result<(), EngineError> {
-        let out = Self::run(&["auth", "status"], true)?;
+        let out = Self::run(&["auth", "status"])?;
         if !out.status.success() {
             return Err(gh_err(NOT_SIGNED_IN));
         }
@@ -84,7 +83,7 @@ impl GitHub for GhCli {
             args.extend(["-H", h]);
         }
         args.push(&url);
-        let out = Self::run(&args, true)?;
+        let out = Self::run(&args)?;
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         // `gh api` exits non-zero on 304 but still prints the headers.
         if text.starts_with("HTTP/") && text.lines().next().is_some_and(|l| l.contains(" 304")) {

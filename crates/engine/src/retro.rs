@@ -1055,6 +1055,27 @@ impl Engine {
             }
         }
         self.record(&mut next, id, TimelineKind::Promoted, format!("Created from Retro #{retro}"));
+        // The founder's approval of the proposals is the plan approval for this change: they
+        // read the exact changes (target and summary) and decided on each. The Ticket goes
+        // straight to Ready on that basis, so say so on its timeline, and say the Proof kind
+        // is none on purpose (a rule, setting or Check edit has no screenshot or number to show;
+        // the project's Checks still run in Proving).
+        let approved: Vec<String> = pending.iter().map(|p| p.number.to_string()).collect();
+        self.record(
+            &mut next,
+            id,
+            TimelineKind::PlanDrafted,
+            format!("Plan drafted from the approved proposals {} of Retro #{retro}", approved.join(", ")),
+        );
+        self.record(
+            &mut next,
+            id,
+            TimelineKind::PlanApproved,
+            format!(
+                "You approved the plan by approving proposals {} in Retro #{retro}; the Proof kind is none on purpose (the Checks still run)",
+                approved.join(", ")
+            ),
+        );
         self.record(&mut next, retro, TimelineKind::Comment, format!("Approved changes for {repo} go out as #{id}"));
         self.ports.store.save(&next)?;
         self.state = next;

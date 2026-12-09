@@ -5,7 +5,7 @@ import { ConnectRepo } from "@/components/ConnectRepo";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RunRetroButton } from "@/components/RetroPanel";
-import { REPO_KEY } from "@/components/PlanPanel";
+import { readRepoFolder } from "@/lib/repoFolder";
 import { engine } from "@/lib/engine";
 
 type View = "review" | "kanban";
@@ -30,7 +30,7 @@ function useTheme() {
 function useRetroClock() {
   useEffect(() => {
     const tick = () => {
-      const repo = (localStorage.getItem(REPO_KEY) ?? "").trim();
+      const repo = readRepoFolder();
       if (repo) void engine.runRetro(repo, true).catch(() => undefined);
     };
     tick();
