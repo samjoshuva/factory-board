@@ -485,3 +485,66 @@ export const githubAuth = {
   /** Open one of GitHub's pages in the founder's browser (the shell allows only a few). */
   openInBrowser: (url: string): Promise<void> => (mock ? mock.githubAuth.openInBrowser(url) : invoke<void>("open_in_browser", { url })),
 };
+
+// --- Choosing a repo ---
+
+/** A GitHub repo the founder can see. `connectable` is false when the board cannot work in it. */
+export interface RepoChoice {
+  /** `owner/name`. */
+  full_name: string;
+  description: string | null;
+  private: boolean;
+  default_branch: string;
+  /** ISO 8601. */
+  updated_at: string;
+  permission: "admin" | "push" | "pull";
+  archived: boolean;
+  connectable: boolean;
+  /** Plain words, set when `connectable` is false. */
+  reason: string | null;
+}
+
+/** A copy of a repo already on this computer. */
+export interface LocalClone {
+  path: string;
+  /** The branch checked out; null for a detached HEAD. */
+  branch: string | null;
+}
+
+export interface CloneProgress {
+  full_name: string;
+  stage: string;
+  percent: number | null;
+}
+
+/** A folder in the demo's pretend file system, for the simulated folder picker. */
+export interface DemoFolder {
+  path: string;
+  /** `owner/name` of its GitHub origin, or null when it has none. */
+  github: string | null;
+}
+
+export const repos = {
+  /** The repos the founder can see, most recently pushed first. Read-only. Rejects when signed out or GitHub refuses. */
+  list: (query?: string): Promise<RepoChoice[]> =>
+    mock ? mock.repos.list(query) : invoke<RepoChoice[]>("list_repos", { query: query ?? null }),
+  /** Copies of the repo already on this computer (a bounded, read-only look at the usual folders). */
+  findLocalClones: (fullName: string): Promise<LocalClone[]> =>
+    mock ? mock.repos.findLocalClones(fullName) : invoke<LocalClone[]>("find_local_clones", { fullName }),
+  /** The native folder picker. Null when cancelled. In a plain browser the dialog shows its own list instead. */
+  chooseFolder: (start?: string): Promise<string | null> =>
+    mock ? Promise.reject(new Error("The demo uses its own folder list.")) : invoke<string | null>("choose_folder", { start: start ?? null }),
+  /** Where Clone puts repos unless another folder is chosen. */
+  defaultCloneParent: (): Promise<string> => (mock ? mock.repos.defaultCloneParent() : invoke<string>("default_clone_parent")),
+  /** Clone into `<destParent>/<name>`. Resolves with the new folder. Progress arrives through `onCloneProgress`. */
+  clone: (fullName: string, destParent: string): Promise<string> =>
+    mock ? mock.repos.clone(fullName, destParent) : invoke<string>("clone_repo", { fullName, destParent }),
+  cancelClone: (): Promise<boolean> => (mock ? mock.repos.cancelClone() : invoke<boolean>("cancel_clone")),
+  onCloneProgress: (cb: (p: CloneProgress) => void): (() => void) => {
+    if (mock) return mock.repos.onProgress(cb);
+    const pending = listen<CloneProgress>("clone-progress", (e) => cb(e.payload));
+    return () => void pending.then((off) => off());
+  },
+  /** Demo only: the pretend folders the simulated picker offers. */
+  demoFolders: (): DemoFolder[] => (mock ? mock.repos.demoFolders() : []),
+};

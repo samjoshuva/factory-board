@@ -25,7 +25,7 @@ import { useBoard } from "@/lib/board";
 import { isDemo } from "@/lib/engine";
 import { useGithubAuth } from "@/lib/useGithubAuth";
 import { useDensity, type Density } from "@/lib/prefs";
-import { repoName, useRepoFolder } from "@/lib/repoFolder";
+import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
 import { navigate, useRoute, type View } from "@/lib/route";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
 import { useUi } from "@/lib/ui";
@@ -76,6 +76,8 @@ export function Sidebar() {
   const theme = useTheme();
   const [density, setDensity] = useDensity();
   const folder = useRepoFolder();
+  const slug = useRepoSlug();
+  const repoLabel = slug || (folder ? repoName(folder) : "");
   const auth = useGithubAuth();
   const need = review?.needs_you.length ?? 0;
   const counts: Partial<Record<View, number>> = { specs: specs?.length };
@@ -178,7 +180,7 @@ export function Sidebar() {
         )}
         {collapsed ? (
           <>
-            <IconButton label={`${folder ? `Connected: ${repoName(folder)}` : "Connect a repo"}. ${auth.status?.summary ?? ""}`.trim()} tooltipSide="right" onClick={() => setConnectOpen(true)}>
+            <IconButton label={`${folder ? `Connected: ${repoLabel}` : "Connect a repo"}. ${auth.status?.summary ?? ""}`.trim()} tooltipSide="right" onClick={() => setConnectOpen(true)}>
               <span className="relative">
                 <Plug />
                 <span className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full", folder ? "bg-status-success" : "bg-muted-foreground")} aria-hidden />
@@ -199,7 +201,7 @@ export function Sidebar() {
               <Plug className="text-muted-foreground" aria-hidden />
               {folder ? (
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{repoName(folder)}</span>
+                  <span className="block truncate font-medium" title={folder}>{repoLabel}</span>
                   <span className="flex items-center gap-1.5 text-xs font-normal text-status-success-fg">
                     <span className="size-2 rounded-full bg-status-success" aria-hidden />
                     Connected

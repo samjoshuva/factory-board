@@ -35,3 +35,25 @@ The connect dialog's first step signs the board in to GitHub with OAuth, using t
 
 - **Sign out** in the connect dialog deletes the token from the Keychain. Your `gh` login is untouched and becomes the fallback.
 - To revoke it on GitHub as well, open https://github.com/settings/applications, find your OAuth App, and press **Revoke**.
+
+## Choosing a repo
+
+After signing in, the connect dialog has three more steps. Nothing is written until you approve it.
+
+1. **Choose a repo.** A searchable list of the repos you can see on GitHub: yours, ones you collaborate on, and your organizations' (up to the 300 most recently pushed; search narrows by name and description). Private repos show a lock. A repo you cannot push to, or an archived one, is listed but cannot be picked, and the row says why: the board pushes branches and opens pull requests as you, so it needs write access.
+2. **Find it on this computer.** The board looks for existing copies in `~/Desktop`, `~/Documents`, `~/Developer`, `~/dev`, `~/code`, `~/src`, `~/Projects`, its own `~/factory-board/repos`, and the folders under your home folder, up to three levels deep (skipping hidden folders, `node_modules`, `target` and `Library`; it stops after a few seconds). It only reads each repo's `.git/config` and never follows symlinks. A copy found is pre-selected. **Choose folder...** opens the macOS folder picker for any other folder; the board checks it is a git repo whose `origin` is the repo you picked, and explains in plain words if it is not. There is no typed path.
+3. **Clone (optional).** **Clone to ~/factory-board/repos** makes a fresh copy with `gh repo clone`, using your sign-in (the OAuth token goes to the child process environment only, never into a command line, log or error). The destination is `<folder>/<repo name>`; **Change clone folder...** picks another parent. It refuses a destination that already has files in it, shows progress, can be cancelled (the partial folder is removed) or retried, and connects when it finishes.
+
+Then the board connects the repo, syncs its issues and checks or drafts its `factory.toml`. The dialog and the sidebar remember the repo as `owner/name`; **Change repo** starts over.
+
+### Where clones go
+
+`~/factory-board/repos/<name>` unless you pick another folder. The board's card worktrees are separate and live beside the repo, as before.
+
+### Permissions needed
+
+- OAuth scope `repo` (the only scope the board asks for): lists your repos including private ones, clones them, and later pushes and opens pull requests. With only a `gh` login, the same list and clone work if `gh` has access.
+- Write (push) access to the repo itself. Read-only repos are shown but not connectable.
+- The folder picker is opened by the app, so the window needs no extra permission.
+
+In a plain browser (`pnpm dev`) the whole flow runs on demo data, with a small fake folder list in place of the macOS picker.
