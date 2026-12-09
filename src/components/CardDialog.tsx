@@ -1,3 +1,4 @@
+import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
 import { ArrowLeft, ExternalLink, Link2, Play, RotateCcw, Send, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -239,36 +240,14 @@ function CommentBox({ page }: { page: Page }) {
 }
 
 function PromoteIdea({ page }: { page: Page }) {
-  const actions = useActions();
-  const [criteria, setCriteria] = useState("");
-  const [busy, setBusy] = useState(false);
   return (
-    <form
-      aria-label="Promote to ticket"
+    <PromoteForm
+      cardId={page.card.id}
+      page={page}
+      idPrefix={`dialog-${page.card.id}`}
+      labelClassName={heading}
       className="flex flex-col gap-2 rounded-lg border bg-card p-4 shadow-card"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const lines = criteria.split("\n").map((l) => l.trim()).filter(Boolean);
-        setBusy(true);
-        const ok = await actions.promote(page.card.id, lines);
-        setBusy(false);
-        if (ok) setCriteria("");
-      }}
-    >
-      <label htmlFor="criteria" className={heading}>
-        Acceptance criteria, one per line
-      </label>
-      <Textarea
-        id="criteria"
-        rows={3}
-        placeholder={"The toggle switches the theme\nThe choice survives a restart"}
-        value={criteria}
-        onChange={(e) => setCriteria(e.target.value)}
-      />
-      <Button type="submit" size="sm" className="self-start" disabled={!criteria.trim() || busy}>
-        Promote to ticket
-      </Button>
-    </form>
+    />
   );
 }
 

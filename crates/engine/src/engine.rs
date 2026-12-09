@@ -633,26 +633,29 @@ impl Engine {
                 Ok(vec![])
             }
             Command::PromoteToTicket { card, criteria } => {
-                let criteria: Vec<String> =
+                let given: Vec<String> =
                     criteria.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
-                if criteria.is_empty() {
-                    return Err(EngineError::Invalid(
-                        "a ticket needs at least one acceptance criterion".into(),
-                    ));
-                }
                 let is_idea = next.cards.iter().any(|c| c.id == card && c.kind == CardKind::Idea);
                 if !is_idea {
                     return Err(EngineError::Invalid("only an idea can be promoted".into()));
                 }
+                // The issue may already carry an "Acceptance criteria" list: use it when none are given.
+                let existing = next.github.issues.get(&card).map(|m| parse_criteria(&m.body)).unwrap_or_default();
+                let effective = if given.is_empty() { existing.clone() } else { given };
+                if effective.is_empty() {
+                    return Err(EngineError::Invalid(
+                        "a ticket needs at least one acceptance criterion. Fix: write them in the box, or add an 'Acceptance criteria' list to the issue on GitHub.".into(),
+                    ));
+                }
                 let mirror = Self::mirror_mut(next, card)?;
-                let list: Vec<String> =
-                    criteria.iter().enumerate().map(|(i, c)| format!("{}. {c}", i + 1)).collect();
-                let section = format!("## Acceptance criteria\n{}", list.join("\n"));
-                mirror.body =
-                    if mirror.body.trim().is_empty() { section } else { format!("{}\n\n{section}", mirror.body.trim_end()) };
-                let body = mirror.body.clone();
-                next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
-                next.github.outbox.push(Write::SetBody { issue: card, body });
+                if effective != existing {
+                    let list: Vec<String> =
+                        effective.iter().enumerate().map(|(i, c)| format!("{}. {c}", i + 1)).collect();
+                    mirror.body = with_criteria_section(&mirror.body, &list);
+                    let body = mirror.body.clone();
+                    next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
+                    next.github.outbox.push(Write::SetBody { issue: card, body });
+                }
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
                 c.phase = Phase::Planning;
@@ -753,6 +756,39 @@ impl Engine {
             self.connected = true;
         }
         Ok(())
+    }
+}
+
+/// The body with its "Acceptance criteria" section set to `list` (replacing the section if the body
+/// already has one, appending it otherwise). Everything outside that section is kept as written.
+fn with_criteria_section(body: &str, list: &[String]) -> String {
+    let section = format!("## Acceptance criteria\n{}", list.join("\n"));
+    let mut out: Vec<&str> = vec![];
+    let mut replaced = false;
+    let mut inside = false;
+    for line in body.lines() {
+        let t = line.trim();
+        if t.starts_with('#') {
+            if t.trim_start_matches('#').trim().eq_ignore_ascii_case("acceptance criteria") {
+                inside = true;
+                if !replaced {
+                    out.push("\u{0}CRITERIA");
+                    replaced = true;
+                }
+                continue;
+            }
+            inside = false;
+        }
+        if !inside {
+            out.push(line);
+        }
+    }
+    if replaced {
+        out.join("\n").replace("\u{0}CRITERIA", &section)
+    } else if body.trim().is_empty() {
+        section
+    } else {
+        format!("{}\n\n{section}", body.trim_end())
     }
 }
 

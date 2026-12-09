@@ -83,7 +83,11 @@ export function seedBoard(now: number): Seed {
 
   // Ideas in the inbox.
   recs.push(rec(card(1, "idea", "inbox", "idle", "Dark mode toggle in the settings page", ago(1, 3))));
-  recs.push(rec(card(18, "idea", "inbox", "idle", "Export the board as CSV for the Friday report", ago(4, 2))));
+  recs.push(
+    rec(card(18, "idea", "inbox", "idle", "Export the board as CSV for the Friday report", ago(4, 2)), {
+      criteria: [crit(1, "The export has one row per card with number, title, phase and status"), crit(2, "Closed cards are left out unless asked for")],
+    }),
+  );
   recs.push(rec(card(16, "idea", "inbox", "idle", "Refresh the board when the window regains focus", ago(0, 2))));
 
   // A Spec with children, some shipped.
