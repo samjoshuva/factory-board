@@ -119,6 +119,12 @@ pub struct BoardState {
     /// When the last Retro card was created; the next is due two weeks later.
     #[serde(default)]
     pub last_retro_at: Option<u64>,
+    /// Autopilot: the project-level switch and what the last passes did.
+    #[serde(default)]
+    pub autopilot: crate::autopilot::AutopilotState,
+    /// One entry per finished agent run (spend, turns, time), for the activity ledger.
+    #[serde(default)]
+    pub ledger: Vec<crate::activity::LedgerEntry>,
 }
 
 /// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
@@ -415,6 +421,10 @@ pub enum TimelineKind {
     PullRequestMerged,
     /// GitHub refused the merge; the card keeps its place.
     MergeRefused,
+    /// Autopilot did something board-owned and non-gate (the text says what and why).
+    Autopilot,
+    /// The app closed while this card ran; the board put it right at the next start.
+    Recovered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +677,13 @@ pub enum Command {
     /// Ship the approved proposals for one project: one card carries the change, an agent run
     /// in a worktree makes it, then it goes through Proving and one pull request like any card.
     ShipApprovedProposals { retro: CardId, repo: String },
+    /// Turn autopilot on or off for the project. `repo` is the local checkout (the shell ticks
+    /// this one). Never crosses a founder gate; see the README's Autopilot section.
+    SetAutopilot { repo: String, enabled: bool },
+    /// One autopilot pass (the shell calls this every 30 seconds while it is on). Does nothing
+    /// when autopilot is off. Blocks until the work it starts ends; the shell uses
+    /// `Engine::autopilot_next` instead so the board stays usable.
+    AutopilotTick { repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -722,6 +739,14 @@ pub enum Event {
     ProposalDecided { retro: CardId, number: u32, approved: bool },
     /// The approved changes of a Retro are being made on this card.
     RetroChangesStarted { retro: CardId, ticket: CardId },
+    /// Autopilot was turned on or off.
+    AutopilotSet { enabled: bool },
+    /// Autopilot did one thing for a card (`action` is a short key, `text` says what and why).
+    AutopilotActed { card: CardId, action: String, text: String },
+    /// An autopilot pass ended: how many things it did.
+    AutopilotTicked { did: usize },
+    /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
+    NeedsYou { card: CardId, reason: String },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

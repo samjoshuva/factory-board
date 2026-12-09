@@ -371,7 +371,7 @@ impl Engine {
     }
 
     /// The Tickets that ship in the PR opened for `card`: its plan's group, or the card alone.
-    fn group_of(state: &BoardState, card: CardId) -> Vec<CardId> {
+    pub(crate) fn group_of(state: &BoardState, card: CardId) -> Vec<CardId> {
         let mut group: Vec<CardId> = vec![card];
         if let Some(plan) = state.plans.get(&card).filter(|p| p.state == PlanState::Approved) {
             for t in &plan.pr_group {
@@ -475,6 +475,10 @@ impl Engine {
             kind: CardKind::Review,
             created_at: at,
         });
+        // A ticket the autopilot gave up on waits as Needs you; a pull request settles that.
+        for c in next.cards.iter_mut().filter(|c| tickets.contains(&c.id) && c.status == Status::NeedsYou) {
+            c.status = Status::Idle;
+        }
         next.carries.insert(review, tickets.clone());
         next.pull_requests.insert(
             review,

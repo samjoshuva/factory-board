@@ -850,6 +850,7 @@ impl Engine {
         }
         self.ports.store.save(&next)?;
         self.state = next;
+        events.extend(self.notices());
         Ok(events)
     }
 

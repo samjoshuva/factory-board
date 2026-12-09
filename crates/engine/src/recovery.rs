@@ -1,0 +1,128 @@
+//! Crash recovery and the needs-you notices.
+//!
+//! Recovery: a run, planning run or proving run is only ever marked Running while the app is
+//! alive, so a card found Running when the engine loads was cut off by a crash or a quit. It
+//! becomes Failed with a plain timeline entry. A run stopped at a gate (`NeedsApproval`) with its
+//! pending approval still stored is not a crash: it is waiting for the founder and is left alone.
+//!
+//! Notices: `Event::NeedsYou { card, reason }` is emitted once when a card newly enters
+//! Needs you or Failed, whatever caused it (including recovery). The engine remembers which cards
+//! it has already told about (in memory only: a restart does not repeat old notices, but the cards
+//! recovery just failed are new).
+
+use std::collections::BTreeSet;
+
+use crate::{
+    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, Phase, PlanState, ResultStatus, RunState, Status,
+    TimelineKind,
+};
+
+/// The timeline text for a run the app lost.
+pub const RECOVERED_TEXT: &str = "The app closed while this ran; resume or retry.";
+
+/// Cards that need the founder's attention: Needs you, or Failed.
+pub(crate) fn attention(state: &BoardState) -> BTreeSet<CardId> {
+    state
+        .cards
+        .iter()
+        .filter(|c| c.kind != CardKind::Spec && matches!(c.status, Status::NeedsYou | Status::Failed))
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Why a card needs the founder, in plain words.
+pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
+    let id = card.id;
+    if let Some(p) = state.gates.get(&id).and_then(|g| g.pending.as_ref()) {
+        return format!("Needs your approval: {}", p.explanation);
+    }
+    if let Some(e) = state.timelines.get(&id).and_then(|t| t.last()).filter(|e| e.kind == TimelineKind::Recovered) {
+        return e.text.clone();
+    }
+    let run_reason = state.runs.get(&id).and_then(|r| r.reason.clone());
+    match (card.status, card.phase) {
+        (Status::Failed, _) => run_reason.unwrap_or_else(|| "A run failed. Open the card to see why.".into()),
+        (_, Phase::Planning) if state.plans.get(&id).is_some_and(|p| p.state == PlanState::Proposed) => {
+            "A plan is ready for you to approve.".into()
+        }
+        (_, Phase::Proving) => {
+            let record = state.proving.get(&id);
+            if let Some(stopped) = record.and_then(|p| p.stopped.clone()) {
+                return stopped;
+            }
+            let passed = record.and_then(|p| p.runs.last()).is_some_and(|r| {
+                r.passed && r.checks.iter().all(|c| c.status == ResultStatus::Passed)
+            });
+            let open = crate::proving::unproved_criteria(state, id);
+            if passed && open.is_empty() {
+                "Proving passed with every criterion proved: ready to send to review.".into()
+            } else if passed {
+                format!(
+                    "Proving passed but criteria {} are not proved: prove them or send to review with your approval.",
+                    open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                )
+            } else {
+                "Proving needs you.".into()
+            }
+        }
+        (_, _) if card.kind == CardKind::Retro => "A Retro report is waiting for your decisions.".into(),
+        _ => run_reason.unwrap_or_else(|| "This card needs you.".into()),
+    }
+}
+
+impl Engine {
+    /// Put right whatever a crash left Running. Saves only when something changed.
+    pub(crate) fn recover(&mut self) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        let lost: Vec<CardId> = next
+            .cards
+            .iter()
+            .filter(|c| c.kind != CardKind::Spec)
+            .filter(|c| {
+                let run = next.runs.get(&c.id).map(|r| r.state);
+                let waiting_at_gate = next.gates.get(&c.id).is_some_and(|g| g.pending.is_some());
+                c.status == Status::Running
+                    || run == Some(RunState::Running)
+                    || (run == Some(RunState::NeedsApproval) && !waiting_at_gate)
+            })
+            .map(|c| c.id)
+            .collect();
+        if lost.is_empty() {
+            return Ok(());
+        }
+        for card in lost {
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                c.status = Status::Failed;
+            }
+            if let Some(r) = next.runs.get_mut(&card) {
+                if matches!(r.state, RunState::Running | RunState::NeedsApproval) {
+                    r.state = RunState::Failed;
+                    r.reason = Some(RECOVERED_TEXT.into());
+                }
+            }
+            self.record(&mut next, card, TimelineKind::Recovered, RECOVERED_TEXT);
+        }
+        self.ports.store.save(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
+    /// `NeedsYou` events for cards that entered Needs you or Failed since the last call.
+    /// Dispatches and the shell's finishers call this, so a notice is raised once per entry.
+    pub(crate) fn notices(&mut self) -> Vec<Event> {
+        let now = attention(&self.state);
+        let events = now
+            .iter()
+            .filter(|id| !self.notified.contains(id))
+            .filter_map(|id| self.state.cards.iter().find(|c| c.id == *id))
+            .map(|c| Event::NeedsYou { card: c.id, reason: needs_you_reason(&self.state, c) })
+            .collect();
+        self.notified = now;
+        events
+    }
+
+    /// Notices not yet raised, for a client that polls (the shell's loops call this).
+    pub fn needs_you_events(&mut self) -> Vec<Event> {
+        self.notices()
+    }
+}

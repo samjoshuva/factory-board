@@ -36,14 +36,17 @@ fn the_morning_review_groups_cards_by_status_then_phase() {
             card(2, "plan to approve", Phase::Planning, Status::NeedsYou),
             card(3, "broken build", Phase::Building, Status::Failed),
             card(4, "approved", Phase::Ready, Status::Idle),
-            card(5, "building now", Phase::Building, Status::Running),
+            card(5, "building now", Phase::Building, Status::Idle),
             card(6, "waiting on dependency", Phase::Ready, Status::Blocked),
             card(7, "done", Phase::Shipped, Status::Idle),
             card(8, "idea needing a decision", Phase::Inbox, Status::NeedsYou),
         ],
         ..Default::default()
     };
-    let engine = Engine::new(fakes.ports(0)).unwrap();
+    fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
+    let mut engine = Engine::new(fakes.ports(0)).unwrap();
+    // A card found Running at start-up would be recovered as lost, so start a real run.
+    let _going = engine.prepare_run(5, "/repo", None, false).unwrap();
 
     let review = engine.morning_review();
 

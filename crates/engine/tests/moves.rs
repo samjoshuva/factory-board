@@ -96,7 +96,7 @@ fn an_agent_move_that_skips_a_gate_is_refused_and_recorded() {
 
         assert_eq!(phase(&e), from, "{from:?} -> {to:?} must not move");
         assert!(matches!(events[0], Event::MoveRefused { .. }), "{events:?}");
-        let TimelineKind::MoveRefused { reason, .. } = &e.timeline(1)[0].kind else {
+        let TimelineKind::MoveRefused { reason, .. } = &e.timeline(1).last().unwrap().kind else {
             panic!("denial not on the timeline")
         };
         assert!(reason.contains("founder"), "reason should name the gate: {reason}");

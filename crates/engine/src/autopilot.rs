@@ -1,0 +1,759 @@
+//! Autopilot: the board does the board-owned, non-gate steps by itself, and stops at every
+//! founder gate.
+//!
+//! What it may do is exactly what an agent or the board is already allowed to do:
+//! - draft a plan for a Ticket in Planning with no plan (and move an Inbox Ticket there),
+//! - start Building on Ready cards (the builder's rules: blockers, `[limits] concurrency`),
+//! - resume a card sent back from Proving, so the failure text reaches the agent (retries are
+//!   already bounded by `[limits] retries`),
+//! - move a cleanly built card Building to Proving (an agent edge) and run Proving,
+//! - open the draft pull request after the founder's `SendToReview`.
+//!
+//! What it never does: approve a plan, send to review, merge, approve a gate or an outward
+//! action, move a card back, or retry a failed run. When Proving passes it stops and marks the
+//! card Needs you ("ready to send to review"). Every step is a timeline entry naming who did it and
+//! why, and an `AutopilotActed` event.
+//!
+//! A pass is stepwise so the shell never holds the engine during a run: [`Engine::autopilot_begin`],
+//! then [`Engine::autopilot_next`] until it returns `None` (each returned [`AutopilotWork`] is
+//! executed off the engine and handed to [`Engine::autopilot_finish_work`]), then
+//! [`Engine::autopilot_end`]. `Command::AutopilotTick` does all of it in one blocking dispatch.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::plans::{has_open_blocker, ordered_ready};
+use crate::recovery::needs_you_reason;
+use crate::{
+    BoardState, Card, CardId, CardKind, Command, Engine, EngineError, Event, Mover, Phase, PlanReport, PlanState,
+    PreparedPlan, PreparedProving, PreparedRun, ProvingReport, RunReport, RunState, Status, TimelineKind,
+};
+
+/// How many times a step may fail before autopilot gives up on it and asks the founder.
+const MAX_TRIES: u32 = 3;
+/// Actions kept in `AutopilotState.recent`.
+const RECENT_KEPT: usize = 20;
+
+/// The project-level switch and what autopilot has done lately. Part of `BoardState`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct AutopilotState {
+    /// `None` until the founder uses the switch: then `[limits] autopilot` in factory.toml decides
+    /// (off when that is absent too).
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// The local checkout the shell ticks.
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub last_tick_at: Option<u64>,
+    /// The latest things autopilot did, oldest first (bounded).
+    #[serde(default)]
+    pub recent: Vec<AutopilotAction>,
+    /// Cards it looked at and left alone in the last pass, each with the reason.
+    #[serde(default)]
+    pub held: Vec<AutopilotHeld>,
+    /// Failed tries per step (`"card:step"`), cleared when the step works.
+    #[serde(default)]
+    pub tries: BTreeMap<String, u32>,
+}
+
+/// One thing autopilot did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutopilotAction {
+    pub at: u64,
+    pub card: CardId,
+    /// `planned`, `moved_to_proving`, `proving`, `building`, `rebuilding`, `ready_for_review`,
+    /// `opened_pull_request` or `gave_up`.
+    pub action: String,
+    /// Who did it and why, in plain words (the same text is on the card's timeline).
+    pub text: String,
+}
+
+/// A card autopilot did not act on, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutopilotHeld {
+    pub card: CardId,
+    pub title: String,
+    pub reason: String,
+}
+
+/// What the Autopilot screen shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutopilotStatus {
+    pub enabled: bool,
+    /// True when `enabled` comes from `[limits] autopilot` because the switch was never used.
+    pub from_config: bool,
+    /// The checkout the shell ticks, once known.
+    pub repo: Option<String>,
+    pub last_tick_at: Option<u64>,
+    /// The latest things it did, oldest first.
+    pub did: Vec<AutopilotAction>,
+    /// Cards waiting on the founder right now (Needs you or Failed), with why.
+    pub waiting_on_you: Vec<AutopilotHeld>,
+    /// Cards it skipped in the last pass, with why (cards that moved on since are dropped).
+    pub held: Vec<AutopilotHeld>,
+}
+
+/// One unit of work a pass starts. Execute it off the engine, then finish it.
+pub struct AutopilotWork {
+    card: CardId,
+    kind: WorkKind,
+}
+
+enum WorkKind {
+    Run(PreparedRun),
+    Prove(PreparedProving),
+    Plan(PreparedPlan),
+}
+
+/// What [`AutopilotWork::execute`] produced, for [`Engine::autopilot_finish_work`].
+pub enum AutopilotReport {
+    Run(RunReport),
+    Prove(ProvingReport),
+    Plan(PlanReport),
+}
+
+impl AutopilotWork {
+    pub fn card(&self) -> CardId {
+        self.card
+    }
+
+    /// Run it. Touches no engine state; progress events go to `emit`.
+    pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> AutopilotReport {
+        match &self.kind {
+            WorkKind::Run(p) => AutopilotReport::Run(p.execute(emit)),
+            WorkKind::Prove(p) => AutopilotReport::Prove(p.execute(emit)),
+            WorkKind::Plan(p) => AutopilotReport::Plan(p.execute(emit)),
+        }
+    }
+}
+
+/// The state of one pass.
+pub struct AutopilotPass {
+    repo: String,
+    active: bool,
+    done: BTreeSet<(CardId, &'static str)>,
+    did: Vec<AutopilotAction>,
+    held: Vec<AutopilotHeld>,
+    /// Events from the steps autopilot did itself (moves, notes, the pull request). Take them
+    /// with [`AutopilotPass::take_events`] after each call.
+    events: Vec<Event>,
+}
+
+impl AutopilotPass {
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+/// What a Proving card needs, read from its timeline: the order of the last move into Proving
+/// and the last result decides whether the current build has been proved yet.
+enum ProvingNeed {
+    Run,
+    Passed,
+    Failed,
+}
+
+fn proving_need(state: &BoardState, card: CardId) -> ProvingNeed {
+    let timeline = state.timelines.get(&card).map(Vec::as_slice).unwrap_or(&[]);
+    let last_in = timeline
+        .iter()
+        .rposition(|e| matches!(e.kind, TimelineKind::Moved { to: Phase::Proving, .. }));
+    let last_result =
+        timeline.iter().rposition(|e| matches!(e.kind, TimelineKind::ProvingPassed | TimelineKind::ProvingFailed));
+    match (last_in, last_result) {
+        (_, None) => ProvingNeed::Run,
+        (Some(i), Some(r)) if i > r => ProvingNeed::Run,
+        (_, Some(r)) if timeline[r].kind == TimelineKind::ProvingPassed => ProvingNeed::Passed,
+        _ => ProvingNeed::Failed,
+    }
+}
+
+fn step_key(card: CardId, step: &str) -> String {
+    format!("{card}:{step}")
+}
+
+enum Pick {
+    /// Something was done in place; look again.
+    Again,
+    Work(AutopilotWork),
+    Nothing,
+}
+
+impl Engine {
+    /// Whether autopilot is on, and whether that came from the project file's default.
+    fn autopilot_enabled(&self, repo: Option<&str>) -> (bool, bool) {
+        match self.state.autopilot.enabled {
+            Some(b) => (b, false),
+            None => {
+                let from_file = repo
+                    .or(self.state.autopilot.repo.as_deref())
+                    .and_then(|r| self.project_config(r).ok())
+                    .and_then(|c| c.limits.autopilot)
+                    .unwrap_or(false);
+                (from_file, from_file)
+            }
+        }
+    }
+
+    /// The checkout to tick, when autopilot is on and the board knows one. The shell asks this
+    /// every 30 seconds.
+    pub fn autopilot_target(&self) -> Option<String> {
+        let repo = self.state.autopilot.repo.clone()?;
+        self.autopilot_enabled(Some(&repo)).0.then_some(repo)
+    }
+
+    /// Autopilot's state for the UI: on or off, the last pass, what waits on the founder.
+    pub fn autopilot_status(&self) -> AutopilotStatus {
+        let a = &self.state.autopilot;
+        let (enabled, from_config) = self.autopilot_enabled(None);
+        let waiting_on_you = self
+            .state
+            .cards
+            .iter()
+            .filter(|c| c.kind != CardKind::Spec && matches!(c.status, Status::NeedsYou | Status::Failed))
+            .map(|c| AutopilotHeld { card: c.id, title: c.title.clone(), reason: needs_you_reason(&self.state, c) })
+            .collect();
+        let held = a
+            .held
+            .iter()
+            .filter(|h| {
+                h.card == 0
+                    || self
+                        .state
+                        .cards
+                        .iter()
+                        .any(|c| c.id == h.card && !matches!(c.status, Status::Running | Status::NeedsYou | Status::Failed) && c.phase != Phase::Shipped)
+            })
+            .cloned()
+            .collect();
+        AutopilotStatus {
+            enabled,
+            from_config,
+            repo: a.repo.clone(),
+            last_tick_at: a.last_tick_at,
+            did: a.recent.clone(),
+            waiting_on_you,
+            held,
+        }
+    }
+
+    /// `Command::SetAutopilot`. Turning it on needs a readable project file.
+    pub(crate) fn set_autopilot(
+        &self,
+        next: &mut BoardState,
+        repo: &str,
+        enabled: bool,
+    ) -> Result<Vec<Event>, EngineError> {
+        if repo.trim().is_empty() {
+            return Err(EngineError::Invalid("autopilot needs the local checkout folder. Fix: connect a project first.".into()));
+        }
+        if enabled {
+            self.project_config(repo)?;
+        }
+        next.autopilot.enabled = Some(enabled);
+        next.autopilot.repo = Some(repo.to_string());
+        if !enabled {
+            next.autopilot.held.clear();
+        }
+        Ok(vec![Event::AutopilotSet { enabled }])
+    }
+
+    /// Start a pass. An inactive pass (autopilot off) does nothing at every step.
+    pub fn autopilot_begin(&mut self, repo: &str) -> Result<AutopilotPass, EngineError> {
+        let active = self.autopilot_enabled(Some(repo)).0;
+        if active && self.state.autopilot.repo.as_deref() != Some(repo) {
+            let mut next = self.state.clone();
+            next.autopilot.repo = Some(repo.to_string());
+            self.ports.store.save(&next)?;
+            self.state = next;
+        }
+        Ok(AutopilotPass {
+            repo: repo.to_string(),
+            active,
+            done: BTreeSet::new(),
+            did: vec![],
+            held: vec![],
+            events: vec![],
+        })
+    }
+
+    /// The next piece of work to start, or `None` when the pass has nothing more. Things
+    /// autopilot does in place (moves, the pull request, the ready-for-review mark) happen inside
+    /// this call; their events are in `pass.take_events()`.
+    pub fn autopilot_next(&mut self, pass: &mut AutopilotPass) -> Result<Option<AutopilotWork>, EngineError> {
+        if !pass.active {
+            return Ok(None);
+        }
+        let config = match self.project_config(&pass.repo) {
+            Ok(c) => c,
+            Err(e) => {
+                pass.held = vec![AutopilotHeld { card: 0, title: "Project file".into(), reason: e.to_string() }];
+                return Ok(None);
+            }
+        };
+        loop {
+            match self.pick(pass, &config)? {
+                Pick::Again => continue,
+                Pick::Work(w) => return Ok(Some(w)),
+                Pick::Nothing => {
+                    pass.held = self.held_cards(config.limits.concurrency);
+                    return Ok(None);
+                }
+            }
+        }
+    }
+
+    /// Record a started piece of work. Saves the board and returns the closing events.
+    pub fn autopilot_finish_work(
+        &mut self,
+        work: &AutopilotWork,
+        report: AutopilotReport,
+    ) -> Result<Vec<Event>, EngineError> {
+        match (&work.kind, report) {
+            (WorkKind::Run(p), AutopilotReport::Run(r)) => self.finish_run(p, r),
+            (WorkKind::Prove(p), AutopilotReport::Prove(r)) => self.finish_proving(p, r),
+            (WorkKind::Plan(p), AutopilotReport::Plan(r)) => self.finish_plan(p, r),
+            _ => Err(EngineError::Invalid("autopilot work and its report do not match".into())),
+        }
+    }
+
+    /// End a pass: remember when it ran, what it did and what it left. Nothing happens for an
+    /// inactive pass.
+    pub fn autopilot_end(&mut self, pass: AutopilotPass) -> Result<Vec<Event>, EngineError> {
+        if !pass.active {
+            return Ok(vec![]);
+        }
+        let mut next = self.state.clone();
+        let a = &mut next.autopilot;
+        a.last_tick_at = Some(self.ports.clock.now_unix());
+        a.recent.extend(pass.did.iter().cloned());
+        let excess = a.recent.len().saturating_sub(RECENT_KEPT);
+        a.recent.drain(..excess);
+        a.held = pass.held;
+        self.ports.store.save(&next)?;
+        self.state = next;
+        Ok(vec![Event::AutopilotTicked { did: pass.did.len() }])
+    }
+
+    /// `Command::AutopilotTick`: a whole pass in one blocking dispatch.
+    pub(crate) fn autopilot_blocking(
+        &mut self,
+        repo: &str,
+        emit: &mut dyn FnMut(&Event),
+    ) -> Result<Vec<Event>, EngineError> {
+        let mut pass = self.autopilot_begin(repo)?;
+        let mut events: Vec<Event> = vec![];
+        loop {
+            let work = self.autopilot_next(&mut pass)?;
+            for e in pass.take_events() {
+                emit(&e);
+                events.push(e);
+            }
+            let Some(work) = work else { break };
+            let report = work.execute(&mut |e| {
+                emit(&e);
+                events.push(e);
+            });
+            for e in self.autopilot_finish_work(&work, report)? {
+                emit(&e);
+                events.push(e);
+            }
+        }
+        for e in self.autopilot_end(pass)? {
+            emit(&e);
+            events.push(e);
+        }
+        Ok(events)
+    }
+
+    // --- one decision -----------------------------------------------------------------
+
+    fn pick(&mut self, pass: &mut AutopilotPass, config: &crate::config::ProjectConfig) -> Result<Pick, EngineError> {
+        let concurrency = config.limits.concurrency as usize;
+        let cards: Vec<Card> = self.state.cards.iter().filter(|c| c.kind != CardKind::Spec).cloned().collect();
+        let running = |phases: &[Phase]| {
+            cards.iter().filter(|c| c.status == Status::Running && phases.contains(&c.phase)).count()
+        };
+        let slots = concurrency.saturating_sub(running(&[Phase::Building, Phase::Proving]));
+        let plan_slots = concurrency.saturating_sub(running(&[Phase::Planning]));
+
+        // 1. After the founder's send to review: open the draft pull request.
+        for c in cards.iter().filter(|c| c.phase == Phase::Review && matches!(c.kind, CardKind::Idea | CardKind::Ticket)) {
+            if !self.todo(pass, c, "open_pr") || crate::pr::pull_request_of(&self.state, c.id).is_some() {
+                continue;
+            }
+            if self.pr_blocker(c.id).is_some() {
+                continue;
+            }
+            pass.done.insert((c.id, "open_pr"));
+            return self.open_pr(pass, c.id);
+        }
+
+        // 2. Proving cards: prove the new build, or stop at a pass.
+        for c in cards.iter().filter(|c| c.phase == Phase::Proving) {
+            match proving_need(&self.state, c.id) {
+                ProvingNeed::Passed => {
+                    if !self.todo(pass, c, "ready") {
+                        continue;
+                    }
+                    pass.done.insert((c.id, "ready"));
+                    self.mark_ready(pass, c.id)?;
+                    return Ok(Pick::Again);
+                }
+                ProvingNeed::Failed => continue,
+                ProvingNeed::Run => {
+                    if !self.todo(pass, c, "prove") || slots == 0 || self.state.runs.get(&c.id).and_then(|r| r.worktree.as_ref()).is_none() {
+                        continue;
+                    }
+                    pass.done.insert((c.id, "prove"));
+                    return self.start_proving(pass, c.id);
+                }
+            }
+        }
+
+        // 3. Building cards that are idle: resume after a failed proving, or move a finished build on.
+        for c in cards.iter().filter(|c| c.phase == Phase::Building) {
+            let run = self.state.runs.get(&c.id);
+            let feedback = self.state.proving.get(&c.id).is_some_and(|p| p.feedback.is_some());
+            if feedback && self.todo(pass, c, "rebuild") {
+                if slots == 0 || !run.is_some_and(|r| r.worktree.is_some() && r.session_id.is_some()) {
+                    continue;
+                }
+                pass.done.insert((c.id, "rebuild"));
+                return self.start_build(pass, c.id, true);
+            }
+            if !feedback
+                && self.todo(pass, c, "move_to_proving")
+                && slots > 0
+                && run.is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some())
+            {
+                pass.done.insert((c.id, "move_to_proving"));
+                self.move_to_proving(pass, c.id)?;
+                return Ok(Pick::Again);
+            }
+        }
+
+        // 4. Ready cards, in the founder's order: the builder's rules.
+        if slots > 0 {
+            for c in ordered_ready(&self.state).iter().filter(|c| c.kind != CardKind::Spec) {
+                if self.todo(pass, c, "build") && !has_open_blocker(&self.state, c.id) {
+                    pass.done.insert((c.id, "build"));
+                    return self.start_build(pass, c.id, false);
+                }
+            }
+        }
+
+        // 5. Tickets with no plan: draft one (an Inbox Ticket goes to Planning first, an agent edge).
+        if plan_slots > 0 {
+            for c in cards.iter().filter(|c| c.kind == CardKind::Ticket && matches!(c.phase, Phase::Inbox | Phase::Planning)) {
+                let planned = self
+                    .state
+                    .plans
+                    .get(&c.id)
+                    .is_some_and(|p| !matches!(p.state, PlanState::Denied));
+                if planned || !self.todo(pass, c, "plan") {
+                    continue;
+                }
+                pass.done.insert((c.id, "plan"));
+                if c.phase == Phase::Inbox {
+                    self.move_card(pass, c.id, Phase::Planning, "planned", "moved this to Planning to draft its plan")?;
+                }
+                return self.start_plan(pass, c.id);
+            }
+        }
+        Ok(Pick::Nothing)
+    }
+
+    /// Whether autopilot may still do `step` for an idle card in this pass.
+    fn todo(&self, pass: &AutopilotPass, c: &Card, step: &'static str) -> bool {
+        c.status == Status::Idle && !pass.done.contains(&(c.id, step)) && !self.tries_spent(c.id, step)
+    }
+
+    fn tries_spent(&self, card: CardId, step: &str) -> bool {
+        self.state.autopilot.tries.get(&step_key(card, step)).is_some_and(|n| *n >= MAX_TRIES)
+    }
+
+    /// Why a card in Review cannot get its pull request yet, or `None` when it can.
+    fn pr_blocker(&self, card: CardId) -> Option<String> {
+        let tickets = Self::group_of(&self.state, card);
+        if let Err(e) = Self::require_in_review(&self.state, &tickets) {
+            let waiting: Vec<String> = tickets
+                .iter()
+                .filter(|t| self.state.cards.iter().any(|c| c.id == **t && c.phase != Phase::Review))
+                .map(|t| format!("#{t}"))
+                .collect();
+            return Some(if waiting.is_empty() { e.to_string() } else {
+                format!("waiting for {} to reach Review: it ships in the same pull request", waiting.join(", "))
+            });
+        }
+        if tickets.iter().any(|t| crate::pr::pull_request_of(&self.state, *t).is_some()) {
+            return Some("a ticket in its group already ships in a pull request".into());
+        }
+        let ready = self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.branch.is_some());
+        (!ready).then(|| "it has no worktree and branch to push".to_string())
+    }
+
+    // --- steps --------------------------------------------------------------------------
+
+    /// Save a timeline entry for autopilot and remember the action.
+    fn note(&mut self, pass: &mut AutopilotPass, card: CardId, action: &str, text: String) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        self.note_in(&mut next, pass, card, action, text);
+        self.ports.store.save(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
+    fn note_in(&self, next: &mut BoardState, pass: &mut AutopilotPass, card: CardId, action: &str, text: String) {
+        let at = self.ports.clock.now_unix();
+        self.record(next, card, TimelineKind::Autopilot, text.clone());
+        pass.did.push(AutopilotAction { at, card, action: action.into(), text: text.clone() });
+        pass.events.push(Event::AutopilotActed { card, action: action.into(), text });
+    }
+
+    fn clear_tries(&mut self, card: CardId, step: &str) {
+        self.state.autopilot.tries.remove(&step_key(card, step));
+    }
+
+    /// A step failed. Count it; at the limit give up, say so on the card and ask the founder.
+    fn step_failed(
+        &mut self,
+        pass: &mut AutopilotPass,
+        card: CardId,
+        step: &'static str,
+        error: String,
+    ) -> Result<Pick, EngineError> {
+        let mut next = self.state.clone();
+        let tries = {
+            let n = next.autopilot.tries.entry(step_key(card, step)).or_default();
+            *n += 1;
+            *n
+        };
+        if tries >= MAX_TRIES {
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                c.status = Status::NeedsYou;
+            }
+            self.note_in(
+                &mut next,
+                pass,
+                card,
+                "gave_up",
+                format!(
+                    "Autopilot gave up on {step} after {MAX_TRIES} tries and left this card for you. Last problem: {error}"
+                ),
+            );
+        }
+        self.ports.store.save(&next)?;
+        self.state = next;
+        pass.events.extend(self.notices());
+        Ok(Pick::Again)
+    }
+
+    fn open_pr(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {
+        let mut next = self.state.clone();
+        match self.open_pull_request(&mut next, card, &pass.repo.clone()) {
+            Ok(events) => {
+                let review = events.iter().find_map(|e| match e {
+                    Event::PullRequestOpened { review, tickets, .. } => Some((*review, tickets.clone())),
+                    _ => None,
+                });
+                if let Some((review, tickets)) = review {
+                    let text = format!(
+                        "Autopilot opened the draft pull request #{review} because you sent this to review. The board opens it (never the agent) as a draft; merging stays yours."
+                    );
+                    for t in &tickets {
+                        self.note_in(&mut next, pass, *t, "opened_pull_request", text.clone());
+                    }
+                }
+                self.ports.store.save(&next)?;
+                self.state = next;
+                self.clear_tries(card, "open_pr");
+                pass.events.extend(events);
+                pass.events.extend(self.notices());
+                Ok(Pick::Again)
+            }
+            Err(e) => self.step_failed(pass, card, "open_pr", format!("the pull request could not be opened: {e}")),
+        }
+    }
+
+    fn mark_ready(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::NeedsYou;
+        }
+        let open = crate::proving::unproved_criteria(&next, card);
+        let text = if open.is_empty() {
+            "Autopilot stopped here: Proving passed and every criterion is proved. Sending it to review is your call.".to_string()
+        } else {
+            format!(
+                "Autopilot stopped here: Proving passed, but criteria {} are not proved. Sending it to review (with your approval of the unproved criteria) is your call.",
+                open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+            )
+        };
+        self.note_in(&mut next, pass, card, "ready_for_review", text);
+        self.ports.store.save(&next)?;
+        self.state = next;
+        pass.events.extend(self.notices());
+        Ok(())
+    }
+
+    fn move_card(
+        &mut self,
+        pass: &mut AutopilotPass,
+        card: CardId,
+        to: Phase,
+        action: &str,
+        what: &str,
+    ) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        // Through the ordinary move rules, as an agent: a gate or a skip would be refused.
+        let events = self.apply(&mut next, Command::MoveCard { card, to, by: Mover::Agent })?;
+        let moved = events.iter().any(|e| matches!(e, Event::CardMoved { .. }));
+        pass.events.extend(events);
+        if moved {
+            self.note_in(&mut next, pass, card, action, format!("Autopilot {what}."));
+        }
+        self.ports.store.save(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
+    fn move_to_proving(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<(), EngineError> {
+        self.move_card(
+            pass,
+            card,
+            Phase::Proving,
+            "moved_to_proving",
+            "moved this to Proving because the build finished cleanly",
+        )
+    }
+
+    fn start_proving(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {
+        match self.prepare_proving(card, &pass.repo.clone()) {
+            Ok(prepared) => {
+                self.clear_tries(card, "prove");
+                self.note(pass, card, "proving", "Autopilot started Proving: the Checks and Proof run on the finished build.".into())?;
+                Ok(Pick::Work(AutopilotWork { card, kind: WorkKind::Prove(prepared) }))
+            }
+            Err(e) => self.step_failed(pass, card, "prove", format!("Proving could not start: {e}")),
+        }
+    }
+
+    fn start_build(&mut self, pass: &mut AutopilotPass, card: CardId, resume: bool) -> Result<Pick, EngineError> {
+        let step = if resume { "rebuild" } else { "build" };
+        match self.prepare_run(card, &pass.repo.clone(), None, resume) {
+            Ok(prepared) => {
+                self.clear_tries(card, step);
+                let (action, text) = if resume {
+                    ("rebuilding", "Autopilot resumed the agent: Proving failed and sent this back, so it gets the failure text (retries are limited by the project file).")
+                } else {
+                    ("building", "Autopilot started the build: this card is approved and next in Ready, and there is a free slot.")
+                };
+                self.note(pass, card, action, text.into())?;
+                Ok(Pick::Work(AutopilotWork { card, kind: WorkKind::Run(prepared) }))
+            }
+            Err(e) => self.step_failed(pass, card, step, format!("the run could not start: {e}")),
+        }
+    }
+
+    fn start_plan(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {
+        match self.prepare_plan(card, &pass.repo.clone()) {
+            Ok(prepared) => {
+                self.clear_tries(card, "plan");
+                self.note(pass, card, "planned", "Autopilot started drafting a plan: this Ticket has none. The plan still needs your approval.".into())?;
+                Ok(Pick::Work(AutopilotWork { card, kind: WorkKind::Plan(prepared) }))
+            }
+            Err(e) => self.step_failed(pass, card, "plan", format!("planning could not start: {e}")),
+        }
+    }
+
+    // --- what was left alone ------------------------------------------------------------
+
+    fn held_cards(&self, concurrency: u32) -> Vec<AutopilotHeld> {
+        let state = &self.state;
+        let mut out = vec![];
+        for c in state.cards.iter().filter(|c| c.kind != CardKind::Spec && c.phase != Phase::Shipped) {
+            if matches!(c.status, Status::Running | Status::NeedsYou | Status::Failed) {
+                continue;
+            }
+            if let Some(reason) = self.hold_reason(c, concurrency) {
+                out.push(AutopilotHeld { card: c.id, title: c.title.clone(), reason });
+            }
+        }
+        out
+    }
+
+    fn hold_reason(&self, c: &Card, concurrency: u32) -> Option<String> {
+        let state = &self.state;
+        let slot_words = format!("waiting for a free slot (the project file allows {concurrency} at a time)");
+        if c.status == Status::Blocked {
+            let open: Vec<String> = state
+                .github
+                .issues
+                .get(&c.id)
+                .map(|m| m.blocked_by.iter().map(|b| format!("#{b}")).collect())
+                .unwrap_or_default();
+            return Some(format!("blocked until {} closes", if open.is_empty() { "its dependency".into() } else { open.join(", ") }));
+        }
+        let tries = |step: &str| state.autopilot.tries.get(&step_key(c.id, step)).copied().unwrap_or(0);
+        match c.phase {
+            Phase::Inbox if c.kind == CardKind::Idea => {
+                Some("an Idea: promote it to a Ticket with acceptance criteria when you want it worked on".into())
+            }
+            Phase::Inbox | Phase::Planning => {
+                if tries("plan") > 0 {
+                    Some(format!("planning failed to start ({} of {MAX_TRIES} tries)", tries("plan")))
+                } else if state.plans.get(&c.id).is_some_and(|p| p.state == PlanState::Proposed) {
+                    Some("its plan waits for your approval".into())
+                } else if c.kind == CardKind::Ticket {
+                    Some("waiting for a free planning slot".into())
+                } else {
+                    Some("needs acceptance criteria before it can be planned".into())
+                }
+            }
+            Phase::Ready => Some(if tries("build") > 0 {
+                format!("the run failed to start ({} of {MAX_TRIES} tries)", tries("build"))
+            } else {
+                slot_words
+            }),
+            Phase::Building => {
+                let run = state.runs.get(&c.id);
+                let sent_back = state.proving.get(&c.id).is_some_and(|p| p.feedback.is_some());
+                match run.map(|r| r.state) {
+                    Some(_) if sent_back && run.is_some_and(|r| r.session_id.is_none()) => {
+                        Some("sent back from Proving, but the run has no stored session to resume: start a new run from the card".into())
+                    }
+                    Some(_) if sent_back => Some(format!("sent back from Proving; {slot_words} to resume it")),
+                    Some(RunState::Stopped) => Some("you stopped this run: resume it when you want it to carry on".into()),
+                    Some(RunState::Completed) => Some(if tries("move_to_proving") > 0 || tries("prove") > 0 {
+                        "Proving failed to start; see the card".to_string()
+                    } else {
+                        format!("the build is done; {slot_words} to prove it")
+                    }),
+                    None => Some("in Building with no run: start it from the card".into()),
+                    Some(_) => Some("waiting on you: see the card".into()),
+                }
+            }
+            Phase::Proving => Some(match proving_need(state, c.id) {
+                ProvingNeed::Run => {
+                    if state.runs.get(&c.id).and_then(|r| r.worktree.as_ref()).is_none() {
+                        "it has no worktree to prove in: build it first".to_string()
+                    } else {
+                        format!("proving not started yet; {slot_words}")
+                    }
+                }
+                ProvingNeed::Passed => "Proving passed; sending it to review is yours".into(),
+                ProvingNeed::Failed => "the last Proving run failed: move it back to Building or run proving again".into(),
+            }),
+            Phase::Review => Some(match crate::pr::pull_request_of(state, c.id) {
+                Some(pr) => format!("pull request #{} is open: merging or sending it back is yours", pr.number),
+                None => self.pr_blocker(c.id).unwrap_or_else(|| {
+                    format!("the pull request could not be opened ({} of {MAX_TRIES} tries)", tries("open_pr"))
+                }),
+            }),
+            Phase::Shipped => None,
+        }
+    }
+}

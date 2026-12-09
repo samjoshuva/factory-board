@@ -5,6 +5,8 @@
 //! Everything with a side effect (agent, GitHub, store, clock, proof folder)
 //! is an injected adapter from [`ports`]. See README.md in this crate.
 
+mod activity;
+mod autopilot;
 pub mod config;
 mod connect;
 mod engine;
@@ -15,6 +17,7 @@ mod proof_behaviour;
 mod proof_performance;
 mod proof_ui;
 mod proving;
+mod recovery;
 pub mod retro;
 mod runs;
 pub mod fakes;
@@ -25,6 +28,12 @@ mod types;
 pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
+pub use activity::{
+    Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
+};
+pub use autopilot::{
+    AutopilotAction, AutopilotHeld, AutopilotPass, AutopilotReport, AutopilotState, AutopilotStatus, AutopilotWork,
+};
 pub use pr::PullRequest;
 pub use proof_behaviour::BehaviourProof;
 pub use proof_performance::PerformanceProof;

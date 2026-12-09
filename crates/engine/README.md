@@ -89,7 +89,7 @@ the local checkout holding `factory.toml`.
 - Teardown runs `[worktree] teardown`, then removes the worktree. The branch is kept.
 - Long runs: the shell does not hold the engine during a run. It calls `prepare_run`,
   `PreparedRun::execute` (touches no engine state) and `finish_run`; the blocking commands do the same
-  three steps in one. A run left Running by a crash is not recovered yet.
+  three steps in one. A run left Running by a crash is recovered at the next start (see Recovery).
 
 ### Real adapters (shell)
 
@@ -372,3 +372,87 @@ semantics here come from the Claude Code documentation, not from a run.
   merge against the baseline. Fewer, or none, is `Kept`. Otherwise `RevertProposed`: a proposal "Revert: ..." on the same target
   (evidence: the change's card plus the incident cards, which must pass the same evidence rule, else `Inconclusive`) joins the
   new Retro's proposals and ships through the same path. Each change is judged once. A change that has not shipped is not judged.
+
+## Autopilot
+
+`autopilot.rs`; tests in `tests/autopilot.rs`. Autopilot is a project-level switch, off by default, kept in
+`BoardState.autopilot` (`enabled`, the local `repo` the shell ticks, `last_tick_at`, `recent` actions, `held`, `tries`).
+`SetAutopilot { repo, enabled }` sets it (turning it on needs a readable `factory.toml`). `[limits] autopilot = true`
+in the project file is only the default while the switch was never used (`AutopilotStatus.from_config`); a non-boolean
+value is a plain config error naming the setting. `AutopilotTick { repo }` does nothing when it is off.
+
+One pass does, in this order, only what agents and the board may already do:
+
+- open the draft pull request for a Ticket the founder has sent to Review (`OpenPullRequest`; the group rules of the
+  pull request section apply, so it waits for the other Tickets of the group to reach Review);
+- Proving cards: when the current build has not been proved yet (the last move into Proving is newer than the last
+  Proving result on the timeline), run Proving; when the last run passed, stop: the card stays in Proving, status
+  Needs you, reason "ready to send to review" (or, with criteria still pending or unproved, that they are not proved);
+- Building cards that are idle: sent back from Proving with a failure text and a stored session, resume the agent
+  (`prepare_run` resume, so the failure reaches the prompt once); a clean finished build moves Building to Proving (the
+  agent edge, through `MoveCard` by `Mover::Agent`);
+- Ready cards in the founder's order with no open blocker: start the build (the builder's rules);
+- Tickets in Planning with no plan (or a denied one) get a plan drafted (`PlanCard`); an Inbox Ticket goes to Planning
+  first (agent edge). Ideas are never touched (the founder promotes them).
+
+It never approves a plan, sends to review, merges, approves a gate or outward action, moves a card back, or retries a
+failed run. Slots: `[limits] concurrency` minus Running cards in Building and Proving (planning has its own, the same
+size). Retries are the existing `[limits] retries`; they are what stops a failing card, and the pass never repeats a
+step for a card (a card gets each step at most once per pass), so it cannot loop. A step that errors is counted per card
+and step; after three tries autopilot gives up, writes why on the timeline and leaves the card Needs you.
+A second tick with nothing new changes nothing but `last_tick_at`.
+
+Every step is a `TimelineKind::Autopilot` entry ("Autopilot moved this to Proving because the build finished
+cleanly") and an `Event::AutopilotActed { card, action, text }`; a pass ends with `Event::AutopilotTicked { did }`.
+`SetAutopilot` answers `Event::AutopilotSet { enabled }`.
+
+`engine.autopilot_status()` returns `AutopilotStatus`: `enabled`, `from_config`, `repo`, `last_tick_at`, `did` (the last
+20 actions), `waiting_on_you` (cards Needs you or Failed now, with why, live) and `held` (cards the last pass left alone,
+each with a plain reason: waiting for a free slot, blocked until #N closes, an Idea to promote, its plan waits for you,
+you stopped the run, a pull request is open and merging is yours, ...). Entries for cards that moved on are dropped.
+
+Stepwise form (what the shell uses, so the engine is never held during a run): `autopilot_begin(repo) -> AutopilotPass`,
+then `autopilot_next(&mut pass)` until `None` (each `AutopilotWork` is `execute`d off the engine, then
+`autopilot_finish_work(&work, report)`; `pass.take_events()` has the events of what autopilot did in place),
+then `autopilot_end(pass)`. `autopilot_target()` says which checkout to tick (on, and known). The dispatch form runs all
+of that blocking. Opening the pull request is a push and a `gh` call made inside `autopilot_next`.
+
+Shell: a background thread runs a pass every 30 seconds (the first three seconds after start) when autopilot is on,
+and again whenever a piece of work ends so a build flows on to Proving; a flag stops two passes overlapping. Tauri
+commands `set_autopilot(repo, enabled)` and `autopilot_status()`; the shell emits `autopilot-status` after a pass and
+forwards engine events on `run-event`.
+
+## Activity
+
+`activity.rs`; tests in `tests/activity.rs` (scripted runs, fixed clock). `engine.activity()` (Tauri `activity`):
+
+- `running`: cards Running now, with start time and their last three progress lines;
+- `spend`: `today` (the clock's UTC day), `this_week` (the last seven UTC days including today) and `total`, in US
+  dollars, from `BoardState.ledger`, one `LedgerEntry` (card, end time, kind build or plan, cost and turns that run
+  added, wall seconds) per finished build or planning run. Spend from before the ledger existed (a `RunRecord` with no
+  entries) counts in `total` and in the card's figures only. Retro runs report no cost and are not in the ledger;
+- `cards`: per card cost, turns, finished agent runs, Proving runs, and seconds in each phase visited (from the `Moved`
+  entries; the current phase runs to now), most expensive first;
+- `runs_per_day`: the last 14 UTC days, oldest first, agent runs and Proving runs;
+- `check_pass_rate`: Checks passed over passed or failed across all Proving runs (skipped ignored), `None` before any;
+- `avg_inbox_to_shipped_secs`: mean of capture to Shipped over Ideas and Tickets that have shipped.
+
+## Recovery
+
+`recovery.rs`; tests in `tests/recovery.rs`. A card is only Running while the app is alive, so `Engine::new` treats any
+card found Running (a build, a planning run or a Proving run) as cut off by a crash or a quit: it becomes Failed, its run
+record Failed with the reason, and the timeline gets a `Recovered` entry "The app closed while this ran; resume or retry."
+(`ResumeRun` works from the stored session; planning and Proving are simply run again). A run stopped at a gate
+(`NeedsApproval`) with its pending approval stored is waiting for the founder, not lost, and is left alone; only one with
+no pending approval is recovered. Recovery is saved at once, so it happens once.
+
+### Needs-you notices
+
+`Event::NeedsYou { card, reason }` is emitted once when a card newly enters Needs you or Failed (an approval, a plan to
+approve, a failed run, proving out of retries, ready to send to review, a crash recovery), whatever caused it. It is
+added to the events of whichever call caused it (`dispatch`, `finish_run`, `finish_proving`, `finish_plan`,
+`finish_retro`, the autopilot steps); the engine remembers in memory which cards it has announced, so a restart does not
+repeat old ones, and `Engine::needs_you_events()` returns those not yet announced (cards recovery just failed). The
+shell's `publish` forwards every event on `run-event` and raises a native macOS notification for `needs_you` through
+`tauri-plugin-notification` (capability `notification:default`). Unverified: that macOS shows the notification from an
+unsigned dev build and that the user has granted permission.
