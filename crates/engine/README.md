@@ -254,3 +254,10 @@ Unverified until this is run: that the installed `claude` carries the hook's std
   test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
+- Performance proof (`proof_performance.rs`, `tests/performance_proof.rs`; `[proof.performance]`: `build`, `run`,
+  `warmup`, `runs`, optional `criteria`): the base branch is built and measured in a throwaway checkout
+  (`Worktrees::run_series_on_base`), then the worktree; `run` prints one number as its last line, on the card's
+  private database (`{db}`). Warm-up runs are dropped. The item reports median, spread (highest minus lowest), run count
+  and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
+  rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
+  `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.

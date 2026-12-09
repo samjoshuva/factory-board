@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use factory_board_engine::ports::{CommandOutput, WorktreeInfo, Worktrees};
+use factory_board_engine::ports::{CommandOutput, SeriesOutput, WorktreeInfo, Worktrees};
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -159,6 +159,62 @@ impl Worktrees for GitWorktrees {
         let _ = git(worktree, &["worktree", "remove", "--force", &tmp_s]);
         let _ = git(worktree, &["worktree", "prune"]);
         result
+    }
+
+    fn run_series_on_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        build: &str,
+        measure: &str,
+        count: u32,
+        env: &[(String, String)],
+    ) -> Result<SeriesOutput, EngineError> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("factory-board-perf-{}-{stamp}", std::process::id()));
+        let tmp_s = tmp.to_string_lossy().to_string();
+        let out = git(worktree, &["worktree", "add", "--detach", &tmp_s, base_branch])?;
+        if !out.status.success() {
+            return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
+        }
+        let result = (|| {
+            let modules = Path::new(worktree).join("node_modules");
+            if modules.exists() && !tmp.join("node_modules").exists() {
+                #[cfg(unix)]
+                let _ = std::os::unix::fs::symlink(&modules, tmp.join("node_modules"));
+            }
+            let built = sh_output(&tmp_s, build, env)?;
+            let mut runs = vec![];
+            if built.success {
+                for _ in 0..count {
+                    let one = sh_output(&tmp_s, measure, env)?;
+                    let ok = one.success;
+                    runs.push(one);
+                    if !ok {
+                        break;
+                    }
+                }
+            }
+            Ok(SeriesOutput { build: built, runs })
+        })();
+        let _ = git(worktree, &["worktree", "remove", "--force", &tmp_s]);
+        let _ = git(worktree, &["worktree", "prune"]);
+        result
+    }
+
+    fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError> {
+        let id = |rev: &str| -> Result<String, EngineError> {
+            let out = git(worktree, &["rev-parse", "--short", rev])?;
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            } else {
+                Err(err(format!("could not read commit {rev}: {}", stderr(&out))))
+            }
+        };
+        Ok((id(base_branch)?, id("HEAD")?))
     }
 
     fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError> {

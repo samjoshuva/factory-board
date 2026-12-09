@@ -62,7 +62,7 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
     vec![
         Arc::new(crate::proof_behaviour::BehaviourProof),
         // UI proof runner: added by its ticket.
-        // Performance proof runner: added by its ticket.
+        Arc::new(crate::proof_performance::PerformanceProof),
     ]
 }
 

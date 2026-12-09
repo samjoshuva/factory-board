@@ -164,6 +164,9 @@ pub struct PerformanceRecipe {
     pub warmup: u32,
     #[serde(default = "default_runs")]
     pub runs: u32,
+    /// Numbers of the acceptance criteria this proof settles when it passes.
+    #[serde(default)]
+    pub criteria: Vec<u32>,
 }
 
 fn default_warmup() -> u32 {
@@ -349,6 +352,7 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
                 "performance proof needs at least 3 runs to report a median and spread. Fix: set runs to 3 or more.",
             ));
         }
+        out.extend(performance_problems(p, text));
     }
     if let Some(b) = &c.proof.behaviour {
         if b.test.trim().is_empty() {
@@ -377,7 +381,61 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
     out
 }
 
-const SECRET_WORDS: [&str; 6] = ["secret", "token", "password", "passwd", "api_key", "private_key"];
+/// Words that start a dev server or a watcher: a measurement of those says nothing about production.
+fn is_dev_server_word(w: &str) -> bool {
+    matches!(w, "dev" | "serve" | "watch" | "--watch" | "-w" | "runserver" | "start:dev")
+        || w.starts_with("dev:")
+        || w.ends_with(":dev")
+}
+
+/// Why a command must not be measured, in plain words, or None.
+fn measuring_problem(command: &str) -> Option<&'static str> {
+    let words = command.split(|c: char| c.is_whitespace() || c == '&' || c == ';' || c == '|');
+    if words.filter(|w| !w.is_empty()).any(is_dev_server_word) {
+        return Some(
+            "uses a dev server, which is not what ships. Fix: measure the production build (for example `pnpm build`, then run the built output).",
+        );
+    }
+    let lower = command.to_lowercase();
+    let has_url = ["postgres://", "postgresql://", "mysql://", "mongodb://", "mongodb+srv://", "redis://"]
+        .iter()
+        .any(|s| lower.contains(s));
+    let mentions_db_var = lower.contains("database_url") || lower.contains("db_url") || lower.contains("pghost");
+    let private = command.contains("{db}") || command.contains("FACTORY_DB_NAME");
+    let names_prod = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| matches!(w, "prod" | "production" | "shared" | "staging"));
+    if names_prod || ((has_url || mentions_db_var) && !private) {
+        return Some(
+            "points at a shared or production database. Fix: use the card's private database, written as {db} (or $FACTORY_DB_NAME), for example `DATABASE_URL=postgres:///{db}`.",
+        );
+    }
+    None
+}
+
+fn performance_problems(p: &PerformanceRecipe, text: &str) -> Vec<ConfigProblem> {
+    let mut out = Vec::new();
+    for (key, value) in [("build", &p.build), ("run", &p.run)] {
+        let line = text
+            .lines()
+            .position(|l| l.trim_start().starts_with(key) && l.contains('='))
+            .map(|i| i + 1);
+        if value.trim().is_empty() {
+            out.push(problem(line, format!("performance proof needs a `{key}` command. Fix: set `{key}` in [proof.performance].")));
+        } else if let Some(why) = measuring_problem(value) {
+            out.push(problem(line, format!("`{key}` in [proof.performance] {why}")));
+        }
+    }
+    if p.warmup == 0 {
+        out.push(problem(
+            text.lines().position(|l| l.trim_start().starts_with("warmup")).map(|i| i + 1),
+            "performance proof needs at least 1 warm-up run, so a cold start is not counted. Fix: set warmup to 1 or more.",
+        ));
+    }
+    out
+}
+
+const SECRET_WORDS:[&str; 6] = ["secret", "token", "password", "passwd", "api_key", "private_key"];
 const SECRET_PREFIXES: [&str; 6] = ["sk-", "ghp_", "gho_", "github_pat_", "xoxb-", "AKIA"];
 const DB_SCHEMES: [&str; 6] = ["postgres", "postgresql", "mysql", "mongodb", "mongodb+srv", "mssql"];
 

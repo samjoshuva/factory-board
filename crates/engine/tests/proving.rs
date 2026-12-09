@@ -398,12 +398,12 @@ fn behaviour_proof_without_a_changed_test_file_fails_with_the_fix() {
 #[test]
 fn a_proof_kind_with_no_runner_yet_is_skipped_and_leaves_criteria_unproved() {
     let fakes = Fakes::new();
-    let mut engine = proving_card(&fakes, &[ProofKind::Ui, ProofKind::Performance]);
+    let mut engine = proving_card(&fakes, &[ProofKind::Ui]);
     prove(&mut engine);
     let run = &page(&engine).proving.unwrap().runs[0];
     assert!(run.passed);
     assert!(run.proofs.iter().all(|p| p.status == ResultStatus::Skipped));
-    assert_eq!(run.proofs.len(), 2);
+    assert_eq!(run.proofs.len(), 1);
     assert!(page(&engine).criteria.iter().all(|c| c.state == CriterionState::Pending));
 }
 

@@ -10,6 +10,7 @@ mod connect;
 mod engine;
 mod plans;
 mod proof_behaviour;
+mod proof_performance;
 mod proving;
 mod runs;
 pub mod fakes;
@@ -21,6 +22,7 @@ pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use proof_behaviour::BehaviourProof;
+pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use runs::{PreparedRun, RunReport};
 pub use types::{

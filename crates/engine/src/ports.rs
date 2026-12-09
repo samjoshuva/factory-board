@@ -108,6 +108,27 @@ pub trait Worktrees: Send + Sync {
         command: &str,
         env: &[(String, String)],
     ) -> Result<CommandOutput, EngineError>;
+    /// In one throwaway checkout of the base branch: run `build`, then `measure` `count` times.
+    /// Used by performance proof for the "before" numbers. Never changes the card's worktree.
+    fn run_series_on_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        build: &str,
+        measure: &str,
+        count: u32,
+        env: &[(String, String)],
+    ) -> Result<SeriesOutput, EngineError>;
+    /// The commits a proof compares: (base branch tip, card branch head), as short ids.
+    fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError>;
+}
+
+/// A build and then the same measuring command run several times, as [`Worktrees::run_series_on_base`]
+/// returns them. `runs` is empty when the build failed, and stops at the first failing run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesOutput {
+    pub build: CommandOutput,
+    pub runs: Vec<CommandOutput>,
 }
 
 /// What a Check or proof command did: its exit result and everything it printed.
