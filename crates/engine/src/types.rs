@@ -99,6 +99,72 @@ pub struct BoardState {
     /// not in it follow in board order, and entries for cards no longer in Ready are ignored.
     #[serde(default)]
     pub ready_order: Vec<CardId>,
+    /// Proving runs (Checks and Proof) by card, per run.
+    #[serde(default)]
+    pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,
+}
+
+/// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
+/// never run (an earlier Check failed, or no runner exists yet) is `Skipped`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultStatus {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+/// One Check's result in one Proving run. The full log is in the proof folder at `log`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub name: String,
+    pub command: String,
+    pub status: ResultStatus,
+    /// Evidence link to the full log in the proof folder (empty when the Check never ran).
+    pub log: String,
+    /// The end of the log, so the card page can show it without opening the file.
+    pub log_tail: String,
+}
+
+/// One piece of Proof a proof runner produced. `files` are evidence links.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofItem {
+    pub kind: ProofKind,
+    pub name: String,
+    pub status: ResultStatus,
+    /// What it shows, in plain words (for behaviour proof: the record count).
+    pub summary: String,
+    pub files: Vec<String>,
+}
+
+/// One Proving attempt: its ordered Check results and its Proof. Runs are numbered from 1 per card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvingRun {
+    pub number: u32,
+    pub at: u64,
+    pub checks: Vec<CheckResult>,
+    pub proofs: Vec<ProofItem>,
+    /// True only when every Check passed and no Proof failed.
+    pub passed: bool,
+    /// Plain words on what failed. Set when `passed` is false.
+    pub explanation: Option<String>,
+}
+
+/// Everything the board keeps about a card's Proving.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProvingRecord {
+    pub runs: Vec<ProvingRun>,
+    /// Times a failed run sent the card back to Building since the last pass or founder move.
+    pub retries_used: u32,
+    /// What failed last, for the next Building run's prompt. Taken when that run starts.
+    #[serde(default)]
+    pub feedback: Option<String>,
+    /// Set when the retry limit was reached: the plain explanation shown as Needs you.
+    #[serde(default)]
+    pub stopped: Option<String>,
+    /// Criteria the founder explicitly approved sending to review unproved (the PR lists them).
+    #[serde(default)]
+    pub approved_unproved: Vec<u32>,
 }
 
 /// What kind of evidence a Ticket must carry. Chosen in the plan, approved with it.
@@ -309,6 +375,17 @@ pub enum TimelineKind {
     PlanDrafted,
     PlanApproved,
     PlanDenied,
+    ProvingStarted,
+    /// One Check finished (passed, failed or skipped).
+    CheckFinished,
+    /// A piece of Proof was stored.
+    ProofRecorded,
+    ProvingPassed,
+    ProvingFailed,
+    /// A failed run sent the card back to Building for another try.
+    SentBack,
+    /// The founder sent the card to review with unproved criteria, on purpose.
+    UnprovedApproved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +429,8 @@ pub struct CardPage {
     pub gated_paths: Vec<GatedPath>,
     /// The card's plan, once one has been drafted.
     pub plan: Option<Plan>,
+    /// Proving runs: Check results with logs, Proof, retries and why it stopped.
+    pub proving: Option<ProvingRecord>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -506,6 +585,15 @@ pub enum Command {
     /// Start Building on the top Ready cards whose blockers are all closed, up to the
     /// project's concurrency limit minus the runs already going.
     RunBuilder { repo: String },
+    /// Run the project's ordered Checks and the plan's Proof kinds in the card's worktree. The
+    /// card must be in Proving. Blocks until done; see `Engine::prepare_proving` for the
+    /// three-step form. A failure sends the card back to Building up to `[limits] retries`,
+    /// then stops it as Needs you.
+    RunProving { card: CardId, repo: String },
+    /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
+    /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
+    /// recorded on the timeline.
+    SendToReview { card: CardId, approve_unproved: bool },
 }
 
 /// Everything that happened because of a command.
@@ -542,6 +630,8 @@ pub enum Event {
     ReadyReordered { card: CardId },
     /// The builder chose these cards to start, top of Ready first.
     BuilderPicked { cards: Vec<CardId> },
+    /// A Proving run ended. `explanation` is set when it did not pass.
+    ProvingEnded { card: CardId, run: u32, passed: bool, explanation: Option<String> },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

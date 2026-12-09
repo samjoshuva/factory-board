@@ -107,6 +107,24 @@ pub struct ProofSection {
     #[serde(default)]
     pub screenshot: Vec<ScreenshotRecipe>,
     pub performance: Option<PerformanceRecipe>,
+    /// Behaviour or data proof: a failing-first test plus a query or record count.
+    pub behaviour: Option<BehaviourRecipe>,
+}
+
+/// Recipe for behaviour or data proof.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BehaviourRecipe {
+    /// The test command. It runs against the base branch with the card's new test files on top
+    /// (it must fail), then in the card's worktree (it must pass). May use `{db}` and `{card}`.
+    pub test: String,
+    /// Globs of test files; the card's changed files matching them are the failing-first tests.
+    pub test_paths: Vec<String>,
+    /// A query or record count run on the card's private database after the test passes.
+    pub query: Option<String>,
+    /// Numbers of the acceptance criteria this proof settles when it passes.
+    #[serde(default)]
+    pub criteria: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +348,20 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
                 locate(text, &["runs"]),
                 "performance proof needs at least 3 runs to report a median and spread. Fix: set runs to 3 or more.",
             ));
+        }
+    }
+    if let Some(b) = &c.proof.behaviour {
+        if b.test.trim().is_empty() {
+            out.push(problem(locate(text, &["test"]), "behaviour proof needs a test command. Fix: set `test` in [proof.behaviour]."));
+        }
+        if b.test_paths.is_empty() {
+            out.push(problem(
+                locate(text, &["[proof.behaviour]"]),
+                "behaviour proof needs test_paths. Fix: list the globs of your test files, for example [\"tests/**\"].",
+            ));
+        }
+        if b.criteria.contains(&0) {
+            out.push(problem(locate(text, &["criteria"]), "criteria numbers start at 1. Fix: use the numbers shown on the card page."));
         }
     }
     for file in &c.instructions.files {

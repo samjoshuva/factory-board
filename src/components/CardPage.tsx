@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { PlanPanel, REPO_KEY } from "@/components/PlanPanel";
+import { ProvingPanel } from "@/components/ProvingPanel";
 import { cn } from "@/lib/utils";
 import {
   engine,
@@ -43,6 +44,13 @@ const KIND_LABEL: Record<string, string> = {
   plan_drafted: "Plan",
   plan_approved: "Plan approved",
   plan_denied: "Plan sent back",
+  proving_started: "Proving",
+  check_finished: "Check",
+  proof_recorded: "Proof",
+  proving_passed: "Proving passed",
+  proving_failed: "Proving failed",
+  sent_back: "Sent back",
+  unproved_approved: "Approved unproved",
 };
 
 const GATE_LABEL: Record<Gate, string> = {
@@ -325,6 +333,8 @@ export function CardPage({ cardId }: { cardId: number }) {
       </dl>
 
       <PlanPanel page={page} onChanged={() => void load()} onError={setError} />
+
+      <ProvingPanel page={page} onChanged={() => void load()} onError={setError} />
 
       {page.pending_approval && (
         <ApprovalPanel

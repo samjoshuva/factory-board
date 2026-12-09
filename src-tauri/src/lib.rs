@@ -7,6 +7,7 @@ pub mod gate_hook;
 mod file_store;
 mod gh_cli;
 mod git_worktrees;
+mod proof_folder;
 mod repo_files;
 
 use std::sync::{Arc, Mutex};
@@ -89,6 +90,33 @@ fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) 
         }
     });
     Ok(())
+}
+
+/// Run Checks and Proof for a card in Proving, in the background. Same shape as `start_run`.
+/// The result arrives on `run-event` as `proving_ended` (and `card_moved` when sent back).
+#[tauri::command]
+fn run_proving(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
+    let prepared = engine.0.lock().unwrap().prepare_proving(card, &repo).map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let report = prepared.execute(&mut |e| {
+            let _ = app.emit("run-event", &e);
+        });
+        let engine = app.state::<AppEngine>();
+        let finished = engine.0.lock().unwrap().finish_proving(&prepared, report);
+        if let Ok(events) = finished {
+            for e in events {
+                let _ = app.emit("run-event", &e);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// The full text of a stored proof file (a check log), by card, run and name.
+#[tauri::command]
+fn proof_text(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<String>, String> {
+    let bytes = engine.0.lock().unwrap().proof_file(card, run, &name).map_err(|e| e.to_string())?;
+    Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
 }
 
 /// The builder: start Building on the top Ready cards whose blockers are closed, up to the
@@ -191,6 +219,8 @@ pub fn run() {
             let runner = Arc::new(ClaudeRunner::default());
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
+            // Proof lives in the app data folder, never in a project repo.
+            ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
             app.manage(runner);
             app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
             // Pull loop: once a minute, sync if a repo is connected. Errors surface on the
@@ -217,6 +247,8 @@ pub fn run() {
             pending_comments,
             start_run,
             plan_card,
+            run_proving,
+            proof_text,
             run_builder,
             decide_gate,
             stop_run

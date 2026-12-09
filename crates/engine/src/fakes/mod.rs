@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::ports::{
     AgentMessage, AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RepoFiles,
-    RunOutcome, RunRequest, RunResult, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+    CommandOutput, RunOutcome, RunRequest, RunResult, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::gates::{self, Verdict};
 use crate::{BoardState, CardId, EngineError, IssueState, Ports};
@@ -197,6 +197,15 @@ struct FakeWorktreeState {
     commands: Vec<String>,
     fail_on: Option<String>,
     changed: Vec<String>,
+    /// Scripted answers for `run_check` and `run_on_base`: the latest matching one wins.
+    checks: Vec<ScriptedCheck>,
+}
+
+struct ScriptedCheck {
+    contains: String,
+    on_base: bool,
+    success: bool,
+    output: String,
 }
 
 impl FakeWorktrees {
@@ -215,6 +224,27 @@ impl FakeWorktrees {
     /// Set the files the card's diff touches, as `changed_files` will report them.
     pub fn set_changed_files(&self, files: &[&str]) {
         self.inner.lock().unwrap().changed = files.iter().map(|f| f.to_string()).collect();
+    }
+    /// Script what a Check (or proof) command containing `contains` does inside the worktree.
+    /// Unscripted commands pass and print `ok`.
+    pub fn script_check(&self, contains: &str, success: bool, output: &str) {
+        self.inner.lock().unwrap().checks.push(ScriptedCheck {
+            contains: contains.into(),
+            on_base: false,
+            success,
+            output: output.into(),
+        });
+    }
+    /// Script what a command containing `contains` does when run against the base branch with
+    /// the card's test files on top (the failing-first run). Unscripted commands fail, as a
+    /// new test should without the change.
+    pub fn script_on_base(&self, contains: &str, success: bool, output: &str) {
+        self.inner.lock().unwrap().checks.push(ScriptedCheck {
+            contains: contains.into(),
+            on_base: true,
+            success,
+            output: output.into(),
+        });
     }
     /// Make any command containing this text fail.
     pub fn fail_commands_containing(&self, text: &str) {
@@ -247,6 +277,34 @@ impl Worktrees for FakeWorktrees {
     }
     fn changed_files(&self, _worktree: &str, _base: &str) -> Result<Vec<String>, EngineError> {
         Ok(self.inner.lock().unwrap().changed.clone())
+    }
+    fn run_check(&self, worktree: &str, command: &str, _env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if !s.worktrees.iter().any(|w| w == worktree) {
+            return Err(EngineError::Invalid(format!("{worktree} does not exist")));
+        }
+        s.commands.push(format!("{worktree}: {command}"));
+        let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
+        Ok(match hit {
+            Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
+            None => CommandOutput { success: true, output: "ok".into() },
+        })
+    }
+    fn run_on_base(
+        &self,
+        worktree: &str,
+        base: &str,
+        overlay: &[String],
+        command: &str,
+        _env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        s.commands.push(format!("{worktree} on {base} + [{}]: {command}", overlay.join(", ")));
+        let hit = s.checks.iter().rev().find(|c| c.on_base && command.contains(&c.contains));
+        Ok(match hit {
+            Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
+            None => CommandOutput { success: false, output: "failed".into() },
+        })
     }
     fn remove(&self, _repo: &str, worktree: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().worktrees.retain(|w| w != worktree);
@@ -473,21 +531,41 @@ impl Clock for FixedClock {
 
 #[derive(Default)]
 pub struct InMemoryProofFolder {
-    files: Mutex<BTreeMap<CardId, BTreeMap<String, Vec<u8>>>>,
+    files: Mutex<BTreeMap<(CardId, u32), BTreeMap<String, Vec<u8>>>>,
 }
-impl ProofFolder for InMemoryProofFolder {
-    fn write(&self, card: CardId, name: &str, bytes: &[u8]) -> Result<(), EngineError> {
-        self.files.lock().unwrap().entry(card).or_default().insert(name.into(), bytes.to_vec());
-        Ok(())
-    }
-    fn list(&self, card: CardId) -> Result<Vec<String>, EngineError> {
-        Ok(self
-            .files
+impl InMemoryProofFolder {
+    /// A stored file as text, for assertions.
+    pub fn text(&self, card: CardId, run: u32, name: &str) -> Option<String> {
+        self.files
             .lock()
             .unwrap()
-            .get(&card)
-            .map(|m| m.keys().cloned().collect())
-            .unwrap_or_default())
+            .get(&(card, run))
+            .and_then(|m| m.get(name))
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+    /// Every file of every card and run, as `card/run/name`.
+    pub fn everything(&self) -> Vec<String> {
+        self.files
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|((c, r), m)| m.keys().map(move |n| format!("{c}/{r}/{n}")))
+            .collect()
+    }
+}
+impl ProofFolder for InMemoryProofFolder {
+    fn write(&self, card: CardId, run: u32, name: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        self.files.lock().unwrap().entry((card, run)).or_default().insert(name.into(), bytes.to_vec());
+        Ok(())
+    }
+    fn read(&self, card: CardId, run: u32, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        Ok(self.files.lock().unwrap().get(&(card, run)).and_then(|m| m.get(name)).cloned())
+    }
+    fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError> {
+        Ok(self.files.lock().unwrap().get(&(card, run)).map(|m| m.keys().cloned().collect()).unwrap_or_default())
+    }
+    fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError> {
+        Ok(self.files.lock().unwrap().keys().filter(|(c, _)| *c == card).map(|(_, r)| *r).collect())
     }
 }
 
@@ -503,6 +581,10 @@ impl FakeRepoFiles {
     }
     pub fn get(&self, path: &str) -> Option<String> {
         self.files.lock().unwrap().get(path).cloned()
+    }
+    /// Every file path in the fake repo.
+    pub fn list_all(&self) -> Vec<String> {
+        self.files.lock().unwrap().keys().cloned().collect()
     }
 }
 impl RepoFiles for FakeRepoFiles {

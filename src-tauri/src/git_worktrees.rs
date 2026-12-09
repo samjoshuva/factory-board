@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use factory_board_engine::ports::{WorktreeInfo, Worktrees};
+use factory_board_engine::ports::{CommandOutput, WorktreeInfo, Worktrees};
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -35,6 +35,21 @@ fn git(repo: &str, args: &[&str]) -> Result<std::process::Output, EngineError> {
 
 fn stderr(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).trim().to_string()
+}
+
+/// Run `sh -c` in a folder and return what it printed, whether it passed or not.
+fn sh_output(dir: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(dir)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .map_err(|e| err(format!("could not run `{command}`: {e}")))?;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    Ok(CommandOutput { success: out.status.success(), output: text })
 }
 
 impl Worktrees for GitWorktrees {
@@ -98,6 +113,54 @@ impl Worktrees for GitWorktrees {
         Ok(files)
     }
 
+    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+        sh_output(worktree, command, env)
+    }
+
+    fn run_on_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        overlay: &[String],
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError> {
+        // A throwaway checkout of the base branch outside the repo; the card's worktree is untouched.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("factory-board-base-{}-{stamp}", std::process::id()));
+        let tmp_s = tmp.to_string_lossy().to_string();
+        let out = git(worktree, &["worktree", "add", "--detach", &tmp_s, base_branch])?;
+        if !out.status.success() {
+            return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
+        }
+        let result = (|| {
+            for file in overlay {
+                if file.starts_with('/') || file.split('/').any(|p| p == "..") {
+                    return Err(err(format!("{file} is outside the worktree")));
+                }
+                let to = tmp.join(file);
+                if let Some(dir) = to.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| err(format!("could not copy {file}: {e}")))?;
+                }
+                std::fs::copy(Path::new(worktree).join(file), &to)
+                    .map_err(|e| err(format!("could not copy {file}: {e}")))?;
+            }
+            // Installed dependencies are not in git; borrow the card's so the test can run.
+            let modules = Path::new(worktree).join("node_modules");
+            if modules.exists() && !tmp.join("node_modules").exists() {
+                #[cfg(unix)]
+                let _ = std::os::unix::fs::symlink(&modules, tmp.join("node_modules"));
+            }
+            sh_output(&tmp_s, command, env)
+        })();
+        let _ = git(worktree, &["worktree", "remove", "--force", &tmp_s]);
+        let _ = git(worktree, &["worktree", "prune"]);
+        result
+    }
+
     fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError> {
         let out = git(repo, &["worktree", "remove", "--force", worktree])?;
         if out.status.success() || !Path::new(worktree).exists() {
@@ -126,6 +189,14 @@ mod tests {
             .run_command(dir.to_str().unwrap(), "echo nope >&2; exit 3", &[])
             .unwrap_err();
         assert!(e.to_string().contains("nope"), "{e}");
+    }
+
+    #[test]
+    fn a_check_reports_its_output_and_failure_as_an_answer() {
+        let dir = std::env::temp_dir();
+        let out = GitWorktrees.run_check(dir.to_str().unwrap(), "echo hello; echo bad >&2; exit 2", &[]).unwrap();
+        assert!(!out.success);
+        assert!(out.output.contains("hello") && out.output.contains("bad"), "{}", out.output);
     }
 
     #[test]

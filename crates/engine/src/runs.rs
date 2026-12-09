@@ -60,7 +60,7 @@ fn money(usd: f64) -> String {
     format!("${usd:.2}")
 }
 
-fn expand(command: &str, card: CardId, database: &str) -> String {
+pub(crate) fn expand(command: &str, card: CardId, database: &str) -> String {
     command.replace("{db}", database).replace("{card}", &card.to_string())
 }
 
@@ -333,6 +333,9 @@ impl Engine {
                 prompt.push_str(&format!("- {note}\n"));
             }
         }
+        if let Some(feedback) = self.state.proving.get(&card).and_then(|p| p.feedback.clone()) {
+            prompt.push_str(&format!("\n\n{feedback}\n"));
+        }
         let pending = self.pending_comments(card);
         if !pending.is_empty() {
             prompt.push_str("\n\nComments left on this card since the last run. Act on them:\n");
@@ -344,6 +347,10 @@ impl Engine {
         let mut next = self.state.clone();
         if let Some(g) = next.gates.get_mut(&card) {
             g.notes.clear();
+        }
+        if let Some(p) = next.proving.get_mut(&card) {
+            // The failure goes to the agent in this prompt, once.
+            p.feedback = None;
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             if c.phase == Phase::Ready {

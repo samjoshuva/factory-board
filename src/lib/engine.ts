@@ -66,7 +66,51 @@ export type TimelineKind =
   | { type: "gate_decision" }
   | { type: "plan_drafted" }
   | { type: "plan_approved" }
-  | { type: "plan_denied" };
+  | { type: "plan_denied" }
+  | { type: "proving_started" }
+  | { type: "check_finished" }
+  | { type: "proof_recorded" }
+  | { type: "proving_passed" }
+  | { type: "proving_failed" }
+  | { type: "sent_back" }
+  | { type: "unproved_approved" };
+
+export type ResultStatus = "passed" | "failed" | "skipped";
+
+/** One Check's result in one Proving run. `log` is the evidence link to the full log. */
+export interface CheckResult {
+  name: string;
+  command: string;
+  status: ResultStatus;
+  log: string;
+  log_tail: string;
+}
+
+/** One piece of Proof. `files` are evidence links into the local proof folder. */
+export interface ProofItem {
+  kind: ProofKind;
+  name: string;
+  status: ResultStatus;
+  summary: string;
+  files: string[];
+}
+
+export interface ProvingRun {
+  number: number;
+  at: number;
+  checks: CheckResult[];
+  proofs: ProofItem[];
+  passed: boolean;
+  explanation: string | null;
+}
+
+export interface ProvingRecord {
+  runs: ProvingRun[];
+  retries_used: number;
+  /** Plain explanation shown when the retry limit was reached (the card needs you). */
+  stopped: string | null;
+  approved_unproved: number[];
+}
 
 export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
 export type PlanState = "proposed" | "approved" | "denied";
@@ -132,6 +176,7 @@ export interface CardPage {
   pending_approval: PendingApproval | null;
   gated_paths: GatedPath[];
   plan: Plan | null;
+  proving: ProvingRecord | null;
 }
 
 export const engine = {
@@ -144,6 +189,13 @@ export const engine = {
     invoke("dispatch", { command: { type: "move_in_ready", card, direction } }),
   /** Start Building on the top Ready cards with closed blockers, up to the concurrency limit. */
   runBuilder: (repo: string) => invoke<number[]>("run_builder", { repo }),
+  /** Run the Checks and Proof for a card in Proving (background). The result arrives on `run-event`. */
+  runProving: (card: number, repo: string) => invoke("run_proving", { card, repo }),
+  /** Send a Proving card to Review. Unproved criteria need `approveUnproved`, recorded on the timeline. */
+  sendToReview: (card: number, approveUnproved: boolean) =>
+    invoke("dispatch", { command: { type: "send_to_review", card, approve_unproved: approveUnproved } }),
+  /** The full text of a stored proof file, such as a check log. */
+  proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>

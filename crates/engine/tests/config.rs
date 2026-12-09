@@ -223,3 +223,16 @@ fn this_repos_own_project_file_loads() {
     assert!(cfg.checks.iter().any(|c| c.command == "cargo test"));
     assert!(cfg.checks.iter().any(|c| c.command == "pnpm build"));
 }
+
+#[test]
+fn a_behaviour_proof_recipe_is_read_and_one_without_test_paths_is_refused_with_the_fix() {
+    let ok = format!("{VALID}\n[proof.behaviour]\ntest = \"cargo test --test x\"\ntest_paths = [\"tests/**\"]\nquery = \"psql {{db}} -c 'select 1'\"\ncriteria = [1]\n");
+    let (_f, engine) = engine_with(&[("factory.toml", &ok)]);
+    let c = engine.project_config(REPO).unwrap();
+    assert_eq!(c.proof.behaviour.unwrap().criteria, vec![1]);
+
+    let bad = format!("{VALID}\n[proof.behaviour]\ntest = \"cargo test\"\ntest_paths = []\n");
+    let (_f, engine) = engine_with(&[("factory.toml", &bad)]);
+    let err = engine.project_config(REPO).unwrap_err().to_string();
+    assert!(err.contains("test_paths") && err.contains("Fix"), "{err}");
+}

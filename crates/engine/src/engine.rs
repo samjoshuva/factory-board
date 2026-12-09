@@ -5,7 +5,7 @@ use crate::connect;
 use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
-    BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress,
+    BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress, CriterionState,
     EngineError, Event, GateDecision, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
     PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
@@ -55,6 +55,8 @@ pub struct Ports {
 pub struct Engine {
     pub(crate) ports: Ports,
     pub(crate) state: BoardState,
+    /// Proof runners by kind: see `proving.rs`.
+    pub(crate) proof_runners: Vec<Arc<dyn crate::ProofRunner>>,
     /// Whether the GitHub adapter has been pointed at the saved repo in this run.
     connected: bool,
 }
@@ -63,7 +65,7 @@ impl Engine {
     /// Build an engine, loading saved state from the store.
     pub fn new(ports: Ports) -> Result<Self, EngineError> {
         let state = ports.store.load()?;
-        Ok(Self { ports, state, connected: false })
+        Ok(Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false })
     }
 
     pub fn state(&self) -> &BoardState {
@@ -154,6 +156,7 @@ impl Engine {
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
             gated_paths: self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
             plan: self.state.plans.get(&card).cloned(),
+            proving: self.state.proving.get(&card).cloned(),
         })
     }
 
@@ -234,6 +237,9 @@ impl Engine {
             Command::RunBuilder { repo } => {
                 return self.run_builder(&repo, emit);
             }
+            Command::RunProving { card, repo } => {
+                return self.proving_blocking(card, &repo, emit);
+            }
             _ => {}
         }
         let mut next = self.state.clone();
@@ -299,6 +305,7 @@ impl Engine {
             Command::MoveCard { card, to, by } => {
                 let at = self.ports.clock.now_unix();
                 let ready_now: Vec<CardId> = crate::plans::ordered_ready(next).iter().map(|c| c.id).collect();
+                let unproved = crate::proving::unproved_criteria(next, card);
                 let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
@@ -311,6 +318,11 @@ impl Engine {
                     agent_refusal(from, to)
                 } else if (from, to) == (Phase::Planning, Phase::Ready) && !plan_approved {
                     Some("Planning to Ready is the plan approval gate: approve the plan on the card (or plan it first)".to_string())
+                } else if (from, to) == (Phase::Proving, Phase::Review) && !unproved.is_empty() {
+                    Some(format!(
+                        "Criteria {} are not proved. Fix: prove them with evidence, mark them not applicable, or use Send to review with explicit approval of the unproved criteria.",
+                        unproved.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                    ))
                 } else {
                     None
                 };
@@ -326,6 +338,13 @@ impl Engine {
                 }
                 c.phase = to;
                 c.status = Status::Idle;
+                if from == Phase::Proving && by == Mover::Founder {
+                    // The founder took over: the retry count and any stop reason start fresh.
+                    if let Some(p) = next.proving.get_mut(&card) {
+                        p.retries_used = 0;
+                        p.stopped = None;
+                    }
+                }
                 if to == Phase::Ready {
                     next.ready_order = ready_now;
                     next.ready_order.retain(|id| *id != card);
@@ -367,6 +386,11 @@ impl Engine {
                     )));
                 }
                 let evidence = evidence.map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
+                if state == CriterionState::Proved && evidence.is_none() {
+                    return Err(EngineError::Invalid(format!(
+                        "criterion {number} cannot be proved without evidence. Fix: link the proof (a check log, a screenshot, a metric) or mark it unproved."
+                    )));
+                }
                 let note = match &evidence {
                     Some(link) => format!("Criterion {number} marked {} ({link})", state.label()),
                     None => format!("Criterion {number} marked {}", state.label()),
@@ -429,7 +453,9 @@ impl Engine {
             Command::StartRun { .. }
             | Command::ResumeRun { .. }
             | Command::PlanCard { .. }
+            | Command::RunProving { .. }
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
+            Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::MoveInReady { card, direction } => Self::move_in_ready(next, card, direction),
@@ -763,7 +789,7 @@ impl Engine {
 
 /// The criteria under an "Acceptance criteria" heading: numbered items or checkbox bullets,
 /// until the next heading. Numbers are positions, starting at 1.
-fn parse_criteria(body: &str) -> Vec<String> {
+pub(crate) fn parse_criteria(body: &str) -> Vec<String> {
     let mut out = vec![];
     let mut inside = false;
     for line in body.lines() {

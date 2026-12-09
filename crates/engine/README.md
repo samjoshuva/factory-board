@@ -220,3 +220,37 @@ Unverified until this is run: that the installed `claude` carries the hook's std
   cards in order that are idle with every blocker closed, at most `[limits] concurrency` minus cards in
   Building that are Running, and starts each through `StartRun`. Blocked cards are skipped.
 - Shell: `plan_card` and `run_builder` Tauri commands run in the background like `start_run`.
+
+## Proving: Checks, Proof and retries
+
+`proving.rs`, `proof_behaviour.rs`; tests in `tests/proving.rs` with `FakeWorktrees.script_check` and
+`fakes.proof`.
+
+- `RunProving { card, repo }` (card in Proving, with a worktree) runs the project's `[[checks]]` in order in the
+  card's worktree (`Worktrees::run_check`, which returns the output; a non-zero exit is an answer). The first failure
+  stops the run: later Checks are `Skipped`, never passed. Each result is stored with its log: summary on
+  `BoardState.proving[card].runs[n]` (`CheckResult`, `log_tail`), full log in the ProofFolder at `checks/NN-name.log`.
+  If all Checks pass, each Proof kind of the approved plan runs (below). Three-step form for the shell:
+  `prepare_proving`, `PreparedProving::execute`, `finish_proving` (Tauri command `run_proving`).
+- Retries: a failed run sends the card back to Building (agent edge Proving to Building) while
+  `retries_used < [limits] retries` (default 2), and the failure text goes into the next build run's prompt once.
+  When the limit is used up the card stays in Proving as Needs you and `ProvingRecord.stopped` holds a plain
+  explanation (what failed, last output, the fix). A pass, or a founder move out of Proving, resets the count; running
+  proving again on a stopped card is the founder's retry and also resets it. Criteria are reset to pending at the
+  start of each run (proof belongs to a run).
+- Criteria: `SetCriterion` with `Proved` needs an evidence link (refused otherwise). `SendToReview { card,
+  approve_unproved }` is the Proving to Review gate (founder only): pending or unproved criteria refuse it
+  (`MoveRefused`, on the timeline) unless `approve_unproved` is true, which is recorded as `UnprovedApproved` and in
+  `ProvingRecord.approved_unproved` for the pull request to list. `MoveCard` by the founder is held to the same rule.
+- ProofFolder (`ports.rs`): `write/read/list(card, run, name)` and `runs(card)`; `RunFolder` is one run's slice and
+  `write` returns the evidence link (`proof/card-N/run-R/name`, `proof_link`). Per card and per run, outside the
+  project repo; the engine never writes to the repo during proving (asserted in tests). The shell's `FsProofFolder`
+  keeps it under the app data folder. `Engine::proof_file` resolves a link's file.
+- Extension point for Proof kinds: implement `ProofRunner` (`kind()`, `prove(&ProofContext) -> ProofOutcome`:
+  `ProofItem`s plus criteria it proved with evidence links) and add it to `proving::builtin_runners()` or call
+  `Engine::register_proof_runner`. `ProofContext` gives the worktree, config, env, private database, changed files,
+  the `Worktrees` port and the run's `RunFolder`. A kind in the plan with no runner is recorded `Skipped`.
+- Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): the card's changed
+  test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
+  worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
+  the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.

@@ -93,6 +93,29 @@ pub trait Worktrees: Send + Sync {
     /// Files changed on the card's branch since it left `base_branch` (committed or not),
     /// relative to the worktree root.
     fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError>;
+    /// Run a Check or proof command inside the worktree and capture what it printed. Unlike
+    /// [`Worktrees::run_command`], a non-zero exit is an answer, not an error: `Err` means the
+    /// command could not be started at all.
+    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError>;
+    /// Run a command against the base branch's code with `overlay` (files of the card's
+    /// worktree, relative paths) copied on top. This is how a failing-first test is proved: the
+    /// card's new test, run without the card's change. Never changes the card's worktree.
+    fn run_on_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        overlay: &[String],
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError>;
+}
+
+/// What a Check or proof command did: its exit result and everything it printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub success: bool,
+    /// Standard output then standard error, as text.
+    pub output: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,8 +192,50 @@ pub trait Clock: Send + Sync {
     fn now_unix(&self) -> u64;
 }
 
-/// Where proof artefacts (screenshots, metrics) for a card are kept.
+/// Where proof is kept: locally, per card and per run (a Proving attempt), outside the project
+/// repo. Names are relative paths inside the run's folder such as `checks/01-build.log`.
+/// Proof is never committed to the project repo; real adapters keep it in the app data folder.
 pub trait ProofFolder: Send + Sync {
-    fn write(&self, card: CardId, name: &str, bytes: &[u8]) -> Result<(), EngineError>;
-    fn list(&self, card: CardId) -> Result<Vec<String>, EngineError>;
+    fn write(&self, card: CardId, run: u32, name: &str, bytes: &[u8]) -> Result<(), EngineError>;
+    fn read(&self, card: CardId, run: u32, name: &str) -> Result<Option<Vec<u8>>, EngineError>;
+    /// Every name stored for the run, sorted.
+    fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError>;
+    /// The runs that have proof for this card, ascending.
+    fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError>;
+}
+
+/// One run's slice of the [`ProofFolder`]: what a proof runner is handed. `write` returns the
+/// link to store as evidence.
+#[derive(Clone)]
+pub struct RunFolder {
+    folder: std::sync::Arc<dyn ProofFolder>,
+    pub card: CardId,
+    pub run: u32,
+}
+
+impl RunFolder {
+    pub fn new(folder: std::sync::Arc<dyn ProofFolder>, card: CardId, run: u32) -> Self {
+        Self { folder, card, run }
+    }
+    /// Store a file and return its evidence link.
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<String, EngineError> {
+        self.folder.write(self.card, self.run, name, bytes)?;
+        Ok(self.link(name))
+    }
+    pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        self.folder.read(self.card, self.run, name)
+    }
+    pub fn list(&self) -> Result<Vec<String>, EngineError> {
+        self.folder.list(self.card, self.run)
+    }
+    /// The evidence link for a name in this run's folder.
+    pub fn link(&self, name: &str) -> String {
+        proof_link(self.card, self.run, name)
+    }
+}
+
+/// The evidence link for a stored proof file. Not a URL: the board resolves it through
+/// [`crate::Engine::proof_file`].
+pub fn proof_link(card: CardId, run: u32, name: &str) -> String {
+    format!("proof/card-{card}/run-{run}/{name}")
 }
