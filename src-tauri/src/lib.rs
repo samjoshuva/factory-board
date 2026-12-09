@@ -2,18 +2,22 @@
 //! `dispatch`, `board_state` and `morning_review` to the UI. Real adapters replace the
 //! fakes here as later tickets land (store is real; GitHub is a local stand-in).
 
+mod claude_runner;
 mod file_store;
 mod gh_cli;
+mod git_worktrees;
 mod repo_files;
 
 use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::{BoardState, Command, Engine, Event, MorningReview};
-use tauri::{Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
+use claude_runner::ClaudeRunner;
 use file_store::{FileStore, LocalIssues};
 use gh_cli::GhCli;
+use git_worktrees::GitWorktrees;
 
 struct AppEngine(Mutex<Engine>);
 
@@ -32,6 +36,45 @@ fn morning_review(engine: State<AppEngine>) -> MorningReview {
     engine.0.lock().unwrap().morning_review()
 }
 
+/// Start (or resume) a card's agent run in the background. The engine is held only to check
+/// and mark the card running, and again to record the outcome, so the board stays usable
+/// while the agent works. Live progress goes to the UI as `run-event` events.
+#[tauri::command]
+fn start_run(
+    app: AppHandle,
+    engine: State<AppEngine>,
+    card: u64,
+    repo: String,
+    prompt: Option<String>,
+    resume: bool,
+) -> Result<(), String> {
+    let prepared = engine
+        .0
+        .lock()
+        .unwrap()
+        .prepare_run(card, &repo, prompt, resume)
+        .map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let report = prepared.execute(&mut |e| {
+            let _ = app.emit("run-event", &e);
+        });
+        let engine = app.state::<AppEngine>();
+        let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
+        if let Ok(events) = finished {
+            for e in events {
+                let _ = app.emit("run-event", &e);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Stop a running card's agent cleanly. It can be resumed from its stored session.
+#[tauri::command]
+fn stop_run(runner: State<Arc<ClaudeRunner>>, card: u64) -> bool {
+    runner.stop(card)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
@@ -41,6 +84,10 @@ pub fn run() {
             ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.clock = Arc::new(SystemClock);
+            let runner = Arc::new(ClaudeRunner::default());
+            ports.agent = runner.clone();
+            ports.worktrees = Arc::new(GitWorktrees);
+            app.manage(runner);
             app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
             // Pull loop: once a minute, sync if a repo is connected. Errors surface on the
             // next manual Sync; nothing is retried faster than the interval.
@@ -55,7 +102,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review])
+        .invoke_handler(tauri::generate_handler![dispatch, board_state, morning_review, start_run, stop_run])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");
 }

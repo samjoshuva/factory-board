@@ -41,7 +41,7 @@ pub struct Card {
 }
 
 /// The whole board as the UI sees it. Serialisable so the shell can pass it through unchanged.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BoardState {
     pub cards: Vec<Card>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
@@ -50,6 +50,44 @@ pub struct BoardState {
     /// Project files drafted by the connect wizard and waiting for approval.
     #[serde(default)]
     pub pending_configs: Vec<ConfigDraft>,
+    /// Agent runs by card: worktree, stored session, spend, progress.
+    #[serde(default)]
+    pub runs: std::collections::BTreeMap<CardId, RunRecord>,
+}
+
+/// Where a card's agent run stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    #[default]
+    Running,
+    Completed,
+    /// Stopped by the founder; resumes from the stored session.
+    Stopped,
+    /// Stopped by a cost or turn cap; raise the cap in the project file, then resume.
+    CapReached,
+    Failed,
+    /// The worktree and its private database are gone.
+    TornDown,
+}
+
+/// Everything the board keeps about a card's agent run.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub state: RunState,
+    /// The card's worktree folder; `None` once torn down.
+    pub worktree: Option<String>,
+    pub branch: Option<String>,
+    /// The card's private test database, named after the card.
+    pub database: Option<String>,
+    /// Stored so a stopped run resumes where it left off.
+    pub session_id: Option<String>,
+    pub cost_usd: f64,
+    pub turns: u32,
+    /// Plain words saying why the run ended, when it did not complete.
+    pub reason: Option<String>,
+    /// The latest progress lines, oldest first (bounded).
+    pub progress: Vec<String>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -143,6 +181,13 @@ pub enum Command {
     ProposeConfig { repo: String },
     /// Approve the pending draft for a repo: writes the project file into it.
     ApproveConfig { repo: String },
+    /// Run a card's agent in its own worktree. `repo` is the local checkout. Blocks until the
+    /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
+    StartRun { card: CardId, repo: String, prompt: Option<String> },
+    /// Continue a stopped run from its stored session, in the same worktree.
+    ResumeRun { card: CardId, repo: String },
+    /// Remove the card's worktree and its private database.
+    TeardownRun { card: CardId, repo: String },
 }
 
 /// Everything that happened because of a command.
@@ -159,6 +204,12 @@ pub enum Event {
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
+    RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
+    /// One live line of the agent's progress.
+    RunProgress { card: CardId, text: String },
+    /// The run ended. `reason` is set unless it completed.
+    RunEnded { card: CardId, state: RunState, reason: Option<String> },
+    RunTornDown { card: CardId },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

@@ -1,0 +1,402 @@
+//! Agent runs: a card gets its own worktree and private database, the agent runs in it with
+//! live progress, the session is stored so a stopped run resumes, caps stop a run with a
+//! plain reason, and teardown removes the worktree and its database.
+//!
+//! A run has three steps so a client can hold the engine only briefly: [`Engine::prepare_run`]
+//! (checks and marks the card running), [`PreparedRun::execute`] (the long part: worktree,
+//! setup, agent; touches no engine state) and [`Engine::finish_run`] (records the outcome).
+//! `Command::StartRun` and `Command::ResumeRun` do all three in one blocking dispatch.
+
+use std::sync::Arc;
+
+use crate::config::ProjectConfig;
+use crate::ports::{
+    AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
+};
+use crate::{
+    BoardState, CardId, Engine, EngineError, Event, Phase, RunRecord, RunState, Status,
+};
+
+/// How many progress lines a card keeps.
+const PROGRESS_KEPT: usize = 200;
+
+/// A run that has been checked and marked running, ready to execute.
+pub struct PreparedRun {
+    card: CardId,
+    repo: String,
+    prompt: String,
+    config: ProjectConfig,
+    agent: Arc<dyn AgentRunner>,
+    worktrees: Arc<dyn Worktrees>,
+    /// Set when resuming: the existing worktree and session.
+    resume: Option<(String, String)>,
+    database: String,
+    spent_cost: f64,
+    spent_turns: u32,
+}
+
+/// What happened during [`PreparedRun::execute`], to be recorded by [`Engine::finish_run`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunReport {
+    worktree: Option<WorktreeInfo>,
+    /// Set when the run never reached the agent (setup failed, or it could not start).
+    failure: Option<String>,
+    result: Option<RunResult>,
+    /// Why a cap stopped the run, in plain words.
+    cap_reason: Option<String>,
+    progress: Vec<String>,
+}
+
+fn money(usd: f64) -> String {
+    format!("${usd:.2}")
+}
+
+fn expand(command: &str, card: CardId, database: &str) -> String {
+    command.replace("{db}", database).replace("{card}", &card.to_string())
+}
+
+fn card_env(card: CardId, database: &str) -> Vec<(String, String)> {
+    vec![
+        ("FACTORY_CARD".into(), card.to_string()),
+        ("FACTORY_DB_NAME".into(), database.into()),
+    ]
+}
+
+/// The private test database for a card, named after it.
+fn database_name(card: CardId) -> String {
+    format!("factory_card_{card}")
+}
+
+impl PreparedRun {
+    /// Create the worktree (unless resuming), run setup, then the agent. Every progress line
+    /// is passed to `emit` as it happens. Never fails: problems are in the report.
+    pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> RunReport {
+        let card = self.card;
+        let mut report =
+            RunReport { worktree: None, failure: None, result: None, cap_reason: None, progress: vec![] };
+
+        let (path, resumed) = match &self.resume {
+            Some((path, _)) => (path.clone(), true),
+            None => {
+                let base = &self.config.repo.base_branch;
+                let info = match self.worktrees.create(&self.repo, card, base) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        report.failure = Some(format!(
+                            "Could not create the worktree: {e}. Fix: check the repo path and that branch {base} exists."
+                        ));
+                        return report;
+                    }
+                };
+                report.worktree = Some(info.clone());
+                for command in &self.config.worktree.setup {
+                    let command = expand(command, card, &self.database);
+                    if let Err(e) =
+                        self.worktrees.run_command(&info.path, &command, &card_env(card, &self.database))
+                    {
+                        report.failure = Some(format!(
+                            "Setup step `{command}` failed: {e}. The worktree is kept so you can look; tear it down when done."
+                        ));
+                        return report;
+                    }
+                }
+                (info.path, false)
+            }
+        };
+        emit(Event::RunStarted {
+            card,
+            worktree: path.clone(),
+            database: self.database.clone(),
+            resumed,
+        });
+
+        let limits = &self.config.limits;
+        let request = RunRequest {
+            card,
+            prompt: self.prompt.clone(),
+            cwd: path,
+            resume_session: self.resume.as_ref().map(|(_, s)| s.clone()),
+            model: self.config.agent.model.clone(),
+            max_turns: limits.max_turns_per_card.map(|c| c.saturating_sub(self.spent_turns)),
+            max_budget_usd: limits.cost_usd_per_card.map(|c| (c - self.spent_cost).max(0.0)),
+            use_api_key: self.config.agent.api_key_switch,
+            allowed_env: self.config.agent.allowed_env.clone(),
+            env: card_env(card, &self.database),
+        };
+
+        let mut cap_reason: Option<String> = None;
+        let mut progress = vec![];
+        let result = self.agent.run(&request, &mut |message| match message {
+            AgentMessage::Session { .. } => true,
+            AgentMessage::Progress { text } => {
+                progress.push(text.clone());
+                emit(Event::RunProgress { card, text });
+                true
+            }
+            AgentMessage::Usage { cost_usd, turns } => {
+                if let Some(cap) = limits.cost_usd_per_card {
+                    if cost_usd >= cap {
+                        cap_reason = Some(cost_cap_reason(cap, cost_usd));
+                    }
+                }
+                if let Some(cap) = limits.max_turns_per_card {
+                    if self.spent_turns + turns >= cap && cap_reason.is_none() {
+                        cap_reason = Some(turn_cap_reason(cap));
+                    }
+                }
+                cap_reason.is_none()
+            }
+        });
+        report.progress = progress;
+        match result {
+            Ok(result) => {
+                match &result.outcome {
+                    RunOutcome::HitCostCap if cap_reason.is_none() => {
+                        let cap = limits.cost_usd_per_card.unwrap_or(result.cost_usd);
+                        cap_reason = Some(cost_cap_reason(cap, result.cost_usd));
+                    }
+                    RunOutcome::HitTurnCap if cap_reason.is_none() => {
+                        let cap = limits.max_turns_per_card.unwrap_or(result.turns);
+                        cap_reason = Some(turn_cap_reason(cap));
+                    }
+                    _ => {}
+                }
+                report.cap_reason = cap_reason;
+                report.result = Some(result);
+            }
+            Err(e) => report.failure = Some(format!("The agent could not run: {e}")),
+        }
+        report
+    }
+}
+
+fn cost_cap_reason(cap: f64, spent: f64) -> String {
+    format!(
+        "Stopped at the cost cap: this card has spent {} of its {} limit. Fix: raise cost_usd_per_card in factory.toml, then resume.",
+        money(spent),
+        money(cap)
+    )
+}
+
+fn turn_cap_reason(cap: u32) -> String {
+    format!(
+        "Stopped at the turn cap: this card used its {cap} agent turns. Fix: raise max_turns_per_card in factory.toml, then resume."
+    )
+}
+
+impl Engine {
+    /// Check a run can start (or resume) and mark the card running. Saves state.
+    pub fn prepare_run(
+        &mut self,
+        card: CardId,
+        repo: &str,
+        prompt: Option<String>,
+        resume: bool,
+    ) -> Result<PreparedRun, EngineError> {
+        let invalid = |m: String| EngineError::Invalid(m);
+        let found = self
+            .state
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .ok_or_else(|| invalid(format!("there is no card #{card}")))?;
+        if found.status == Status::Running {
+            return Err(invalid(format!("card #{card} is already running")));
+        }
+        let existing = self.state.runs.get(&card).filter(|r| r.worktree.is_some());
+        let mut resume_from = None;
+        if resume {
+            let run = existing.ok_or_else(|| {
+                invalid(format!("card #{card} has no run to resume. Fix: start a run instead."))
+            })?;
+            let session = run.session_id.clone().ok_or_else(|| {
+                invalid(format!("card #{card} has no stored session to resume. Fix: start a new run after tearing this one down."))
+            })?;
+            resume_from = Some((run.worktree.clone().unwrap_or_default(), session));
+        } else {
+            if !matches!(found.phase, Phase::Ready | Phase::Building) {
+                return Err(invalid(format!(
+                    "card #{card} must be in Ready or Building to run. Fix: move it there first."
+                )));
+            }
+            if existing.is_some() {
+                return Err(invalid(format!(
+                    "card #{card} already has a worktree. Fix: resume the run, or tear it down first."
+                )));
+            }
+        }
+
+        let config = self.project_config(repo)?;
+        let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
+            Some(r) if resume => (r.cost_usd, r.turns),
+            _ => (0.0, 0),
+        };
+        if resume {
+            if let Some(cap) = config.limits.cost_usd_per_card {
+                if spent_cost >= cap {
+                    return Err(invalid(cost_cap_reason(cap, spent_cost)));
+                }
+            }
+            if let Some(cap) = config.limits.max_turns_per_card {
+                if spent_turns >= cap {
+                    return Err(invalid(turn_cap_reason(cap)));
+                }
+            }
+        }
+        let prompt = prompt.unwrap_or_else(|| self.default_prompt(card, &config));
+
+        let mut next = self.state.clone();
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            if c.phase == Phase::Ready {
+                c.phase = Phase::Building;
+            }
+            c.status = Status::Running;
+        }
+        let record = next.runs.entry(card).or_default();
+        record.state = RunState::Running;
+        record.reason = None;
+        record.database = Some(database_name(card));
+        self.ports.store.save(&next)?;
+        self.state = next;
+
+        Ok(PreparedRun {
+            card,
+            repo: repo.to_string(),
+            prompt,
+            config,
+            agent: self.ports.agent.clone(),
+            worktrees: self.ports.worktrees.clone(),
+            resume: resume_from,
+            database: database_name(card),
+            spent_cost,
+            spent_turns,
+        })
+    }
+
+    /// Record how a run ended. Saves state and returns the closing event.
+    pub fn finish_run(
+        &mut self,
+        prepared: &PreparedRun,
+        report: RunReport,
+    ) -> Result<Vec<Event>, EngineError> {
+        let card = prepared.card;
+        let (state, status, reason) = if let Some(failure) = report.failure.clone() {
+            (RunState::Failed, Status::Failed, Some(failure))
+        } else if let Some(reason) = report.cap_reason.clone() {
+            (RunState::CapReached, Status::NeedsYou, Some(reason))
+        } else {
+            match report.result.as_ref().map(|r| &r.outcome) {
+                Some(RunOutcome::Failed { reason }) => {
+                    (RunState::Failed, Status::Failed, Some(format!("The agent failed: {reason}")))
+                }
+                Some(RunOutcome::Stopped) => (
+                    RunState::Stopped,
+                    Status::Idle,
+                    Some("Stopped. Resume to continue from where it left off.".to_string()),
+                ),
+                _ => (RunState::Completed, Status::Idle, None),
+            }
+        };
+
+        let mut next = self.state.clone();
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = status;
+        }
+        let record: &mut RunRecord = next.runs.entry(card).or_default();
+        record.state = state;
+        record.reason = reason.clone();
+        if let Some(info) = &report.worktree {
+            record.worktree = Some(info.path.clone());
+            record.branch = Some(info.branch.clone());
+        }
+        if let Some(result) = &report.result {
+            if result.session_id.is_some() {
+                record.session_id = result.session_id.clone();
+            }
+            if result.cost_usd > 0.0 {
+                record.cost_usd = result.cost_usd;
+            }
+            record.turns = prepared.spent_turns + result.turns;
+        }
+        record.progress.extend(report.progress);
+        let excess = record.progress.len().saturating_sub(PROGRESS_KEPT);
+        record.progress.drain(..excess);
+        self.ports.store.save(&next)?;
+        self.state = next;
+        Ok(vec![Event::RunEnded { card, state, reason }])
+    }
+
+    /// All three steps in one go, for `Command::StartRun` and `Command::ResumeRun`.
+    pub(crate) fn run_blocking(
+        &mut self,
+        card: CardId,
+        repo: &str,
+        prompt: Option<String>,
+        resume: bool,
+        emit: &mut dyn FnMut(&Event),
+    ) -> Result<Vec<Event>, EngineError> {
+        let prepared = self.prepare_run(card, repo, prompt, resume)?;
+        let mut events = vec![];
+        let report = prepared.execute(&mut |e| {
+            emit(&e);
+            events.push(e);
+        });
+        for e in self.finish_run(&prepared, report)? {
+            emit(&e);
+            events.push(e);
+        }
+        Ok(events)
+    }
+
+    /// Run the project's teardown commands, then remove the worktree. Part of an atomic dispatch.
+    pub(crate) fn teardown(
+        &mut self,
+        next: &mut BoardState,
+        card: CardId,
+        repo: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        let run = next.runs.get(&card).filter(|r| r.worktree.is_some()).cloned();
+        let Some(run) = run else {
+            return Err(EngineError::Invalid(format!("card #{card} has no worktree to tear down")));
+        };
+        if run.state == RunState::Running {
+            return Err(EngineError::Invalid(format!(
+                "card #{card} is running. Fix: stop it before tearing it down."
+            )));
+        }
+        let config = self.project_config(repo)?;
+        let path = run.worktree.clone().unwrap_or_default();
+        let database = run.database.clone().unwrap_or_else(|| database_name(card));
+        for command in &config.worktree.teardown {
+            let command = expand(command, card, &database);
+            self.ports
+                .worktrees
+                .run_command(&path, &command, &card_env(card, &database))
+                .map_err(|e| {
+                    EngineError::Invalid(format!(
+                        "Teardown step `{command}` failed: {e}. The worktree is kept. Fix the step in factory.toml, then try again."
+                    ))
+                })?;
+        }
+        self.ports.worktrees.remove(repo, &path)?;
+        if let Some(r) = next.runs.get_mut(&card) {
+            r.worktree = None;
+            r.state = RunState::TornDown;
+        }
+        Ok(vec![Event::RunTornDown { card }])
+    }
+
+    fn default_prompt(&self, card: CardId, config: &ProjectConfig) -> String {
+        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
+        let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+        let mut prompt = format!("Work on issue #{card}: {title}\n\n{body}\n\n");
+        if !config.instructions.files.is_empty() {
+            prompt.push_str(&format!(
+                "Read and follow these rules files first: {}.\n",
+                config.instructions.files.join(", ")
+            ));
+        }
+        prompt.push_str("Work only in this worktree. Commit on this branch. Do not push or open a pull request.");
+        prompt
+    }
+}

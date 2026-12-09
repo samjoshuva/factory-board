@@ -8,12 +8,14 @@
 pub mod config;
 mod connect;
 mod engine;
+mod runs;
 pub mod fakes;
 pub mod ports;
 mod types;
 
 pub use engine::{Engine, Ports};
+pub use runs::{PreparedRun, RunReport};
 pub use types::{
     BoardState, BodyChoice, Card, CardId, Command, ConfigDraft, EngineError, Event, GithubSync,
-    IssueMirror, IssueState, MorningReview, Phase, Status, Write,
+    IssueMirror, IssueState, MorningReview, Phase, RunRecord, RunState, Status, Write,
 };

@@ -3,21 +3,84 @@
 
 use crate::{BoardState, CardId, EngineError, IssueState};
 
-/// Starts the local agent command for one card and reports how it ended.
+/// Starts the local agent command for one card and reports how it ended. Synchronous, but
+/// streaming: the runner calls `sink` for every message as it happens. The sink answers
+/// `true` to carry on and `false` to stop the run (a cap was reached); the runner then ends
+/// the child cleanly and returns. Cost and turn caps are also handed to the real command.
 pub trait AgentRunner: Send + Sync {
-    fn run(&self, request: &RunRequest) -> Result<RunOutcome, EngineError>;
+    fn run(
+        &self,
+        request: &RunRequest,
+        sink: &mut dyn FnMut(AgentMessage) -> bool,
+    ) -> Result<RunResult, EngineError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RunRequest {
     pub card: CardId,
-    pub skill: String,
+    pub prompt: String,
+    /// The card's worktree. The agent works only here.
+    pub cwd: String,
+    /// Session to continue, when resuming a stopped run.
+    pub resume_session: Option<String>,
+    pub model: Option<String>,
+    /// Turns this call may still use (cap minus turns already used).
+    pub max_turns: Option<u32>,
+    /// Dollars this call may still spend (cap minus spend so far).
+    pub max_budget_usd: Option<f64>,
+    /// Use an API key instead of the local login (the project's fallback switch).
+    pub use_api_key: bool,
+    /// Names of the environment variables the agent may see.
+    pub allowed_env: Vec<String>,
+    /// Extra variables for this card, such as its private database name.
+    pub env: Vec<(String, String)>,
+}
+
+/// Something the agent did, as it happens.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentMessage {
+    /// The session id, to store so the run can resume.
+    Session { id: String },
+    /// A plain-language line of progress.
+    Progress { text: String },
+    /// Running totals. `cost_usd` is the whole session's spend; `turns` counts this call.
+    Usage { cost_usd: f64, turns: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunOutcome {
     Completed,
     Failed { reason: String },
+    /// Ended early: by the founder, or because the sink said stop.
+    Stopped,
+    /// The command itself hit the turn or budget limit it was given.
+    HitTurnCap,
+    HitCostCap,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunResult {
+    pub outcome: RunOutcome,
+    pub session_id: Option<String>,
+    pub cost_usd: f64,
+    pub turns: u32,
+}
+
+/// A card's own git worktree, with setup and teardown commands run inside it. Real
+/// implementation shells out to `git` and `sh`; the fake simulates both.
+pub trait Worktrees: Send + Sync {
+    /// Create a worktree on a new branch off `base_branch` for the card.
+    fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
+    /// Run a shell command inside the worktree. Fails with a plain message naming the output.
+    fn run_command(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<(), EngineError>;
+    /// Remove the worktree folder (not the branch).
+    fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeInfo {
+    pub path: String,
+    pub branch: String,
 }
 
 /// Shown when `gh` has no login. Both the real adapter and the fake use it.
