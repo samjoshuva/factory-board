@@ -10,11 +10,13 @@
 use std::sync::Arc;
 
 use crate::config::ProjectConfig;
+use crate::gates::{self, Gate, GatePolicy};
 use crate::ports::{
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
 };
 use crate::{
-    BoardState, CardId, Engine, EngineError, Event, Phase, RunRecord, RunState, Status, TimelineKind,
+    BoardState, CardId, Engine, EngineError, Event, GatedPath, Phase, PendingApproval, RunRecord, RunState,
+    Status, TimelineKind,
 };
 
 /// How many progress lines a card keeps.
@@ -33,6 +35,7 @@ pub struct PreparedRun {
     database: String,
     spent_cost: f64,
     spent_turns: u32,
+    gate: GatePolicy,
 }
 
 /// What happened during [`PreparedRun::execute`], to be recorded by [`Engine::finish_run`].
@@ -45,6 +48,12 @@ pub struct RunReport {
     /// Why a cap stopped the run, in plain words.
     cap_reason: Option<String>,
     progress: Vec<String>,
+    /// The approvable block the run stopped at, if any.
+    blocked: Option<PendingApproval>,
+    /// Every block the guard reported, for the timeline: (text).
+    gate_log: Vec<String>,
+    /// Files changed on the card's branch when the run ended.
+    changed_files: Vec<String>,
 }
 
 fn money(usd: f64) -> String {
@@ -72,8 +81,16 @@ impl PreparedRun {
     /// is passed to `emit` as it happens. Never fails: problems are in the report.
     pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> RunReport {
         let card = self.card;
-        let mut report =
-            RunReport { worktree: None, failure: None, result: None, cap_reason: None, progress: vec![] };
+        let mut report = RunReport {
+            worktree: None,
+            failure: None,
+            result: None,
+            cap_reason: None,
+            progress: vec![],
+            blocked: None,
+            gate_log: vec![],
+            changed_files: vec![],
+        };
 
         let (path, resumed) = match &self.resume {
             Some((path, _)) => (path.clone(), true),
@@ -103,13 +120,6 @@ impl PreparedRun {
                 (info.path, false)
             }
         };
-        emit(Event::RunStarted {
-            card,
-            worktree: path.clone(),
-            database: self.database.clone(),
-            resumed,
-        });
-
         let limits = &self.config.limits;
         let request = RunRequest {
             card,
@@ -122,15 +132,59 @@ impl PreparedRun {
             use_api_key: self.config.agent.api_key_switch,
             allowed_env: self.config.agent.allowed_env.clone(),
             env: card_env(card, &self.database),
+            gate: self.gate.clone(),
         };
+
+        // The canary: a harmless action that must be denied before every run. If it is not,
+        // the guard is missing or broken and the agent does not start.
+        match self.agent.gate_canary(&request) {
+            Ok(true) => {}
+            other => {
+                let why = match other {
+                    Err(e) => format!("the guard could not be checked ({e})"),
+                    _ => "the guard let the test action through".into(),
+                };
+                report.gate_log.push(format!("Guard check failed: {why}. The agent was not started."));
+                report.failure = Some(format!(
+                    "The run did not start: {why}. Fix: check that the gate hook is installed and working, then start again."
+                ));
+                return report;
+            }
+        }
+        emit(Event::RunStarted {
+            card,
+            worktree: request.cwd.clone(),
+            database: self.database.clone(),
+            resumed,
+        });
 
         let mut cap_reason: Option<String> = None;
         let mut progress = vec![];
+        let mut blocked: Option<PendingApproval> = None;
+        let mut gate_log: Vec<String> = vec![];
         let result = self.agent.run(&request, &mut |message| match message {
             AgentMessage::Session { .. } => true,
             AgentMessage::Progress { text } => {
                 progress.push(text.clone());
                 emit(Event::RunProgress { card, text });
+                true
+            }
+            AgentMessage::GateBlocked { gate, action, reason, approvable } => {
+                let explanation = match (approvable, gate) {
+                    (true, Some(g)) => gates::explain(g, &action, &self.gate),
+                    _ => reason,
+                };
+                let label = gate.map(Gate::label).unwrap_or("Guard");
+                gate_log.push(if approvable {
+                    format!("Blocked at {label}: {action}. Waiting for your decision.")
+                } else {
+                    format!("Blocked ({label}): {action}. {explanation}")
+                });
+                emit(Event::GateBlocked { card, gate, action: action.clone(), explanation: explanation.clone(), approvable });
+                if approvable && blocked.is_none() {
+                    blocked = Some(PendingApproval { gate, action, explanation, at: 0 });
+                    return false;
+                }
                 true
             }
             AgentMessage::Usage { cost_usd, turns } => {
@@ -148,6 +202,12 @@ impl PreparedRun {
             }
         });
         report.progress = progress;
+        report.blocked = blocked;
+        report.gate_log = gate_log;
+        report.changed_files = self
+            .worktrees
+            .changed_files(&request.cwd, &self.config.repo.base_branch)
+            .unwrap_or_default();
         match result {
             Ok(result) => {
                 match &result.outcome {
@@ -203,6 +263,11 @@ impl Engine {
         if found.status == Status::Running {
             return Err(invalid(format!("card #{card} is already running")));
         }
+        if self.state.gates.get(&card).is_some_and(|g| g.pending.is_some()) {
+            return Err(invalid(format!(
+                "card #{card} is waiting for your decision on a blocked action. Fix: approve or deny it on the card first."
+            )));
+        }
         let existing = self.state.runs.get(&card).filter(|r| r.worktree.is_some());
         let mut resume_from = None;
         if resume {
@@ -243,7 +308,26 @@ impl Engine {
                 }
             }
         }
+        let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
+        let policy = GatePolicy {
+            card,
+            branch: format!("factory/card-{card}"),
+            base_branch: config.repo.base_branch.clone(),
+            database: database_name(card),
+            migration_commands: config.gates.migration_commands.clone(),
+            migration_paths: config.gates.migration_paths.clone(),
+            auth_paths: config.gates.auth_paths.clone(),
+            outward_allow: config.gates.outward_allow.clone(),
+            grants: gates.grants.clone(),
+            denied: gates.denied.clone(),
+        };
         let mut prompt = prompt.unwrap_or_else(|| self.default_prompt(card, &config));
+        if !gates.notes.is_empty() {
+            prompt.push_str("\n\nThe founder decided on actions you were blocked on:\n");
+            for note in &gates.notes {
+                prompt.push_str(&format!("- {note}\n"));
+            }
+        }
         let pending = self.pending_comments(card);
         if !pending.is_empty() {
             prompt.push_str("\n\nComments left on this card since the last run. Act on them:\n");
@@ -253,6 +337,9 @@ impl Engine {
         }
 
         let mut next = self.state.clone();
+        if let Some(g) = next.gates.get_mut(&card) {
+            g.notes.clear();
+        }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             if c.phase == Phase::Ready {
                 c.phase = Phase::Building;
@@ -283,6 +370,7 @@ impl Engine {
             database: database_name(card),
             spent_cost,
             spent_turns,
+            gate: policy,
         })
     }
 
@@ -295,6 +383,8 @@ impl Engine {
         let card = prepared.card;
         let (state, status, reason) = if let Some(failure) = report.failure.clone() {
             (RunState::Failed, Status::Failed, Some(failure))
+        } else if let Some(b) = &report.blocked {
+            (RunState::NeedsApproval, Status::NeedsYou, Some(b.explanation.clone()))
         } else if let Some(reason) = report.cap_reason.clone() {
             (RunState::CapReached, Status::NeedsYou, Some(reason))
         } else {
@@ -337,6 +427,26 @@ impl Engine {
         record.progress.drain(..excess);
         for line in progress.iter().rev().take(PROGRESS_KEPT).rev() {
             self.record(&mut next, card, TimelineKind::RunProgress, line.clone());
+        }
+        let now = self.ports.clock.now_unix();
+        for line in &report.gate_log {
+            self.record(&mut next, card, TimelineKind::GateBlocked, line.clone());
+        }
+        // "Approve once" covers one run. Approvals for the whole card stay.
+        let gates = next.gates.entry(card).or_default();
+        gates.grants.retain(|g| g.action.is_none());
+        gates.pending = report.blocked.clone().map(|mut b| {
+            b.at = now;
+            b
+        });
+        if let Some(r) = next.runs.get_mut(&card) {
+            let cfg = &prepared.config.gates;
+            r.gated_paths = report
+                .changed_files
+                .iter()
+                .filter(|f| cfg.migration_paths.iter().chain(&cfg.auth_paths).any(|p| gates::glob_match(p, f)))
+                .map(|f| GatedPath { gate: Gate::MigrationOrAuth, path: f.clone() })
+                .collect();
         }
         if report.cap_reason.is_some() {
             self.record(&mut next, card, TimelineKind::RunCapReached, reason.clone().unwrap_or_default());

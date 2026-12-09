@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::gates::{DeniedAction, Gate, Grant};
+
 /// A card is the board's view of one GitHub issue; its id is the issue number.
 pub type CardId = u64;
 
@@ -81,6 +83,9 @@ pub struct BoardState {
     /// moves are always recorded.
     #[serde(default)]
     pub timelines: std::collections::BTreeMap<CardId, Vec<TimelineEntry>>,
+    /// Gate decisions and the pending approval, by card.
+    #[serde(default)]
+    pub gates: std::collections::BTreeMap<CardId, CardGates>,
     /// Proof state of each numbered criterion (absent means pending), by card then number.
     #[serde(default)]
     pub criteria: std::collections::BTreeMap<CardId, std::collections::BTreeMap<u32, CriterionProgress>>,
@@ -103,6 +108,8 @@ pub enum RunState {
     Failed,
     /// The worktree and its private database are gone.
     TornDown,
+    /// Stopped at a gate: the founder must decide before the run can resume.
+    NeedsApproval,
 }
 
 /// Everything the board keeps about a card's agent run.
@@ -122,6 +129,49 @@ pub struct RunRecord {
     pub reason: Option<String>,
     /// The latest progress lines, oldest first (bounded).
     pub progress: Vec<String>,
+    /// Changed files in the card's diff that sit on gated paths (the gate badge).
+    #[serde(default)]
+    pub gated_paths: Vec<GatedPath>,
+}
+
+/// A changed file that matches a gate pattern from the project file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatedPath {
+    pub gate: Gate,
+    pub path: String,
+}
+
+/// An action the guard stopped and the founder has to decide on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingApproval {
+    pub gate: Option<Gate>,
+    /// The blocked command or tool call, as the agent asked for it.
+    pub action: String,
+    /// What it is and why it stopped, in plain words.
+    pub explanation: String,
+    pub at: u64,
+}
+
+/// What the board remembers about one card's gate decisions.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CardGates {
+    pub pending: Option<PendingApproval>,
+    pub grants: Vec<Grant>,
+    pub denied: Vec<DeniedAction>,
+    /// Plain lines to tell the agent on its next run (denial notes).
+    pub notes: Vec<String>,
+}
+
+/// The founder's choice on a blocked action. There is no always-approve.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GateDecision {
+    /// Let this one action through on the next run.
+    ApproveOnce,
+    /// Let everything under this gate through for the rest of this card.
+    ApproveForCard,
+    /// Keep it blocked and tell the agent why.
+    Deny { note: String },
 }
 
 /// Who asks for a move. The founder can always move a card; an agent only along allowed edges.
@@ -187,6 +237,10 @@ pub enum TimelineKind {
     RunProgress,
     RunEnded,
     RunCapReached,
+    /// The guard blocked an action (asking, refused outright, or the guard itself failed).
+    GateBlocked,
+    /// The founder decided on a blocked action.
+    GateDecision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,7 +277,12 @@ pub struct CardPage {
     /// Comments not yet passed to an agent run.
     pub pending_comments: Vec<TimelineEntry>,
     /// For a Review card, the Tickets it carries.
-    pub carries: Vec<Card>,}
+    pub carries: Vec<Card>,
+    /// The blocked action waiting for the founder, when the card needs an approval.
+    pub pending_approval: Option<PendingApproval>,
+    /// The gate badge: changed files on gated paths. Empty means no badge.
+    pub gated_paths: Vec<GatedPath>,
+}
 
 /// Whether an issue is open or closed. GitHub always decides this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -362,6 +421,8 @@ pub enum Command {
     MarkCommentsDelivered { card: CardId },
     /// Make `review` a Review card carrying `tickets`.
     CarryTickets { review: CardId, tickets: Vec<CardId> },
+    /// Decide on the action a run stopped at. The next `ResumeRun` carries the decision.
+    DecideGate { card: CardId, decision: GateDecision },
 }
 
 /// Everything that happened because of a command.
@@ -384,6 +445,10 @@ pub enum Event {
     /// The run ended. `reason` is set unless it completed.
     RunEnded { card: CardId, state: RunState, reason: Option<String> },
     RunTornDown { card: CardId },
+    /// The guard blocked an action. `approvable` is false when there is nothing to decide
+    /// (no merge power, the agent's own guard, a failed guard, an action already denied).
+    GateBlocked { card: CardId, gate: Option<Gate>, action: String, explanation: String, approvable: bool },
+    GateDecided { card: CardId, decision: GateDecision },
     CardMoved { card: CardId, from: Phase, to: Phase, by: Mover },
     /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
     MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },

@@ -3,6 +3,7 @@
 //! fakes here as later tickets land (store is real; GitHub is a local stand-in).
 
 mod claude_runner;
+pub mod gate_hook;
 mod file_store;
 mod gh_cli;
 mod git_worktrees;
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::{
-    BoardState, CardPage, Command, Engine, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
+    BoardState, CardPage, Command, Engine, Event, GateDecision, Kanban, MorningReview, SpecProgress, TimelineEntry,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -56,6 +57,36 @@ fn start_run(
         .unwrap()
         .prepare_run(card, &repo, prompt, resume)
         .map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let report = prepared.execute(&mut |e| {
+            let _ = app.emit("run-event", &e);
+        });
+        let engine = app.state::<AppEngine>();
+        let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
+        if let Ok(events) = finished {
+            for e in events {
+                let _ = app.emit("run-event", &e);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Record the founder's decision on a blocked action, then resume the run with it. The
+/// decision is recorded first, so a refused resume (cap reached, for example) still keeps it.
+#[tauri::command]
+fn decide_gate(
+    app: AppHandle,
+    engine: State<AppEngine>,
+    card: u64,
+    repo: String,
+    decision: GateDecision,
+) -> Result<(), String> {
+    let prepared = {
+        let mut engine = engine.0.lock().unwrap();
+        engine.dispatch(Command::DecideGate { card, decision }).map_err(|e| e.to_string())?;
+        engine.prepare_run(card, &repo, None, true).map_err(|e| e.to_string())?
+    };
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
             let _ = app.emit("run-event", &e);
@@ -139,6 +170,7 @@ pub fn run() {
             card_page,
             pending_comments,
             start_run,
+            decide_gate,
             stop_run
         ])
         .run(tauri::generate_context!())

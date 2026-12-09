@@ -7,6 +7,7 @@ use crate::ports::{
     AgentMessage, AgentRunner, Clock, GitHub, IssueList, ProofFolder, RemoteIssue, RepoFiles,
     RunOutcome, RunRequest, RunResult, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
+use crate::gates::{self, Verdict};
 use crate::{BoardState, CardId, EngineError, IssueState, Ports};
 
 /// One scripted agent run: the messages it streams, then how it ends.
@@ -14,6 +15,28 @@ use crate::{BoardState, CardId, EngineError, IssueState, Ports};
 pub struct ScriptedRun {
     pub messages: Vec<AgentMessage>,
     pub outcome: RunOutcome,
+    /// Tool calls the agent tries after its messages, each put through the real guard.
+    pub attempts: Vec<Attempt>,
+}
+
+/// One tool call the scripted agent tries.
+#[derive(Debug, Clone)]
+pub enum Attempt {
+    /// A tool call as the hook receives it (JSON with `tool_name` and `tool_input`).
+    Tool(String),
+    /// The hook crashes: it never produces an answer it can read.
+    HookCrash,
+    /// The hook does not answer in time.
+    HookTimeout,
+}
+
+impl Attempt {
+    pub fn bash(command: &str) -> Self {
+        Self::tool("Bash", serde_json::json!({ "command": command }))
+    }
+    pub fn tool(name: &str, input: serde_json::Value) -> Self {
+        Self::Tool(serde_json::json!({ "tool_name": name, "tool_input": input }).to_string())
+    }
 }
 
 impl ScriptedRun {
@@ -22,7 +45,16 @@ impl ScriptedRun {
         let mut messages = vec![AgentMessage::Session { id: session.into() }];
         messages.extend(lines.iter().map(|t| AgentMessage::Progress { text: (*t).into() }));
         messages.push(AgentMessage::Usage { cost_usd, turns });
-        Self { messages, outcome: RunOutcome::Completed }
+        Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
+    }
+
+    /// A run that opens a session and then tries these tool calls through the guard.
+    pub fn attempting(session: &str, attempts: Vec<Attempt>) -> Self {
+        Self {
+            messages: vec![AgentMessage::Session { id: session.into() }],
+            outcome: RunOutcome::Completed,
+            attempts,
+        }
     }
 }
 
@@ -32,8 +64,40 @@ impl ScriptedRun {
 pub struct FakeAgentRunner {
     pub scripted: Mutex<Vec<ScriptedRun>>,
     pub requests: Mutex<Vec<RunRequest>>,
+    canary_broken: Mutex<bool>,
+    canaries: Mutex<usize>,
 }
+
+impl FakeAgentRunner {
+    /// Make the guard let the canary through, as a missing or broken hook would.
+    pub fn break_canary(&self) {
+        *self.canary_broken.lock().unwrap() = true;
+    }
+    /// How many times the pre-run canary ran.
+    pub fn canaries_run(&self) -> usize {
+        *self.canaries.lock().unwrap()
+    }
+}
+
+fn describe_attempt(raw: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    let input = &v["tool_input"];
+    ["command", "file_path", "url"]
+        .iter()
+        .find_map(|k| input[*k].as_str())
+        .map(|d| format!("Ran: {d}"))
+        .unwrap_or_else(|| format!("Used {}", v["tool_name"].as_str().unwrap_or("a tool")))
+}
+
 impl AgentRunner for FakeAgentRunner {
+    fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
+        *self.canaries.lock().unwrap() += 1;
+        if *self.canary_broken.lock().unwrap() {
+            return Ok(false);
+        }
+        Ok(gates::guard(&request.gate, &gates::canary_input()).is_block())
+    }
+
     fn run(
         &self,
         request: &RunRequest,
@@ -43,7 +107,7 @@ impl AgentRunner for FakeAgentRunner {
         let script = {
             let mut s = self.scripted.lock().unwrap();
             if s.is_empty() {
-                ScriptedRun { messages: vec![], outcome: RunOutcome::Completed }
+                ScriptedRun { messages: vec![], outcome: RunOutcome::Completed, attempts: vec![] }
             } else {
                 s.remove(0)
             }
@@ -61,8 +125,41 @@ impl AgentRunner for FakeAgentRunner {
                     result.cost_usd = *cost_usd;
                     result.turns = *turns;
                 }
-                AgentMessage::Progress { .. } => {}
+                AgentMessage::Progress { .. } | AgentMessage::GateBlocked { .. } => {}
             }
+            if !sink(message) {
+                result.outcome = RunOutcome::Stopped;
+                return Ok(result);
+            }
+        }
+        for attempt in script.attempts {
+            let raw = match &attempt {
+                Attempt::Tool(raw) => raw.clone(),
+                Attempt::HookCrash => "{ this is not what the hook should have received".into(),
+                Attempt::HookTimeout => String::new(),
+            };
+            let verdict = match attempt {
+                Attempt::HookTimeout => gates::timeout_fault(),
+                _ => gates::guard(&request.gate, &raw),
+            };
+            let message = match verdict {
+                Verdict::Allow => AgentMessage::Progress { text: describe_attempt(&raw) },
+                Verdict::Ask { gate, action } => AgentMessage::GateBlocked {
+                    gate: Some(gate),
+                    action,
+                    reason: "needs the founder's approval".into(),
+                    approvable: true,
+                },
+                Verdict::Deny { gate, action, reason } => {
+                    AgentMessage::GateBlocked { gate, action, reason, approvable: false }
+                }
+                Verdict::Fault { reason } => AgentMessage::GateBlocked {
+                    gate: None,
+                    action: describe_attempt(&raw),
+                    reason,
+                    approvable: false,
+                },
+            };
             if !sink(message) {
                 result.outcome = RunOutcome::Stopped;
                 break;
@@ -85,6 +182,7 @@ struct FakeWorktreeState {
     databases: Vec<String>,
     commands: Vec<String>,
     fail_on: Option<String>,
+    changed: Vec<String>,
 }
 
 impl FakeWorktrees {
@@ -99,6 +197,10 @@ impl FakeWorktrees {
     /// Commands run, in order, as `<worktree>: <command>`.
     pub fn commands(&self) -> Vec<String> {
         self.inner.lock().unwrap().commands.clone()
+    }
+    /// Set the files the card's diff touches, as `changed_files` will report them.
+    pub fn set_changed_files(&self, files: &[&str]) {
+        self.inner.lock().unwrap().changed = files.iter().map(|f| f.to_string()).collect();
     }
     /// Make any command containing this text fail.
     pub fn fail_commands_containing(&self, text: &str) {
@@ -128,6 +230,9 @@ impl Worktrees for FakeWorktrees {
             _ => {}
         }
         Ok(())
+    }
+    fn changed_files(&self, _worktree: &str, _base: &str) -> Result<Vec<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().changed.clone())
     }
     fn remove(&self, _repo: &str, worktree: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().worktrees.retain(|w| w != worktree);

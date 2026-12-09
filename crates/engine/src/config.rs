@@ -164,6 +164,9 @@ pub struct GatesSection {
     pub migration_commands: Vec<String>,
     #[serde(default)]
     pub auth_paths: Vec<String>,
+    /// Hosts the agent may reach without asking (outward actions are asked about otherwise).
+    #[serde(default)]
+    pub outward_allow: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -14,6 +14,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
+use crate::gate_hook;
+
 use factory_board_engine::ports::{
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult,
 };
@@ -57,13 +59,15 @@ fn interrupt(pid: u32) {
 }
 
 /// The command line for a request, without the prompt (that goes through stdin).
-pub fn build_args(request: &RunRequest) -> Vec<String> {
+pub fn build_args(request: &RunRequest, settings: &std::path::Path) -> Vec<String> {
     let mut args: Vec<String> = ["-p", "--output-format", "stream-json", "--verbose"]
         .iter()
         .map(|s| s.to_string())
         .collect();
-    // The agent's default permission mode, never a bypass mode.
+    // The agent's default permission mode, never a bypass mode. The settings file holds the
+    // deny rules and the fail-closed gate hook (see gate_hook.rs). Never `--bare`: it skips hooks.
     args.extend(["--permission-mode".into(), "default".into()]);
+    args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
     if let Some(model) = &request.model {
         args.extend(["--model".into(), model.clone()]);
     }
@@ -168,6 +172,28 @@ pub fn parse_line(line: &str) -> Parsed {
             }
             if out.is_empty() { Parsed::Ignored } else { Parsed::Messages(out) }
         }
+        Some("user") => {
+            // A tool result the gate hook blocked carries the hook's marker line.
+            let blocks = v.pointer("/message/content").and_then(Value::as_array);
+            for block in blocks.into_iter().flatten() {
+                if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+                    continue;
+                }
+                let text = match block.get("content") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Array(parts)) => parts
+                        .iter()
+                        .filter_map(|p| p.get("text").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    _ => continue,
+                };
+                if let Some((gate, action, reason, approvable)) = gate_hook::parse_block(&text) {
+                    return Parsed::Messages(vec![AgentMessage::GateBlocked { gate, action, reason, approvable }]);
+                }
+            }
+            Parsed::Ignored
+        }
         Some("result") => {
             let subtype = v.get("subtype").and_then(Value::as_str).unwrap_or("");
             let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
@@ -205,15 +231,26 @@ fn not_found(e: std::io::Error) -> EngineError {
     }
 }
 
+fn own_exe() -> Result<std::path::PathBuf, EngineError> {
+    std::env::current_exe().map_err(|e| EngineError::Agent(format!("could not find the board's own program: {e}")))
+}
+
 impl AgentRunner for ClaudeRunner {
+    fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
+        let exe = own_exe()?;
+        gate_hook::write_gate_files(&gate_hook::gate_dir(request.card), &request.gate, &exe)?;
+        gate_hook::canary(&exe, &gate_hook::gate_dir(request.card).join("policy.json"))
+    }
+
     fn run(
         &self,
         request: &RunRequest,
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError> {
         let env = build_env(request, &|n| std::env::var(n).ok())?;
+        let settings = gate_hook::write_gate_files(&gate_hook::gate_dir(request.card), &request.gate, &own_exe()?)?;
         let mut child = Command::new("claude")
-            .args(build_args(request))
+            .args(build_args(request, &settings))
             .current_dir(&request.cwd)
             .env_clear()
             .envs(env)
@@ -318,6 +355,7 @@ mod tests {
             use_api_key: false,
             allowed_env: vec![],
             env: vec![],
+            gate: Default::default(),
         }
     }
 
@@ -358,6 +396,23 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_result_the_gate_blocked_becomes_a_gate_message() {
+        let marker = "factory-gate:{\"gate\":\"outward_action\",\"action\":\"curl https://x.example.com\",\"reason\":\"needs the founder's approval\",\"approvable\":true}\nBlocked.";
+        let line = serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":marker}]}}).to_string();
+        assert_eq!(
+            parse_line(&line),
+            Parsed::Messages(vec![AgentMessage::GateBlocked {
+                gate: Some(factory_board_engine::Gate::OutwardAction),
+                action: "curl https://x.example.com".into(),
+                reason: "needs the founder's approval".into(),
+                approvable: true,
+            }])
+        );
+        let plain = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
+        assert_eq!(parse_line(plain), Parsed::Ignored);
+    }
+
+    #[test]
     fn noise_is_ignored() {
         assert_eq!(parse_line("not json"), Parsed::Ignored);
         assert_eq!(parse_line(r#"{"type":"stream_event"}"#), Parsed::Ignored);
@@ -370,9 +425,9 @@ mod tests {
         r.max_budget_usd = Some(2.5);
         r.resume_session = Some("sess".into());
         r.model = Some("sonnet".into());
-        let args = build_args(&r).join(" ");
+        let args = build_args(&r, std::path::Path::new("/g/settings.json")).join(" ");
         assert!(args.starts_with("-p --output-format stream-json --verbose"));
-        assert!(args.contains("--permission-mode default"));
+        assert!(args.contains("--permission-mode default --settings /g/settings.json"));
         assert!(args.contains("--max-turns 12 --max-budget-usd 2.50 --resume sess"));
         assert!(!args.contains("bypass") && !args.contains("--bare"));
         assert!(!args.contains("do it"), "the prompt goes through stdin");

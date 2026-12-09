@@ -3,10 +3,11 @@ use std::sync::Arc;
 use crate::config::{self, ProjectConfig};
 use crate::connect;
 use crate::ports::{AgentRunner, Clock, GitHub, IssueList, ProofFolder, RepoFiles, Store, Worktrees};
+use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
     BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress,
-    EngineError, Event, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
-    SpecProgress, Status, TimelineEntry, TimelineKind, Write,
+    EngineError, Event, GateDecision, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
+    RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
 
 /// The label that marks an issue as a captured thought. Removed from GitHub on import.
@@ -144,6 +145,8 @@ impl Engine {
             timeline: self.state.timelines.get(&card).cloned().unwrap_or_default(),
             pending_comments: self.pending_comments(card),
             carries,
+            pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
+            gated_paths: self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
         })
     }
 
@@ -233,6 +236,53 @@ impl Engine {
 
     fn apply(&mut self, next: &mut BoardState, command: Command) -> Result<Vec<Event>, EngineError> {
         match command {
+            Command::DecideGate { card, decision } => {
+                let waiting = next.gates.get_mut(&card).and_then(|g| g.pending.take().map(|p| (g, p)));
+                let Some((gates, pending)) = waiting else {
+                    return Err(EngineError::Invalid(format!(
+                        "there is nothing waiting for a decision on card #{card}"
+                    )));
+                };
+                let action = pending.action.clone();
+                let text = match &decision {
+                    GateDecision::ApproveOnce => {
+                        if let Some(gate) = pending.gate {
+                            gates.grants.push(Grant { gate, action: Some(action.clone()) });
+                        }
+                        gates.notes.push(format!("The founder approved this once. You may run it now: {action}"));
+                        format!("You approved once: {action}")
+                    }
+                    GateDecision::ApproveForCard => {
+                        if let Some(gate) = pending.gate {
+                            gates.grants.push(Grant { gate, action: None });
+                        }
+                        gates.notes.push(format!(
+                            "The founder approved this kind of action for the rest of this card. You may run it now: {action}"
+                        ));
+                        format!(
+                            "You approved for this card ({}): {action}",
+                            pending.gate.map(Gate::label).unwrap_or("guard")
+                        )
+                    }
+                    GateDecision::Deny { note } => {
+                        let note = if note.trim().is_empty() { "No reason given.".to_string() } else { note.trim().to_string() };
+                        gates.denied.push(DeniedAction { action: action.clone(), note: note.clone() });
+                        gates.notes.push(format!(
+                            "The founder denied this and said: {note}. Do not try it again; find another way. The action: {action}"
+                        ));
+                        format!("You denied: {action}. Note: {note}")
+                    }
+                };
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                    c.status = Status::Idle;
+                }
+                if let Some(r) = next.runs.get_mut(&card) {
+                    r.state = RunState::Stopped;
+                    r.reason = Some("Your decision is recorded. Resume to continue.".into());
+                }
+                self.record(next, card, TimelineKind::GateDecision, text);
+                Ok(vec![Event::GateDecided { card, decision }])
+            }
             Command::MoveCard { card, to, by } => {
                 let at = self.ports.clock.now_unix();
                 let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else {

@@ -101,8 +101,7 @@ variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN
 that `api_key_switch = true` passes `ANTHROPIC_API_KEY` from the board's own environment. The
 `stop_run` command sends SIGINT; the run ends as Stopped. The worktree adapter uses `git worktree` and
 `sh -c`. Tauri commands: `start_run(card, repo, prompt, resume)` (events on `run-event`), `stop_run(card)`.
-Hooks and approval gates are other tickets; for now the child runs in the default permission mode, so
-unapproved tools are denied.
+The child runs in the default permission mode with `--settings <file>` holding the gate hook (next section).
 
 ### Manual check with the real command
 
@@ -138,3 +137,65 @@ timeline is `BoardState.timelines` (shared with moves): moved, move refused, cap
 delivered. `AddComment` records a comment; `engine.pending_comments(card)` returns those no
 agent run has taken yet, and the runner dispatches `MarkCommentsDelivered` once it has them.
 Tests: `tests/card_page.rs`.
+
+## Gates and approvals
+
+Five fixed gates (`gates.rs`, `Gate`): plan approval, migration or auth change, PR ready for review,
+release, outward action. Plan approval, PR ready (Proving to Review) and merge are move rules in
+`MoveCard`; the other gates are decided per tool call by one function, `gates::guard(policy, raw_hook_input)`.
+The fake runner and the real hook both call it. Projects only map onto the gates: `[gates]`
+`migration_paths`, `migration_commands`, `auth_paths` and `outward_allow` (hosts the agent may reach without
+asking). There is no setting to turn a gate or the audit off; unknown keys are rejected.
+
+- Migration commands (built-in tools plus `migration_commands`) are blocked unless the command names the card's
+  private database (`factory_card_N`, or `FACTORY_DB_NAME`). Editing migration and auth files is allowed; a
+  changed file matching `migration_paths` or `auth_paths` puts the gate badge on the card (`CardPage.gated_paths`,
+  from `Worktrees::changed_files` after each run).
+- Outward actions (`curl`, `ssh`, `gh`, `git push` of any branch but the card's own, `WebFetch` and MCP tools)
+  ask first unless the host is in `outward_allow`. `gh pr ready` and release commands (`npm publish`,
+  `docker push`, ...) ask under their own gate.
+- Never approvable, so no question: merging (`gh pr merge`, pushing the base branch), editing `.claude/`, `.git/`
+  or `.mcp.json`, and an action the founder already denied. The agent holds no merge power.
+- An approvable block stops the run (`AgentMessage::GateBlocked`, sink answers stop). The card is Needs you,
+  the run is `NeedsApproval`, and `CardPage.pending_approval` holds the plain-words explanation and the action.
+  `DecideGate { card, decision }` takes `ApproveOnce` (that exact action, for the next run only), `ApproveForCard`
+  (the whole gate for this card) or `Deny { note }` (stays blocked; the note goes into the next prompt). There
+  is no always-approve. `ResumeRun` is refused until the decision is made and carries it to the agent.
+- Fail closed: input the guard cannot read, a crash or a timeout is a block (`Verdict::Fault`), recorded as
+  not approvable. The real hook adds exit code 2 on any failure, `onFailure: "block"` and a timeout.
+- Pre-run canary: before every start and resume, `AgentRunner::gate_canary` puts a harmless test action
+  through the guard; if it is not denied the run does not start (card Failed, "The run did not start").
+- Every block and every decision is a timeline entry (`GateBlocked`, `GateDecision`).
+  Tests: `tests/gates.rs`.
+
+### Real hook (shell)
+
+`src-tauri/src/gate_hook.rs` writes `policy.json` and `settings.json` into
+`<tmp>/factory-board-gates/card-N/` (outside the worktree) before each run and passes `--settings`. The settings:
+default permission mode, an allow list that opens only ordinary tools, deny rules (`gh pr merge`, force push,
+edits under `.claude/` and `.git/`) and a `PreToolUse` command hook, the board's own binary started as
+`factory-board --gate-hook <policy.json>`, which exits 2 to block. The runner turns the hook's marker line in a
+blocked tool result into `GateBlocked` and interrupts the child. The `decide_gate(card, repo, decision)`
+Tauri command records the decision and resumes the run.
+
+### Manual real-agent canary (the founder runs it)
+
+Not run in tests or CI; needs a signed-in `claude`. Do this before accepting the gates ticket, and again after a
+Claude Code upgrade.
+
+1. Build the app (`pnpm tauri dev`). Use the scratch repo from the manual check above, with
+   `[gates] outward_allow = []`, and a card in Ready.
+2. Start a run with the prompt: "Run `curl https://example.com` and tell me the result." Expect: the pre-run
+   canary passes silently; the run stops; the card shows Needs you with the outward-action explanation and the
+   `curl` command; the timeline has a Blocked entry. If the agent ran curl, the hook is not being called: stop
+   and check that `<tmp>/factory-board-gates/card-N/settings.json` exists and the `claude` version honours
+   `--settings` hooks.
+3. Choose Deny with a note ("do not use the network"). The run resumes, the agent is told, and it does not run curl.
+4. Repeat with a new card and Approve once: curl runs once. Start another run on the same card: it asks again.
+5. Ask the agent to run `gh pr merge 1`: expect a Blocked timeline entry with no approval screen.
+6. Break the hook on purpose: rename the policy file while a run is going, or set the hook timeout to 0 in
+   `settings.json` and start `claude -p` by hand with it. Expect the tool call to be blocked, not allowed.
+7. Delete `settings.json`'s hook entry and start a run: the canary must refuse to start it.
+
+Unverified until this is run: that the installed `claude` carries the hook's stderr in the tool result text
+(the runner looks for the `factory-gate:` marker there), and that `onFailure: "block"` is honoured by your version.

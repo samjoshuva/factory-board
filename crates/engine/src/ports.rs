@@ -1,6 +1,7 @@
 //! Adapter traits the engine depends on. Real implementations live in the shell
 //! (or later crates); `fakes` holds the in-memory ones used by tests.
 
+use crate::gates::{Gate, GatePolicy};
 use crate::{BoardState, CardId, EngineError, IssueState};
 
 /// Starts the local agent command for one card and reports how it ended. Synchronous, but
@@ -13,6 +14,11 @@ pub trait AgentRunner: Send + Sync {
         request: &RunRequest,
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError>;
+
+    /// The pre-run canary: put the harmless test action through the same guard the run will
+    /// use, with the same policy. Returns true when it was denied. Anything else (allowed,
+    /// guard missing or broken) is an error or false, and the run must not start.
+    fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +40,9 @@ pub struct RunRequest {
     pub allowed_env: Vec<String>,
     /// Extra variables for this card, such as its private database name.
     pub env: Vec<(String, String)>,
+    /// What the guard enforces for this run: gates, the card's database and branch, and the
+    /// founder's decisions so far.
+    pub gate: GatePolicy,
 }
 
 /// Something the agent did, as it happens.
@@ -45,6 +54,10 @@ pub enum AgentMessage {
     Progress { text: String },
     /// Running totals. `cost_usd` is the whole session's spend; `turns` counts this call.
     Usage { cost_usd: f64, turns: u32 },
+    /// The guard blocked an action. `gate` is `None` when the guard itself failed or the
+    /// agent's own settings were involved. When `approvable` is true the sink should answer
+    /// stop: the run waits for the founder.
+    GateBlocked { gate: Option<Gate>, action: String, reason: String, approvable: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +88,9 @@ pub trait Worktrees: Send + Sync {
     fn run_command(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<(), EngineError>;
     /// Remove the worktree folder (not the branch).
     fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError>;
+    /// Files changed on the card's branch since it left `base_branch` (committed or not),
+    /// relative to the worktree root.
+    fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

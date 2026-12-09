@@ -77,6 +77,27 @@ impl Worktrees for GitWorktrees {
         Err(err(format!("exited with {}: {}", out.status, tail.join(" | "))))
     }
 
+    fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError> {
+        // Committed on the card's branch since it left the base, plus uncommitted and new files.
+        let mut files: Vec<String> = vec![];
+        let range = format!("{base_branch}...HEAD");
+        for args in [
+            vec!["diff", "--name-only", range.as_str()],
+            vec!["diff", "--name-only", "HEAD"],
+            vec!["ls-files", "--others", "--exclude-standard"],
+        ] {
+            let out = git(worktree, &args)?;
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if !line.is_empty() && !files.iter().any(|f| f == line) {
+                        files.push(line.to_string());
+                    }
+                }
+            }
+        }
+        Ok(files)
+    }
+
     fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError> {
         let out = git(repo, &["worktree", "remove", "--force", worktree])?;
         if out.status.success() || !Path::new(worktree).exists() {

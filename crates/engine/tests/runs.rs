@@ -88,6 +88,7 @@ fn stopped_run() -> ScriptedRun {
             AgentMessage::Usage { cost_usd: 1.0, turns: 4 },
         ],
         outcome: RunOutcome::Stopped,
+        attempts: vec![],
     }
 }
 
@@ -149,6 +150,7 @@ fn the_cost_cap_stops_a_run_and_says_why() {
             AgentMessage::Progress { text: "never reached".into() },
         ],
         outcome: RunOutcome::Completed,
+        attempts: vec![],
     });
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
 
@@ -188,6 +190,7 @@ fn a_cap_the_command_itself_reports_is_also_explained() {
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
         messages: vec![AgentMessage::Session { id: "s".into() }, AgentMessage::Usage { cost_usd: 4.9, turns: 9 }],
         outcome: RunOutcome::HitCostCap,
+        attempts: vec![],
     });
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
 

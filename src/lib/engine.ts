@@ -57,7 +57,40 @@ export type TimelineKind =
   | { type: "promoted" }
   | { type: "comment" }
   | { type: "criterion_updated" }
-  | { type: "comments_delivered" };
+  | { type: "comments_delivered" }
+  | { type: "run_started" }
+  | { type: "run_progress" }
+  | { type: "run_ended" }
+  | { type: "run_cap_reached" }
+  | { type: "gate_blocked" }
+  | { type: "gate_decision" };
+
+export type Gate =
+  | "plan_approval"
+  | "migration_or_auth"
+  | "pull_request_ready"
+  | "release"
+  | "outward_action";
+
+/** An action the guard stopped; the founder decides. `gate` is null when the guard itself failed. */
+export interface PendingApproval {
+  gate: Gate | null;
+  action: string;
+  explanation: string;
+  at: number;
+}
+
+/** A changed file on a gated path: the gate badge. */
+export interface GatedPath {
+  gate: Gate;
+  path: string;
+}
+
+/** The founder's choice on a blocked action. There is no always-approve. */
+export type GateDecision =
+  | { type: "approve_once" }
+  | { type: "approve_for_card" }
+  | { type: "deny"; note: string };
 
 export interface Criterion {
   number: number;
@@ -79,10 +112,15 @@ export interface CardPage {
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
   carries: Card[];
+  pending_approval: PendingApproval | null;
+  gated_paths: GatedPath[];
 }
 
 export const engine = {
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
+  /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
+  decideGate: (card: number, repo: string, decision: GateDecision) =>
+    invoke("decide_gate", { card, repo, decision }),
   addComment: (card: number, text: string) =>
     invoke("dispatch", { command: { type: "add_comment", card, text } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>

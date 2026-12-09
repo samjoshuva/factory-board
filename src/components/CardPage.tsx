@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink, Send } from "lucide-react";
+import { ExternalLink, Send, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -11,6 +11,9 @@ import {
   type CardPage as Page,
   type Criterion,
   type CriterionState,
+  type Gate,
+  type GateDecision,
+  type PendingApproval,
   type TimelineEntry,
 } from "@/lib/engine";
 
@@ -30,7 +33,126 @@ const KIND_LABEL: Record<string, string> = {
   comment: "Comment",
   criterion_updated: "Criterion",
   comments_delivered: "Delivered",
+  run_started: "Run started",
+  run_progress: "Progress",
+  run_ended: "Run ended",
+  run_cap_reached: "Cap reached",
+  gate_blocked: "Blocked",
+  gate_decision: "Decision",
 };
+
+const GATE_LABEL: Record<Gate, string> = {
+  plan_approval: "Plan approval",
+  migration_or_auth: "Migration or auth change",
+  pull_request_ready: "PR ready for review",
+  release: "Release",
+  outward_action: "Outward action",
+};
+
+const REPO_KEY = "factory-board.repo-folder";
+
+/** The approval screen: what stopped, in plain words, and the three choices. */
+function ApprovalPanel({
+  cardId,
+  pending,
+  onDecided,
+  onError,
+}: {
+  cardId: number;
+  pending: PendingApproval;
+  onDecided: () => void;
+  onError: (message: string) => void;
+}) {
+  const [repo, setRepo] = useState(() => localStorage.getItem(REPO_KEY) ?? "");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const decide = async (decision: GateDecision) => {
+    if (!repo.trim()) {
+      onError("Enter the local folder of this repo first, so the run can continue where it stopped.");
+      return;
+    }
+    setBusy(true);
+    try {
+      localStorage.setItem(REPO_KEY, repo.trim());
+      await engine.decideGate(cardId, repo.trim(), decision);
+      setNote("");
+      onDecided();
+    } catch (err) {
+      onError(`Could not record your decision: ${String(err)}. Try again.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Approval needed"
+      className="flex flex-col gap-3 rounded-md border border-status-warning-border bg-status-warning-muted p-4 text-status-warning-fg"
+    >
+      <div className="flex items-center gap-2">
+        <ShieldAlert className="size-4" aria-hidden />
+        <h3 className="font-mono text-xs uppercase tracking-wider">
+          Needs you{pending.gate ? `: ${GATE_LABEL[pending.gate]}` : ""}
+        </h3>
+      </div>
+      <p className="text-sm">{pending.explanation}</p>
+      <pre className="overflow-x-auto rounded-md bg-background p-2 font-mono text-xs text-foreground">
+        {pending.action}
+      </pre>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor={`repo-${cardId}`} className="text-status-warning-fg">
+          Local folder of this repo
+        </Label>
+        <input
+          id={`repo-${cardId}`}
+          value={repo}
+          onChange={(e) => setRepo(e.target.value)}
+          placeholder="/path/to/the/repo"
+          className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground placeholder:text-muted-foreground"
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy} onClick={() => void decide({ type: "approve_once" })}>
+          Approve once
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => void decide({ type: "approve_for_card" })}
+        >
+          Approve for this card
+        </Button>
+      </div>
+      <p className="text-xs">
+        Once lets this one action through on the next run. For this card lets every action under this gate through
+        until the card is done. There is no always-approve.
+      </p>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`deny-${cardId}`} className="text-status-warning-fg">
+          Or say no, and tell the agent why
+        </Label>
+        <Textarea
+          id={`deny-${cardId}`}
+          placeholder="For example: use the local mock instead"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          className="bg-background text-foreground"
+        />
+        <Button
+          size="sm"
+          variant="destructive"
+          className="self-start"
+          disabled={busy}
+          onClick={() => void decide({ type: "deny", note })}
+        >
+          Deny with a note
+        </Button>
+      </div>
+    </section>
+  );
+}
 
 function when(at: number) {
   return new Date(at * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -199,6 +321,34 @@ export function CardPage({ cardId }: { cardId: number }) {
           </div>
         ))}
       </dl>
+
+      {page.pending_approval && (
+        <ApprovalPanel
+          cardId={cardId}
+          pending={page.pending_approval}
+          onDecided={() => void load()}
+          onError={setError}
+        />
+      )}
+
+      {page.gated_paths.length > 0 && (
+        <section aria-label="Gate badge">
+          <h3 className={heading}>Gate badge</h3>
+          <Badge variant="outline" className="border-status-warning-border bg-status-warning-muted text-status-warning-fg">
+            <ShieldAlert className="mr-1 size-3" aria-hidden />
+            Touches gated paths
+          </Badge>
+          <p className="mt-2 text-sm text-muted-foreground">
+            This change edits migration or auth files. It needs your explicit approval before the pull request is
+            marked ready.
+          </p>
+          <ul className="mt-1 font-mono text-xs">
+            {page.gated_paths.map((g) => (
+              <li key={g.path}>{g.path}</li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {card.kind === "review" && (
         <section aria-label="Tickets carried">
