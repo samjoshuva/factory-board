@@ -1,0 +1,452 @@
+//! The per-repo project file (`factory.toml`): types, loading and plain-language validation.
+//!
+//! The file is versioned with the code. It never holds secret values and never points at a
+//! database that is not on this machine. Every problem names its line and the fix.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub const CONFIG_FILE: &str = "factory.toml";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectConfig {
+    pub repo: RepoSection,
+    #[serde(default)]
+    pub agent: AgentSection,
+    #[serde(default)]
+    pub worktree: WorktreeSection,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+    #[serde(default)]
+    pub proof: ProofSection,
+    #[serde(default)]
+    pub gates: GatesSection,
+    #[serde(default)]
+    pub limits: LimitsSection,
+    #[serde(default)]
+    pub instructions: InstructionsSection,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepoSection {
+    pub base_branch: String,
+    /// Merge method per target branch: "squash", "merge" or "rebase".
+    #[serde(default)]
+    pub merge_method: BTreeMap<String, MergeMethod>,
+}
+
+impl RepoSection {
+    /// The merge method for a target branch; squash when the branch is not listed.
+    pub fn merge_method_for(&self, branch: &str) -> &'static str {
+        self.merge_method.get(branch).copied().unwrap_or(MergeMethod::Squash).as_str()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeMethod {
+    Squash,
+    Merge,
+    Rebase,
+}
+
+impl MergeMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Squash => "squash",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    #[default]
+    Claude,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentSection {
+    #[serde(default)]
+    pub agent: AgentKind,
+    pub model: Option<String>,
+    /// Fall back to an API key instead of the local login. The key itself is never in the file.
+    #[serde(default)]
+    pub api_key_switch: bool,
+    /// Names (not values) of the environment variables the agent may see.
+    #[serde(default)]
+    pub allowed_env: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeSection {
+    #[serde(default)]
+    pub setup: Vec<String>,
+    #[serde(default)]
+    pub teardown: Vec<String>,
+}
+
+/// An ordered, named done-check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofSection {
+    #[serde(default)]
+    pub screenshot: Vec<ScreenshotRecipe>,
+    pub performance: Option<PerformanceRecipe>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenshotRecipe {
+    pub name: String,
+    pub url: String,
+    /// Command that starts the app for the shot.
+    pub serve: Option<String>,
+    /// Command that loads seed data.
+    pub seed: Option<String>,
+    #[serde(default = "default_viewport")]
+    pub viewport: String,
+    #[serde(default = "default_themes")]
+    pub themes: Vec<String>,
+    #[serde(default = "default_role")]
+    pub role: String,
+}
+
+fn default_viewport() -> String {
+    "390x844".into()
+}
+fn default_themes() -> Vec<String> {
+    vec!["light".into(), "dark".into()]
+}
+fn default_role() -> String {
+    "member".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerformanceRecipe {
+    /// A production build.
+    pub build: String,
+    pub run: String,
+    #[serde(default = "default_warmup")]
+    pub warmup: u32,
+    #[serde(default = "default_runs")]
+    pub runs: u32,
+}
+
+fn default_warmup() -> u32 {
+    1
+}
+fn default_runs() -> u32 {
+    5
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GatesSection {
+    #[serde(default)]
+    pub migration_paths: Vec<String>,
+    #[serde(default)]
+    pub migration_commands: Vec<String>,
+    #[serde(default)]
+    pub auth_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitsSection {
+    #[serde(default = "default_concurrency")]
+    pub concurrency: u32,
+    /// How often a failing check sends the card back to Building before it stops as needs you.
+    #[serde(default = "default_retries")]
+    pub retries: u32,
+    /// Cost cap per card, in US dollars.
+    pub cost_usd_per_card: Option<f64>,
+}
+
+impl Default for LimitsSection {
+    fn default() -> Self {
+        Self { concurrency: 1, retries: 2, cost_usd_per_card: None }
+    }
+}
+
+fn default_concurrency() -> u32 {
+    1
+}
+fn default_retries() -> u32 {
+    2
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstructionsSection {
+    /// Rules files the agent reads, relative to the repo root (CLAUDE.md, AGENTS.md).
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+/// One validation problem: where it is and how to fix it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigProblem {
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+impl std::fmt::Display for ConfigProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.line {
+            Some(n) => write!(f, "line {n}: {}", self.message),
+            None => write!(f, "{}", self.message),
+        }
+    }
+}
+
+fn problem(line: Option<usize>, message: impl Into<String>) -> ConfigProblem {
+    ConfigProblem { line, message: message.into() }
+}
+
+/// Parse and validate the file text. Every problem found is returned, not just the first.
+pub fn parse(text: &str) -> Result<ProjectConfig, Vec<ConfigProblem>> {
+    // Safety scan first: a file with a secret must be rejected whatever else it says.
+    let mut problems = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        for message in line_problems(line) {
+            problems.push(problem(Some(i + 1), message));
+        }
+    }
+
+    let config: ProjectConfig = match toml::from_str(text) {
+        Ok(c) => c,
+        Err(e) => {
+            let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+            problems.push(problem(
+                line,
+                format!(
+                    "{}. Fix: check the spelling and type of this entry against the example in the factory board's own factory.toml.",
+                    e.message().trim_end_matches('.')
+                ),
+            ));
+            return Err(problems);
+        }
+    };
+    problems.extend(check_values(&config, text));
+    if problems.is_empty() {
+        Ok(config)
+    } else {
+        problems.sort_by_key(|p| p.line.unwrap_or(0));
+        Err(problems)
+    }
+}
+
+/// Join problems into one message, a line each.
+pub fn describe(problems: &[ConfigProblem]) -> String {
+    problems.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("\n")
+}
+
+fn locate(text: &str, needles: &[&str]) -> Option<usize> {
+    text.lines().position(|l| needles.iter().all(|n| l.contains(n))).map(|i| i + 1)
+}
+
+fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
+    let mut out = Vec::new();
+    if c.repo.base_branch.trim().is_empty() {
+        out.push(problem(
+            locate(text, &["base_branch"]),
+            "base_branch is empty. Fix: set it to the branch pull requests merge into, for example \"main\".",
+        ));
+    }
+    if c.limits.concurrency == 0 {
+        out.push(problem(
+            locate(text, &["concurrency"]),
+            "concurrency must be at least 1. Fix: set it to 1 or more, or remove the line to use 1.",
+        ));
+    }
+    if let Some(cost) = c.limits.cost_usd_per_card {
+        if cost <= 0.0 {
+            out.push(problem(
+                locate(text, &["cost_usd_per_card"]),
+                "cost_usd_per_card must be above 0. Fix: set a dollar amount, or remove the line for no cap.",
+            ));
+        }
+    }
+    let mut seen = Vec::new();
+    for check in &c.checks {
+        let quoted = format!("\"{}\"", check.name);
+        let line = text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.trim_start().starts_with("name") && l.contains(&quoted))
+            .map(|(i, _)| i + 1)
+            .nth(usize::from(seen.contains(&check.name)));
+        if check.name.trim().is_empty() || check.command.trim().is_empty() {
+            out.push(problem(line, "a check needs both a name and a command. Fix: fill in both."));
+        }
+        if seen.contains(&check.name) {
+            out.push(problem(
+                line,
+                format!(
+                    "two checks are named \"{}\". Fix: give each check its own name; they run in the order listed.",
+                    check.name
+                ),
+            ));
+        }
+        seen.push(check.name.clone());
+    }
+    for name in &c.agent.allowed_env {
+        let ok = !name.is_empty()
+            && name.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+            && !name.starts_with(|ch: char| ch.is_ascii_digit());
+        if !ok {
+            out.push(problem(
+                locate(text, &[&format!("\"{name}\"")]),
+                format!(
+                    "allowed_env must hold variable names such as \"PATH\", not \"{name}\". Fix: list only names, never values."
+                ),
+            ));
+        }
+    }
+    if let Some(p) = &c.proof.performance {
+        if p.runs < 3 {
+            out.push(problem(
+                locate(text, &["runs"]),
+                "performance proof needs at least 3 runs to report a median and spread. Fix: set runs to 3 or more.",
+            ));
+        }
+    }
+    for file in &c.instructions.files {
+        if file.starts_with('/') || file.split('/').any(|p| p == "..") {
+            out.push(problem(
+                locate(text, &[&format!("\"{file}\"")]),
+                format!(
+                    "\"{file}\" is outside the repo. Fix: point at a rules file inside the repo, such as \"CLAUDE.md\"."
+                ),
+            ));
+        }
+    }
+    out
+}
+
+const SECRET_WORDS: [&str; 6] = ["secret", "token", "password", "passwd", "api_key", "private_key"];
+const SECRET_PREFIXES: [&str; 6] = ["sk-", "ghp_", "gho_", "github_pat_", "xoxb-", "AKIA"];
+const DB_SCHEMES: [&str; 6] = ["postgres", "postgresql", "mysql", "mongodb", "mongodb+srv", "mssql"];
+
+fn secret_like(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n != "api_key_switch" && SECRET_WORDS.iter().any(|w| n.contains(w))
+}
+
+/// Problems on one line of the file: secret values and non-local database pointers.
+pub fn line_problems(line: &str) -> Vec<String> {
+    let trimmed = line.trim();
+    if trimmed.starts_with('#') {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // A TOML key that names a secret and holds a value.
+    if let Some((key, value)) = trimmed.split_once('=') {
+        let key = key.trim();
+        let plain_key = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
+        let value = value.trim();
+        let empty = matches!(value, "" | "\"\"" | "[]" | "false" | "true");
+        if plain_key && secret_like(key) && !empty {
+            out.push(format!(
+                "\"{key}\" looks like a secret and has a value. The file never holds secret values. Fix: remove the value; if the agent needs it, list only the variable name in allowed_env and set it in your shell."
+            ));
+        }
+    }
+    // Known key formats, as whole tokens.
+    let mut tokens = Vec::new();
+    let mut start = None;
+    for (i, ch) in trimmed.char_indices().chain(std::iter::once((trimmed.len(), ' '))) {
+        let word = ch.is_ascii_alphanumeric() || ch == '_' || ch == '-';
+        match (word, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                tokens.push(&trimmed[s..i]);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if trimmed.contains("-----BEGIN")
+        || tokens.iter().any(|t| t.len() >= 16 && SECRET_PREFIXES.iter().any(|p| t.starts_with(p)))
+    {
+        out.push(
+            "this looks like a secret key. The file never holds secret values. Fix: remove it and keep it in your shell environment or password manager."
+                .to_string(),
+        );
+    }
+    // Inline NAME=value assignments inside a command.
+    let value_part = trimmed.split_once('=').map_or(trimmed, |(_, v)| v);
+    let mut rest = value_part;
+    while let Some(pos) = rest.find('=') {
+        let name: String = rest[..pos]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let after = rest[pos + 1..].chars().next();
+        let has_value = after.is_some_and(|c| !c.is_whitespace() && c != '"' && c != '$' && c != '\'');
+        if !name.is_empty() && secret_like(&name) && has_value {
+            out.push(format!(
+                "{name}=... puts a secret value in a command. The file never holds secret values. Fix: remove the value and let the command read {name} from the environment; list the variable name in allowed_env."
+            ));
+        }
+        rest = &rest[pos + 1..];
+    }
+    // Database pointers that are not on this machine.
+    let lower = trimmed.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find("://") {
+        let at = from + pos;
+        let scheme: String = lower[..at]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '+')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if DB_SCHEMES.contains(&scheme.as_str()) {
+            let after = &lower[at + 3..];
+            let authority: &str = after
+                .split(|c: char| c == '/' || c == '?' || c == '"' || c == '\'' || c.is_whitespace())
+                .next()
+                .unwrap_or("");
+            let hostport = authority.rsplit('@').next().unwrap_or("");
+            let host = if hostport.starts_with('[') {
+                hostport.split(']').next().unwrap_or("").trim_start_matches('[')
+            } else {
+                hostport.split(':').next().unwrap_or("")
+            };
+            let local = host.is_empty()
+                || host.starts_with('$')
+                || matches!(host, "localhost" | "127.0.0.1" | "::1")
+                || host.ends_with(".localhost");
+            if !local {
+                out.push(format!(
+                    "this points at a database on \"{host}\", not on this machine. Runs must never reach a shared or production database. Fix: use a local address such as localhost, or a variable like $DATABASE_URL that each card's private database sets."
+                ));
+            }
+        }
+        from = at + 3;
+    }
+    out
+}

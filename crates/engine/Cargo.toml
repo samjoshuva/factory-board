@@ -7,3 +7,5 @@ description = "Factory Board engine: all board behaviour behind one command-in, 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+serde_json = "1"
+toml = "1"

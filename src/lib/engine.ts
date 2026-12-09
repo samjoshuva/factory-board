@@ -29,7 +29,17 @@ export interface MorningReview {
   running: Card[];
 }
 
+export interface ConfigDraft {
+  repo: string;
+  text: string;
+  notes: string[];
+}
+
 export const engine = {
+  pendingConfigs: async () =>
+    (await invoke<{ pending_configs?: ConfigDraft[] }>("board_state")).pending_configs ?? [],
+  proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),
+  approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
   specs: () => invoke<SpecProgress[]>("specs"),
   promoteToTicket: (card: number, criteria: string[]) =>
