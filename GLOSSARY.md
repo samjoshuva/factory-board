@@ -1,0 +1,37 @@
+# Factory Board
+
+A desktop board where a founder captures work, approves a plan, and lets agents build, prove and ship it in isolated worktrees. This glossary fixes the words the board uses.
+
+## Language
+
+**Card**:
+The board's view of one GitHub issue. A card is never a separate record that can drift from the issue.
+_Avoid_: Task, item
+
+**Idea**:
+A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted.
+_Avoid_: Inbox item
+
+**Ticket**:
+A card with numbered acceptance criteria, small enough for one agent run.
+_Avoid_: Story, task
+
+**Spec**:
+A parent issue whose child issues are Tickets. Shown as a progress rollup, not as a card in a column.
+_Avoid_: Epic, project
+
+**Phase**:
+The column a card is in. Resting (only the founder moves it), working (an agent runs a skill) or terminal (finished).
+_Avoid_: Stage, lane
+
+**Status**:
+A card's condition inside its phase: idle, running, needs you, failed or blocked. Separate from the phase.
+_Avoid_: State
+
+**Gate**:
+A move between phases that only the founder can approve.
+_Avoid_: Checkpoint, approval step
+
+**Proof**:
+The before-and-after screenshots or metrics that show what a ticket changed.
+_Avoid_: Evidence, results
