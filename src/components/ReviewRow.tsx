@@ -1,0 +1,289 @@
+import { useState } from "react";
+import { ArrowDown, ArrowUp, GitMerge, GripVertical, Hand } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
+import { GateNotice, MergeConfirm, NoteDecision, SendAnywayConfirm } from "@/components/Decisions";
+import { useActions } from "@/lib/actions";
+import { openCard } from "@/lib/route";
+import { useDensity } from "@/lib/prefs";
+import { useUi } from "@/lib/ui";
+import { useCardPage } from "@/lib/useCardPage";
+import { cn } from "@/lib/utils";
+import type { Card, CardPage } from "@/lib/engine";
+
+export type BandKey = "needs_you" | "failed" | "inbox_ideas" | "ready" | "in_review" | "running";
+
+/** Bands whose rows carry decisions need the card's page; the rest never fetch it. */
+const DECIDES: BandKey[] = ["needs_you", "failed", "in_review"];
+
+/** A fixed action column on wide screens, so status and age line up down each band. */
+const ACTIONS_WIDTH: Record<BandKey, string> = {
+  needs_you: "w-full lg:w-[22.5rem]",
+  failed: "md:w-[10rem]",
+  inbox_ideas: "md:w-[10rem]",
+  ready: "md:w-[4.5rem]",
+  in_review: "md:w-[17rem]",
+  running: "",
+};
+
+const GATE_WORD: Record<string, string> = {
+  plan_approval: "Plan approval",
+  migration_or_auth: "Migration or auth change",
+  pull_request_ready: "PR ready for review",
+  release: "Release",
+  outward_action: "Outward action",
+};
+
+/** One line saying why the card is here, from its page. */
+function reasonOf(card: Card, page: CardPage | null): string | null {
+  if (!page) return null;
+  if (page.pending_approval) {
+    const gate = page.pending_approval.gate ? `${GATE_WORD[page.pending_approval.gate]}: ` : "";
+    return `Approval pending. ${gate}${page.pending_approval.action}`;
+  }
+  if (page.plan?.state === "proposed" && card.phase === "planning") return "Plan waiting for your approval.";
+  if (page.retro) {
+    const open = page.retro.proposals.filter((p) => p.state === "proposed").length;
+    return open > 0 ? `${open} ${open === 1 ? "proposal" : "proposals"} waiting for your decision.` : "Report ready.";
+  }
+  if (card.phase === "proving" && card.status === "needs_you") {
+    const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved").length;
+    return unproved > 0 ? `Proving passed. ${unproved} ${unproved === 1 ? "criterion is" : "criteria are"} not proved.` : "Proving passed. Ready to send to Review.";
+  }
+  if (card.status === "failed") return page.proving?.stopped ?? page.timeline[page.timeline.length - 1]?.text ?? null;
+  if (page.pull_request) {
+    const pr = page.pull_request;
+    return `Pull request #${pr.number}, ${pr.draft ? "draft" : "ready"}: ${pr.branch} into ${pr.base}.`;
+  }
+  return null;
+}
+
+function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny: () => void }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const run = async (fn: () => Promise<boolean>) => {
+    setBusy(true);
+    await fn();
+    setBusy(false);
+  };
+
+  if (page.pending_approval) {
+    return (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_once" }))}>
+          Approve once
+        </Button>
+        <Button size="sm" variant="outline" aria-label={`Approve #${card.id} for this card`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_for_card" }))}>
+          For this card
+        </Button>
+        <Button size="sm" variant="outline" onClick={onDeny}>
+          Deny with a note
+        </Button>
+      </>
+    );
+  }
+  if (page.plan?.state === "proposed" && card.phase === "planning") {
+    return (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
+          Approve plan
+        </Button>
+        <Button size="sm" variant="outline" onClick={onDeny}>
+          Deny with a note
+        </Button>
+      </>
+    );
+  }
+  if (card.kind === "retro" && card.status === "needs_you") {
+    return (
+      <Button size="sm" onClick={() => openCard(card.id)}>
+        Review proposals
+      </Button>
+    );
+  }
+  if (card.phase === "proving" && card.status === "needs_you") {
+    const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
+    return (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => (unproved.length > 0 ? setSendOpen(true) : void run(() => actions.sendToReview(card.id, false)))}>
+          {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
+        </Button>
+        <SendAnywayConfirm open={sendOpen} onOpenChange={setSendOpen} cardId={card.id} unproved={unproved} />
+      </>
+    );
+  }
+  if (card.phase === "proving" && card.status === "failed") {
+    return (
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
+        Run proving again
+      </Button>
+    );
+  }
+  if (card.kind === "review" && card.phase === "review" && page.pull_request) {
+    const gated = page.gated_paths.length > 0 && !page.merge_gate_approved;
+    return gated ? (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+        Approve gated paths
+      </Button>
+    ) : (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => setMergeOpen(true)}>
+          <GitMerge aria-hidden />
+          Merge #{page.pull_request.number}
+        </Button>
+        <MergeConfirm open={mergeOpen} onOpenChange={setMergeOpen} page={page} />
+      </>
+    );
+  }
+  if (card.kind === "ticket" && card.phase === "review" && !page.pull_request) {
+    return (
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.openPullRequest(card.id))}>
+        Open draft pull request
+      </Button>
+    );
+  }
+  return null;
+}
+
+export interface ReviewRowProps {
+  card: Card;
+  band: BandKey;
+  /** Ready only: position and reorder callbacks. */
+  ready?: {
+    index: number;
+    count: number;
+    onMove: (direction: "up" | "down") => void;
+    drag: React.HTMLAttributes<HTMLLIElement>;
+    dropping: boolean;
+  };
+}
+
+/** One dense row: number, kind, title, status with its label, age, and the decision inline. */
+export function ReviewRow({ card, band, ready }: ReviewRowProps) {
+  const [density] = useDensity();
+  const compact = density === "compact";
+  const { focusedId } = useUi();
+  const actions = useActions();
+  const decides = DECIDES.includes(band);
+  const { page } = useCardPage(decides ? card.id : null);
+  const [denying, setDenying] = useState(false);
+  const [promoting, setPromoting] = useState(false);
+  const [criteria, setCriteria] = useState("");
+  const focused = focusedId === card.id;
+  const attention = card.status === "needs_you";
+  const reason = !compact ? reasonOf(card, page) : null;
+  const inboxIdea = band === "inbox_ideas";
+
+  return (
+    <li
+      data-card-row={card.id}
+      data-focused={focused || undefined}
+      {...ready?.drag}
+      className={cn(
+        "relative border-l-2 border-transparent",
+        attention && "border-status-warning",
+        card.status === "failed" && "border-status-danger",
+        focused && "bg-accent/60 ring-2 ring-inset ring-ring",
+        ready?.dropping && "bg-accent",
+      )}
+    >
+      <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 px-3", compact ? "py-1.5" : "py-2.5")}>
+        {ready && (
+          <GripVertical className="size-4 shrink-0 cursor-grab text-muted-foreground" aria-hidden />
+        )}
+        <Button
+          variant="ghost"
+          onClick={() => openCard(card.id)}
+          aria-label={`Open #${card.id}: ${card.title}`}
+          className="h-auto min-w-0 flex-1 basis-[22rem] justify-start gap-3 rounded-md p-0 text-left font-normal hover:bg-transparent hover:underline"
+        >
+          <CardNumber id={card.id} className="w-9 shrink-0" />
+          {!compact && <KindChip kind={card.kind} className="w-[4.5rem] shrink-0 justify-center" />}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium">{card.title}</span>
+            {reason && <span className="block truncate text-xs font-normal text-muted-foreground">{reason}</span>}
+          </span>
+          {attention && <Hand className="!size-3.5 shrink-0 text-status-warning-fg" aria-hidden />}
+          <StatusDot status={card.status} className="w-24" />
+          <Age createdAt={card.created_at} className="w-8 text-right" />
+        </Button>
+        <div className={cn("ml-auto flex flex-wrap items-center justify-end gap-2", ACTIONS_WIDTH[band])}>
+          {page && band === "in_review" && <GateNotice page={page} />}
+          {decides && !page && <Skeleton className="h-8 w-36" />}
+          {page && decides && <Decisions card={card} page={page} onDeny={() => setDenying(true)} />}
+          {inboxIdea && (
+            <Button size="sm" variant="outline" onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
+              Promote to ticket
+            </Button>
+          )}
+          {ready && (
+            <span className="flex">
+              <IconButton dense label="Move up" accessibleName={`Move #${card.id} up`} disabled={ready.index === 0} onClick={() => ready.onMove("up")}>
+                <ArrowUp />
+              </IconButton>
+              <IconButton dense label="Move down" accessibleName={`Move #${card.id} down`} disabled={ready.index === ready.count - 1} onClick={() => ready.onMove("down")}>
+                <ArrowDown />
+              </IconButton>
+            </span>
+          )}
+        </div>
+      </div>
+      {denying && page && (
+        <div className="px-3 pb-3 pl-[3.75rem]">
+          <NoteDecision
+            id={`deny-note-${card.id}`}
+            label={page.pending_approval ? "Say no, and tell the agent why" : "Send the plan back with a note"}
+            placeholder={page.pending_approval ? "For example: use the local mock instead" : "For example: split the migration into its own ticket"}
+            confirm={page.pending_approval ? "Deny" : "Deny plan"}
+            onSubmit={async (note) => {
+              const ok = page.pending_approval
+                ? await actions.decideGate(card.id, { type: "deny", note })
+                : await actions.denyPlan(card.id, note);
+              if (ok) setDenying(false);
+              return ok;
+            }}
+            onCancel={() => setDenying(false)}
+          />
+        </div>
+      )}
+      {promoting && (
+        <form
+          className="flex flex-col gap-2 px-3 pb-3 pl-[3.75rem]"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const lines = criteria.split("\n").map((l) => l.trim()).filter(Boolean);
+            const ok = await actions.promote(card.id, lines);
+            if (ok) {
+              setCriteria("");
+              setPromoting(false);
+            }
+          }}
+        >
+          <label htmlFor={`criteria-${card.id}`} className="text-sm font-medium">
+            Acceptance criteria, one per line
+          </label>
+          <Textarea
+            id={`criteria-${card.id}`}
+            rows={3}
+            placeholder={"The toggle switches the theme\nThe choice survives a restart"}
+            value={criteria}
+            onChange={(e) => setCriteria(e.target.value)}
+          />
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={!criteria.trim()}>
+              Promote to ticket
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setPromoting(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </li>
+  );
+}

@@ -1,257 +1,216 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Hammer, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Hammer, Plug, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { CardPage } from "@/components/CardPage";
-import { useRepoFolder } from "@/lib/repoFolder";
+import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
+import { IconButton } from "@/components/ui/icon-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Activity } from "lucide-react";
+import { CaptureBox } from "@/components/CaptureBox";
+import { ErrorState } from "@/components/card-bits";
+import { ReviewRow, type BandKey } from "@/components/ReviewRow";
+import { useActions } from "@/lib/actions";
+import { ageOf } from "@/lib/age";
+import { useBoard } from "@/lib/board";
+import { focusCapture, useQueue, useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
-import { engine, type Card, type MorningReview as Review, type SpecProgress } from "@/lib/engine";
+import type { Card as CardData } from "@/lib/engine";
 
-const GROUPS: { key: keyof Review; label: string; empty: string }[] = [
-  { key: "needs_you", label: "Needs you", empty: "Nothing is waiting on you." },
-  { key: "failed", label: "Failed", empty: "Nothing has failed." },
-  { key: "inbox_ideas", label: "Inbox ideas", empty: "No ideas in the inbox." },
-  { key: "ready", label: "Ready", empty: "Nothing is ready to build." },
-  { key: "in_review", label: "In review", empty: "Nothing is waiting for review." },
-  { key: "running", label: "Running", empty: "Nothing is running." },
+interface Band {
+  key: BandKey;
+  label: string;
+  empty: string;
+  /** Summary clause, e.g. "need you". */
+  clause: (n: number) => string;
+  dot: string;
+  footer?: (cards: CardData[]) => string;
+}
+
+const oldest = (cards: CardData[]) => {
+  const first = [...cards].sort((a, b) => a.created_at - b.created_at)[0];
+  return first ? ageOf(first.created_at).label : "";
+};
+
+const BANDS: Band[] = [
+  { key: "needs_you", label: "Needs you", empty: "Nothing is waiting on you.", clause: (n) => `${n} ${n === 1 ? "needs" : "need"} you`, dot: "bg-status-warning", footer: (c) => `Oldest waiting ${oldest(c)}` },
+  { key: "failed", label: "Failed", empty: "Nothing has failed.", clause: (n) => `${n} failed`, dot: "bg-status-danger", footer: (c) => `Oldest ${oldest(c)}` },
+  { key: "inbox_ideas", label: "Inbox ideas", empty: "No ideas in the inbox.", clause: (n) => `${n} ${n === 1 ? "idea" : "ideas"}`, dot: "bg-muted-foreground", footer: (c) => `Oldest ${oldest(c)}` },
+  { key: "ready", label: "Ready", empty: "Nothing is ready to build.", clause: (n) => `${n} ready`, dot: "bg-muted-foreground", footer: () => "Top card builds first. Drag rows or use the arrows" },
+  { key: "in_review", label: "In review", empty: "Nothing is waiting for review.", clause: (n) => `${n} in review`, dot: "bg-muted-foreground", footer: (c) => `Oldest ${oldest(c)}` },
+  { key: "running", label: "Running", empty: "Nothing is running.", clause: (n) => `${n} running`, dot: "bg-status-info", footer: () => "Live progress is in Run activity" },
 ];
 
+function BandSkeleton({ rows }: { rows: number }) {
+  return (
+    <div className="rounded-xl border bg-muted p-1" aria-hidden>
+      <div className="flex items-center justify-between px-3 py-2">
+        <Skeleton className="h-3 w-24" />
+        <Skeleton className="h-3 w-4" />
+      </div>
+      <div className="divide-y rounded-lg border bg-card">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex items-center gap-3 px-3 py-3">
+            <Skeleton className="h-3 w-8" />
+            <Skeleton className="h-5 w-16 rounded-full" />
+            <Skeleton className="h-4 flex-1" />
+            <Skeleton className="h-3 w-20" />
+            <Skeleton className="h-8 w-28" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The morning briefing: a ranked list of bands, each row with its decision inline. */
 export function MorningReview() {
-  const [review, setReview] = useState<Review | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [specs, setSpecs] = useState<SpecProgress[]>([]);
-  const [criteria, setCriteria] = useState("");
-  const [title, setTitle] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const { repo, setRepo, folder, save } = useRepoFolder();
+  const { review, kanban, error, refresh, reorderReady } = useBoard();
+  const actions = useActions();
+  const { toggleActivity, activityOpen, setConnectOpen, setFocusedId } = useUi();
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setReview(await engine.morningReview());
-      setSpecs(await engine.specs());
-      setError(null);
-    } catch (e) {
-      setError(`Could not load the board: ${String(e)}. Restart the app and try again.`);
-    }
-  }, []);
+  const ids = useMemo(() => (review ? BANDS.flatMap((b) => review[b.key].map((c) => c.id)) : []), [review]);
+  useQueue(ids);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const total = kanban?.columns.reduce((n, c) => n + c.cards.length, 0) ?? null;
+  const firstVisit = review !== null && total === 0;
+  const counts = review ? BANDS.map((b) => ({ band: b, n: review[b.key].length })).filter((x) => x.n > 0) : [];
 
-  const capture = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    try {
-      await engine.captureIdea(title);
-      setTitle("");
-      await load();
-    } catch (err) {
-      setError(`Could not capture the idea: ${String(err)}. Your text is still in the box; try again.`);
-    }
+  const jump = (band: Band) => {
+    document.getElementById(`band-${band.key}`)?.scrollIntoView({ block: "start" });
+    const first = review?.[band.key][0];
+    if (first) setFocusedId(first.id);
   };
-
-  const reorder = async (id: number, direction: "up" | "down") => {
-    try {
-      await engine.moveInReady(id, direction);
-      await load();
-    } catch (err) {
-      setError(`Could not reorder #${id}: ${String(err)}. The order is unchanged.`);
-    }
-  };
-
-  const runBuilder = async () => {
-    if (!folder) {
-      setError("Enter the local folder of this repo first, so the builder knows where to build.");
-      return;
-    }
-    try {
-      save();
-      const started = await engine.runBuilder(folder);
-      setError(
-        started.length === 0
-          ? "The builder started nothing: no Ready card is free (blocked, or the concurrency limit is reached)."
-          : null,
-      );
-      await load();
-    } catch (err) {
-      setError(`Could not start the builder: ${String(err)}. Check the folder and try again.`);
-    }
-  };
-
-  const promote = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!current) return;
-    const lines = criteria.split("\n").map((l) => l.trim()).filter(Boolean);
-    try {
-      await engine.promoteToTicket(current.id, lines);
-      setCriteria("");
-      await load();
-    } catch (err) {
-      setError(`Could not promote the idea: ${String(err)}. Your criteria are still in the box.`);
-    }
-  };
-
-  const all: Card[] = review ? GROUPS.flatMap((g) => review[g.key]) : [];
-  const current = all.find((c) => c.id === selected) ?? null;
 
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <aside className="flex w-96 shrink-0 flex-col border-r" aria-label="Queue">
-        <form onSubmit={capture} className="flex gap-2 border-b p-3">
-          <Input
-            aria-label="Capture an idea"
-            placeholder="Capture an idea in one line"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <Button type="submit" size="icon" aria-label="Add idea" disabled={!title.trim()}>
-            <Plus />
-          </Button>
-        </form>
-        {error && (
-          <p role="alert" className="border-b bg-status-danger-muted px-3 py-2 text-sm text-status-danger-fg">
-            {error}
-          </p>
-        )}
-        <div className="flex-1 overflow-y-auto">
-          {GROUPS.map((g) => {
-            const cards = review?.[g.key] ?? [];
-            return (
-              <section key={g.key} className="border-b px-3 py-3" aria-label={g.label}>
-                <h2 className="mb-2 flex items-center justify-between font-mono text-xs uppercase tracking-wider text-muted-foreground">
-                  <span>{g.label}</span>
-                  <span>{cards.length}</span>
-                </h2>
-                {g.key === "ready" && (
-                  <div className="mb-2 flex gap-2">
-                    <Input
-                      aria-label="Local folder of the repo"
-                      placeholder="/path/to/the/repo"
-                      value={repo}
-                      onChange={(e) => setRepo(e.target.value)}
-                    />
-                    <Button type="button" size="sm" variant="secondary" onClick={() => void runBuilder()}>
-                      <Hammer /> Build
-                    </Button>
-                  </div>
-                )}
-                {cards.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">{review ? g.empty : "Loading..."}</p>
-                ) : (
-                  <ul className="flex flex-col gap-1">
-                    {cards.map((c, i) => (
-                      <li key={c.id} className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setSelected(c.id)}
-                          className={cn(
-                            "flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
-                            c.id === selected && "bg-accent text-accent-foreground",
-                          )}
-                        >
-                          <span className="font-mono text-xs text-muted-foreground">#{c.id}</span>
-                          <span className="truncate">{c.title}</span>
-                        </button>
-                        {g.key === "ready" && (
-                          <span className="flex shrink-0">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Move #${c.id} up`}
-                              disabled={i === 0}
-                              onClick={() => void reorder(c.id, "up")}
-                            >
-                              <ArrowUp />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Move #${c.id} down`}
-                              disabled={i === cards.length - 1}
-                              onClick={() => void reorder(c.id, "down")}
-                            >
-                              <ArrowDown />
-                            </Button>
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            );
-          })}
-          <section className="px-3 py-3" aria-label="Specs">
-            <h2 className="mb-2 flex items-center justify-between font-mono text-xs uppercase tracking-wider text-muted-foreground">
-              <span>Specs</span>
-              <span>{specs.length}</span>
-            </h2>
-            {specs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No spec has tickets yet.</p>
-            ) : (
-              <ul className="flex flex-col gap-3">
-                {specs.map((s) => (
-                  <li key={s.id}>
-                    <div className="flex items-baseline justify-between gap-2 text-sm">
-                      <span className="truncate">
-                        <span className="font-mono text-xs text-muted-foreground">#{s.id}</span> {s.title}
-                      </span>
-                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                        {s.shipped} of {s.total} shipped
-                      </span>
-                    </div>
-                    <div
-                      role="progressbar"
-                      aria-label={`${s.title} progress`}
-                      aria-valuemin={0}
-                      aria-valuemax={s.total}
-                      aria-valuenow={s.shipped}
-                      className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"
-                    >
-                      <div
-                        className="h-full bg-primary"
-                        style={{ width: `${s.total ? (s.shipped / s.total) * 100 : 0}%` }}
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      </aside>
-      <section className="flex flex-1 justify-center overflow-y-auto p-6" aria-label="Decision">
-        {current ? (
-          <div className="w-full max-w-lg">
-            <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-              #{current.id} · {current.phase} · {current.status.replace("_", " ")}
-            </p>
-            <h2 className="mt-2 text-lg font-semibold">{current.title}</h2>
-            {current.kind === "idea" ? (
-              <form onSubmit={promote} className="mt-4 flex flex-col gap-2">
-                <Label htmlFor="criteria">Acceptance criteria, one per line</Label>
-                <Textarea
-                  id="criteria"
-                  placeholder={"The toggle switches the theme\nThe choice survives a restart"}
-                  value={criteria}
-                  onChange={(e) => setCriteria(e.target.value)}
-                />
-                <Button type="submit" className="self-start" disabled={!criteria.trim()}>
-                  Promote to ticket
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-6">
+        <h1 className="text-xl font-semibold">Morning review</h1>
+        <div aria-live="polite" className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
+          {review === null ? (
+            <Skeleton className="h-4 w-64" />
+          ) : counts.length === 0 ? (
+            firstVisit ? "The board is empty." : "All clear. Nothing needs you."
+          ) : (
+            counts.map(({ band, n }, i) => (
+              <span key={band.key} className="whitespace-nowrap">
+                <Button
+                  variant="link"
+                  onClick={() => jump(band)}
+                  className="h-auto gap-1.5 p-0 align-baseline text-sm font-normal text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+                >
+                  <span className={cn("size-2 rounded-full", band.dot)} aria-hidden />
+                  {band.clause(n)}
                 </Button>
-              </form>
-            ) : null}
-            <CardPage cardId={current.id} />
+                {i < counts.length - 1 ? ", " : "."}
+              </span>
+            ))
+          )}
+        </div>
+        <CaptureBox className="w-full sm:w-72" />
+        <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
+          <Activity />
+        </IconButton>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+        {error && !review ? (
+          <ErrorState message={error} onRetry={() => void refresh()} />
+        ) : review === null ? (
+          <div className="flex flex-col gap-4" role="status" aria-label="Loading the review">
+            <BandSkeleton rows={3} />
+            <BandSkeleton rows={2} />
+            <span className="sr-only">Loading the board. It appears in a moment.</span>
+          </div>
+        ) : firstVisit ? (
+          <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-20 text-center">
+            <span className="flex size-10 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-card">
+              <Sparkles className="size-5" aria-hidden />
+            </span>
+            <p className="text-base font-medium">Nothing on the board yet. Start with one idea.</p>
+            <Button onClick={focusCapture}>Capture your first idea</Button>
+            <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
+              <Plug /> Connect a repo
+            </Button>
           </div>
         ) : (
-          <p className="self-center text-sm text-muted-foreground">Select a card in the queue to see its decision.</p>
+          <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
+            {BANDS.map((band) => {
+              const cards = review[band.key];
+              if (cards.length === 0) {
+                return (
+                  <div key={band.key} id={`band-${band.key}`} className="flex items-center gap-3 px-3 text-sm text-muted-foreground">
+                    <span className="w-24 font-mono text-xs uppercase tracking-widest">{band.label}</span>
+                    <span>{band.empty}</span>
+                  </div>
+                );
+              }
+              const isReady = band.key === "ready";
+              return (
+                <Tray key={band.key} id={`band-${band.key}`} className="scroll-mt-4">
+                  <TrayHeader>
+                    <span>{band.label}</span>
+                    <span className="flex items-center gap-3">
+                      {isReady && (
+                        <Button size="sm" variant="outline" className="h-7 font-sans normal-case tracking-normal" onClick={() => void actions.runBuilder()}>
+                          <Hammer /> Run builder
+                        </Button>
+                      )}
+                      {cards.length}
+                    </span>
+                  </TrayHeader>
+                  <Card className="overflow-hidden">
+                    <ul className="divide-y" aria-label={band.label}>
+                      {cards.map((c, i) => (
+                        <ReviewRow
+                          key={c.id}
+                          card={c}
+                          band={band.key}
+                          ready={
+                            isReady
+                              ? {
+                                  index: i,
+                                  count: cards.length,
+                                  onMove: (d) => void reorderReady(c.id, d === "up" ? i - 1 : i + 1),
+                                  dropping: dragId !== null && dragId !== c.id && overIndex === i,
+                                  drag: {
+                                    draggable: true,
+                                    onDragStart: (e) => {
+                                      e.dataTransfer.setData("text/plain", String(c.id));
+                                      e.dataTransfer.effectAllowed = "move";
+                                      setDragId(c.id);
+                                    },
+                                    onDragOver: (e) => {
+                                      if (dragId === null) return;
+                                      e.preventDefault();
+                                      setOverIndex(i);
+                                    },
+                                    onDragEnd: () => {
+                                      setDragId(null);
+                                      setOverIndex(null);
+                                    },
+                                    onDrop: (e) => {
+                                      e.preventDefault();
+                                      const id = dragId;
+                                      setDragId(null);
+                                      setOverIndex(null);
+                                      if (id !== null && id !== c.id) void reorderReady(id, i);
+                                    },
+                                  },
+                                }
+                              : undefined
+                          }
+                        />
+                      ))}
+                    </ul>
+                  </Card>
+                  {band.footer && <TrayFooter>{band.footer(cards)}</TrayFooter>}
+                </Tray>
+              );
+            })}
+          </div>
         )}
-      </section>
+      </div>
     </div>
   );
 }

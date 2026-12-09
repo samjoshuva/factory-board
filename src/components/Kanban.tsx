@@ -1,189 +1,285 @@
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCheck, Circle, Hand, Loader, Lock, Pause, Play, type LucideIcon } from "lucide-react";
-import { CardPage } from "@/components/CardPage";
+import { useMemo, useState } from "react";
+import { Activity, CheckCheck, Hand, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { IconButton } from "@/components/ui/icon-button";
+import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
+import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { openCard } from "@/lib/route";
+import { useDensity, type Density } from "@/lib/prefs";
+import { useQueue, useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
-import { engine, type Card, type Kanban as KanbanData, type Phase, type Status } from "@/lib/engine";
+import type { Card, CardKind, Phase, Status } from "@/lib/engine";
 
 type PhaseKind = "resting" | "working" | "terminal";
 
-const PHASES: Record<Phase, { label: string; kind: PhaseKind }> = {
-  inbox: { label: "Inbox", kind: "resting" },
-  planning: { label: "Planning", kind: "working" },
-  ready: { label: "Ready", kind: "resting" },
-  building: { label: "Building", kind: "working" },
-  proving: { label: "Proving", kind: "working" },
-  review: { label: "Review", kind: "resting" },
-  shipped: { label: "Shipped", kind: "terminal" },
+const PHASE_KIND: Record<Phase, PhaseKind> = {
+  inbox: "resting",
+  planning: "working",
+  ready: "resting",
+  building: "working",
+  proving: "working",
+  review: "resting",
+  shipped: "terminal",
 };
 
 const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string; head: string }> = {
-  resting: {
-    label: "Resting",
-    icon: Pause,
-    column: "border-dashed bg-muted",
-    head: "text-muted-foreground",
-  },
-  working: {
-    label: "Working",
-    icon: Loader,
-    column: "border-status-info-border bg-status-info-muted",
-    head: "text-status-info-fg",
-  },
-  terminal: {
-    label: "Terminal",
-    icon: CheckCheck,
-    column: "border-status-success-border bg-status-success-muted",
-    head: "text-status-success-fg",
-  },
+  resting: { label: "Resting", icon: Pause, column: "border-dashed bg-muted", head: "text-muted-foreground" },
+  working: { label: "Working", icon: Loader, column: "border-status-info-border bg-status-info-muted", head: "text-status-info-fg" },
+  terminal: { label: "Terminal", icon: CheckCheck, column: "border-status-success-border bg-status-success-muted", head: "text-status-success-fg" },
 };
 
-const STATUS: Record<Status, { label: string; icon: LucideIcon; tone: string }> = {
-  idle: { label: "Idle", icon: Circle, tone: "text-muted-foreground" },
-  running: { label: "Running", icon: Play, tone: "text-status-info-fg" },
-  needs_you: { label: "Needs you", icon: Hand, tone: "text-status-warning-fg" },
-  failed: { label: "Failed", icon: AlertTriangle, tone: "text-status-danger-fg" },
-  blocked: { label: "Blocked", icon: Lock, tone: "text-muted-foreground" },
-};
-
-function KanbanCard({ card, onOpen }: { card: Card; onOpen: (id: number) => void }) {
-  const s = STATUS[card.status];
+function KanbanCard({ card, compact }: { card: Card; compact: boolean }) {
+  const { focusedId } = useUi();
+  const s = STATUS_META[card.status];
   const Icon = s.icon;
+  const attention = card.status === "needs_you";
   return (
     <li
       draggable
-      tabIndex={0}
-      role="button"
-      aria-label={`Open card #${card.id}: ${card.title}`}
-      onClick={() => onOpen(card.id)}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(card.id)}
+      data-card-row={card.id}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", String(card.id));
         e.dataTransfer.effectAllowed = "move";
       }}
       className={cn(
-        "cursor-grab rounded-md border bg-card p-2 text-sm text-card-foreground shadow-card active:cursor-grabbing",
-        card.status === "needs_you" && "border-status-warning-border",
-        card.status === "failed" && "border-status-danger-border",
+        "cursor-grab rounded-md border bg-card text-sm text-card-foreground shadow-card active:cursor-grabbing",
+        attention && "border-l-4 border-status-warning",
+        card.status === "failed" && "border-l-4 border-status-danger",
+        focusedId === card.id && "ring-2 ring-ring",
       )}
     >
-      <p className="font-mono text-xs text-muted-foreground">#{card.id}</p>
-      <p className="mt-0.5">{card.title}</p>
-      <p className={cn("mt-1.5 flex items-center gap-1 text-xs", s.tone)} aria-label={`Status: ${s.label}`}>
-        <Icon className="size-3" aria-hidden />
-        {s.label}
-      </p>
+      <Button
+        variant="ghost"
+        aria-label={`Open #${card.id}: ${card.title}`}
+        onClick={() => openCard(card.id)}
+        className={cn(
+          "h-auto w-full justify-start rounded-md p-2 text-left font-normal hover:bg-accent/50",
+          compact ? "items-center gap-2" : "flex-col items-stretch gap-1.5",
+        )}
+      >
+        {compact ? (
+          <>
+            <CardNumber id={card.id} />
+            <span className="min-w-0 flex-1 truncate">{card.title}</span>
+            <Icon className={cn("!size-3.5 shrink-0", s.text)} aria-label={s.label} />
+          </>
+        ) : (
+          <>
+            <span className="flex items-center gap-2">
+              <CardNumber id={card.id} />
+              <KindChip kind={card.kind} />
+              <span className="flex-1" />
+              <Age createdAt={card.created_at} />
+            </span>
+            <span className="line-clamp-2 whitespace-normal">{card.title}</span>
+            <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
+              {attention || card.status === "failed" ? <Icon className="!size-3" aria-hidden /> : null}
+              {attention || card.status === "failed" ? s.label : <StatusDot status={card.status} />}
+            </span>
+          </>
+        )}
+      </Button>
     </li>
   );
 }
 
 export function Kanban() {
-  const [data, setData] = useState<KanbanData | null>(null);
+  const { kanban, error, refresh, move } = useBoard();
+  const { activityOpen, toggleActivity } = useUi();
+  const [density, setDensity] = useDensity();
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState<CardKind | "all">("all");
+  const [status, setStatus] = useState<Status | "all">("all");
   const [over, setOver] = useState<Phase | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
-  const [version, setVersion] = useState(0);
+  const compact = density === "compact";
 
-  const load = useCallback(async () => {
-    try {
-      setData(await engine.kanban());
-    } catch (e) {
-      setError(`Could not load the board: ${String(e)}. Restart the app and try again.`);
-    }
-  }, []);
+  const q = search.trim().toLowerCase().replace(/^#/, "");
+  const columns = useMemo(
+    () =>
+      (kanban?.columns ?? []).map((col) => ({
+        ...col,
+        cards: col.cards.filter(
+          (c) =>
+            (kind === "all" || c.kind === kind) &&
+            (status === "all" || c.status === status) &&
+            (!q || String(c.id).includes(q) || c.title.toLowerCase().includes(q)),
+        ),
+      })),
+    [kanban, kind, status, q],
+  );
+  useQueue(useMemo(() => columns.flatMap((c) => c.cards.map((x) => x.id)), [columns]));
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const total = kanban?.columns.reduce((n, c) => n + c.cards.length, 0) ?? 0;
+  const filtering = kind !== "all" || status !== "all" || q !== "";
 
-  const drop = async (e: React.DragEvent, to: Phase) => {
+  const drop = (e: React.DragEvent, to: Phase) => {
     e.preventDefault();
     setOver(null);
     const id = Number(e.dataTransfer.getData("text/plain"));
-    const from = data?.columns.find((c) => c.cards.some((card) => card.id === id));
-    if (!id || !from || from.phase === to) return;
-    try {
-      await engine.moveCard(id, to);
-      setError(null);
-    } catch (err) {
-      setError(`Could not move #${id} to ${PHASES[to].label}: ${String(err)}. The card stays where it was.`);
-    }
-    await load();
-    setVersion((v) => v + 1);
+    if (id) void move(id, to);
   };
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex items-center gap-3 border-b px-6 py-2 text-sm">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
+        <h1 className="text-xl font-semibold">Kanban</h1>
+        <span className="hidden font-mono text-xs tabular-nums text-muted-foreground lg:inline">{kanban ? `${total} cards` : ""}</span>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            aria-label="Search cards by number or title"
+            placeholder="Search number or title"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-8 w-40 pl-8 lg:w-52"
+          />
+        </div>
+        <Select value={kind} onValueChange={(v) => setKind(v as CardKind | "all")}>
+          <SelectTrigger aria-label="Filter by kind" className="h-8 w-28 lg:w-32">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All kinds</SelectItem>
+            {(Object.keys(KIND_META) as CardKind[]).map((k) => (
+              <SelectItem key={k} value={k}>
+                {KIND_META[k].label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={status} onValueChange={(v) => setStatus(v as Status | "all")}>
+          <SelectTrigger aria-label="Filter by status" className="h-8 w-32 lg:w-36">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            {(Object.keys(STATUS_META) as Status[]).map((s) => (
+              <SelectItem key={s} value={s}>
+                {STATUS_META[s].label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {filtering && (
+          <IconButton
+            label="Clear filters"
+            onClick={() => {
+              setSearch("");
+              setKind("all");
+              setStatus("all");
+            }}
+          >
+            <X />
+          </IconButton>
+        )}
+        <span className="flex-1" />
         <span
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs",
-            data?.need_you
+            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs tabular-nums",
+            kanban?.need_you
               ? "border-status-warning-border bg-status-warning-muted text-status-warning-fg"
               : "text-muted-foreground",
           )}
         >
           <Hand className="size-3" aria-hidden />
-          {data?.need_you ?? 0} need you
+          {kanban?.need_you ?? 0} need you
         </span>
-        <span className="text-muted-foreground">Drag a card to any phase to move it yourself.</span>
-      </div>
-      {error && (
-        <p role="alert" className="border-b bg-status-danger-muted px-6 py-2 text-sm text-status-danger-fg">
-          {error}
-        </p>
+        <SegmentedControl<Density>
+          label="Card density"
+          value={density}
+          onChange={setDensity}
+          options={[
+            { value: "comfortable", label: "Comfortable", icon: <StretchHorizontal className="size-3.5" />, iconOnly: true },
+            { value: "compact", label: "Compact", icon: <Rows3 className="size-3.5" />, iconOnly: true },
+          ]}
+        />
+        <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
+          <Activity />
+        </IconButton>
+      </header>
+
+      {error && !kanban ? (
+        <div className="p-6">
+          <ErrorState message={error} onRetry={() => void refresh()} />
+        </div>
+      ) : !kanban ? (
+        <div className="flex flex-1 gap-3 overflow-hidden p-4" role="status" aria-label="Loading the board">
+          {[3, 2, 4, 2].map((rows, i) => (
+            <div key={i} className="flex h-fit w-60 shrink-0 flex-col gap-2 rounded-lg border bg-muted p-2">
+              <Skeleton className="h-4 w-20 bg-accent" />
+              {Array.from({ length: rows }, (_, j) => (
+                <Skeleton key={j} className="h-20 w-full bg-accent" />
+              ))}
+            </div>
+          ))}
+          <span className="sr-only">Loading the board. It appears in a moment.</span>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+          {columns.map((col) => {
+            const kindMeta = KIND[PHASE_KIND[col.phase]];
+            const KindIcon = kindMeta.icon;
+            const empty = col.cards.length === 0;
+            const rail = empty && over !== col.phase;
+            return (
+              <section
+                key={col.phase}
+                aria-label={`${PHASE_LABEL[col.phase]}, ${kindMeta.label.toLowerCase()}, ${col.cards.length} cards`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setOver(col.phase);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === col.phase ? null : o));
+                }}
+                onDrop={(e) => drop(e, col.phase)}
+                className={cn(
+                  "flex shrink-0 flex-col rounded-lg border",
+                  kindMeta.column,
+                  rail ? "w-11 items-center gap-2 py-2" : cn("p-2", compact ? "w-56" : "w-64"),
+                  over === col.phase && "ring-2 ring-ring",
+                )}
+              >
+                {rail ? (
+                  <>
+                    <KindIcon className={cn("size-3.5", kindMeta.head)} aria-hidden />
+                    <span className={cn("font-mono text-xs tabular-nums", kindMeta.head)}>0</span>
+                    <span className={cn("font-mono text-xs uppercase tracking-widest [writing-mode:vertical-rl]", kindMeta.head)}>
+                      {PHASE_LABEL[col.phase]}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <h2 className={cn("mb-2 flex items-center justify-between px-1 font-mono text-xs uppercase tracking-widest", kindMeta.head)}>
+                      <span className="flex items-center gap-1.5">
+                        <KindIcon className="size-3" aria-hidden />
+                        {PHASE_LABEL[col.phase]}
+                      </span>
+                      <span className="tabular-nums">{col.cards.length}</span>
+                    </h2>
+                    <p className={cn("-mt-1 mb-2 px-1 text-xs", kindMeta.head)}>{kindMeta.label}</p>
+                    {empty ? (
+                      <p className="rounded-md border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">
+                        Drop here to move to {PHASE_LABEL[col.phase]}
+                      </p>
+                    ) : (
+                      <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
+                        {col.cards.map((c) => (
+                          <KanbanCard key={c.id} card={c} compact={compact} />
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </section>
+            );
+          })}
+        </div>
       )}
-      <div className="flex flex-1 overflow-hidden">
-      <div className="flex flex-1 gap-3 overflow-x-auto p-4">
-        {(data?.columns ?? []).map((col) => {
-          const phase = PHASES[col.phase];
-          const kind = KIND[phase.kind];
-          const KindIcon = kind.icon;
-          return (
-            <section
-              key={col.phase}
-              aria-label={`${phase.label}, ${kind.label.toLowerCase()}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setOver(col.phase);
-              }}
-              onDragLeave={() => setOver((o) => (o === col.phase ? null : o))}
-              onDrop={(e) => void drop(e, col.phase)}
-              className={cn(
-                "flex w-60 shrink-0 flex-col rounded-lg border p-2",
-                kind.column,
-                over === col.phase && "ring-2 ring-ring",
-              )}
-            >
-              <h2 className={cn("mb-2 flex items-center justify-between px-1 font-mono text-xs uppercase tracking-wider", kind.head)}>
-                <span className="flex items-center gap-1.5">
-                  <KindIcon className="size-3" aria-hidden />
-                  {phase.label}
-                </span>
-                <span>{col.cards.length}</span>
-              </h2>
-              <p className={cn("mb-2 px-1 text-xs", kind.head)}>{kind.label}</p>
-              <ul className="flex flex-1 flex-col gap-2 overflow-y-auto">
-                {col.cards.map((c) => (
-                  <KanbanCard key={c.id} card={c} onOpen={setOpen} />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </div>
-      {open !== null && (
-        <aside aria-label="Card page" className="w-[26rem] shrink-0 overflow-y-auto border-l p-4">
-          <button
-            type="button"
-            onClick={() => setOpen(null)}
-            className="mb-2 text-sm text-muted-foreground underline-offset-4 hover:underline"
-          >
-            Close card
-          </button>
-          <CardPage key={`${open}-${version}`} cardId={open} />
-        </aside>
-      )}
-      </div>
     </div>
   );
 }
