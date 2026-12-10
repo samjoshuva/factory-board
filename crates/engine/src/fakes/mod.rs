@@ -214,6 +214,7 @@ struct FakeWorktreeState {
     worktrees: Vec<String>,
     databases: Vec<String>,
     commands: Vec<String>,
+    envs: Vec<(String, Vec<(String, String)>)>,
     fail_on: Option<String>,
     changed: Vec<String>,
     /// Scripted answers for `run_check` and `run_on_base`: the latest matching one wins.
@@ -264,6 +265,10 @@ impl FakeWorktrees {
         self.inner.lock().unwrap().databases.clone()
     }
     /// Commands run, in order, as `<worktree>: <command>`.
+    /// The environment each `run_check` command was given, by command text.
+    pub fn command_envs(&self) -> Vec<(String, Vec<(String, String)>)> {
+        self.inner.lock().unwrap().envs.clone()
+    }
     pub fn commands(&self) -> Vec<String> {
         self.inner.lock().unwrap().commands.clone()
     }
@@ -365,12 +370,13 @@ impl Worktrees for FakeWorktrees {
     fn changed_files(&self, _worktree: &str, _base: &str) -> Result<Vec<String>, EngineError> {
         Ok(self.inner.lock().unwrap().changed.clone())
     }
-    fn run_check(&self, worktree: &str, command: &str, _env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
         if !s.worktrees.iter().any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
+        s.envs.push((command.to_string(), env.to_vec()));
         if let Some(out) = Self::measured(&mut s, command, false) {
             return Ok(out);
         }
@@ -1048,6 +1054,7 @@ pub struct Fakes {
     pub worktrees: Arc<FakeWorktrees>,
     pub auth: Arc<FakeGitHubAuth>,
     pub tokens: Arc<InMemoryTokenStore>,
+    pub secrets: Arc<InMemorySecretStore>,
 }
 
 impl Fakes {
@@ -1062,6 +1069,7 @@ impl Fakes {
             worktrees: Arc::default(),
             auth: Arc::default(),
             tokens: Arc::default(),
+            secrets: Arc::default(),
         }
     }
 
@@ -1077,6 +1085,7 @@ impl Fakes {
             folders: self.folders.clone(),
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),
+            secrets: self.secrets.clone(),
             env_client_id: None,
         }
     }
@@ -1188,6 +1197,33 @@ impl TokenStore for InMemoryTokenStore {
     }
     fn clear(&self) -> Result<(), EngineError> {
         *self.inner.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+/// An in-memory keychain for the secrets delivery commands need. `peek` lets a test see what a
+/// real keychain would hold.
+#[derive(Default)]
+pub struct InMemorySecretStore {
+    inner: Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl InMemorySecretStore {
+    pub fn peek(&self, name: &str) -> Option<String> {
+        self.inner.lock().unwrap().get(name).cloned()
+    }
+}
+
+impl crate::ports::SecretStore for InMemorySecretStore {
+    fn get(&self, name: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().get(name).cloned())
+    }
+    fn set(&self, name: &str, value: &str) -> Result<(), EngineError> {
+        self.inner.lock().unwrap().insert(name.to_string(), value.to_string());
+        Ok(())
+    }
+    fn remove(&self, name: &str) -> Result<(), EngineError> {
+        self.inner.lock().unwrap().remove(name);
         Ok(())
     }
 }

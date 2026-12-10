@@ -18,6 +18,7 @@ import type {
   NeedsYou,
   PhaseSummary,
   PhaseCommands,
+  SecretStatus,
   WorkflowOutline,
   PhaseChange,
   PhaseField,
@@ -305,6 +306,8 @@ export function createMock() {
   };
   /** Commands a person approved, by phase and exact text: a changed command is a new one. */
   const approvedCommands = new Set<string>();
+  /** Names of secrets a person stored; the mock keeps no values at all. */
+  const storedSecrets = new Set<string>();
   /** The commands of each checks or deliver phase in a workflow file, read the way the engine does. */
   const commandsOf = (text: string): PhaseCommands[] => {
     const out: PhaseCommands[] = [];
@@ -1079,6 +1082,39 @@ export function createMock() {
       }
       for (const c of commands) approvedCommands.add(`${phase}\n${c}`);
       return delay([{ type: "commands_approved", phase, commands }], 60);
+    },
+    secrets: async () => {
+      const found = new Map<string, SecretStatus>();
+      let workflow = "";
+      let phase = "";
+      for (const raw of (workflowFile ?? "").split("\n")) {
+        const line = raw.trim();
+        const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+        if (head) {
+          workflow = head[1];
+          phase = "";
+          continue;
+        }
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (kv?.[1] === "name") phase = kv[2].replace(/"/g, "");
+        if (kv?.[1] === "secrets") {
+          for (const m of kv[2].matchAll(/"([^"]+)"/g)) {
+            const own = found.get(m[1]) ?? { name: m[1], stored: storedSecrets.has(m[1]), used_by: [] };
+            own.used_by.push(`${workflow} / ${phase}`);
+            found.set(m[1], own);
+          }
+        }
+      }
+      return delay([...found.values()], 40);
+    },
+    setSecret: async (_repo, name, value) => {
+      if (!value.trim()) throw new Error(`the secret "${name}" is empty. Fix: enter its value.`);
+      storedSecrets.add(name);
+      return delay([{ type: "secret_stored", name }], 40);
+    },
+    removeSecret: async (_repo, name) => {
+      storedSecrets.delete(name);
+      return delay([{ type: "secret_removed", name }], 40);
     },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {

@@ -30,6 +30,8 @@ pub struct Ports {
     pub auth: Arc<dyn crate::ports::GitHubAuth>,
     /// Where the OAuth token is kept. Only the shell's adapters and the auth service touch it.
     pub tokens: Arc<dyn crate::ports::TokenStore>,
+    /// Where the secrets delivery commands need are kept (the OS keychain).
+    pub secrets: Arc<dyn crate::ports::SecretStore>,
     /// The OAuth App client id from `FACTORY_BOARD_GITHUB_CLIENT_ID`, read by the shell.
     pub env_client_id: Option<String>,
 }
@@ -771,6 +773,8 @@ impl Engine {
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::ApproveCommands { repo, phase, commands } => self.approve_commands(next, &repo, &phase, &commands),
+            Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
+            Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),
             Command::StartRun { .. }
             | Command::ResumeRun { .. }
             | Command::PlanCard { .. }

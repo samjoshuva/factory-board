@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::placement::Stage;
+use crate::secrets::redact;
 use crate::runs::{card_env, database_name, expand};
 use crate::workflow::{StepType, WorkflowPhase};
 use crate::{BoardState, CardId, Engine, EngineError, Event, TimelineKind};
@@ -130,12 +131,17 @@ impl Engine {
         let Some(worktree) = next.runs.get(&card).and_then(|r| r.worktree.clone()) else {
             return Some(format!("phase \"{}\" has no worktree to run its commands in.", phase.name));
         };
-        let env = card_env(card, &database_name(card));
+        let secrets = match self.delivery_secrets(&phase.name, &phase.secrets) {
+            Ok(s) => s,
+            Err(why) => return Some(why),
+        };
+        let mut env = card_env(card, &database_name(card));
+        env.extend(secrets.iter().cloned());
         for raw in &phase.commands {
             let command = expand(raw, card, &database_name(card));
             let (ok, output) = match self.ports.worktrees.run_check(&worktree, &command, &env) {
-                Ok(o) => (o.success, o.output),
-                Err(e) => (false, format!("The command could not be started: {e}")),
+                Ok(o) => (o.success, redact(&o.output, &secrets)),
+                Err(e) => (false, redact(&format!("The command could not be started: {e}"), &secrets)),
             };
             if !ok {
                 let last: Vec<&str> = output.lines().filter(|l| !l.trim().is_empty()).collect();

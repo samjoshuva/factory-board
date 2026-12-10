@@ -692,3 +692,17 @@ Checks named by their command, and a failure sends the card back like any failed
 when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
 reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
 with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
+
+## Delivery secrets (`secrets.rs`)
+
+A deliver phase with `commands` may name `secrets = ["NAME"]` (names are environment variable names; only on deliver
+phases with commands). The Workflow holds the names only. Values live in the OS keychain behind the `SecretStore` port
+(`Ports.secrets`; fake `InMemorySecretStore`, real `KeychainSecretStore` in `src-tauri/src/keychain.rs`, one entry per
+name, global to the app). `Command::SetSecret { repo, name, value }` enters or replaces one and `RemoveSecret` removes it;
+both are refused for a name no Workflow of the project names, and the value is a `Secret` whose `Debug` is hidden.
+`Engine::secrets(repo)` lists `SecretStatus { name, stored, used_by }` and never a value. When a person delivers (the
+move to Done), the commands get each secret as an environment variable of the same name; a secret that is not stored
+refuses the move with the names missing (the UI asks first, `DeliverySecrets.tsx`). Only the board's delivery command
+sees it: not a checks command, not an agent run. Command output and start errors are redacted (the value becomes
+`[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
+the timeline, saved or live state, events or repo files).
