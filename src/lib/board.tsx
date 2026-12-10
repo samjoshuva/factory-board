@@ -1,20 +1,46 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { engine, onRunEvent, type Card, type Kanban, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
+import { useRawPref, writePref } from "@/lib/prefs";
+import { askForDeliverySecrets, DeliverySecretsDialog } from "@/components/DeliverySecrets";
+import { engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
-export const PHASE_LABEL: Record<Phase, string> = {
-  inbox: "Inbox",
-  planning: "Planning",
-  ready: "Ready",
-  building: "Building",
-  proving: "Proving",
-  review: "Review",
-  shipped: "Shipped",
-};
+/**
+ * What a card is doing, by its phase's step type: the Workflow names the phases, the board decides
+ * what each kind of phase lets a person do. Mirrors the engine's `Stage`.
+ */
+export type Stage = "inbox" | "planning" | "waiting" | "building" | "proving" | "review" | "task" | "wait" | "done";
+
+/** The stage of a card, from the board's columns (the engine says which column is which step). */
+export function stageIn(columns: KanbanColumn[] | undefined, card: Card): Stage {
+  if (card.phase === "Inbox") return "inbox";
+  if (card.phase === "Done") return "done";
+  const col = columns?.find((c) => c.name === card.phase);
+  switch (col?.step) {
+    case "agent":
+      return col.plan ? "planning" : card.waiting ? "waiting" : "building";
+    case "checks":
+      return "proving";
+    case "approval":
+      return "review";
+    case "task":
+      return "task";
+    case "wait":
+      return "wait";
+    default:
+      return "inbox";
+  }
+}
+
+/** A phase as a person reads it: its name, and that the card is queued when it is. */
+export function phaseLabel(card: Pick<Card, "phase" | "waiting">): string {
+  return card.waiting ? `${card.phase}, waiting` : card.phase;
+}
 
 interface BoardState {
   review: MorningReview | null;
   kanban: Kanban | null;
+  /** Show another Workflow's board. The choice is remembered. */
+  chooseWorkflow: (name: string) => void;
   specs: SpecProgress[] | null;
   /** Set only while nothing has loaded yet. */
   error: string | null;
@@ -22,14 +48,21 @@ interface BoardState {
   version: number;
   cards: Card[];
   cardById: (id: number) => Card | undefined;
+  /** What a card is doing, by its phase's step type. */
+  stage: (card: Card) => Stage;
   refresh: (force?: boolean) => Promise<void>;
   /** Optimistic: the idea shows at once. Resolves false (and restores the caller's text) on failure. */
   capture: (title: string) => Promise<boolean>;
   /** Optimistic move with an Undo toast that moves the card back. */
   move: (id: number, to: Phase) => Promise<boolean>;
-  /** Optimistic reorder inside Ready, from an index to an index. */
+  /** Move to a Kanban column by its position, with an Undo toast. A card dropped on the build column from Planning waits there. */
+  moveToColumn: (id: number, column: number) => Promise<boolean>;
+  /** Optimistic reorder among the cards waiting to build, from an index to an index. */
   reorderReady: (id: number, toIndex: number) => Promise<boolean>;
 }
+
+/** The Workflow the Kanban shows, remembered between visits. */
+const WORKFLOW_PREF = "kanban.workflow";
 
 /** The most often a stream of engine events reloads the board. */
 const EVENT_REFRESH_MS = 250;
@@ -51,12 +84,15 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const last = useRef("");
+  const chosen = useRawPref(WORKFLOW_PREF);
+  const chosenRef = useRef(chosen);
+  chosenRef.current = chosen;
   // While an optimistic change is waiting for the engine, a poll must not overwrite it.
   const pending = useRef(0);
 
   const refresh = useCallback(async (force = false) => {
     try {
-      const [r, k, s] = await Promise.all([engine.morningReview(), engine.kanban(), engine.specs()]);
+      const [r, k, s] = await Promise.all([engine.morningReview(), engine.kanban(chosenRef.current || undefined), engine.specs()]);
       if (pending.current > 0) return;
       const sig = JSON.stringify([r, k, s]);
       if (force && sig === last.current) setVersion((v) => v + 1);
@@ -73,8 +109,14 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Another Workflow's board is another set of cards: look again at once.
   useEffect(() => {
-    void refresh();
+    void refresh(true);
+  }, [chosen, refresh]);
+
+  const chooseWorkflow = useCallback((name: string) => writePref(WORKFLOW_PREF, name), []);
+
+  useEffect(() => {
     const timer = setInterval(() => void refresh(), 5000);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
@@ -95,8 +137,15 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
 
-  const cards = useMemo(() => kanban?.columns.flatMap((c) => c.cards) ?? [], [kanban]);
+  // Cards of every Workflow the board has shown or the review lists, not only the open board's.
+  const cards = useMemo(() => {
+    const seen = new Map<number, Card>();
+    const lists = review ? [review.needs_you, review.failed, review.running, review.inbox_ideas, review.ready, review.in_review] : [];
+    for (const card of [...lists.flat(), ...(kanban?.columns.flatMap((c) => c.cards) ?? [])]) seen.set(card.id, card);
+    return [...seen.values()];
+  }, [kanban, review]);
   const cardById = useCallback((id: number) => cards.find((c) => c.id === id), [cards]);
+  const stage = useCallback((card: Card) => stageIn(kanban?.columns, card), [kanban]);
 
   /** Runs `change` on the screen at once; on failure puts the previous screen back. */
   const optimistic = useCallback(
@@ -126,12 +175,12 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     async (title: string) => {
       const text = title.trim();
       if (!text) return false;
-      const temp: Card = { id: -Date.now(), title: text, phase: "inbox", status: "idle", kind: "idea", created_at: Date.now() / 1000 };
+      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 };
       const result = await optimistic(
         () => {
           setReview((r) => (r ? { ...r, inbox_ideas: [...r.inbox_ideas, temp] } : r));
           setKanban((k) =>
-            k ? { ...k, columns: k.columns.map((c) => (c.phase === "inbox" ? { ...c, cards: [...c.cards, temp] } : c)) } : k,
+            k ? { ...k, columns: k.columns.map((c) => (c.phase === "Inbox" ? { ...c, cards: [...c.cards, temp] } : c)) } : k,
           );
         },
         () => engine.captureIdea(text),
@@ -155,7 +204,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
               ...k,
               columns: k.columns.map((c) => {
                 const rest = c.cards.filter((x) => x.id !== id);
-                return c.phase === to ? { ...c, cards: [...rest, { ...card, phase: to }] } : { ...c, cards: rest };
+                return c.phase === to ? { ...c, cards: [...rest, { ...card, phase: to, waiting: false }] } : { ...c, cards: rest };
               }),
             };
           }),
@@ -169,21 +218,22 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     async (id: number, to: Phase) => {
       const from = cards.find((c) => c.id === id)?.phase;
       if (!from || from === to) return false;
+      if (to === "Done") await askForDeliverySecrets();
       const result = await moveOnce(id, to);
       if (!result.ok) {
-        toast.error(`Could not move #${id} to ${PHASE_LABEL[to]}`, {
-          description: `${result.error} The card stays in ${PHASE_LABEL[from]}.`,
+        toast.error(`Could not move #${id} to ${to}`, {
+          description: `${result.error} The card stays in ${from}.`,
         });
         return false;
       }
-      toast.success(`#${id} moved to ${PHASE_LABEL[to]}`, {
+      toast.success(`#${id} moved to ${to}`, {
         action: {
           label: "Undo",
           onClick: () => {
             void moveOnce(id, from).then((r) =>
               r.ok
-                ? toast.success(`#${id} is back in ${PHASE_LABEL[from]}`)
-                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${PHASE_LABEL[to]}.` }),
+                ? toast.success(`#${id} is back in ${from}`)
+                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${to}.` }),
             );
           },
         },
@@ -191,6 +241,50 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
       return true;
     },
     [cards, moveOnce],
+  );
+
+  const moveToColumn = useCallback(
+    async (id: number, column: number) => {
+      const columns = kanban?.columns ?? [];
+      const target = columns[column];
+      const fromColumn = columns.find((c) => c.cards.some((x) => x.id === id));
+      const card = fromColumn?.cards.find((x) => x.id === id);
+      if (!target || !fromColumn || !card || fromColumn === target) return false;
+      if (target.name === "Done") await askForDeliverySecrets();
+      const result = await optimistic(
+        () =>
+          setKanban((k) =>
+            k
+              ? {
+                  ...k,
+                  columns: k.columns.map((c, i) => {
+                    const rest = c.cards.filter((x) => x.id !== id);
+                    return i === column ? { ...c, cards: [...rest, card] } : { ...c, cards: rest, waiting: c.waiting.filter((w) => w !== id) };
+                  }),
+                }
+              : k,
+          ),
+        () => engine.moveToColumn(id, column),
+      );
+      if (!result.ok) {
+        toast.error(`Could not move #${id} to ${target.name}`, { description: `${result.error} The card stays in ${fromColumn.name}.` });
+        return false;
+      }
+      toast.success(`#${id} moved to ${target.name}`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void moveOnce(id, card.phase).then((r) =>
+              r.ok
+                ? toast.success(`#${id} is back in ${fromColumn.name}`)
+                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${target.name}.` }),
+            );
+          },
+        },
+      });
+      return true;
+    },
+    [kanban, optimistic, moveOnce],
   );
 
   const reorderReady = useCallback(
@@ -210,14 +304,23 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         () => {
           setReview((r) => (r ? { ...r, ready: reorder(r.ready) } : r));
           setKanban((k) =>
-            k ? { ...k, columns: k.columns.map((c) => (c.phase === "ready" ? { ...c, cards: reorder(c.cards) } : c)) } : k,
+            k
+              ? {
+                  ...k,
+                  columns: k.columns.map((c) => {
+                    if (!c.waiting.includes(id)) return c;
+                    const waiting = reorder(c.cards.filter((x) => c.waiting.includes(x.id)));
+                    return { ...c, cards: [...c.cards.filter((x) => !c.waiting.includes(x.id)), ...waiting], waiting: waiting.map((x) => x.id) };
+                  }),
+                }
+              : k,
           );
         },
         async () => {
           for (let i = 0; i < steps; i += 1) await engine.moveInReady(id, direction);
         },
       );
-      if (result.ok) toast.success(`#${id} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in Ready`);
+      if (result.ok) toast.success(`#${id} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in the build queue`);
       else toast.error(`Could not reorder #${id}`, { description: `${result.error} The order is unchanged.` });
       return result.ok;
     },
@@ -225,8 +328,13 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<BoardState>(
-    () => ({ review, kanban, specs, error, version, cards, cardById, refresh, capture, move, reorderReady }),
-    [review, kanban, specs, error, version, cards, cardById, refresh, capture, move, reorderReady],
+    () => ({ review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady }),
+    [review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      <DeliverySecretsDialog />
+    </Ctx.Provider>
+  );
 }

@@ -71,7 +71,7 @@ export function RetroView() {
                       <span className="flex items-center gap-2">
                         {r.status === "needs_you" && <Hand className="!size-3 text-status-warning-fg" aria-hidden />}
                         <StatusDot status={r.status} />
-                        <span className="text-xs text-muted-foreground">{r.phase === "shipped" ? "Done" : "Open"}</span>
+                        <span className="text-xs text-muted-foreground">{r.phase === "Done" ? "Done" : "Open"}</span>
                       </span>
                     </Button>
                   </li>

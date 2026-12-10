@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { GitMerge, ShieldAlert } from "lucide-react";
+import { FolderDown, FolderOpen, GitMerge, ShieldAlert } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -10,9 +10,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useActions } from "@/lib/actions";
-import type { CardPage, Criterion } from "@/lib/engine";
+import { isDemo, repos as reposApi, type CardPage, type Criterion } from "@/lib/engine";
 
 /** Merge, behind an AlertDialog that names the pull request and what the merge does. */
 export function MergeConfirm({
@@ -54,6 +55,103 @@ export function MergeConfirm({
             <GitMerge aria-hidden />
             Merge #{pr.number}
           </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/**
+ * Deliver by saving to a folder. The person chooses the folder; the board copies the card's files
+ * there. A file already in the folder is replaced only after a second, explicit yes.
+ */
+export function SaveToFolderConfirm({
+  open,
+  onOpenChange,
+  page,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  page: CardPage;
+}) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const [folder, setFolder] = useState(page.save_delivery?.folder ?? "");
+  const [existing, setExisting] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  if (!page.save_delivery) return null;
+
+  const choose = async () => {
+    try {
+      const picked = await reposApi.chooseFolder(folder || undefined);
+      if (picked) {
+        setFolder(picked);
+        setExisting([]);
+      }
+    } catch (e) {
+      setError(`Could not open the folder picker. ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const save = async (overwrite: boolean) => {
+    setBusy(true);
+    const result = await actions.saveToFolder(page.card.id, folder.trim() || null, overwrite);
+    setBusy(false);
+    if (result && "existing" in result) setExisting(result.existing);
+    else if (result) onOpenChange(false);
+  };
+
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Save #{page.card.id} to a folder?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The board copies this card&apos;s files into the folder you choose and moves the card to Done. Nothing is sent
+            anywhere else, and the agent never does this.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="flex gap-2">
+          <Input
+            aria-label="Folder to save to"
+            placeholder="/Users/you/Documents/posts"
+            value={folder}
+            onChange={(e) => {
+              setFolder(e.target.value);
+              setExisting([]);
+            }}
+            className="font-mono"
+          />
+          {!isDemo && (
+            <Button variant="outline" onClick={() => void choose()} disabled={busy}>
+              <FolderOpen aria-hidden />
+              Choose
+            </Button>
+          )}
+        </div>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {existing.length > 0 && (
+          <div role="alert" className="rounded-md border border-status-warning-border bg-status-warning-muted p-3 text-sm text-status-warning-fg">
+            <p className="font-medium">These files are already in that folder:</p>
+            <ul className="mt-1 list-disc pl-5 font-mono text-xs">
+              {existing.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+            <p className="mt-2">Nothing was saved. Replacing them cannot be undone.</p>
+          </div>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
+          {existing.length > 0 ? (
+            <Button variant="destructive" disabled={busy} onClick={() => void save(true)}>
+              Replace and save
+            </Button>
+          ) : (
+            <Button disabled={busy || !folder.trim()} onClick={() => void save(false)}>
+              <FolderDown aria-hidden />
+              Save to folder
+            </Button>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

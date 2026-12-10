@@ -24,7 +24,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id,
         title: "Add dark mode".into(),
-        phase: Phase::Ready,
+        phase: Phase::new("Building"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
         created_at: 0,
@@ -586,4 +586,60 @@ fn the_agent_may_push_its_own_branch_without_force_and_nothing_else_unasked() {
     engine.dispatch(start()).unwrap();
     assert!(engine.card_page(7).unwrap().pending_approval.is_none());
     assert!(!bash_blocked("git push origin factory/card-7"));
+}
+
+const WITH_TOOLS: &str = r#"
+version = 1
+default = "software"
+[workflows.software]
+[[workflows.software.phases]]
+name = "Building"
+step = "agent"
+tools = ["analytics", "mcp__tracker__get_issue"]
+[[workflows.software.phases]]
+name = "Review"
+step = "approval"
+"#;
+
+fn run_with_tool(tool: &str) -> Engine {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    fakes.repo.put("workflow.toml", WITH_TOOLS);
+    script(&fakes, vec![Attempt::tool(tool, serde_json::json!({}))]);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    engine.dispatch(start()).unwrap();
+    engine
+}
+
+#[test]
+fn a_connected_tool_the_phase_does_not_list_is_refused() {
+    let engine = run_with_tool("mcp__billing__get_invoice");
+    let timeline = timeline_text(&engine, &TimelineKind::GateBlocked);
+    assert_eq!(timeline.len(), 1);
+    assert!(timeline[0].contains("mcp__billing__get_invoice"), "{timeline:?}");
+    assert!(engine.card_page(7).unwrap().pending_approval.is_none(), "refused, not asked");
+}
+
+#[test]
+fn reading_with_a_listed_tool_runs_and_writing_waits_for_approval() {
+    let read = run_with_tool("mcp__analytics__list_events");
+    assert_eq!(read.state().runs[&7].state, RunState::Completed);
+    assert!(timeline_text(&read, &TimelineKind::GateBlocked).is_empty());
+
+    let listed_by_name = run_with_tool("mcp__tracker__get_issue");
+    assert_eq!(listed_by_name.state().runs[&7].state, RunState::Completed);
+
+    let write = run_with_tool("mcp__analytics__delete_event");
+    assert_eq!(write.state().runs[&7].state, RunState::NeedsApproval);
+    assert!(write.card_page(7).unwrap().pending_approval.is_some());
+}
+
+#[test]
+fn a_tool_entry_that_holds_a_password_or_key_is_refused_in_the_file() {
+    for secret in ["analytics=hunter2", "sk-ant-abcdef1234567890", "https://user:pw@host/x", "ghp_abcdefghijklmnop"] {
+        let text = WITH_TOOLS.replace("\"analytics\"", &format!("\"{secret}\""));
+        let problems = factory_board_engine::workflow::parse(&text).unwrap_err().join("\n");
+        assert!(problems.contains("password or key"), "{secret}: {problems}");
+        assert!(!problems.contains(secret), "the message must not repeat the secret: {problems}");
+    }
 }

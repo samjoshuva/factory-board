@@ -8,6 +8,7 @@ mod commands;
 mod file_store;
 pub mod gate_hook;
 mod gh_cli;
+mod card_folders;
 mod git_worktrees;
 mod host;
 mod jobs;
@@ -16,6 +17,7 @@ mod local_repos;
 mod oauth_http;
 mod proof_folder;
 mod repo_files;
+mod schedules;
 mod sync;
 
 use std::sync::Arc;
@@ -61,6 +63,8 @@ pub fn run() {
             let tokens: Arc<dyn factory_board_engine::ports::TokenStore> =
                 Arc::new(keychain::KeychainTokenStore::new());
             ports.tokens = tokens.clone();
+            // Delivery secrets live only in the Keychain too.
+            ports.secrets = Arc::new(keychain::KeychainSecretStore);
             ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
             ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
             let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
@@ -72,6 +76,7 @@ pub fn run() {
             let runner = Arc::new(ClaudeRunner::default());
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
+            ports.folders = Arc::new(card_folders::FsCardFolders);
             // Proof lives in the app data folder, never in a project repo.
             ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
             app.manage(runner);
@@ -104,6 +109,13 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
             });
+            // Schedule clock: once a minute, make the Cards that are due. The behaviour is the
+            // engine's; a schedule missed while the app was closed is caught on the first tick.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                schedules::tick(&handle);
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -125,6 +137,16 @@ pub fn run() {
             commands::project::check_workflow,
             commands::project::read_workflow,
             commands::project::check_workflow_text,
+            commands::project::workflow_outline,
+            commands::project::workflow_outline_of,
+            commands::project::edit_workflow_text,
+            commands::project::edit_workflow_shape,
+            commands::project::workflow_templates,
+            commands::project::add_workflow_from_template,
+            commands::project::command_approvals,
+            commands::project::secrets,
+            commands::project::export_workflow,
+            commands::project::preview_workflow_import,
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,

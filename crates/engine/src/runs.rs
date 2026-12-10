@@ -15,8 +15,9 @@ use crate::gates::{self, Gate, GatePolicy};
 use crate::ports::{
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
 };
+use crate::placement::Stage;
 use crate::{
-    BoardState, CardId, Engine, EngineError, Event, GatedPath, Phase, PendingApproval, PlanState, RunRecord,
+    BoardState, CardId, Engine, EngineError, Event, GatedPath, PendingApproval, PlanState, RunRecord,
     RunState, Status, TimelineKind,
 };
 
@@ -31,8 +32,11 @@ pub struct PreparedRun {
     config: ProjectConfig,
     agent: Arc<dyn AgentRunner>,
     worktrees: Arc<dyn Worktrees>,
+    folders: Arc<dyn crate::ports::CardFolders>,
+    /// A Project without Git: the Card's own folder, made instead of a worktree.
+    card_folder: Option<String>,
     /// Set when resuming: the existing worktree and session.
-    resume: Option<(String, String)>,
+    resume: Option<(String, Option<String>)>,
     database: String,
     spent_cost: f64,
     spent_turns: u32,
@@ -77,8 +81,11 @@ pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::C
         migration_paths: config.gates.migration_paths.clone(),
         auth_paths: config.gates.auth_paths.clone(),
         outward_allow: config.gates.outward_allow.clone(),
+        tools: vec![],
         grants: gates.grants.clone(),
         denied: gates.denied.clone(),
+        card_folder: None,
+        cards_root: None,
     }
 }
 
@@ -111,7 +118,17 @@ impl PreparedRun {
         };
 
         let (path, resumed) = match &self.resume {
-            Some((path, _)) => (path.clone(), true),
+            Some((path, session)) => (path.clone(), session.is_some()),
+            None if self.card_folder.is_some() => {
+                // No Git: the Card works in a folder of its own, and nothing is set up or branched.
+                let path = self.card_folder.clone().unwrap_or_default();
+                if let Err(e) = self.folders.create(&path) {
+                    report.failure = Some(format!("Could not make the Card's folder: {e}"));
+                    return report;
+                }
+                report.worktree = Some(WorktreeInfo { path: path.clone(), branch: String::new() });
+                (path, false)
+            }
             None => {
                 let base = &self.config.repo.base_branch;
                 let info = match self.worktrees.create(&self.repo, card, base) {
@@ -143,7 +160,7 @@ impl PreparedRun {
             card,
             prompt: self.prompt.clone(),
             cwd: path,
-            resume_session: self.resume.as_ref().map(|(_, s)| s.clone()),
+            resume_session: self.resume.as_ref().and_then(|(_, s)| s.clone()),
             model: self.config.agent.model.clone(),
             max_turns: limits.max_turns_per_card.map(|c| c.saturating_sub(self.spent_turns)),
             max_budget_usd: limits.cost_usd_per_card.map(|c| (c - self.spent_cost).max(0.0)),
@@ -193,7 +210,7 @@ impl PreparedRun {
         let mut blocked: Option<PendingApproval> = None;
         let mut gate_log: Vec<String> = vec![];
         let result = self.agent.run(&request, &mut |message| match message {
-            AgentMessage::Session { .. } | AgentMessage::Plan(_) | AgentMessage::Retro(_) => true,
+            AgentMessage::Session { .. } | AgentMessage::Plan(_) | AgentMessage::Retro(_) | AgentMessage::Scores(_) => true,
             AgentMessage::Progress { text } => {
                 progress.push(text.clone());
                 emit(Event::RunProgress { card, text });
@@ -234,10 +251,12 @@ impl PreparedRun {
         report.progress = progress;
         report.blocked = blocked;
         report.gate_log = gate_log;
-        report.changed_files = self
-            .worktrees
-            .changed_files(&request.cwd, &self.config.repo.base_branch)
-            .unwrap_or_default();
+        if self.card_folder.is_none() {
+            report.changed_files = self
+                .worktrees
+                .changed_files(&request.cwd, &self.config.repo.base_branch)
+                .unwrap_or_default();
+        }
         match result {
             Ok(result) => {
                 match &result.outcome {
@@ -307,23 +326,30 @@ impl Engine {
             let session = run.session_id.clone().ok_or_else(|| {
                 invalid(format!("card #{card} has no stored session to resume. Fix: start a new run after tearing this one down."))
             })?;
-            resume_from = Some((run.worktree.clone().unwrap_or_default(), session));
+            resume_from = Some((run.worktree.clone().unwrap_or_default(), Some(session)));
         } else {
-            if !matches!(found.phase, Phase::Ready | Phase::Building) {
+            if !self.state.is_building(found) {
                 return Err(invalid(format!(
-                    "card #{card} must be in Ready or Building to run. Fix: move it there first."
+                    "card #{card} must be in an agent phase to run. Fix: move it to one first."
                 )));
             }
-            if existing.is_some() {
-                return Err(invalid(format!(
-                    "card #{card} already has a worktree. Fix: resume the run, or tear it down first."
-                )));
+            match existing {
+                // A card queued for a later agent phase carries on in the worktree it has.
+                Some(run) if found.waiting => {
+                    resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
+                }
+                Some(_) => {
+                    return Err(invalid(format!(
+                        "card #{card} already has a worktree. Fix: resume the run, or tear it down first."
+                    )));
+                }
+                None => {}
             }
         }
 
         let config = self.card_config(card, repo)?;
         let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
-            Some(r) if resume => (r.cost_usd, r.turns),
+            Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),
             _ => (0.0, 0),
         };
         if resume {
@@ -339,7 +365,17 @@ impl Engine {
             }
         }
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
-        let policy = gate_policy(card, &config, &gates);
+        let mut policy = gate_policy(card, &config, &gates);
+        // A Project without Git: one folder per Card, and the guard keeps each Card in its own.
+        let card_folder = self.is_card_folder_project(repo).then(|| crate::ports::card_folder(repo, card));
+        if card_folder.is_some() {
+            policy.card_folder = card_folder.clone();
+            policy.cards_root = Some(crate::ports::cards_root(repo));
+        }
+        if let Ok(flow) = self.card_workflow(card, repo) {
+            let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
+            policy.tools = here.or(flow.build_phase()).map(|p| p.tools.clone()).unwrap_or_default();
+        }
         // A resumed session already has the skill's instructions; only a new build invokes it.
         let skill = config.agent.build_skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty());
         let mut prompt = prompt.unwrap_or_else(|| match skill {
@@ -347,7 +383,9 @@ impl Engine {
             _ => self.default_prompt(card, &config),
         });
         if !resume {
-            if let Some(extra) = self.card_workflow(card, repo)?.phase("Building").and_then(|p| p.prompt.clone()) {
+            let flow = self.card_workflow(card, repo)?;
+            let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
+            if let Some(extra) = here.or(flow.build_phase()).and_then(|p| p.prompt.clone()) {
                 prompt.push_str(&format!("\n\n{extra}\n"));
             }
         }
@@ -377,9 +415,7 @@ impl Engine {
             p.feedback = None;
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-            if c.phase == Phase::Ready {
-                c.phase = Phase::Building;
-            }
+            c.waiting = false;
             c.status = Status::Running;
         }
         let record = next.runs.entry(card).or_default();
@@ -401,6 +437,8 @@ impl Engine {
             config,
             agent: self.ports.agent.clone(),
             worktrees: self.ports.worktrees.clone(),
+            folders: self.ports.folders.clone(),
+            card_folder,
             resume: resume_from,
             database: database_name(card),
             spent_cost,
@@ -446,14 +484,16 @@ impl Engine {
         record.reason = reason.clone();
         if let Some(info) = &report.worktree {
             record.worktree = Some(info.path.clone());
-            record.branch = Some(info.branch.clone());
+            record.branch = Some(info.branch.clone()).filter(|b| !b.is_empty());
         }
         if let Some(result) = &report.result {
             if result.session_id.is_some() {
                 record.session_id = result.session_id.clone();
             }
             if result.cost_usd > 0.0 {
-                record.cost_usd = result.cost_usd;
+                // A new session in the card's worktree starts its own count; a resumed one carries on.
+                let new_session = prepared.resume.as_ref().is_some_and(|(_, s)| s.is_none());
+                record.cost_usd = if new_session { prepared.spent_cost + result.cost_usd } else { result.cost_usd };
             }
             record.turns = prepared.spent_turns + result.turns;
         }
@@ -494,6 +534,15 @@ impl Engine {
                 })
                 .collect();
         }
+        if let (Some(folder), None) = (&prepared.card_folder, &report.failure) {
+            // No Git: keep what the run left, so a bad revision can be undone.
+            let at = self.ports.clock.now_unix();
+            match self.ports.folders.snapshot(folder, at, "After a run") {
+                Ok(Some(v)) => self.record(&mut next, card, TimelineKind::VersionKept, format!("Version {} kept: the run changed the folder", v.id)),
+                Ok(None) => {}
+                Err(e) => self.record(&mut next, card, TimelineKind::VersionKept, format!("Could not keep a version of the folder: {e}")),
+            }
+        }
         if report.cap_reason.is_some() {
             self.record(&mut next, card, TimelineKind::RunCapReached, reason.clone().unwrap_or_default());
         }
@@ -517,12 +566,24 @@ impl Engine {
             .state
             .cards
             .iter()
-            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
         if !finished {
             return Ok(None);
         }
-        self.dispatch(crate::Command::MoveCard { card, to: Phase::Proving, by: crate::Mover::Agent })?;
+        let Some(next) = self.state.cards.iter().find(|c| c.id == card).map(|c| self.state.next_dest(c)) else { return Ok(None) };
+        let leaves_to_checks = self
+            .state
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .and_then(|c| self.state.flow_of(c))
+            .and_then(|f| f.phase(next.phase.as_str()))
+            .is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+        if !leaves_to_checks || self.state.cards.iter().any(|c| c.id == card && self.state.leaves_waiting(c)) {
+            return Ok(None);
+        }
+        self.dispatch(crate::Command::MoveCard { card, to: next.phase, by: crate::Mover::Agent })?;
         self.prepare_proving(card, repo).map(Some)
     }
 
@@ -534,7 +595,7 @@ impl Engine {
             .state
             .cards
             .iter()
-            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.proving.get(&card).is_some_and(|p| p.feedback.is_some())
             && self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.session_id.is_some());
         if !sent_back {
@@ -594,6 +655,11 @@ impl Engine {
                 "card #{card} is running. Fix: stop it before tearing it down."
             )));
         }
+        if self.is_card_folder_project(repo) {
+            return Err(EngineError::Invalid(format!(
+                "card #{card} works in its own folder, which holds its work. Fix: the board never deletes a Card's folder; remove it yourself if you no longer need it."
+            )));
+        }
         let config = self.project_config(repo)?;
         let path = run.worktree.clone().unwrap_or_default();
         let database = run.database.clone().unwrap_or_else(|| database_name(card));
@@ -616,6 +682,46 @@ impl Engine {
         Ok(vec![Event::RunTornDown { card }])
     }
 
+    /// Put the Card's folder back to a kept version. The folder as it is now is kept first.
+    pub(crate) fn restore_version(
+        &mut self,
+        next: &mut BoardState,
+        card: CardId,
+        repo: &str,
+        version: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        let invalid = |m: String| EngineError::Invalid(m);
+        if !self.is_card_folder_project(repo) {
+            return Err(invalid("versions are kept for folders without Git. Fix: a Git project keeps its history in Git.".into()));
+        }
+        let run = next
+            .runs
+            .get(&card)
+            .filter(|r| r.worktree.is_some())
+            .ok_or_else(|| invalid(format!("card #{card} has no folder yet. Fix: start a run first.")))?;
+        if run.state == RunState::Running {
+            return Err(invalid(format!("card #{card} is running. Fix: stop it before restoring a version.")));
+        }
+        let folder = run.worktree.clone().unwrap_or_default();
+        let folders = self.ports.folders.clone();
+        if !folders.versions(&folder)?.iter().any(|v| v.id == version) {
+            return Err(invalid(format!("card #{card} has no version {version}. Fix: pick one from its list of versions.")));
+        }
+        let at = self.ports.clock.now_unix();
+        folders.snapshot(&folder, at, &format!("Before restoring {version}"))?;
+        folders.restore(&folder, version)?;
+        self.record(next, card, TimelineKind::VersionRestored, format!("Restored version {version}. Every version is still kept."));
+        Ok(vec![Event::VersionRestored { card, version: version.to_string() }])
+    }
+
+    /// The kept versions of a Card's folder, newest first. Empty when it has none.
+    pub fn card_versions(&self, card: CardId, repo: &str) -> Result<Vec<crate::FolderVersion>, EngineError> {
+        match self.state.runs.get(&card).and_then(|r| r.worktree.as_deref()) {
+            Some(folder) if self.is_card_folder_project(repo) => self.ports.folders.versions(folder),
+            _ => Ok(vec![]),
+        }
+    }
+
     /// The project config with this card's own caps applied.
     pub(crate) fn card_config(&self, card: CardId, repo: &str) -> Result<ProjectConfig, EngineError> {
         let mut config = self.project_config(repo)?;
@@ -625,10 +731,13 @@ impl Engine {
         }
         // The card's workflow wins over the project file for what it states.
         let workflow = self.card_workflow(card, repo)?;
-        if let Some(skill) = workflow.phase("Building").and_then(|p| p.skill.clone()) {
+        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
+        let agent = here.filter(|p| p.step == crate::workflow::StepType::Agent && !workflow.is_plan(workflow.index_of(&p.name).unwrap_or(0)));
+        if let Some(skill) = agent.or(workflow.build_phase()).and_then(|p| p.skill.clone()) {
             config.agent.build_skill = Some(skill);
         }
-        if let Some(retries) = workflow.phase("Proving").and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
+        let checks = here.filter(|p| p.step == crate::workflow::StepType::Checks);
+        if let Some(retries) = checks.or(workflow.checks_phase()).and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
             config.limits.retries = retries;
         }
         Ok(config)
@@ -636,10 +745,25 @@ impl Engine {
 
     /// The workflow this card's labels pick.
     pub(crate) fn card_workflow(&self, card: CardId, repo: &str) -> Result<Workflow, EngineError> {
+        self.card_workflow_named(card, repo).map(|(_, w)| w)
+    }
+
+    /// The card's Workflow with its name in the file.
+    pub(crate) fn card_workflow_named(&self, card: CardId, repo: &str) -> Result<(String, Workflow), EngineError> {
         let file = self.project_workflows(repo)?;
         let labels = self.state.github.issues.get(&card).map(|m| m.labels.as_slice()).unwrap_or_default();
-        let (_, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
-        Ok(workflow.clone())
+        if let Some(t) = self.state.test_cards.get(&card) {
+            return file.workflows.get(&t.workflow).cloned().map(|w| (t.workflow.clone(), w)).ok_or_else(|| {
+                EngineError::Invalid(format!("the Workflow {} is no longer in this project. Fix: remove the test Card.", t.workflow))
+            });
+        }
+        if let Some(name) = self.state.scheduled_cards.get(&card) {
+            if let Some(w) = file.workflows.get(name) {
+                return Ok((name.clone(), w.clone()));
+            }
+        }
+        let (name, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
+        Ok((name.to_string(), workflow.clone()))
     }
 
     fn default_prompt(&self, card: CardId, config: &ProjectConfig) -> String {

@@ -16,7 +16,7 @@ fn ready(fakes: &Fakes, id: u64) {
     state.cards.push(Card {
         id,
         title: format!("card {id}"),
-        phase: Phase::Ready,
+        phase: Phase::new("Building"), waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
         created_at: 0,
@@ -32,6 +32,23 @@ fn ready(fakes: &Fakes, id: u64) {
             state: PlanState::Approved,
             notes: vec![],
             approved_at: Some(1),
+        },
+    );
+}
+
+/// A plan waiting for the founder, for a card in the plan phase.
+fn proposed_plan(fakes: &Fakes, id: u64) {
+    fakes.store.saved.lock().unwrap().plans.insert(
+        id,
+        Plan {
+            summary: "s".into(),
+            proof_kinds: vec![ProofKind::None],
+            criteria: Default::default(),
+            split: Default::default(),
+            pr_group: vec![id],
+            state: PlanState::Proposed,
+            notes: vec![],
+            approved_at: None,
         },
     );
 }
@@ -114,7 +131,7 @@ fn check_pass_rate_counts_passed_over_passed_or_failed_and_ignores_skipped() {
     fakes.worktrees.script_check("cargo test", false, "1 failed");
     let mut engine = Engine::new(fakes.ports(D0 + 10)).unwrap();
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Proving, by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     assert_eq!(engine.activity().check_pass_rate, None);
 
     engine.dispatch(Command::RunProving { card: 1, repo: "/repo".into() }).unwrap();
@@ -136,12 +153,13 @@ fn time_per_phase_and_the_average_from_inbox_to_shipped_come_from_the_timelines(
     // Connected, so the ideas get real issue numbers (1, 2) rather than local ids.
     step(900, Command::ConnectRepo { repo: "me/app".into() });
     step(1_000, Command::CaptureIdea { title: "one".into() });
-    step(1_600, Command::MoveCard { card: 1, to: Phase::Planning, by: Mover::Founder });
-    step(2_600, Command::MoveCard { card: 1, to: Phase::Building, by: Mover::Founder });
-    step(8_200, Command::MoveCard { card: 1, to: Phase::Shipped, by: Mover::Founder });
+    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Planning"), by: Mover::Founder });
+    proposed_plan(&fakes, 1);
+    step(2_600, Command::ApprovePlan { card: 1 });
+    step(8_200, Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder });
     // A second card that shipped in 1 000 seconds, and a third still in Inbox.
     step(10_000, Command::CaptureIdea { title: "two".into() });
-    step(11_000, Command::MoveCard { card: 2, to: Phase::Shipped, by: Mover::Founder });
+    step(11_000, Command::MoveCard { card: 2, to: Phase::done(), by: Mover::Founder });
     step(12_000, Command::CaptureIdea { title: "three".into() });
     // Cards with no run or proving are not in the per-card list, so read the first one's time
     // through an agent-run-free path: its phases are on the activity once it has any run.
@@ -163,21 +181,22 @@ fn a_cards_wall_time_in_each_phase_is_listed_with_its_spend() {
         state.cards.push(Card {
             id: 1,
             title: "card 1".into(),
-            phase: Phase::Inbox,
+            phase: Phase::inbox(),
             status: Status::Idle,
             kind: CardKind::Idea,
-            created_at: 1_000,
+            created_at: 1_000, ..Default::default()
         });
     }
     let step = |now: u64, command: Command| {
         let mut engine = Engine::new(fakes.ports(now)).unwrap();
         engine.dispatch(command).unwrap();
     };
-    step(1_600, Command::MoveCard { card: 1, to: Phase::Planning, by: Mover::Founder });
-    step(2_600, Command::MoveCard { card: 1, to: Phase::Building, by: Mover::Founder });
+    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Planning"), by: Mover::Founder });
+    proposed_plan(&fakes, 1);
+    step(2_600, Command::ApprovePlan { card: 1 });
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["x"], 0.4, 3));
     step(3_000, Command::StartRun { card: 1, repo: "/repo".into(), prompt: None });
-    step(8_200, Command::MoveCard { card: 1, to: Phase::Proving, by: Mover::Founder });
+    step(8_200, Command::MoveCard { card: 1, to: Phase::new("Proving"), by: Mover::Founder });
     let engine = Engine::new(fakes.ports(9_000)).unwrap();
 
     let card = &engine.activity().cards[0];
@@ -185,10 +204,10 @@ fn a_cards_wall_time_in_each_phase_is_listed_with_its_spend() {
     assert_eq!(
         card.phase_secs,
         vec![
-            PhaseTime { phase: Phase::Inbox, secs: 600 },
-            PhaseTime { phase: Phase::Planning, secs: 1_000 },
-            PhaseTime { phase: Phase::Building, secs: 5_600 },
-            PhaseTime { phase: Phase::Proving, secs: 800 },
+            PhaseTime { phase: Phase::inbox(), secs: 600 },
+            PhaseTime { phase: Phase::new("Planning"), secs: 1_000 },
+            PhaseTime { phase: Phase::new("Building"), secs: 5_600 },
+            PhaseTime { phase: Phase::new("Proving"), secs: 800 },
         ]
     );
     assert_eq!(card.cost_usd, 0.4);
@@ -203,10 +222,10 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
         state.cards.push(Card {
             id: 1,
             title: "card 1".into(),
-            phase: Phase::Planning,
+            phase: Phase::new("Planning"),
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, ..Default::default()
         });
     }
     let draft = PlanDraft { summary: "s".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![], ..Default::default() };
@@ -218,4 +237,27 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
 
     assert_eq!(activity.spend.today, 0.1);
     assert_eq!(activity.cards[0].agent_runs, 1);
+}
+
+#[test]
+fn activity_follows_a_teams_own_phase_names() {
+    let fakes = Fakes::new();
+    fakes.repo.put(
+        "workflow.toml",
+        "version = 1\ndefault = \"studio\"\n\n[workflows.studio]\n\n\
+         [[workflows.studio.phases]]\nname = \"Sketching\"\nstep = \"agent\"\n\n\
+         [[workflows.studio.phases]]\nname = \"Sign-off\"\nstep = \"approval\"\n",
+    );
+    let step = |now: u64, command: Command| {
+        let mut engine = Engine::new(fakes.ports(now)).unwrap();
+        engine.dispatch(command).unwrap();
+    };
+    step(900, Command::ConnectRepo { repo: "me/app".into() });
+    step(1_000, Command::CaptureIdea { title: "poster".into() });
+    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Sketching"), by: Mover::Founder });
+    step(2_600, Command::MoveCard { card: 1, to: Phase::new("Sign-off"), by: Mover::Founder });
+    step(4_600, Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder });
+    let engine = Engine::new(fakes.ports(5_000)).unwrap();
+
+    assert_eq!(engine.activity().avg_inbox_to_shipped_secs, Some(3_600));
 }

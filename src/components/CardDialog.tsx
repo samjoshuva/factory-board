@@ -1,6 +1,6 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ExternalLink, Link2, Play, RotateCcw, Send, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,12 +13,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { GateNotice } from "@/components/Decisions";
+import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanPanel } from "@/components/PlanPanel";
 import { ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
+import { VersionsPanel } from "@/components/VersionsPanel";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
-import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { phaseLabel, useBoard, type Stage } from "@/lib/board";
 import { cardLink, closeCard, useRoute } from "@/lib/route";
 import { useCardPage } from "@/lib/useCardPage";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,7 @@ const STATES: { value: CriterionState; label: string; tone: string }[] = [
 
 const KIND_LABEL: Record<string, string> = {
   moved: "Moved",
+  wait_ended: "Wait ended",
   move_refused: "Refused",
   captured: "Captured",
   imported: "Imported",
@@ -44,6 +47,8 @@ const KIND_LABEL: Record<string, string> = {
   run_progress: "Progress",
   run_ended: "Run ended",
   run_cap_reached: "Cap reached",
+  version_kept: "Version kept",
+  version_restored: "Restored",
   gate_blocked: "Blocked",
   gate_decision: "Decision",
   plan_drafted: "Plan",
@@ -61,6 +66,8 @@ const KIND_LABEL: Record<string, string> = {
   pull_request_warning: "PR warning",
   merge_gate_approved: "Gate approved",
   pull_request_merged: "Merged",
+  saved_to_folder: "Saved to folder",
+  save_held: "Save held",
   merge_refused: "Merge refused",
   changes_requested: "Changes asked",
   caps_changed: "Cap changed",
@@ -68,8 +75,6 @@ const KIND_LABEL: Record<string, string> = {
   autopilot: "Autopilot",
   recovered: "Recovered",
 };
-
-const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
 
 const heading = "font-mono text-xs uppercase tracking-widest text-muted-foreground";
 
@@ -132,6 +137,7 @@ function isRecovered(page: Page): boolean {
 function RecoveryBanner({ page }: { page: Page }) {
   const actions = useActions();
   const { card } = page;
+  const stage = useBoard().stage(card);
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
@@ -140,7 +146,7 @@ function RecoveryBanner({ page }: { page: Page }) {
   };
   let body: React.ReactNode;
   let buttons: React.ReactNode = null;
-  if (card.phase === "building") {
+  if (stage === "building") {
     body = "The app closed while the agent was building. Nothing was lost: the work and the agent's session are saved. Resume continues where it stopped; Restart starts the build again from the plan.";
     buttons = (
       <>
@@ -152,14 +158,14 @@ function RecoveryBanner({ page }: { page: Page }) {
         </Button>
       </>
     );
-  } else if (card.phase === "proving") {
+  } else if (stage === "proving") {
     body = "The app closed while the Checks ran. Nothing was lost. Proving has no session to resume, so run it again; the earlier results stay on the card.";
     buttons = (
       <Button size="sm" disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
         <RotateCcw /> Run Proving again
       </Button>
     );
-  } else if (card.phase === "planning") {
+  } else if (stage === "planning") {
     body = "The app closed while the planning agent worked. Nothing was lost; planning simply runs again.";
     buttons = (
       <Button size="sm" disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
@@ -167,7 +173,7 @@ function RecoveryBanner({ page }: { page: Page }) {
       </Button>
     );
   } else {
-    body = "The app closed while this ran. Nothing was lost. The board has no command to restart a run in this phase; move the card back to Building or Planning with the Phase field, then start it from there.";
+    body = "The app closed while this ran. Nothing was lost. The board has no command to restart a run in this phase; move the card back to an earlier phase with the Phase field, then start it from there.";
   }
   return (
     <section aria-label="Recovered after the app closed" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
@@ -215,17 +221,131 @@ function CapBanner({ page }: { page: Page }) {
   );
 }
 
-function stoppedAtCap(page: Page): boolean {
-  if (page.card.phase !== "building" || page.card.status !== "needs_you") return false;
+function stoppedAtCap(page: Page, stage: Stage): boolean {
+  if (stage !== "building" || page.card.status !== "needs_you") return false;
   const last = [...page.timeline].reverse().find((e) => e.kind.type === "run_cap_reached" || e.kind.type === "run_started");
   return last?.kind.type === "run_cap_reached";
 }
 
 /** Sent back from a pull request, and no run started since. */
-function awaitingRework(page: Page): boolean {
-  if (page.card.phase !== "building" || page.card.status !== "idle") return false;
+function awaitingRework(page: Page, stage: Stage): boolean {
+  if (stage !== "building" || page.card.status !== "idle") return false;
   const last = [...page.timeline].reverse().find((e) => e.kind.type === "changes_requested" || e.kind.type === "run_started");
   return last?.kind.type === "changes_requested";
+}
+
+function TestCardBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  if (!page.test_workflow) return null;
+  return (
+    <section aria-label="Test card" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-info-border bg-status-info-muted px-4 py-3">
+      <p className="text-sm">
+        <Badge variant="outline" className="mr-2">Test</Badge>
+        This Card is trying the {page.test_workflow} workflow. Nothing it does is delivered: no pull request, no merge, nothing sent. It is left out of Activity.
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          const ok = await actions.removeTestCard(page.card.id);
+          setBusy(false);
+          if (ok) closeCard();
+        }}
+      >
+        <Trash2 /> Remove test Card
+      </Button>
+    </section>
+  );
+}
+
+function WorkflowUpdateBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const update = page.workflow_update;
+  if (!update) return null;
+  const same = update.lands_in === page.card.phase;
+  return (
+    <section aria-label="Newer workflow version" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
+      <p className="text-sm">
+        The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it
+        {same ? <> and stays in {update.lands_in}.</> : <> and lands in {update.lands_in}.</>}
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await actions.useCurrentWorkflow(page.card.id);
+          setBusy(false);
+        }}
+      >
+        <RefreshCw /> Move to the new version
+      </Button>
+    </section>
+  );
+}
+
+/** A card waiting on a person's task: what to do, and the button that marks it done. */
+function TaskPanel({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const task = page.task;
+  if (!task) return null;
+  return (
+    <section aria-label="Your task" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
+      <h3 className={heading}>Your task: {task.phase}</h3>
+      <p className="whitespace-pre-wrap text-sm">{task.instructions || "No instructions were written for this task."}</p>
+      <div>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await actions.completeTask(page.card.id);
+            setBusy(false);
+          }}
+        >
+          <Check /> Mark done
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** A card waiting on something from outside: what, and the button that ends the wait. */
+function WaitPanel({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const wait = page.waiting_for;
+  if (!wait) return null;
+  return (
+    <section aria-label="Waiting" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
+      <h3 className={heading}>Waiting: {wait.phase}</h3>
+      <p className="whitespace-pre-wrap text-sm">{wait.description || "Nothing was said about what this waits for."}</p>
+      {wait.file && (
+        <p className="text-xs text-muted-foreground">
+          It also ends when <span className="font-mono">{wait.file}</span> appears in this card's folder.
+        </p>
+      )}
+      <div>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await actions.completeWait(page.card.id);
+            setBusy(false);
+          }}
+        >
+          <Check /> Mark done
+        </Button>
+      </div>
+    </section>
+  );
 }
 
 function ReworkBanner({ page }: { page: Page }) {
@@ -323,19 +443,21 @@ function PromoteIdea({ page }: { page: Page }) {
 function Fields({ page }: { page: Page }) {
   const { card } = page;
   const board = useBoard();
+  // The phases of the board's Workflow, and the card's own when it is in one of another.
+  const phases = [...new Set([...(board.kanban?.columns.map((c) => c.phase) ?? []), card.phase])];
   const proved = page.criteria.filter((c) => c.state === "proved" || c.state === "not_applicable").length;
   const rows: [string, React.ReactNode][] = [
     ["Kind", <KindChip key="k" kind={card.kind} />],
     [
       "Phase",
-      <Select key="p" value={card.phase} onValueChange={(v) => void board.move(card.id, v as Phase)}>
+      <Select key="p" value={card.phase} onValueChange={(v) => void board.move(card.id, v)}>
         <SelectTrigger aria-label="Phase" className="h-8 w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {PHASES.map((p) => (
+          {phases.map((p) => (
             <SelectItem key={p} value={p}>
-              {PHASE_LABEL[p]}
+              {p}
             </SelectItem>
           ))}
         </SelectContent>
@@ -380,6 +502,7 @@ function BodySkeleton() {
 
 function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: number) => void }) {
   const { page, error, reload } = useCardPage(cardId, { pollMs: 4000 });
+  const board = useBoard();
   if (!page) {
     return error ? (
       <div className="p-5">
@@ -390,19 +513,26 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
     );
   }
   const { card } = page;
+  const stage = board.stage(card);
   const waiting = page.timeline.length;
   // A card waiting on a proving decision shows that panel first, with the other founder decisions.
-  const decidingProof = card.phase === "proving" && card.status === "needs_you";
+  const decidingProof = stage === "proving" && card.status === "needs_you";
   return (
     <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="flex min-w-0 flex-col gap-6">
         {isRecovered(page) && <RecoveryBanner page={page} />}
-        {stoppedAtCap(page) && <CapBanner page={page} />}
-        {awaitingRework(page) && <ReworkBanner page={page} />}
+        {stoppedAtCap(page, stage) && <CapBanner page={page} />}
+        {awaitingRework(page, stage) && <ReworkBanner page={page} />}
+        <TestCardBanner page={page} />
+        <WorkflowUpdateBanner page={page} />
+        <TaskPanel page={page} />
+        <PhaseProofPanel page={page} />
+        <WaitPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />
         <PullRequestPanel page={page} />
+        <VersionsPanel page={page} />
         {decidingProof && <ProvingPanel page={page} />}
         {card.kind === "retro" && page.retro && (
           <section aria-label="Retro report" className="flex flex-col gap-3">
@@ -508,7 +638,7 @@ export function CardDialog() {
                 {page && (
                   <>
                     <KindChip kind={page.card.kind} />
-                    <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{PHASE_LABEL[page.card.phase]}</span>
+                    <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{phaseLabel(page.card)}</span>
                     <StatusDot status={page.card.status} />
                     <Age createdAt={page.card.created_at} />
                     <GateNotice page={page} />

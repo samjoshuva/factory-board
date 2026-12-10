@@ -16,10 +16,21 @@ import type {
   LoginStart,
   MorningReview,
   NeedsYou,
+  PhaseSummary,
+  PhaseCommands,
+  SecretStatus,
+  WorkflowOutline,
+  WorkflowImportPreview,
+  WorkflowTemplate,
+  PhaseChange,
+  ShapeChange,
+  PhaseField,
+  WorkflowSummary,
   Phase,
   RepoLabel,
   SpecProgress,
   SyncSnapshot,
+  StepType,
   SyncStatus,
   TimelineEntry,
   TimelineKind,
@@ -27,7 +38,9 @@ import type {
 import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, type Rec } from "./seed";
 
-const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
+/** What the demo's board logic calls a card's place; the phase names come from the Workflow, a waiting card is "ready". */
+type Place = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
+const ORDER: Place[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
 
 const clone = <T>(value: T): T => structuredClone(value);
 const delay = <T>(value: T, ms = 90): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), ms));
@@ -62,9 +75,389 @@ export function createMock() {
   let projectFile =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
 
-  const defaultWorkflow = 'version = 1\ndefault = "software"\n\n[workflows.software]\n\n[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n';
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
+
+  /** The default Workflow's phases (name and step) read from its text, the way the engine reads the file. */
+  const workflowPhases = (): { name: string; step: StepType }[] => {
+    const fallback: { name: string; step: StepType }[] = [
+      { name: "Planning", step: "agent" },
+      { name: "Building", step: "agent" },
+      { name: "Proving", step: "checks" },
+      { name: "Review", step: "approval" },
+      { name: "Merge", step: "deliver" },
+    ];
+    const found: { name: string; step: StepType }[] = [];
+    let current: Partial<{ name: string; step: StepType }> | null = null;
+    const flush = () => {
+      if (current?.name && current.step) found.push({ name: current.name, step: current.step });
+    };
+    for (const line of (workflowFile ?? "").split("\n")) {
+      const text = line.trim();
+      if (/^\[\[workflows\.[^\]]+\.phases\]\]$/.test(text)) {
+        flush();
+        current = {};
+      } else if (text.startsWith("[")) {
+        flush();
+        current = null;
+      } else if (current) {
+        const kv = /^(name|step)\s*=\s*"([^"]*)"/.exec(text);
+        if (kv?.[1] === "name") current.name = kv[2];
+        if (kv?.[1] === "step") current.step = kv[2] as StepType;
+      }
+    }
+    flush();
+    // The board runs five phases: agent, agent, checks, approval, deliver. Anything else is the built-in one.
+    const shape = found.map((f) => f.step).join();
+    return shape === "agent,agent,checks,approval,deliver" ? found : fallback;
+  };
+  // `?demo=workflows` adds a second Workflow ("docs") with its own columns and cards, and one card
+  // whose labels match both Workflows (refused, but visible in every Inbox).
+  const pausedSchedules = new Set<string>();
+  const demoWorkflows = new URLSearchParams(location.search).get("demo") === "workflows";
+  const docsCards = new Set<number>();
+  const conflictCards = new Set<number>();
+  const WAIT_WORDS = "The March bank statement.";
+  const DOCS_COLUMNS: { name: string; step: StepType | null; plan: boolean; phase: string; waiting_for?: string }[] = [
+    { name: "Inbox", step: null, plan: false, phase: "Inbox" },
+    { name: "Draft", step: "agent", plan: false, phase: "Draft" },
+    { name: "Legal check", step: "task", plan: false, phase: "Legal check" },
+    { name: "Bank statement", step: "wait", plan: false, phase: "Bank statement", waiting_for: WAIT_WORDS },
+    { name: "Sign off", step: "approval", plan: false, phase: "Sign off" },
+    { name: "Done", step: null, plan: false, phase: "Done" },
+  ];
+  const CONFLICT_REASON =
+    'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
+  const SOFTWARE_TEMPLATE =
+    'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
+    '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n\n' +
+    '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\n\n' +
+    '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
+    '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
+    '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+  const SEO_ARTICLE_TEMPLATE =
+    'version = 1\ndefault = "seo-article"\n\n[workflows.seo-article]\nagent = "claude"\nlabels = ["article", "seo"]\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Drafting"\nstep = "agent"\nprompt = "The card is the brief: topic, audience, target keyword and length. Write the article in article.md in your folder: one H1 title, a short intro, H2 sections, a closing call to action, and a meta description of at most 155 characters on the last line. Use plain words and name your sources. If a note from the writer is attached, change the draft to answer it."\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Checking"\nstep = "checks"\nproject_checks = false\nchecklist = """\n- The title names the target keyword\n- The meta description is at most 155 characters\n- Every section answers the brief for its audience\n- Every claim or figure names a source\n- The length is within what the brief asked for\n"""\non_fail = { back_to = "Drafting", retries = 2 }\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Approval"\nstep = "approval"\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Save"\nstep = "deliver"\nsave_to_folder = true\n';
+  const TEMPLATES = [
+    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: SOFTWARE_TEMPLATE },
+    { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: SEO_ARTICLE_TEMPLATE },
+  ];
+  /** Add a Template to the text the way the engine does: a free name, nothing else touched, no taken label. */
+  const addTemplate = (text: string, id: string) => {
+    const t = TEMPLATES.find((x) => x.id === id);
+    if (!t) throw new Error(`there is no template "${id}".`);
+    if (!text.trim()) return { text: t.text, workflow: id, dropped_labels: [] as string[] };
+    const names = new Set(outlineOf(text).workflows.map((w) => w.name));
+    let name = id;
+    for (let n = 2; names.has(name); n++) name = `${id}-${n}`;
+    const body = t.text.slice(t.text.indexOf("[workflows.")).replaceAll(`workflows.${id}`, `workflows.${name}`);
+    return { text: `${text.trimEnd()}\n\n# From the ${id} template.\n${body}`, workflow: name, dropped_labels: [] as string[] };
+  };
+  /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
+  const defaultWorkflowFull = (): string => {
+    const software =
+      'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
+      '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n\n' +
+      '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\n\n' +
+      '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
+      '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
+      '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+    const docs =
+      '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\n\n' +
+      '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
+      '[[workflows.docs.phases]]\nname = "Bank statement"\nstep = "wait"\nprompt = "The March bank statement."\nfile = "statement.pdf"\n\n' +
+      '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
+    return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
+  };
+  /** Read a workflow file's phases the way the engine's outline does (a small reader, not a TOML parser). */
+  const outlineOf = (text: string): WorkflowOutline => {
+    const found = new Map<string, WorkflowSummary>();
+    let dflt = "";
+    let phase: PhaseSummary | null = null;
+    let owner: WorkflowSummary | null = null;
+    type Over = { workflow: string; phase: string; keys: Record<string, string> };
+    let over = null as Over | null;
+    const overrides: Over[] = [];
+    const schedLines = new Map<string, Record<string, string>>();
+    let sched = null as Record<string, string> | null;
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      const phaseHead = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+      const head = /^\[workflows\.([^.\]]+)\]$/.exec(line);
+      const overHead = /^\[workflows\.([^.\]]+)\.override\.([^\]]+)\]$/.exec(line);
+      if (overHead) {
+        over = { workflow: overHead[1], phase: overHead[2], keys: {} };
+        overrides.push(over);
+        phase = null;
+        owner = null;
+      } else if (/^\[workflows\.([^.\]]+)\.schedule\]$/.test(line)) {
+        owner = found.get(/^\[workflows\.([^.\]]+)/.exec(line)![1]) ?? null;
+        if (owner) schedLines.set(owner.name, {});
+        sched = owner ? schedLines.get(owner.name)! : null;
+        phase = null;
+        over = null;
+      } else if (head) {
+        sched = null;
+        owner = { name: head[1], is_default: false, labels: [], base: null, schedule: null, phases: [] };
+        found.set(head[1], owner);
+        phase = null;
+        over = null;
+      } else if (phaseHead) {
+        owner = found.get(phaseHead[1]) ?? null;
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, prompt: null, editable: [], problems: [] };
+        owner?.phases.push(phase);
+      } else if (phase) {
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (!kv) continue;
+        if (kv[1] === "name") phase.name = kv[2].replace(/"/g, "");
+        if (kv[1] === "step") {
+          phase.step = kv[2].replace(/"/g, "") as StepType;
+          phase.waits ||= phase.step === "approval" || phase.step === "deliver" || phase.step === "task" || phase.step === "wait";
+        }
+        if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
+        if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "file") phase.file = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "on_fail") {
+          const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
+          const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
+          if (back) phase.on_fail = { back_to: back[1], retries: retries ? Number(retries[1]) : null };
+        }
+      } else if (sched) {
+        const kv = /^(\w+)\s*=\s*"?([^"]*)"?$/.exec(line);
+        if (kv) sched[kv[1]] = kv[2];
+      } else if (over) {
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (kv) over.keys[kv[1]] = kv[2];
+      } else if (owner) {
+        const base = /^base\s*=\s*"([^"]*)"/.exec(line);
+        if (base) owner.base = base[1];
+        if (line.startsWith("labels")) owner.labels = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+      } else {
+        const d = /^default\s*=\s*"([^"]*)"/.exec(line);
+        if (d) dflt = d[1];
+      }
+    }
+    // A Workflow with a base takes the base's phases and applies its overrides, marking what differs.
+    const problemsFound: string[] = [];
+    const done = new Set<string>();
+    const resolve = (w: WorkflowSummary, trail: string[]) => {
+      if (done.has(w.name) || !w.base) return;
+      const base = found.get(w.base);
+      if (!base) return void problemsFound.push(`workflow "${w.name}" is based on "${w.base}", which is not a workflow in this file.`);
+      if (trail.includes(w.base)) return void problemsFound.push(`these workflows are based on each other in a loop: "${w.name}", "${w.base}".`);
+      resolve(base, [...trail, w.name]);
+      done.add(w.name);
+      w.phases = base.phases.map((p) => ({ ...p, changed: [] }));
+      for (const o of overrides.filter((x) => x.workflow === w.name)) {
+        const p = w.phases.find((x) => x.name === o.phase);
+        if (!p) {
+          problemsFound.push(`workflow "${w.name}" overrides phase "${o.phase}", which its base "${w.base}" does not have.`);
+          continue;
+        }
+        p.changed = Object.keys(o.keys);
+        if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
+        if (o.keys.wait) p.waits = o.keys.wait === "true";
+        if (p.step === "approval" || p.step === "deliver" || p.step === "task" || p.step === "wait") p.waits = true;
+      }
+    };
+    for (const w of found.values()) resolve(w, []);
+    // A schedule shows its next date: the first date, or one period after now.
+    const PERIOD_DAYS = { daily: 1, weekly: 7, monthly: 30 } as const;
+    for (const [name, s] of schedLines) {
+      const every = (s.every ?? "weekly") as keyof typeof PERIOD_DAYS;
+      const first = s.starts ? Date.parse(s.starts) / 1000 : Math.floor(Date.now() / 1000) + PERIOD_DAYS[every] * 86400;
+      let next = first;
+      while (next * 1000 <= Date.now()) next += PERIOD_DAYS[every] * 86400;
+      found.get(name)!.schedule = { every, title: s.title ?? "", paused: pausedSchedules.has(name), next_due: next };
+    }
+    const list = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+    for (const w of list) w.is_default = w.name === dflt;
+    const problems = !/^\s*version\s*=\s*1\s*$/m.test(text)
+      ? ["version is not known. Fix: set version = 1."]
+      : !found.has(dflt)
+        ? [`default workflow "${dflt}" is not defined. Fix: name one of the workflows.`]
+        : problemsFound;
+    for (const w of list) {
+      w.phases.forEach((ph, i) => {
+        ph.editable = w.base ? [] : EDITABLE[ph.step];
+        if (!ph.name.trim()) ph.problems!.push("the name is empty.");
+        if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
+        if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
+        if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
+      });
+    }
+    const onPhases = list.flatMap((w) => w.phases.flatMap((ph) => ph.problems!.map((x) => `workflow "${w.name}", phase "${ph.name}": ${x}`)));
+    return {
+      on_disk: workflowFile !== null,
+      workflows: problems.length ? [] : list,
+      problems: [...problems, ...(problems.length ? [] : onPhases)],
+      file_problems: problems,
+    };
+  };
+  const EDITABLE: Record<StepType, PhaseField[]> = {
+    agent: ["name", "skill", "prompt", "wait"],
+    checks: ["name", "return_to", "retries"],
+    approval: ["name", "prompt"],
+    task: ["name", "prompt"],
+    wait: ["name", "prompt", "file"],
+    deliver: ["name"],
+  };
+  /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
+  const editText = (text: string, workflow: string, index: number, change: PhaseChange): string => {
+    const out = outlineOf(text).workflows.find((w) => w.name === workflow)?.phases[index];
+    if (!out) throw new Error("there is no such phase in this file.");
+    const field = change.field;
+    if (!out.editable?.includes(field)) throw new Error(`phase "${out.name}" does not use that setting: its step type does not.`);
+    if (field === "retries" && !out.on_fail) throw new Error("a retry limit needs a phase to go back to. Fix: pick the return phase first.");
+    const lines = text.split("\n");
+    let seen = -1;
+    let start = -1;
+    let end = lines.length;
+    lines.forEach((l, i) => {
+      const t = l.trim();
+      if (start >= 0 && i > start && end === lines.length && t.startsWith("[")) end = i;
+      if (start < 0 && t === `[[workflows.${workflow}.phases]]` && ++seen === index) start = i;
+    });
+    const set = (key: string, line: string | null) => {
+      let at = -1;
+      for (let i = start + 1; i < end; i++) if (new RegExp(`^${key}\\s*=`).test(lines[i].trim())) at = i;
+      if (at >= 0) lines.splice(at, 1, ...(line ? [line] : []));
+      else if (line) {
+        let ins = end;
+        while (ins > start + 1 && !lines[ins - 1].trim()) ins--;
+        lines.splice(ins, 0, line);
+      }
+    };
+    const q = (s: string) => JSON.stringify(s);
+    const route = (back: string, retries: number | null) => `on_fail = { back_to = ${q(back)}${retries != null ? `, retries = ${retries}` : ""} }`;
+    switch (change.field) {
+      case "name": {
+        const name = change.value.trim();
+        set("name", `name = ${q(name)}`);
+        const here = outlineOf(text).workflows.find((w) => w.name === workflow)!.phases;
+        if (here.some((ph) => ph.on_fail?.back_to === out.name)) {
+          for (let i = start; i < lines.length; i++) {
+            if (/^on_fail\s*=/.test(lines[i].trim()) && lines[i].includes(q(out.name))) lines[i] = lines[i].replace(q(out.name), q(name));
+          }
+        }
+        break;
+      }
+      case "skill":
+      case "file":
+      case "prompt":
+        set(change.field, change.value?.trim() ? `${change.field} = ${q(change.value.trim())}` : null);
+        break;
+      case "wait":
+        set("wait", change.value ? "wait = true" : null);
+        break;
+      case "return_to":
+        set("on_fail", change.value ? route(change.value, out.on_fail?.retries ?? null) : null);
+        break;
+      case "retries":
+        set("on_fail", route(out.on_fail!.back_to, change.value));
+        break;
+    }
+    return lines.join("\n");
+  };
+  /** Add, remove or move whole phases in the text: a small line editor, as the engine's is. */
+  const reshapeText = (text: string, workflow: string, change: ShapeChange): string => {
+    const w = outlineOf(text).workflows.find((x) => x.name === workflow);
+    if (!w) throw new Error(`there is no workflow "${workflow}" in this file.`);
+    if (w.base) throw new Error(`workflow "${workflow}" takes its phases from "${w.base}". Fix: edit "${w.base}", or change this one with an override in the text view.`);
+    const lines = text.split("\n");
+    const head = `[[workflows.${workflow}.phases]]`;
+    const starts = lines.flatMap((l, i) => (l.trim() === head ? [i] : []));
+    if (starts.length !== w.phases.length) throw new Error("cannot find every phase in the text. Fix: edit it in the text view.");
+    const isHeader = (l: string) => l.trim().startsWith("[") && !/^\[workflows\.[^\]]*\.phases\./.test(l.trim());
+    const blocks = starts.map((a, n) => {
+      let b = n + 1 < starts.length ? starts[n + 1] : lines.length;
+      for (let i = a + 1; i < b; i++) if (isHeader(lines[i]) && lines[i].trim() !== head) b = i;
+      while (b > a + 1 && !lines[b - 1].trim()) b--;
+      return { a, b, lines: lines.slice(a, b) };
+    });
+    const list = blocks.map((b) => b.lines);
+    const count = list.length;
+    const bad = (n: number) => new Error(`workflow "${workflow}" has no phase ${n + 1}.`);
+    if (change.change === "add") {
+      const at = change.at ?? (w.phases[count - 1]?.step === "deliver" ? count - 1 : count);
+      if (at > count) throw new Error(`workflow "${workflow}" has no position ${at + 1}.`);
+      const label = { agent: "New agent phase", checks: "New checks phase", approval: "New approval phase", task: "New task phase", wait: "New wait phase", deliver: "New delivery phase" }[change.step];
+      let name = label;
+      for (let n = 2; w.phases.some((p) => p.name === name); n++) name = `${label} ${n}`;
+      const extra = change.step === "checks" ? ["project_checks = true"] : change.step === "deliver" ? ["pull_request = true"] : [];
+      list.splice(at, 0, [head, `name = ${JSON.stringify(name)}`, `step = ${JSON.stringify(change.step)}`, ...extra]);
+    } else if (change.change === "remove") {
+      if (change.phase >= count) throw bad(change.phase);
+      list.splice(change.phase, 1);
+    } else {
+      if (change.from >= count) throw bad(change.from);
+      if (change.to >= count) throw bad(change.to);
+      list.splice(change.to, 0, ...list.splice(change.from, 1));
+    }
+    const out: string[] = [...lines.slice(0, blocks[0].a)];
+    list.forEach((b, i) => out.push(...(i ? [""] : []), ...b));
+    const rest = lines.slice(blocks[count - 1].b);
+    if (rest.length && rest[0].trim()) out.push("");
+    return [...out, ...rest].join("\n");
+  };
+  /** Commands a person approved, by Workflow, phase and exact text: a changed command is a new one. */
+  const approvedCommands = new Set<string>();
+  /** Names of secrets a person stored; the mock keeps no values at all. */
+  const storedSecrets = new Set<string>();
+  /** The commands of each checks or deliver phase in a workflow file, read the way the engine does. */
+  const commandsOf = (text: string): PhaseCommands[] => {
+    const out: PhaseCommands[] = [];
+    let workflow = "";
+    let phase: { name: string; step: StepType; commands: string[] } | null = null;
+    const flush = () => {
+      if (phase && phase.commands.length)
+        out.push({
+          workflow,
+          phase: phase.name,
+          step: phase.step,
+          commands: phase.commands.map((command) => ({ command, approved: approvedCommands.has(`${workflow}\n${phase!.name}\n${command}`) })),
+        });
+    };
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+      if (head) {
+        flush();
+        workflow = head[1];
+        phase = { name: "", step: "agent", commands: [] };
+      } else if (phase) {
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (kv?.[1] === "name") phase.name = kv[2].replace(/"/g, "");
+        if (kv?.[1] === "step") phase.step = kv[2].replace(/"/g, "") as StepType;
+        if (kv?.[1] === "commands") phase.commands = [...kv[2].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+      }
+    }
+    flush();
+    return out;
+  };
+  const PLACE_OF_STEP: Place[] = ["planning", "building", "proving", "review", "shipped"];
+  const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => [
+    { name: "Inbox", step: null, plan: false, phase: "Inbox", place: "inbox" },
+    ...workflowPhases().map((p, i) => ({ ...p, plan: i === 0, phase: p.name, place: PLACE_OF_STEP[i] })),
+    { name: "Done", step: null, plan: false, phase: "Done", place: "shipped" },
+  ];
+  /** The demo's place for a card, from its phase name and whether it waits. */
+  /** Names a started card still holds from an older version of the file, and the place they stood for. */
+  const retired = new Map<string, Place>();
+  const ph = (c: Pick<Card, "id" | "phase" | "waiting">): Place => {
+    if (docsCards.has(c.id) || conflictCards.has(c.id)) {
+      return c.phase === "Inbox" ? "inbox" : c.phase === "Draft" ? "building" : c.phase === "Sign off" ? "review" : "shipped";
+    }
+    if (c.waiting) return "ready";
+    return columnDefs().find((d) => d.name === c.phase)?.place ?? retired.get(c.phase) ?? "inbox";
+  };
+  /** The Workflow's name for a place. */
+  const nm = (p: Place) => columnDefs().find((d) => d.place === (p === "ready" ? "building" : p))?.name ?? p;
+  const phaseLabel = (phase: string) => phase;
 
   // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
   const t0 = nowSec();
@@ -93,23 +486,27 @@ export function createMock() {
   const statusListeners = new Set<(s: AutopilotStatus) => void>();
   const needsListeners = new Set<(n: NeedsYou) => void>();
 
+  /** Files the demo "saved", by destination folder, so a second save to the same place asks first. */
+  const savedFiles = new Map<string, string[]>();
   const get = (id: number): Rec => {
     const r = recs.get(id);
     if (!r) throw new Error(`Card #${id} does not exist on this board`);
     return r;
   };
+  const folderDemo = new URLSearchParams(location.search).get("demo") === "folder";
   const log = (r: Rec, kind: TimelineKind, text: string, delivered = true) => {
     r.timeline.push({ at: nowSec(), kind, text, delivered });
   };
-  const place = (r: Rec, phase: Phase, status: Card["status"]) => {
-    r.card.phase = phase;
+  const place = (r: Rec, at: Place, status: Card["status"]) => {
+    r.card.phase = nm(at);
+    r.card.waiting = at === "ready";
     r.card.status = status;
     readyOrder = readyOrder.filter((id) => id !== r.card.id);
-    if (phase === "ready") readyOrder.push(r.card.id);
+    if (at === "ready") readyOrder.push(r.card.id);
   };
-  const create = (partial: Omit<Card, "id" | "created_at">, over: Partial<Rec> = {}, fixedId?: number): Rec => {
+  const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting"> & { phase: Place }, over: Partial<Rec> = {}, fixedId?: number): Rec => {
     const id = fixedId ?? nextId++;
-    const card: Card = { ...partial, id, created_at: nowSec() };
+    const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec() };
     const r: Rec = {
       card,
       criteria: [],
@@ -126,10 +523,26 @@ export function createMock() {
       ...over,
     };
     recs.set(id, r);
-    if (card.phase === "ready") readyOrder.push(id);
+    if (card.waiting) readyOrder.push(id);
     return r;
   };
   const cards = () => [...recs.values()].map((r) => r.card);
+  if (demoWorkflows) {
+    const writing = create({ title: "Write the onboarding guide", kind: "idea", status: "idle", phase: "inbox" });
+    const drafting = create({ title: "Draft the release notes", kind: "idea", status: "idle", phase: "inbox" });
+    drafting.card.phase = "Draft";
+    const review = create({ title: "Edit the pricing page copy", kind: "idea", status: "idle", phase: "inbox" });
+    review.card.phase = "Sign off";
+    const legal = create({ title: "Review the pricing terms", kind: "idea", status: "idle", phase: "inbox" });
+    legal.card.phase = "Legal check";
+    docsCards.add(legal.card.id);
+    const statement = create({ title: "Close the March books", kind: "idea", status: "idle", phase: "inbox" });
+    statement.card.phase = "Bank statement";
+    docsCards.add(statement.card.id);
+    const both = create({ title: "Tidy the changelog", kind: "idea", status: "idle", phase: "inbox" });
+    [writing, drafting, review].forEach((r) => docsCards.add(r.card.id));
+    conflictCards.add(both.card.id);
+  }
 
   // A running card keeps reporting progress, so the activity panel has something live to show.
   const progress = [
@@ -142,7 +555,7 @@ export function createMock() {
   let tick = 0;
   setInterval(() => {
     for (const r of recs.values()) {
-      if (r.card.status !== "running" || r.card.phase !== "building") continue;
+      if (r.card.status !== "running" || ph(r.card) !== "building") continue;
       // While autopilot drives the board its own tick reports progress.
       if (ap.enabled) continue;
       log(r, { type: "run_progress" }, progress[tick % progress.length]);
@@ -150,6 +563,10 @@ export function createMock() {
     tick += 1;
   }, 7000);
 
+  /** A docs card sitting in the person's task phase: the agent and Autopilot never move it on. */
+  const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
+  /** A docs card in the wait phase: it waits for a file or a person, and no run starts. */
+  const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
   const review = (): MorningReview => {
     const all = cards();
     const taken = new Set<number>();
@@ -158,12 +575,12 @@ export function createMock() {
       list.forEach((c) => taken.add(c.id));
       return list;
     };
-    const needs_you = pick((c) => c.status === "needs_you");
+    const needs_you = pick((c) => c.status === "needs_you" || taskOf(c) !== null);
     const failed = pick((c) => c.status === "failed");
-    const inbox_ideas = pick((c) => c.phase === "inbox" && c.kind === "idea" && c.status === "idle");
-    const ready = readyOrder.map((id) => recs.get(id)!.card).filter((c) => !taken.has(c.id) && c.phase === "ready");
+    const inbox_ideas = pick((c) => ph(c) === "inbox" && c.kind === "idea" && c.status === "idle");
+    const ready = readyOrder.map((id) => recs.get(id)!.card).filter((c) => !taken.has(c.id) && ph(c) === "ready");
     ready.forEach((c) => taken.add(c.id));
-    const in_review = pick((c) => c.phase === "review" && c.status === "idle");
+    const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
     return clone({ needs_you, failed, inbox_ideas, ready, running, in_review });
   };
@@ -180,7 +597,7 @@ export function createMock() {
     if (ap.did.length > 20) ap.did.shift();
   };
 
-  const activeSlots = () => cards().filter((c) => c.status === "running" && (c.phase === "building" || c.phase === "proving")).length;
+  const activeSlots = () => cards().filter((c) => c.status === "running" && (ph(c) === "building" || ph(c) === "proving")).length;
 
   const whyWaiting = (r: Rec): string => {
     if (r.pending) return `Blocked at a gate: ${r.pending.action}. Your decision resumes the run.`;
@@ -189,7 +606,7 @@ export function createMock() {
       return last ? last.text : "A run failed.";
     }
     if (r.plan?.state === "proposed") return "Its plan waits for your approval.";
-    if (r.card.phase === "proving") {
+    if (ph(r.card) === "proving") {
       const open = unprovedOf(r);
       return open.length > 0
         ? `Ready to send to review, but criteria ${open.map((c) => c.number).join(", ")} are not proved.`
@@ -241,7 +658,7 @@ export function createMock() {
     const all = [...recs.values()];
 
     // Proving that was running finishes; the card then waits for the founder to send it to review.
-    for (const r of all.filter((x) => x.card.phase === "proving" && x.card.status === "running")) {
+    for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "running")) {
       const number = (r.proving?.runs.length ?? 0) + 1;
       r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] };
       r.proving.runs.push({
@@ -249,6 +666,7 @@ export function createMock() {
         at: nowSec(),
         checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
         proofs: [],
+        checklist: [],
         passed: true,
         explanation: null,
       });
@@ -260,7 +678,7 @@ export function createMock() {
     }
 
     // Building cards report progress, and a clean finished build moves to Proving (the agent edge).
-    for (const r of all.filter((x) => x.card.phase === "building" && x.card.status === "running" && !touched.has(x.card.id))) {
+    for (const r of all.filter((x) => ph(x.card) === "building" && x.card.status === "running" && !touched.has(x.card.id))) {
       const n = (buildTicks.get(r.card.id) ?? 0) + 1;
       buildTicks.set(r.card.id, n);
       if (n < BUILD_TICKS) {
@@ -272,13 +690,13 @@ export function createMock() {
       ledger.push({ card: r.card.id, at: nowSec(), kind: "build", cost: 0.4 + 0.07 * n, turns: 14 + 3 * n, secs: Math.max(1, nowSec() - started) });
       log(r, { type: "run_ended" }, "The build finished cleanly.");
       place(r, "proving", "idle");
-      log(r, { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent.");
+      log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
       did(r, "moved_to_proving", "Autopilot moved this to Proving because the build finished cleanly.");
       touched.add(r.card.id);
     }
 
     // Proving starts for builds that have not been proved yet.
-    for (const r of all.filter((x) => x.card.phase === "proving" && x.card.status === "idle" && !touched.has(x.card.id))) {
+    for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "idle" && !touched.has(x.card.id))) {
       if (activeSlots() >= CONCURRENCY) break;
       r.card.status = "running";
       log(r, { type: "proving_started" }, "Proving started: running the Checks.");
@@ -292,7 +710,7 @@ export function createMock() {
       const r = get(id);
       if (r.card.kind !== "ticket" || touched.has(id)) continue;
       place(r, "building", "running");
-      log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
+      log(r, { type: "moved", from: nm("building"), to: nm("building"), by: "agent" }, `Started in ${nm("building")} by the agent.`);
       buildTicks.set(id, 0);
       log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
       log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
@@ -301,7 +719,7 @@ export function createMock() {
     }
 
     // A Ticket in Planning with no plan gets one drafted; approving it stays with the founder.
-    for (const r of all.filter((x) => x.card.phase === "planning" && x.card.kind === "ticket" && x.card.status === "idle" && !x.plan)) {
+    for (const r of all.filter((x) => ph(x.card) === "planning" && x.card.kind === "ticket" && x.card.status === "idle" && !x.plan)) {
       r.plan = {
         summary: "Read the affected modules, change them in two steps, and add a test for each criterion.",
         proof_kinds: ["behaviour_or_data"],
@@ -335,15 +753,18 @@ export function createMock() {
     const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
     const today0 = dayStart(now);
     const sum = (list: LedgerEntry[]) => Math.round(list.reduce((n, e) => n + e.cost, 0) * 100) / 100;
-    const week = ledger.filter((e) => e.at >= today0 - 6 * DAY);
-    const all = [...recs.values()];
+    // A test Card is left out of every figure.
+    const all = [...recs.values()].filter((r) => !r.testWorkflow);
+    const mine = new Set(all.map((r) => r.card.id));
+    const led = ledger.filter((e) => mine.has(e.card));
+    const week = led.filter((e) => e.at >= today0 - 6 * DAY);
     type Moved = Extract<TimelineKind, { type: "moved" }>;
 
     const cardsAct = all
       .map((r) => {
-        const mine = ledger.filter((e) => e.card === r.card.id);
+        const mine = led.filter((e) => e.card === r.card.id);
         const moves = r.timeline.filter((e) => e.kind.type === "moved");
-        const trail: { phase: Phase; from: number }[] = [];
+        const trail: { phase: string; from: number }[] = [];
         if (moves.length === 0) trail.push({ phase: r.card.phase, from: r.card.created_at });
         else {
           trail.push({ phase: (moves[0].kind as Moved).from, from: r.card.created_at });
@@ -369,13 +790,13 @@ export function createMock() {
       const inDay = (t: number) => t >= start && t < start + DAY;
       return {
         day: new Date(start * 1000).toISOString().slice(0, 10),
-        agent_runs: ledger.filter((e) => inDay(e.at)).length,
+        agent_runs: led.filter((e) => inDay(e.at)).length,
         proving_runs: all.reduce((n, r) => n + (r.proving?.runs.filter((x) => inDay(x.at)).length ?? 0), 0),
       };
     });
 
     const results = all.flatMap((r) => r.proving?.runs.flatMap((x) => x.checks) ?? []).filter((c) => c.status !== "skipped");
-    const shipped = all.filter((r) => r.card.phase === "shipped" && (r.card.kind === "idea" || r.card.kind === "ticket"));
+    const shipped = all.filter((r) => ph(r.card) === "shipped" && (r.card.kind === "idea" || r.card.kind === "ticket"));
     const spans = shipped.flatMap((r) => {
       const end = [...r.timeline].reverse().find((e) => e.kind.type === "pull_request_merged")?.at;
       return end ? [end - r.card.created_at] : [];
@@ -391,7 +812,7 @@ export function createMock() {
           started_at: [...r.timeline].reverse().find((e) => e.kind.type === "run_started" || e.kind.type === "proving_started")?.at ?? null,
           progress: r.timeline.filter((e) => e.kind.type === "run_progress").slice(-3).map((e) => e.text),
         })),
-      spend: { today: sum(ledger.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(ledger) },
+      spend: { today: sum(led.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(led) },
       cards: cardsAct,
       runs_per_day,
       check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
@@ -407,8 +828,13 @@ export function createMock() {
       setTimeout(() => {
         ledger.push({ card, at: nowSec(), kind: "build", cost: 0.35, turns: 13, secs: 4 });
         log(r, { type: "run_ended" }, "The build finished cleanly.");
+        if (folderDemo) {
+          const v = { id: `v${(r.versions?.length ?? 0) + 1}`, at: nowSec(), label: "After a run" };
+          (r.versions ??= []).push(v);
+          log(r, { type: "version_kept" }, `Version ${v.id} kept: the run changed the folder`);
+        }
         place(r, "proving", "idle");
-        log(r, { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent.");
+        log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
       }, 4000);
       return delay(undefined);
     },
@@ -481,7 +907,35 @@ export function createMock() {
       r.plan.state = "approved";
       r.plan.approved_at = nowSec();
       place(r, "ready", "idle");
-      log(r, { type: "plan_approved" }, "You approved the plan. The card is Ready.");
+      log(r, { type: "plan_approved" }, `You approved the plan. The card is waiting in ${nm("building")}.`);
+      return delay(undefined);
+    },
+    completeTask: async (card) => {
+      const r = get(card);
+      const task = taskOf(r.card);
+      if (!task) throw new Error(`Card #${card} is not in a person's task. Fix: only a card waiting on a task can be marked done.`);
+      const to = "Bank statement";
+      r.card.phase = to;
+      log(r, { type: "task_done", phase: task.phase }, `You marked the task in ${task.phase} done. Moved to ${to}.`);
+      return delay(undefined, 60);
+    },
+    completeWait: async (card) => {
+      const r = get(card);
+      const wait = waitOf(r.card);
+      if (!wait) throw new Error(`Card #${card} is not in a wait. Fix: only a card waiting on something can be marked done.`);
+      const to = "Sign off";
+      r.card.phase = to;
+      log(r, { type: "wait_ended", phase: wait.phase, file: null }, `You marked the wait in ${wait.phase} done. Moved to ${to}.`);
+      return delay(undefined, 60);
+    },
+    useCurrentWorkflow: async (card) => {
+      const r = get(card);
+      const update = r.workflowUpdate;
+      if (!update) throw new Error("This card already follows the current version");
+      const from = r.card.phase;
+      r.card.phase = update.lands_in;
+      r.workflowUpdate = null;
+      log(r, { type: "moved", from, to: update.lands_in, by: "founder" }, `You moved this card to the newer version of ${update.workflow}: ${from} to ${update.lands_in}`);
       return delay(undefined);
     },
     denyPlan: async (card, note) => {
@@ -538,7 +992,7 @@ export function createMock() {
         if (started.length >= 2) break;
         const r = get(id);
         place(r, "building", "running");
-        log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
+        log(r, { type: "moved", from: nm("building"), to: nm("building"), by: "agent" }, `Started in ${nm("building")} by the agent.`);
         log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
         log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
         started.push(id);
@@ -557,6 +1011,7 @@ export function createMock() {
           at: nowSec(),
           checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
           proofs: [],
+          checklist: [],
           passed: true,
           explanation: null,
         });
@@ -574,11 +1029,36 @@ export function createMock() {
       }
       if (unproved.length > 0) log(r, { type: "unproved_approved" }, `You approved criteria ${unproved.map((c) => c.number).join(", ")} without proof.`);
       place(r, "review", "idle");
-      log(r, { type: "moved", from: "proving", to: "review", by: "founder" }, "Sent to Review by you.");
+      log(r, { type: "moved", from: nm("proving"), to: nm("review"), by: "founder" }, `Sent to ${nm("review")} by you.`);
+      return delay(undefined);
+    },
+    setSchedulePaused: async (_repo, workflow, paused) => {
+      if (paused) pausedSchedules.add(workflow);
+      else pausedSchedules.delete(workflow);
+      return delay(undefined);
+    },
+    startTestCard: async (_repo, workflow) => {
+      const r = create({ title: `Test: ${workflow}`, kind: "ticket", phase: "inbox", status: "idle" }, {
+        testWorkflow: workflow,
+        criteria: [{ number: 1, text: "The Card moves through every phase of the Workflow", state: "pending", evidence: null }],
+      });
+      log(r, { type: "captured" }, `Test Card for the ${workflow} Workflow. Nothing it does is delivered.`);
+      return delay(undefined, 150);
+    },
+    removeTestCard: async (card) => {
+      const r = get(card);
+      if (!r.testWorkflow) throw new Error("That card is not a test Card, so it cannot be removed this way");
+      recs.delete(card);
+      readyOrder = readyOrder.filter((id) => id !== card);
       return delay(undefined);
     },
     openPullRequest: async (card) => {
       const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay(undefined);
+      }
       const id = nextId++;
       const review = create(
         { title: `Pull request #${id}: ${r.card.title}`, kind: "review", phase: "review", status: "idle" },
@@ -616,6 +1096,11 @@ export function createMock() {
     },
     mergePullRequest: async (card) => {
       const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay([{ type: "delivery_skipped" }]);
+      }
       if (!r.pr) throw new Error("This card has no pull request");
       if (r.gated.length > 0 && !r.gateApproved) {
         log(r, { type: "merge_refused" }, "GitHub refused the merge: required status check has not passed.");
@@ -632,11 +1117,48 @@ export function createMock() {
       }
       return delay([{ type: "pull_request_merged" }]);
     },
+    restoreVersion: async (card, _repo, version) => {
+      const r = get(card);
+      const list = (r.versions ??= []);
+      if (!list.some((v) => v.id === version)) throw new Error(`Card #${card} has no version ${version}. Fix: pick one from its list of versions.`);
+      if (r.card.status === "running") throw new Error(`Card #${card} is running. Fix: stop it before restoring a version.`);
+      list.push({ id: `v${list.length + 1}`, at: nowSec(), label: `Before restoring ${version}` });
+      log(r, { type: "version_restored" }, `Restored version ${version}. Every version is still kept.`);
+      return delay(undefined);
+    },
+    saveToFolder: async (card, _repo, folder, overwrite) => {
+      const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay([{ type: "delivery_skipped" }]);
+      }
+      if (!r.savesToFolder || r.card.phase !== nm("review")) {
+        throw new Error(`Card #${card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Workflow that saves to a folder.`);
+      }
+      const where = (folder ?? r.saveFolder ?? "").trim();
+      if (!where) throw new Error("No folder is chosen to save to. Fix: choose the folder you want the work saved in.");
+      if (!where.startsWith("/") || where.includes("..")) throw new Error(`${where} cannot be the destination: it is not a full folder path. Fix: choose another folder.`);
+      const files = ["post.md", "images/cover.png"];
+      const taken = savedFiles.get(where) ?? [];
+      const existing = files.filter((f) => taken.includes(f));
+      if (existing.length > 0 && !overwrite) {
+        log(r, { type: "save_held" }, `Nothing was saved to ${where}: ${existing.join(", ")} would be replaced. Say yes to replace them.`);
+        return delay([{ type: "save_needs_yes", existing }]);
+      }
+      savedFiles.set(where, files);
+      r.saveFolder = where;
+      log(r, { type: "saved_to_folder" }, `Saved ${files.length} file(s) to ${where}: ${files.join(", ")}`);
+      place(r, "shipped", "idle");
+      return delay([{ type: "saved_to_folder", files }]);
+    },
     proofBytes: async () => delay(null, 10),
     proofText: async (_card, _run, name) => delay(`$ ${name}\n(demo data: the full log is not stored)`, 10),
     cardPage: async (card) => {
       const r = get(card);
       const page: CardPage = pageOf(r);
+      page.task = taskOf(r.card);
+      page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       return delay(clone(page), 110);
     },
@@ -655,6 +1177,15 @@ export function createMock() {
     },
     addComment: async (card, text) => {
       log(get(card), { type: "comment" }, text, false);
+      return delay(undefined);
+    },
+    overrideChecklist: async (card, run, item, note) => {
+      const r = get(card);
+      const entry = r.proving?.runs.find((x) => x.number === run)?.checklist.find((x) => x.number === item);
+      if (!entry || entry.status !== "failed") throw new Error(`Checklist item ${item} did not fail`);
+      if (!note.trim()) throw new Error("An override needs a note saying why.");
+      entry.overridden = { note: note.trim(), at: nowSec() };
+      log(r, { type: "proof_recorded" }, `You overrode checklist item ${item} "${entry.item}" of run ${run}: ${note.trim()}`);
       return delay(undefined);
     },
     setCriterion: async (card, number, state: CriterionState, evidence) => {
@@ -684,15 +1215,162 @@ export function createMock() {
     checkWorkflow: async () =>
       delay(
         new URLSearchParams(window.location.search).get("demo") === "badworkflow"
-          ? 'workflow "bug": the board cannot run a workflow\'s own commands or checklist yet.'
+          ? 'workflow "bug": the board cannot show named proof files yet.'
           : null,
         30,
       ),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
-    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflow, on_disk: workflowFile !== null }, 80),
+    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null }, 80),
+    workflowOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),
+    editWorkflowText: async (text, workflow, phase, change) => {
+      try {
+        return await delay(editText(text, workflow, phase, change), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
+    editWorkflowShape: async (text, workflow, change) => {
+      try {
+        return await delay(reshapeText(text, workflow, change), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
+    workflowTemplates: async () =>
+      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases })), 30),
+    addWorkflowFromTemplate: async (text, template) => {
+      try {
+        return await delay(addTemplate(text, template), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
+    workflowOutline: async () => {
+      const bad = new URLSearchParams(window.location.search).get("demo") === "badworkflow";
+      const out = outlineOf(workflowFile ?? defaultWorkflowFull());
+      return delay(
+        bad ? { ...out, problems: ['workflow "bug": the board cannot show named proof files yet.'] } : out,
+        80,
+      );
+    },
+    commandApprovals: async () => delay(commandsOf(workflowFile ?? ""), 60),
+    approveCommands: async (_repo, workflow, phase, commands) => {
+      const shown = commandsOf(workflowFile ?? "").find((p) => p.workflow === workflow && p.phase === phase);
+      if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
+        throw new Error(`the commands of phase "${phase}" are not what you were shown: workflow.toml changed. Fix: reload and read them again.`);
+      }
+      for (const c of commands) approvedCommands.add(`${workflow}\n${phase}\n${c}`);
+      return delay([{ type: "commands_approved", workflow, phase, commands }], 60);
+    },
+    secrets: async () => {
+      const found = new Map<string, SecretStatus>();
+      let workflow = "";
+      let phase = "";
+      for (const raw of (workflowFile ?? "").split("\n")) {
+        const line = raw.trim();
+        const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+        if (head) {
+          workflow = head[1];
+          phase = "";
+          continue;
+        }
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (kv?.[1] === "name") phase = kv[2].replace(/"/g, "");
+        if (kv?.[1] === "secrets") {
+          for (const m of kv[2].matchAll(/"([^"]+)"/g)) {
+            const own = found.get(m[1]) ?? { name: m[1], stored: storedSecrets.has(m[1]), used_by: [] };
+            own.used_by.push(`${workflow} / ${phase}`);
+            found.set(m[1], own);
+          }
+        }
+      }
+      return delay([...found.values()], 40);
+    },
+    setSecret: async (_repo, name, value) => {
+      if (!value.trim()) throw new Error(`the secret "${name}" is empty. Fix: enter its value.`);
+      storedSecrets.add(name);
+      return delay([{ type: "secret_stored", name }], 40);
+    },
+    removeSecret: async (_repo, name) => {
+      storedSecrets.delete(name);
+      return delay([{ type: "secret_removed", name }], 40);
+    },
+    exportWorkflow: async (_folder, workflow) => {
+      const text = workflowFile ?? defaultWorkflowFull();
+      const mine = (l: string) => l === `[workflows.${workflow}]` || l.startsWith(`[[workflows.${workflow}.`);
+      const out: string[] = [];
+      let keep = false;
+      for (const raw of text.split("\n")) {
+        const l = raw.trim();
+        if (l.startsWith("[")) keep = mine(l);
+        if (keep) out.push(raw);
+      }
+      if (!out.length) throw new Error(`this project has no workflow "${workflow}". Fix: pick one from the Workflow view.`);
+      return delay(`version = 1\ndefault = "${workflow}"\n\n${out.join("\n").trim()}\n`, 40);
+    },
+    previewWorkflowImport: async (_folder, text): Promise<WorkflowImportPreview> => {
+      const mineText = workflowFile ?? defaultWorkflowFull();
+      const mine = outlineOf(mineText).workflows;
+      const theirs = outlineOf(text).workflows;
+      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [] };
+      if (!/^\s*version\s*=\s*1\s*$/m.test(text) || theirs.length === 0) {
+        return delay({ ...empty, problems: ["this is not a workflow file. Fix: choose a file saved with Share."] }, 30);
+      }
+      if (theirs.length > 1) {
+        return delay({ ...empty, problems: [`the file holds ${theirs.length} workflows. Fix: a shared file holds one Workflow; share them one at a time.`] }, 30);
+      }
+      const w = theirs[0];
+      const problems: string[] = [];
+      w.phases.forEach((p, i) => {
+        if (p.step === "deliver" && w.phases[i - 1]?.step !== "approval")
+          problems.push(`workflow "${w.name}", phase "${p.name}": a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.`);
+      });
+      const cmds = commandsOf(text);
+      return delay(
+        {
+          workflow: w.name,
+          labels: w.labels,
+          phases: w.phases.map((p) => ({ phase: p.name, step: p.step, commands: cmds.find((c) => c.phase === p.name)?.commands.map((c) => c.command) ?? [] })),
+          name_taken: mine.some((m) => m.name === w.name),
+          label_conflicts: w.labels.flatMap((label) => {
+            const owner = mine.find((m) => m.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
+            return owner ? [{ label, workflow: owner.name }] : [];
+          }),
+          problems,
+        },
+        40,
+      );
+    },
+    importWorkflow: async (_repo, text, name, withoutLabels) => {
+      const preview = await engine.previewWorkflowImport("", text);
+      if (preview.problems.length) throw new Error(preview.problems.join("\n"));
+      const target = name?.trim() || preview.workflow!;
+      if (outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.some((w) => w.name === target))
+        throw new Error(`a workflow named "${target}" already exists in this project. Fix: import it under another name; nothing was changed.`);
+      if (!withoutLabels && preview.label_conflicts.length)
+        throw new Error(
+          `${preview.label_conflicts.map((c) => `label "${c.label}" is already used by workflow "${c.workflow}"`).join("; ")}. Fix: import it without its labels; nothing was changed.`,
+        );
+      let body = text.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`workflows.${preview.workflow}`, `workflows.${target}`);
+      if (withoutLabels) body = body.replace(/^labels\s*=.*\n/m, "");
+      workflowFile = `${(workflowFile ?? defaultWorkflowFull()).trimEnd()}\n\n${body.trim()}\n`;
+      return delay([{ type: "workflow_imported", repo: _repo, workflow: target }], 60);
+    },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
+      // A card that has started keeps the version it started with: it holds its old phase name and
+      // the card page offers to move it. A card in the Inbox or Done takes the new names.
+      const before = [...recs.values()].map((r) => ({ r, at: ph(r.card), name: r.card.phase }));
       workflowFile = text;
+      for (const { r, at, name } of before) {
+        const started = at !== "inbox" && at !== "shipped";
+        if (started && nm(at) !== name) {
+          retired.set(name, at);
+          r.workflowUpdate = { workflow: "software", lands_in: nm(at) };
+        } else {
+          r.card.phase = nm(at);
+        }
+      }
       return delay(undefined);
     },
     saveConfig: async (_repo, text) => {
@@ -700,30 +1378,93 @@ export function createMock() {
       return delay(undefined);
     },
     morningReview: async () => delay(review(), 120),
-    kanban: async () => {
+    kanban: async (workflow) => {
+      const flows = demoWorkflows ? ["software", "docs"] : ["software"];
+      const name = workflow && flows.includes(workflow) ? workflow : "software";
       const all = cards();
+      const mine = all.filter((c) => conflictCards.has(c.id) || docsCards.has(c.id) === (name === "docs"));
+      const conflicts = [...conflictCards].map((card) => ({ card, reason: CONFLICT_REASON }));
+      if (name === "docs") {
+        return delay(
+          clone({
+            workflow: name,
+            workflows: flows,
+            columns: DOCS_COLUMNS.map((def, i) => ({
+              ...def,
+              cards: mine.filter((c) => (c.phase === "Done" ? i === DOCS_COLUMNS.length - 1 : c.phase === def.phase)),
+              waiting: [],
+            })),
+            need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
+            conflicts,
+          } satisfies Kanban),
+          120,
+        );
+      }
+      const defs = columnDefs();
+      const waiting = readyOrder.map((id) => get(id).card).filter((c) => ph(c) === "ready" && mine.includes(c));
       const k: Kanban = {
-        columns: PHASES.map((phase) => ({
-          phase,
-          cards: phase === "ready" ? readyOrder.map((id) => get(id).card).filter((c) => c.phase === "ready") : all.filter((c) => c.phase === phase),
-        })),
+        workflow: name,
+        workflows: flows,
+        columns: defs.map((def, i) => {
+          const isBuild = def.place === "building" && def.step !== null;
+          const here = mine.filter((c) => (ph(c) === "shipped" ? i === defs.length - 1 : ph(c) !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
+          return {
+            name: def.name,
+            step: def.step,
+            plan: def.plan,
+            phase: def.phase,
+            cards: isBuild ? [...here, ...waiting] : here,
+            waiting: isBuild ? waiting.map((c) => c.id) : [],
+          };
+        }),
         need_you: all.filter((c) => c.status === "needs_you").length,
+        conflicts,
       };
       return delay(clone(k), 120);
     },
     timeline: async (card): Promise<TimelineEntry[]> => delay(clone(get(card).timeline), 40),
     moveCard: async (card, to) => {
       const r = get(card);
-      if (r.card.phase === to) return delay(undefined, 30);
-      if (r.card.kind === "idea" && PHASES.indexOf(to) > PHASES.indexOf("planning")) {
-        const text = `#${card} is an idea. Promote it to a ticket with criteria before it moves past Planning.`;
-        log(r, { type: "move_refused", from: r.card.phase, to, by: "founder", reason: text }, `Refused: ${text}`);
-        throw new Error(text);
+      if (conflictCards.has(card)) throw new Error(CONFLICT_REASON.charAt(0).toUpperCase() + CONFLICT_REASON.slice(1));
+      if (docsCards.has(card)) {
+        const from = r.card.phase;
+        if (!DOCS_COLUMNS.some((d) => d.name === to)) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
+        r.card.phase = to;
+        log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
+        return delay(undefined, 60);
       }
+      const target = columnDefs().find((d) => d.name === to);
+      if (!target) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
       const from = r.card.phase;
-      place(r, to, to === "inbox" || to === "ready" || to === "review" || to === "shipped" ? "idle" : r.card.status === "running" ? "idle" : r.card.status);
+      const here = ph(r.card);
+      const refuse = (text: string) => {
+        log(r, { type: "move_refused", from, to, by: "founder", reason: text }, `Refused: ${text}`);
+        throw new Error(text);
+      };
+      if (here === "ready" && target.place === "building") {
+        place(r, "building", "running");
+        log(r, { type: "moved", from, to, by: "founder" }, `Started in ${to} by you.`);
+        return delay(undefined, 60);
+      }
+      if (from === to) return delay(undefined, 30);
+      if (r.card.kind === "idea" && ORDER.indexOf(target.place) > ORDER.indexOf("planning")) {
+        refuse(`#${card} is an idea. Promote it to a ticket with criteria before it moves past ${nm("planning")}.`);
+      }
+      let at: Place = target.place;
+      if (here === "planning" && target.place === "building") {
+        if (r.plan?.state !== "approved") {
+          refuse(`${from} to ${to} is the plan approval gate: approve the plan on the card (or plan it first)`);
+        }
+        at = "ready";
+      }
+      place(r, at, at === "inbox" || at === "ready" || at === "review" || at === "shipped" ? "idle" : r.card.status === "running" ? "idle" : r.card.status);
       log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
       return delay(undefined, 60);
+    },
+    moveToColumn: async (card, column) => {
+      const def = (docsCards.has(card) ? DOCS_COLUMNS : columnDefs())[column];
+      if (!def) throw new Error(`There is no column ${column}. Fix: choose one from the board.`);
+      return engine.moveCard(card, def.name);
     },
     specs: async () => {
       const out: SpecProgress[] = [...recs.values()]
@@ -733,7 +1474,7 @@ export function createMock() {
           return {
             id: spec.card.id,
             title: spec.card.title,
-            shipped: kids.filter((c) => c.phase === "shipped").length,
+            shipped: kids.filter((c) => ph(c) === "shipped").length,
             total: kids.length,
             children: kids,
           };
@@ -742,7 +1483,7 @@ export function createMock() {
     },
     asWrittenCandidates: async () => {
       const out = [...recs.values()]
-        .filter((r) => (r.card.phase === "inbox" || r.card.phase === "planning") && (r.card.kind === "idea" || r.card.kind === "ticket"))
+        .filter((r) => (ph(r.card) === "inbox" || ph(r.card) === "planning") && (r.card.kind === "idea" || r.card.kind === "ticket"))
         .filter((r) => r.card.status !== "running" && r.criteria.length > 0)
         .map((r) => ({ id: r.card.id, title: r.card.title, criteria: r.criteria.length, has_plan: r.plan?.state === "proposed" }))
         .sort((a, b) => a.id - b.id);
@@ -762,6 +1503,12 @@ export function createMock() {
       return delay(undefined, 150);
     },
     connectRepo: async () => delay(undefined),
+    connectFolder: async (folder) => {
+      if (!folder.trim().startsWith("/")) {
+        throw new Error(`${folder.trim()} is not a folder on this computer. Fix: choose a folder that exists.`);
+      }
+      return delay(undefined);
+    },
     inspectRepo: async (folder) => {
       const github = demoFolderSlug(folder);
       if (!folder.startsWith("/")) throw new Error(`${folder.trim()} is not a folder on this computer. Check the path and try again.`);

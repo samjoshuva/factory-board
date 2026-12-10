@@ -17,9 +17,11 @@
 
 use std::sync::Arc;
 
+use crate::checklist::ChecklistJob;
 use crate::config::ProjectConfig;
-use crate::ports::{ProofFolder, RunFolder, Worktrees};
+use crate::ports::{ProofFolder, RunFolder, RunRequest, Worktrees};
 use crate::runs::{card_env, database_name, expand};
+use crate::placement::Stage;
 use crate::{
     BoardState, CardId, CheckResult, CriterionPlan, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
     Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
@@ -82,6 +84,12 @@ pub struct PreparedProving {
     worktrees: Arc<dyn Worktrees>,
     folder: RunFolder,
     store: Arc<dyn ProofFolder>,
+    /// Run the project's `[[checks]]` and the plan's Proof (the phase says so).
+    project_checks: bool,
+    /// The phase's written checklist, scored by a second agent.
+    checklist: Option<ChecklistJob>,
+    /// The phase's own commands, every one already approved by a person. Run after the project's Checks.
+    commands: Vec<String>,
 }
 
 /// What [`PreparedProving::execute`] found, to be recorded by [`Engine::finish_proving`].
@@ -92,6 +100,10 @@ pub struct ProvingReport {
     proved: Vec<(u32, String)>,
     /// The Check that failed also fails on the base branch, so a rebuild would not help.
     fails_on_base: Option<String>,
+    /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
+    could_not_start: Option<String>,
+    /// What the guard refused the scoring agent.
+    scorer_notes: Vec<String>,
 }
 
 const LOG_TAIL_CHARS: usize = 4000;
@@ -139,12 +151,14 @@ impl PreparedProving {
             at: 0,
             checks: vec![],
             proofs: vec![],
+            checklist: vec![],
             passed: true,
             explanation: None,
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
         let mut fails_on_base = None;
+        let mut could_not_start = None;
         let unfinished = self.unfinished_work();
         let not_run = if unfinished.is_some() {
             "Not run: the work is not committed."
@@ -153,11 +167,18 @@ impl PreparedProving {
         };
         why = why.or(unfinished);
 
-        for (i, check) in self.config.checks.iter().enumerate() {
-            let command = expand(&check.command, self.card, &self.database);
+        let project: Vec<(&str, &str)> = if self.project_checks {
+            self.config.checks.iter().map(|c| (c.name.as_str(), c.command.as_str())).collect()
+        } else {
+            vec![]
+        };
+        let own = self.commands.iter().map(|c| (c.as_str(), c.as_str()));
+        let checks: Vec<(&str, &str)> = project.into_iter().chain(own).collect();
+        for (i, &(check_name, check_command)) in checks.iter().enumerate() {
+            let command = expand(check_command, self.card, &self.database);
             if why.is_some() {
                 run.checks.push(CheckResult {
-                    name: check.name.clone(),
+                    name: check_name.to_string(),
                     command,
                     status: ResultStatus::Skipped,
                     log: String::new(),
@@ -165,45 +186,62 @@ impl PreparedProving {
                 });
                 continue;
             }
+            let mut start_error = false;
             let (success, output) = match self.worktrees.run_check(&self.worktree, &command, &env) {
                 Ok(o) => (o.success, o.output),
-                Err(e) => (false, format!("The command could not be started: {e}")),
+                Err(e) => {
+                    start_error = true;
+                    (false, format!("The command could not be started: {e}"))
+                }
             };
-            let name = format!("checks/{:02}-{}.log", i + 1, slug(&check.name));
+            let name = format!("checks/{:02}-{}.log", i + 1, slug(&check_name));
             let text = format!("$ {command}\n{output}\n[{}]\n", if success { "passed" } else { "failed" });
             let (log, stored) = match self.folder.write(&name, text.as_bytes()) {
                 Ok(link) => (link, true),
                 Err(e) => (String::new(), {
-                    why = Some(format!("The log of Check \"{}\" could not be stored: {e}.", check.name));
+                    why = Some(format!("The log of Check \"{}\" could not be stored: {e}.", check_name));
                     false
                 }),
             };
             let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
             if !success && why.is_none() {
-                if self.also_fails_on_base(i, &check.name, &command, &env) {
-                    fails_on_base = Some(check.name.clone());
+                if start_error {
+                    could_not_start = Some(check_name.to_string());
+                } else if self.also_fails_on_base(i, &check_name, &command, &env) {
+                    fails_on_base = Some(check_name.to_string());
                 }
                 why = Some(format!(
                     "Check \"{}\" (`{command}`) failed. Last output: {}",
-                    check.name,
+                    check_name,
                     last_lines(&output, 5)
                 ));
             }
-            run.checks.push(CheckResult { name: check.name.clone(), command, status, log, log_tail: tail(&text, LOG_TAIL_CHARS) });
+            run.checks.push(CheckResult { name: check_name.to_string(), command, status, log, log_tail: tail(&text, LOG_TAIL_CHARS) });
         }
 
-        if why.is_none() {
+        if why.is_none() && self.project_checks {
             let (items, claimed, failure) = self.prove_all(&env);
             run.proofs = items;
             proved = claimed;
             why = failure;
+        }
+        let mut scorer_notes = vec![];
+        if let Some(job) = &self.checklist {
+            if why.is_some() {
+                run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
+            } else {
+                let scored = job.run();
+                scorer_notes = scored.notes;
+                why = scored.failure.or_else(|| crate::checklist::failure_text(&scored.results));
+                run.checklist = scored.results;
+            }
         }
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base }
+        ProvingReport { run, proved, fails_on_base, could_not_start, scorer_notes }
     }
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
@@ -359,9 +397,9 @@ impl Engine {
             .iter()
             .find(|c| c.id == card)
             .ok_or_else(|| invalid(format!("card #{card} is not on the board")))?;
-        if found.phase != Phase::Proving {
+        if self.state.stage_of(found) != Stage::Prove {
             return Err(invalid(format!(
-                "card #{card} must be in Proving to run its Checks. Fix: move it there first (the agent does this when the build is done)."
+                "card #{card} must be in a checks phase to run its Checks. Fix: move it there first (the agent does this when the build is done)."
             )));
         }
         if found.status == Status::Running {
@@ -376,6 +414,8 @@ impl Engine {
                 invalid(format!("card #{card} has no worktree to prove in. Fix: run the build first; teardown happens after review."))
             })?;
         let config = self.card_config(card, repo)?;
+        let (project_checks, checklist) = self.checklist_job(card, repo, &config, &worktree)?;
+        let commands = self.approved_phase_commands(card, repo)?;
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
         let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
         let criteria = plan.map(|p| p.criteria.clone()).unwrap_or_default();
@@ -411,7 +451,52 @@ impl Engine {
             worktrees: self.ports.worktrees.clone(),
             folder: RunFolder::new(self.ports.proof.clone(), card, number),
             store: self.ports.proof.clone(),
+            project_checks,
+            checklist,
+            commands,
         })
+    }
+
+    /// What the card's checks phase asks for beyond a pass: whether to run the project's checks
+    /// and the scoring job for its written checklist, if it has one.
+    fn checklist_job(
+        &self,
+        card: CardId,
+        repo: &str,
+        config: &ProjectConfig,
+        worktree: &str,
+    ) -> Result<(bool, Option<ChecklistJob>), EngineError> {
+        let workflow = self.card_workflow(card, repo)?;
+        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
+        let Some(phase) = here.filter(|p| p.step == crate::workflow::StepType::Checks) else {
+            return Ok((true, None));
+        };
+        let Some(source) = phase.checklist.as_deref() else {
+            return Ok((true, None));
+        };
+        // A single line may name a file in the project; anything else is the checklist itself.
+        let named = if source.trim().lines().count() == 1 { self.ports.repo.read(repo, source.trim())? } else { None };
+        let items = crate::checklist::parse_items(named.as_deref().unwrap_or(source));
+        if items.is_empty() {
+            return Ok((phase.project_checks, None));
+        }
+        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
+        let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+        let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
+        let request = RunRequest {
+            card,
+            prompt: crate::checklist::prompt(card, title, body, &items),
+            cwd: worktree.to_string(),
+            resume_session: None,
+            model: config.agent.model.clone(),
+            max_turns: config.limits.max_turns_per_card,
+            max_budget_usd: config.limits.cost_usd_per_card,
+            use_api_key: config.agent.api_key_switch,
+            allowed_env: config.agent.allowed_env.clone(),
+            env: card_env(card, &database_name(card)),
+            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+        };
+        Ok((phase.project_checks, Some(ChecklistJob { items, request, agent: self.ports.agent.clone() })))
     }
 
     /// Record a Proving run. A pass leaves the card in Proving for the founder; a failure sends
@@ -427,6 +512,8 @@ impl Engine {
         run.at = now;
         let mut events = vec![];
         let mut next = self.state.clone();
+        let back_to = next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)).map(|d| d.phase.to_string());
+        let back_name = back_to.clone().unwrap_or_else(|| "the build phase".into());
 
         for c in &run.checks {
             let text = match c.status {
@@ -438,6 +525,17 @@ impl Engine {
         }
         for p in &run.proofs {
             self.record(&mut next, card, TimelineKind::ProofRecorded, format!("{}: {}", p.name, p.summary));
+        }
+        for c in &run.checklist {
+            let text = match c.status {
+                ResultStatus::Passed => format!("Checklist item {} \"{}\" passed: {}", c.number, c.item, c.reason),
+                ResultStatus::Failed => format!("Checklist item {} \"{}\" failed: {}", c.number, c.item, c.reason),
+                ResultStatus::Skipped => format!("Checklist item {} \"{}\" was not scored", c.number, c.item),
+            };
+            self.record(&mut next, card, TimelineKind::CheckFinished, text);
+        }
+        for note in &report.scorer_notes {
+            self.record(&mut next, card, TimelineKind::ProofRecorded, note.clone());
         }
         let mut proof_note = None;
         if run.passed {
@@ -479,30 +577,38 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
-                if let Some(check) = &report.fails_on_base {
-                    let base = &prepared.config.repo.base_branch;
+                if let Some(check) = &report.could_not_start {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run proving again. If this card is meant to fix that Check, move it back to Building."
+                        "Stopped without a retry: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run proving again. Last failure: {why}"
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
-                } else if record.retries_used < retries {
+                } else if let Some(check) = &report.fails_on_base {
+                    let base = &prepared.config.repo.base_branch;
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run proving again. If this card is meant to fix that Check, move it back to {back_name}."
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if record.retries_used < retries && back_to.is_some() {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
-                        "Proving run {} failed, so the card came back to Building. Fix this, then it is proved again: {why}",
+                        "Proving run {} failed, so the card came back to {back_name}. Fix this, then it is proved again: {why}",
                         run.number
                     ));
                     sent_back = true;
                     lines.push((
                         TimelineKind::SentBack,
-                        format!("Sent back to Building (retry {} of {retries})", record.retries_used),
+                        format!("Sent back to {back_name} (retry {} of {retries})", record.retries_used),
                     ));
                 } else {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped: proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to Building, raise the retry limit in factory.toml, or run proving again.",
+                        "Stopped: proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in factory.toml, or run proving again.",
                         record.runs.len()
                     );
                     record.stopped = Some(stopped.clone());
@@ -517,20 +623,22 @@ impl Engine {
         if let Some(note) = proof_note {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note);
         }
+        let from = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
+        let back = if sent_back { next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)) } else { None };
+        if let Some(back) = &back {
+            next.put_card(card, back);
+        }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = card_status;
-            if sent_back {
-                c.phase = Phase::Building;
-            }
         }
-        if sent_back {
+        if let Some(back) = back {
             self.record(
                 &mut next,
                 card,
-                TimelineKind::Moved { from: Phase::Proving, to: Phase::Building, by: Mover::Agent },
-                "Moved from Proving to Building",
+                TimelineKind::Moved { from: from.clone(), to: back.phase.clone(), by: Mover::Agent },
+                format!("Moved from {from} to {}", back.phase),
             );
-            events.push(Event::CardMoved { card, from: Phase::Proving, to: Phase::Building, by: Mover::Agent });
+            events.push(Event::CardMoved { card, from, to: back.phase, by: Mover::Agent });
         }
 
         // The original record of the run, next to its logs. Best effort: the board state is
@@ -569,16 +677,24 @@ impl Engine {
         card: CardId,
         approve_unproved: bool,
     ) -> Result<Vec<Event>, EngineError> {
-        let phase = next.cards.iter().find(|c| c.id == card).map(|c| (c.phase, c.status));
+        let found = next.cards.iter().find(|c| c.id == card).cloned();
+        let phase = found.as_ref().map(|c| (next.stage_of(c), c.status));
         match phase {
             None => return Err(EngineError::Invalid(format!("card #{card} is not on the board"))),
-            Some((p, _)) if p != Phase::Proving => {
-                return Err(EngineError::Invalid(format!("card #{card} is not in Proving, so there is nothing to send to review")));
+            Some((p, _)) if !matches!(p, Stage::Prove | Stage::Build) => {
+                return Err(EngineError::Invalid(format!("card #{card} is not in a checks or build phase, so there is nothing to send to review")));
             }
             Some((_, Status::Running)) => {
                 return Err(EngineError::Invalid(format!("card #{card} is being proved right now. Fix: wait for the run to end.")));
             }
             _ => {}
+        }
+        let from = found.as_ref().map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
+        let found = found.expect("the card was found above");
+        let to = next.next_dest(&found);
+        let enters_review = next.flow_of(&found).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval);
+        if !enters_review {
+            return Err(EngineError::Invalid(format!("card #{card} is not in the phase before an approval, so there is nothing to send to review")));
         }
         let unproved = unproved_criteria(next, card);
         if !unproved.is_empty() && !approve_unproved {
@@ -589,10 +705,10 @@ impl Engine {
             self.record(
                 next,
                 card,
-                TimelineKind::MoveRefused { from: Phase::Proving, to: Phase::Review, by: Mover::Founder, reason: reason.clone() },
+                TimelineKind::MoveRefused { from: from.clone(), to: to.phase.clone(), by: Mover::Founder, reason: reason.clone() },
                 reason.clone(),
             );
-            return Ok(vec![Event::MoveRefused { card, from: Phase::Proving, to: Phase::Review, reason }]);
+            return Ok(vec![Event::MoveRefused { card, from, to: to.phase, reason }]);
         }
         if !unproved.is_empty() {
             self.record(
@@ -606,16 +722,16 @@ impl Engine {
         record.approved_unproved = unproved;
         record.retries_used = 0;
         record.stopped = None;
+        next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-            c.phase = Phase::Review;
             c.status = Status::Idle;
         }
         self.record(
             next,
             card,
-            TimelineKind::Moved { from: Phase::Proving, to: Phase::Review, by: Mover::Founder },
-            "Moved from Proving to Review",
+            TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by: Mover::Founder },
+            format!("Moved from {from} to {}", to.phase),
         );
-        Ok(vec![Event::CardMoved { card, from: Phase::Proving, to: Phase::Review, by: Mover::Founder }])
+        Ok(vec![Event::CardMoved { card, from, to: to.phase, by: Mover::Founder }])
     }
 }

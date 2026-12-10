@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ChooseRepo } from "@/components/ChooseRepo";
+import { ConnectFolder } from "@/components/ConnectFolder";
 import { FindLocalCopy } from "@/components/FindLocalCopy";
 import { GithubSignIn } from "@/components/GithubSignIn";
 import { engine, type ConfigDraft, type RepoChoice } from "@/lib/engine";
@@ -186,12 +187,21 @@ export function ConnectRepo() {
           />
         )}
 
+        {showPicker && !selected && (
+          <ConnectFolder
+            onConnected={(path) => {
+              setChanging(false);
+              setDone(`${repoName(path)} is connected as a folder with no Git.`);
+            }}
+          />
+        )}
+
         {error && (
           <p role="alert" className="rounded-md border border-status-danger-border bg-status-danger-muted px-3 py-2 text-sm text-status-danger-fg">
             {error}
           </p>
         )}
-        {done && <p className="text-sm text-muted-foreground">{done}</p>}
+        {done &&<p className="text-sm text-muted-foreground">{done}</p>}
         {draft && (
           <div className="flex flex-col gap-3">
             <pre className="max-h-72 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs">{draft.text}</pre>

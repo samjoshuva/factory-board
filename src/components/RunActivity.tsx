@@ -6,7 +6,7 @@ import { Missing } from "@/components/ActivityView";
 import { CardNumber } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";
 import { spanOf, usd } from "@/lib/age";
-import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { phaseLabel, useBoard } from "@/lib/board";
 import { navigate, openCard } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { useActivity } from "@/lib/useActivity";
@@ -26,7 +26,7 @@ function RunItem({ card, running, spent }: { card: Card; running: RunningCard | 
     <li className="flex flex-col gap-2 rounded-lg border bg-card p-3 shadow-card">
       <div className="flex items-center gap-2">
         <CardNumber id={card.id} />
-        <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{PHASE_LABEL[card.phase]}</span>
+        <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{phaseLabel(card)}</span>
         <span className="flex-1" />
         <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {startedAt ? `Running ${spanOf(Date.now() / 1000 - startedAt)}` : <Missing name="Run time" why="The engine did not report when this run started." />}
@@ -70,7 +70,7 @@ export function RunActivity() {
   const actions = useActions();
   const { data } = useActivity();
   const running = cards.filter((c) => c.status === "running");
-  const ready = kanban?.columns.find((c) => c.phase === "ready")?.cards.length ?? 0;
+  const ready = kanban?.columns.reduce((n, c) => n + c.waiting.length, 0) ?? 0;
   return (
     <aside aria-label="Run activity" className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl border bg-background shadow-card md:flex">
       <header className="flex items-center gap-2 border-b px-4 py-3">
@@ -86,7 +86,7 @@ export function RunActivity() {
           <Skeleton className="h-28 w-full" />
         ) : running.length === 0 ? (
           <div className="flex flex-col items-start gap-3 p-1 text-sm text-muted-foreground">
-            <p>Nothing is running.{ready > 0 ? ` ${ready} ${ready === 1 ? "card is" : "cards are"} Ready to build.` : ""}</p>
+            <p>Nothing is running.{ready > 0 ? ` ${ready} ${ready === 1 ? "card is" : "cards are"} waiting to build.` : ""}</p>
             {ready > 0 && (
               <Button size="sm" variant="outline" onClick={() => void actions.runBuilder()}>
                 <Hammer /> Run builder

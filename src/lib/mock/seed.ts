@@ -6,6 +6,7 @@ import type {
   GatedPath,
   PendingApproval,
   Phase,
+  PhaseProofFile,
   Plan,
   ProvingRecord,
   PullRequest,
@@ -13,6 +14,7 @@ import type {
   Status,
   TimelineEntry,
   TimelineKind,
+  WorkflowUpdate,
 } from "../engine";
 
 /** Everything the demo backend keeps about one card. */
@@ -27,6 +29,17 @@ export interface Rec {
   gated: GatedPath[];
   gateApproved: boolean;
   retro: RetroRecord | null;
+  /** Set when the Workflow file changed under a started card. */
+  workflowUpdate?: WorkflowUpdate | null;
+  /** Set on a test Card: the Workflow it tries. */
+  testWorkflow?: string | null;
+  /** Its delivery saves to a folder; `saveFolder` is the one a person chose, if any. */
+  savesToFolder?: boolean;
+  saveFolder?: string | null;
+  /** Files the phases named as evidence, shown at the approval. */
+  proofFiles?: PhaseProofFile[];
+  /** Kept versions of the Card folder (`?demo=folder`), oldest first. */
+  versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
 }
@@ -43,10 +56,13 @@ const HOUR = 3600;
 export function seedBoard(now: number): Seed {
   const ago = (days: number, hours = 0) => now - days * DAY - hours * HOUR;
 
-  const card = (id: number, kind: CardKind, phase: Phase, status: Status, title: string, createdAt: number): Card => ({
+  // The seed is written with the built-in Workflow's phases; the demo renames them when its file differs.
+  const NAME: Record<string, string> = { inbox: "Inbox", planning: "Planning", ready: "Building", building: "Building", proving: "Proving", review: "Review", shipped: "Done" };
+  const card = (id: number, kind: CardKind, phase: string, status: Status, title: string, createdAt: number): Card => ({
     id,
     title,
-    phase,
+    phase: NAME[phase],
+    waiting: phase === "ready",
     status,
     kind,
     created_at: createdAt,
@@ -102,7 +118,7 @@ export function seedBoard(now: number): Seed {
       criteria: [crit(1, "The welcome screen names the first action", "proved", "https://example.com/proof/4/welcome.png")],
       timeline: [
         entry(ago(8), { type: "captured" }, "Captured: Welcome screen copy and layout"),
-        entry(ago(7), { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(7), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
         entry(ago(6), { type: "pull_request_merged" }, "Merged with pull request #12."),
       ],
     }),
@@ -241,6 +257,7 @@ export function seedBoard(now: number): Seed {
               { name: "lint", command: "pnpm build", status: "passed", log: "", log_tail: "" },
             ],
             proofs: [],
+            checklist: [],
             passed: false,
             explanation: "The sort test still fails on the third run.",
           },
@@ -251,6 +268,7 @@ export function seedBoard(now: number): Seed {
               { name: "cargo test", command: "cargo test -p engine", status: "failed", log: "run-2/cargo-test.log", log_tail: "test timeline::sorts_by_time ... FAILED" },
             ],
             proofs: [],
+            checklist: [],
             passed: false,
             explanation: "Same failure after the retry.",
           },
@@ -288,6 +306,10 @@ export function seedBoard(now: number): Seed {
             at: ago(0, 5),
             checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
             proofs: [{ kind: "ui", name: "Shortcut sheet screenshot", status: "passed", summary: "Sheet opens on ? and lists 9 shortcuts.", files: [] }],
+            checklist: [
+              { number: 1, item: "Names the shortcut that opens the sheet", status: "passed", reason: "The sheet says it opens on ?.", overridden: null },
+              { number: 2, item: "Uses plain words", status: "failed", reason: "The heading says \"affordance\".", overridden: { note: "Our own word for it; fine here.", at: ago(0, 4) } },
+            ],
             passed: true,
             explanation: null,
           },
@@ -305,11 +327,22 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(13, "ticket", "review", "idle", "Empty-state copy for the Specs page", ago(2, 8)), {
       parent: 3,
+      proofFiles: [
+        { phase: "Building", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
+        { phase: "Building", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },
+      ],
       criteria: [crit(1, "An empty Specs page names one next action", "proved", "https://example.com/proof/13/specs.png")],
       timeline: [
         entry(ago(2, 8), { type: "captured" }, "Captured: Empty-state copy for the Specs page"),
         entry(ago(0, 9), { type: "pull_request_opened" }, "Draft pull request #14 opened."),
       ],
+    }),
+  );
+  recs.push(
+    rec(card(21, "ticket", "review", "idle", "Launch post for the newsletter", ago(1, 2)), {
+      savesToFolder: true,
+      criteria: [crit(1, "The post is under 600 words", "proved", "https://example.com/proof/21/count.txt")],
+      timeline: [entry(ago(1, 2), { type: "captured" }, "Captured: Launch post for the newsletter")],
     }),
   );
   recs.push(
@@ -507,7 +540,7 @@ export function seedBoard(now: number): Seed {
     }),
   );
 
-  return { recs, readyOrder: [6, 10], nextId: 21 };
+  return { recs, readyOrder: [6, 10], nextId: 22 };
 }
 
 /** The shape a card page needs, built from one record. */
@@ -525,5 +558,13 @@ export function pageOf(r: Rec): CardPage {
     pull_request: r.pr,
     merge_gate_approved: r.gated.length === 0 || r.gateApproved,
     retro: r.retro,
+    workflow_update: r.workflowUpdate ?? null,
+    task: null,
+    approval_question: null,
+    waiting_for: null,
+    test_workflow: r.testWorkflow ?? null,
+    save_delivery: r.savesToFolder && r.card.phase === "Review" ? { phase: "Save", folder: r.saveFolder ?? null } : null,
+    proof_files: r.proofFiles ?? [],
+    versions: [...(r.versions ?? [])].reverse(),
   };
 }

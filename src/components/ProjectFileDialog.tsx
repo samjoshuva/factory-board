@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { PhaseEditor } from "@/components/PhaseEditor";
 import { engine } from "@/lib/engine";
 import { repoForRun, repoName } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
@@ -39,7 +40,10 @@ const FILES = {
   },
 };
 
-/** Edit the connected repo's two files. The engine validates them; an invalid file is never written. */
+/**
+ * Edit the connected repo's two files. The engine validates them; an invalid file is never written.
+ * workflow.toml opens as fields per phase; both views edit the same text and save the same file.
+ */
 export function ProjectFileDialog() {
   const { configOpen, setConfigOpen, setConnectOpen, configKind, setConfigKind } = useUi();
   const file = FILES[configKind];
@@ -51,6 +55,9 @@ export function ProjectFileDialog() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"discard" | "reload" | "switch" | null>(null);
+  /** workflow.toml opens as a list of phases; the text is one click away. */
+  const [view, setView] = useState<"phases" | "text">("phases");
+  const listing = configKind === "workflow" && view === "phases";
 
   const load = useCallback(async () => {
     setSaved(undefined);
@@ -132,7 +139,30 @@ export function ProjectFileDialog() {
               ]}
             />
           )}
-          {!folder ? (
+          {folder && configKind === "workflow" && (
+            <SegmentedControl
+              className="w-fit"
+              label="View"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "phases", label: "Phases" },
+                { value: "text", label: "Text" },
+              ]}
+            />
+          )}
+          {listing && folder ? (
+            loaded ? (
+              <div className="flex flex-col gap-2">
+                <PhaseEditor text={text} onChange={setText} />
+                <div aria-live="polite" className="text-sm">
+                  {error && <p className="text-status-danger-fg">{error}</p>}
+                </div>
+              </div>
+            ) : (
+              !error && <Skeleton className="h-[50vh] w-full" />
+            )
+          ) : !folder ? (
             <Button
               className="w-fit"
               onClick={() => {

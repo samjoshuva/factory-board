@@ -1,6 +1,6 @@
 # The workflow owns the phases, end to end
 
-Status: accepted, not yet built.
+Status: accepted. Part 1 is built: the fixed phases are gone, a Card's phase is the name of one of its Workflow's phases, and only Inbox and Done are fixed. Parts 2 to 4 are in progress or not built.
 
 The board's phases were fixed in code and a workflow file could only change skills, instructions and a retry limit (ADR 0006). We decided a Workflow controls the whole process: the phases with their names, number and order, what runs in each, where a person approves, how work comes in, how it is delivered and where a failure returns. The Kanban columns come from the Workflow, one Workflow shown at a time with a switcher.
 

@@ -6,7 +6,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Age, CardNumber, ErrorState, StatusDot } from "@/components/card-bits";
-import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { phaseLabel, useBoard } from "@/lib/board";
 import { navigate, openCard } from "@/lib/route";
 import type { SpecProgress } from "@/lib/engine";
 
@@ -41,7 +41,7 @@ function SpecRow({ spec }: { spec: SpecProgress }) {
                 <Button variant="ghost" onClick={() => openCard(c.id)} className="h-auto min-w-0 flex-1 justify-start p-0 text-left text-sm font-normal hover:bg-transparent hover:underline">
                   <span className="truncate">{c.title}</span>
                 </Button>
-                <span className="w-20 text-xs text-muted-foreground">{PHASE_LABEL[c.phase]}</span>
+                <span className="w-20 text-xs text-muted-foreground">{phaseLabel(c)}</span>
                 <StatusDot status={c.status} className="w-24" />
                 <Age createdAt={c.created_at} className="w-8 text-right" />
               </li>

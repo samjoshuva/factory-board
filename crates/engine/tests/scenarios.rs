@@ -6,7 +6,10 @@ use factory_board_engine::{
 };
 
 fn card(id: u64, title: &str, phase: Phase, status: Status) -> Card {
-    Card { id, title: title.into(), phase, status, created_at: 0, kind: Default::default() }
+    // `Ready` stands for a card waiting inside Building.
+    let waiting = phase == "Ready";
+    let phase = if waiting { Phase::new("Building") } else { phase };
+    Card { id, title: title.into(), phase, waiting, status, created_at: 0, kind: Default::default() }
 }
 
 fn titles(cards: &[Card]) -> Vec<&str> {
@@ -32,14 +35,14 @@ fn the_morning_review_groups_cards_by_status_then_phase() {
     let fakes = Fakes::new();
     *fakes.store.saved.lock().unwrap() = BoardState {
         cards: vec![
-            card(1, "idea", Phase::Inbox, Status::Idle),
-            card(2, "plan to approve", Phase::Planning, Status::NeedsYou),
-            card(3, "broken build", Phase::Building, Status::Failed),
-            card(4, "approved", Phase::Ready, Status::Idle),
-            card(5, "building now", Phase::Building, Status::Idle),
-            card(6, "waiting on dependency", Phase::Ready, Status::Blocked),
-            card(7, "done", Phase::Shipped, Status::Idle),
-            card(8, "idea needing a decision", Phase::Inbox, Status::NeedsYou),
+            card(1, "idea", Phase::inbox(), Status::Idle),
+            card(2, "plan to approve", Phase::new("Planning"), Status::NeedsYou),
+            card(3, "broken build", Phase::new("Building"), Status::Failed),
+            card(4, "approved", Phase::new("Ready"), Status::Idle),
+            card(5, "building now", Phase::new("Building"), Status::Idle),
+            card(6, "waiting on dependency", Phase::new("Ready"), Status::Blocked),
+            card(7, "done", Phase::done(), Status::Idle),
+            card(8, "idea needing a decision", Phase::inbox(), Status::NeedsYou),
         ],
         ..Default::default()
     };
@@ -90,7 +93,7 @@ fn capturing_an_idea_puts_a_card_on_the_board_and_creates_its_issue() {
 
     let card = &engine.state().cards[0];
     assert_eq!(card.title, "Dark mode toggle");
-    assert_eq!(card.phase, Phase::Inbox);
+    assert_eq!(card.phase, Phase::inbox());
     assert_eq!(card.created_at, 1_700_000_000);
     assert_eq!(events, vec![Event::CardCaptured { card: card.clone() }]);
 

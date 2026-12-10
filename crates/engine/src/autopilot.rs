@@ -23,7 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::plans::{has_open_blocker, ordered_ready};
+use crate::placement::Stage;
+use crate::plans::{has_open_blocker, ordered_waiting};
 use crate::recovery::needs_you_reason;
 use crate::{
     BoardState, Card, CardId, CardKind, Command, Engine, EngineError, Event, Mover, Phase, PlanReport, PlanState,
@@ -155,11 +156,9 @@ enum ProvingNeed {
     Failed,
 }
 
-fn proving_need(state: &BoardState, card: CardId) -> ProvingNeed {
-    let timeline = state.timelines.get(&card).map(Vec::as_slice).unwrap_or(&[]);
-    let last_in = timeline
-        .iter()
-        .rposition(|e| matches!(e.kind, TimelineKind::Moved { to: Phase::Proving, .. }));
+fn proving_need(state: &BoardState, card: &Card) -> ProvingNeed {
+    let timeline = state.timelines.get(&card.id).map(Vec::as_slice).unwrap_or(&[]);
+    let last_in = timeline.iter().rposition(|e| matches!(&e.kind, TimelineKind::Moved { to, .. } if *to == card.phase));
     let last_result =
         timeline.iter().rposition(|e| matches!(e.kind, TimelineKind::ProvingPassed | TimelineKind::ProvingFailed));
     match (last_in, last_result) {
@@ -224,7 +223,7 @@ impl Engine {
                         .state
                         .cards
                         .iter()
-                        .any(|c| c.id == h.card && !matches!(c.status, Status::Running | Status::NeedsYou | Status::Failed) && c.phase != Phase::Shipped)
+                        .any(|c| c.id == h.card && !matches!(c.status, Status::Running | Status::NeedsYou | Status::Failed) && !c.phase.is_done())
             })
             .cloned()
             .collect();
@@ -371,14 +370,15 @@ impl Engine {
     fn pick(&mut self, pass: &mut AutopilotPass, config: &crate::config::ProjectConfig) -> Result<Pick, EngineError> {
         let concurrency = config.limits.concurrency as usize;
         let cards: Vec<Card> = self.state.cards.iter().filter(|c| c.kind != CardKind::Spec).cloned().collect();
-        let running = |phases: &[Phase]| {
-            cards.iter().filter(|c| c.status == Status::Running && phases.contains(&c.phase)).count()
+        let stage = |c: &Card| self.state.stage_of(c);
+        let running = |stages: &[Stage]| {
+            cards.iter().filter(|c| c.status == Status::Running && stages.contains(&stage(c))).count()
         };
-        let slots = concurrency.saturating_sub(running(&[Phase::Building, Phase::Proving]));
-        let plan_slots = concurrency.saturating_sub(running(&[Phase::Planning]));
+        let slots = concurrency.saturating_sub(running(&[Stage::Build, Stage::Prove]));
+        let plan_slots = concurrency.saturating_sub(running(&[Stage::Plan]));
 
         // 1. After the founder's send to review: open the draft pull request.
-        for c in cards.iter().filter(|c| c.phase == Phase::Review && matches!(c.kind, CardKind::Idea | CardKind::Ticket)) {
+        for c in cards.iter().filter(|c| stage(c) == Stage::Review && matches!(c.kind, CardKind::Idea | CardKind::Ticket)) {
             if !self.todo(pass, c, "open_pr") || crate::pr::pull_request_of(&self.state, c.id).is_some() {
                 continue;
             }
@@ -391,8 +391,8 @@ impl Engine {
 
         // 1b. A rework the founder sent to review again: update its pull request.
         let stale = self.state.pull_requests.values().find(|pr| {
-            cards.iter().any(|c| c.id == pr.lead && c.phase == Phase::Review && self.todo(pass, c, "update_pr"))
-                && !self.state.cards.iter().any(|c| c.id == pr.number && c.phase == Phase::Shipped)
+            cards.iter().any(|c| c.id == pr.lead && stage(c) == Stage::Review && self.todo(pass, c, "update_pr"))
+                && !self.state.cards.iter().any(|c| c.id == pr.number && c.phase.is_done())
                 && crate::pr::is_stale(&self.state, pr)
                 && Self::require_in_review(&self.state, &pr.tickets).is_ok()
         });
@@ -402,14 +402,20 @@ impl Engine {
         }
 
         // 2. Proving cards: prove the new build, or stop at a pass.
-        for c in cards.iter().filter(|c| c.phase == Phase::Proving) {
-            match proving_need(&self.state, c.id) {
+        for c in cards.iter().filter(|c| stage(c) == Stage::Prove) {
+            match proving_need(&self.state, c) {
                 ProvingNeed::Passed => {
                     if !self.todo(pass, c, "ready") {
                         continue;
                     }
                     pass.done.insert((c.id, "ready"));
-                    self.mark_ready(pass, c.id)?;
+                    let next = self.state.next_dest(c);
+                    if self.agent_refusal(&self.state, c, &next).is_none() {
+                        let what = format!("moved this to {} because Proving passed", next.phase);
+                        self.move_card(pass, c.id, next.phase, "advanced", &what)?;
+                    } else {
+                        self.mark_ready(pass, c.id)?;
+                    }
                     return Ok(Pick::Again);
                 }
                 ProvingNeed::Failed => continue,
@@ -424,7 +430,7 @@ impl Engine {
         }
 
         // 3. Building cards that are idle: resume after a failed proving, or move a finished build on.
-        for c in cards.iter().filter(|c| c.phase == Phase::Building) {
+        for c in cards.iter().filter(|c| stage(c) == Stage::Build) {
             let run = self.state.runs.get(&c.id);
             let feedback = self.state.proving.get(&c.id).is_some_and(|p| p.feedback.is_some());
             if feedback && self.todo(pass, c, "rebuild") {
@@ -440,14 +446,23 @@ impl Engine {
                 && run.is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some())
             {
                 pass.done.insert((c.id, "move_to_proving"));
-                self.move_to_proving(pass, c.id)?;
+                let next = self.state.next_dest(c);
+                if self.agent_refusal(&self.state, c, &next).is_none() {
+                    self.move_to_proving(pass, c.id, next.phase)?;
+                } else {
+                    let text = format!(
+                        "Autopilot stopped here: the build is done and {} needs you. Moving it on is your call.",
+                        if next.phase.is_done() { "finishing it".to_string() } else { next.phase.to_string() }
+                    );
+                    self.stop_for_founder(pass, c.id, "build_done", text)?;
+                }
                 return Ok(Pick::Again);
             }
         }
 
         // 4. Ready cards, in the founder's order: the builder's rules.
         if slots > 0 {
-            for c in ordered_ready(&self.state).iter().filter(|c| c.kind != CardKind::Spec) {
+            for c in ordered_waiting(&self.state).iter().filter(|c| c.kind != CardKind::Spec) {
                 if self.todo(pass, c, "build") && !has_open_blocker(&self.state, c.id) {
                     pass.done.insert((c.id, "build"));
                     return self.start_build(pass, c.id, false);
@@ -457,7 +472,10 @@ impl Engine {
 
         // 5. Tickets with no plan: draft one (an Inbox Ticket goes to Planning first, an agent edge).
         if plan_slots > 0 {
-            for c in cards.iter().filter(|c| c.kind == CardKind::Ticket && matches!(c.phase, Phase::Inbox | Phase::Planning)) {
+            let plans_first = |c: &Card| self.state.flow_of(c).is_some_and(|f| f.plan_phase().is_some());
+            for c in cards.iter().filter(|c| {
+                c.kind == CardKind::Ticket && (stage(c) == Stage::Plan || (stage(c) == Stage::Inbox && plans_first(c)))
+            }) {
                 let planned = self
                     .state
                     .plans
@@ -467,8 +485,10 @@ impl Engine {
                     continue;
                 }
                 pass.done.insert((c.id, "plan"));
-                if c.phase == Phase::Inbox {
-                    self.move_card(pass, c.id, Phase::Planning, "planned", "moved this to Planning to draft its plan")?;
+                if c.phase.is_inbox() {
+                    let first = self.state.first_dest(c);
+                    let what = format!("moved this to {} to draft its plan", first.phase);
+                    self.move_card(pass, c.id, first.phase, "planned", &what)?;
                 }
                 return self.start_plan(pass, c.id);
             }
@@ -491,7 +511,7 @@ impl Engine {
         if let Err(e) = Self::require_in_review(&self.state, &tickets) {
             let waiting: Vec<String> = tickets
                 .iter()
-                .filter(|t| self.state.cards.iter().any(|c| c.id == **t && c.phase != Phase::Review))
+                .filter(|t| self.state.cards.iter().any(|c| c.id == **t && self.state.stage_of(c) != Stage::Review))
                 .map(|t| format!("#{t}"))
                 .collect();
             return Some(if waiting.is_empty() { e.to_string() } else {
@@ -644,14 +664,21 @@ impl Engine {
         Ok(())
     }
 
-    fn move_to_proving(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<(), EngineError> {
-        self.move_card(
-            pass,
-            card,
-            Phase::Proving,
-            "moved_to_proving",
-            "moved this to Proving because the build finished cleanly",
-        )
+    fn move_to_proving(&mut self, pass: &mut AutopilotPass, card: CardId, to: Phase) -> Result<(), EngineError> {
+        let what = format!("moved this to {to} because the build finished cleanly");
+        self.move_card(pass, card, to, "moved_to_proving", &what)
+    }
+
+    /// Stop on a card that needs a person to move it on, and say why.
+    fn stop_for_founder(&mut self, pass: &mut AutopilotPass, card: CardId, action: &str, text: String) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::NeedsYou;
+        }
+        self.note_in(&mut next, pass, card, action, text);
+        self.commit(next)?;
+        pass.events.extend(self.notices());
+        Ok(())
     }
 
     fn start_proving(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {
@@ -698,7 +725,7 @@ impl Engine {
     fn held_cards(&self, concurrency: u32) -> Vec<AutopilotHeld> {
         let state = &self.state;
         let mut out = vec![];
-        for c in state.cards.iter().filter(|c| c.kind != CardKind::Spec && c.phase != Phase::Shipped) {
+        for c in state.cards.iter().filter(|c| c.kind != CardKind::Spec && !c.phase.is_done()) {
             if matches!(c.status, Status::Running | Status::NeedsYou | Status::Failed) {
                 continue;
             }
@@ -722,11 +749,14 @@ impl Engine {
             return Some(format!("blocked until {} closes", if open.is_empty() { "its dependency".into() } else { open.join(", ") }));
         }
         let tries = |step: &str| state.autopilot.tries.get(&step_key(c.id, step)).copied().unwrap_or(0);
-        match c.phase {
-            Phase::Inbox if c.kind == CardKind::Idea => {
+        match state.stage_of(c) {
+            Stage::Inbox if c.kind == CardKind::Idea => {
                 Some("an Idea: promote it to a Ticket with acceptance criteria when you want it worked on".into())
             }
-            Phase::Inbox | Phase::Planning => {
+            Stage::Inbox if c.kind == CardKind::Ticket && state.flow_of(c).is_some_and(|f| f.plan_phase().is_none()) => {
+                Some("this workflow has no planning phase: move it into the first phase when you want it worked on".into())
+            }
+            Stage::Inbox | Stage::Plan => {
                 if tries("plan") > 0 {
                     Some(format!("planning failed to start ({} of {MAX_TRIES} tries)", tries("plan")))
                 } else if state.plans.get(&c.id).is_some_and(|p| p.state == PlanState::Proposed) {
@@ -737,12 +767,12 @@ impl Engine {
                     Some("needs acceptance criteria before it can be planned".into())
                 }
             }
-            Phase::Ready => Some(if tries("build") > 0 {
+            Stage::Queued => Some(if tries("build") > 0 {
                 format!("the run failed to start ({} of {MAX_TRIES} tries)", tries("build"))
             } else {
                 slot_words
             }),
-            Phase::Building => {
+            Stage::Build => {
                 let run = state.runs.get(&c.id);
                 let sent_back = state.proving.get(&c.id).is_some_and(|p| p.feedback.is_some());
                 match run.map(|r| r.state) {
@@ -760,7 +790,7 @@ impl Engine {
                     Some(_) => Some("waiting on you: see the card".into()),
                 }
             }
-            Phase::Proving => Some(match proving_need(state, c.id) {
+            Stage::Prove => Some(match proving_need(state, c) {
                 ProvingNeed::Run => {
                     if state.runs.get(&c.id).and_then(|r| r.worktree.as_ref()).is_none() {
                         "it has no worktree to prove in: build it first".to_string()
@@ -771,13 +801,15 @@ impl Engine {
                 ProvingNeed::Passed => "Proving passed; sending it to review is yours".into(),
                 ProvingNeed::Failed => "the last Proving run failed: move it back to Building or run proving again".into(),
             }),
-            Phase::Review => Some(match crate::pr::pull_request_of(state, c.id) {
+            Stage::Review => Some(match crate::pr::pull_request_of(state, c.id) {
                 Some(pr) => format!("pull request #{} is open: merging or sending it back is yours", pr.number),
                 None => self.pr_blocker(c.id).unwrap_or_else(|| {
                     format!("the pull request could not be opened ({} of {MAX_TRIES} tries)", tries("open_pr"))
                 }),
             }),
-            Phase::Shipped => None,
+            Stage::Task => Some("a person's task: marking it done is yours".into()),
+            Stage::Wait => Some("waiting for something from outside: a person marks it done, or its file appears".into()),
+            Stage::Done | Stage::Lost => None,
         }
     }
 }

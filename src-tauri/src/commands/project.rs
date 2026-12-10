@@ -56,6 +56,36 @@ pub fn read_workflow(engine: State<AppEngine>, folder: String) -> Result<ConfigF
 }
 
 #[tauri::command(async)]
+pub fn workflow_outline(engine: State<AppEngine>, folder: String) -> factory_board_engine::WorkflowOutline {
+    engine.lock().workflow_outline(folder.trim())
+}
+
+#[tauri::command(async)]
+pub fn workflow_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::WorkflowOutline {
+    engine.lock().workflow_outline_of(&text)
+}
+
+#[tauri::command(async)]
+pub fn edit_workflow_text(engine: State<AppEngine>, text: String, edit: factory_board_engine::PhaseEdit) -> Result<String, String> {
+    engine.lock().edit_workflow_text(&text, &edit)
+}
+
+#[tauri::command(async)]
+pub fn edit_workflow_shape(engine: State<AppEngine>, text: String, edit: factory_board_engine::ShapeEdit) -> Result<String, String> {
+    engine.lock().edit_workflow_shape(&text, &edit)
+}
+
+#[tauri::command(async)]
+pub fn workflow_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
+    engine.lock().workflow_templates()
+}
+
+#[tauri::command(async)]
+pub fn add_workflow_from_template(engine: State<AppEngine>, text: String, template: String) -> Result<factory_board_engine::TemplateAdded, String> {
+    engine.lock().add_workflow_from_template(&text, &template)
+}
+
+#[tauri::command(async)]
 pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
     engine.lock().workflow_text_problems(&text)
 }
@@ -102,4 +132,25 @@ pub fn open_in_browser(url: String) -> Result<(), String> {
     }
     std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn export_workflow(engine: State<AppEngine>, folder: String, workflow: String) -> Result<String, String> {
+    engine.lock().export_workflow(folder.trim(), &workflow).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn preview_workflow_import(engine: State<AppEngine>, folder: String, text: String) -> factory_board_engine::WorkflowImportPreview {
+    engine.lock().preview_workflow_import(folder.trim(), &text)
+}
+
+#[tauri::command(async)]
+pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
+    engine.lock().command_approvals(folder.trim())
+}
+
+/// The secrets the Workflows name and whether each is stored. Never the value.
+#[tauri::command(async)]
+pub fn secrets(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::SecretStatus> {
+    engine.lock().secrets(folder.trim())
 }

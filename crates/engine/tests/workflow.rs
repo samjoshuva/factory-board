@@ -74,7 +74,7 @@ fn built(engine: &mut Engine, fakes: &Fakes) {
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built it"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Proving, by: factory_board_engine::Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
     fakes.worktrees.set_changed_files(&["tests/export.rs"]);
 }
 
@@ -183,11 +183,14 @@ fn a_repos_workflow_sets_the_skills_and_instructions_a_label_picks() {
 #[test]
 fn a_workflow_the_board_cannot_run_stops_the_run_and_says_why() {
     let (fakes, mut engine) = ticket_in_planning();
-    fakes.repo.put("workflow.toml", &DEFAULT_WORKFLOW.replacen("wait = true", "wait = false", 1));
+    fakes.repo.put(
+        "workflow.toml",
+        &DEFAULT_WORKFLOW.replacen("project_checks = true\n", "project_checks = true\nwait = true\n", 1),
+    );
 
     let refused = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap_err();
 
-    assert!(refused.to_string().contains("cannot skip plan approval"), "{refused}");
+    assert!(refused.to_string().contains("cannot wait for a person after the checks"), "{refused}");
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
 }
 
@@ -215,7 +218,7 @@ fn uncommitted_work_goes_back_to_the_build() {
 
     prove(&mut engine);
 
-    assert_eq!(card(&engine, 1).phase, Phase::Building);
+    assert_eq!(card(&engine, 1).phase, Phase::new("Building"));
     let run = engine.state().proving[&1].runs[0].clone();
     assert!(!run.passed && run.explanation.unwrap().contains("src/export.rs"));
 }
@@ -258,7 +261,7 @@ fn approving_a_split_makes_child_tickets_and_a_spec() {
     assert_eq!(tickets.len(), 2);
     assert_eq!(card(&engine, 1).kind, CardKind::Spec);
     for t in tickets {
-        assert_eq!((card(&engine, *t).kind, card(&engine, *t).phase), (CardKind::Ticket, Phase::Planning));
+        assert_eq!((card(&engine, *t).kind, card(&engine, *t).phase), (CardKind::Ticket, Phase::new("Planning")));
         assert_eq!(engine.card_page(*t).unwrap().criteria.len(), 1);
     }
     // The next two syncs file them on GitHub as sub-issues.
@@ -276,13 +279,13 @@ fn requested_changes_go_back_to_the_build_and_block_the_merge_until_the_pr_is_up
 
     engine.dispatch(Command::RequestChanges { card: review, note: "and add a header row".into() }).unwrap();
 
-    assert_eq!(card(&engine, 1).phase, Phase::Building);
+    assert_eq!(card(&engine, 1).phase, Phase::new("Building"));
     engine.dispatch(Command::ResumeRun { card: 1, repo: "/repo".into() }).unwrap();
     let prompt = last_prompt(&fakes);
     assert!(prompt.contains("Quote the CSV fields") && prompt.contains("add a header row"), "{prompt}");
     assert!(!prompt.contains("Delete the tests"), "{prompt}");
 
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Proving, by: factory_board_engine::Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
     prove(&mut engine);
     engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
     let err = engine.dispatch(Command::MergePullRequest { card: review, repo: "/repo".into() }).unwrap_err();
@@ -293,7 +296,7 @@ fn requested_changes_go_back_to_the_build_and_block_the_merge_until_the_pr_is_up
 
     // Merged work leaves no worktree behind.
     assert!(fakes.worktrees.worktrees().is_empty());
-    assert_eq!(card(&engine, 1).phase, Phase::Shipped);
+    assert_eq!(card(&engine, 1).phase, Phase::done());
 }
 
 #[test]
@@ -305,7 +308,7 @@ fn a_grouped_pull_request_carries_every_tickets_code() {
             state.cards.push(Card {
                 id,
                 title: format!("Card {id}"),
-                phase: Phase::Ready,
+                phase: Phase::new("Building"), waiting: true,
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: 0,
@@ -328,7 +331,7 @@ fn a_grouped_pull_request_carries_every_tickets_code() {
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     for id in [11, 12] {
         engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
-        engine.dispatch(Command::MoveCard { card: id, to: Phase::Proving, by: factory_board_engine::Mover::Agent }).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
     }
@@ -348,7 +351,8 @@ fn a_ticket_can_be_built_as_written_without_a_planning_run() {
 
     engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).unwrap();
 
-    assert_eq!(card(&engine, 1).phase, Phase::Ready);
+    let queued = card(&engine, 1);
+    assert_eq!((queued.phase.as_str(), queued.waiting), ("Building", true));
     assert!(fakes.agent.requests.lock().unwrap().is_empty(), "no planning run");
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
     let prompt = last_prompt(&fakes);
@@ -363,7 +367,7 @@ fn a_ticket_with_no_criteria_cannot_be_built_as_written() {
     engine.dispatch(Command::Sync).unwrap();
 
     assert!(engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).is_err());
-    assert_eq!(card(&engine, 1).phase, Phase::Inbox);
+    assert_eq!(card(&engine, 1).phase, Phase::inbox());
 }
 
 #[test]

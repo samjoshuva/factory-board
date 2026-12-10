@@ -9,6 +9,7 @@
 //! After a merge the carried Tickets are Shipped, their issues closed (a close that cannot be
 //! sent is queued for the next sync), their worktrees torn down, and the Review card is Shipped.
 
+use crate::placement::Stage;
 use crate::{
     BoardState, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
 };
@@ -32,6 +33,21 @@ pub(crate) fn gate_approved(state: &BoardState, review: CardId, tickets: &[CardI
     gated_paths_of(state, tickets).iter().all(|g| approved.is_some_and(|a| a.contains(&g.path)))
 }
 
+/// The gated paths of a card that is delivered without a pull request (a folder save or delivery
+/// commands) that the founder has not approved, by the same approval as a merge.
+pub(crate) fn unapproved_gated_paths(state: &BoardState, card: CardId) -> Vec<String> {
+    let approved = state.merge_approvals.get(&card);
+    gated_paths_of(state, &[card]).into_iter().filter(|g| !approved.is_some_and(|a| a.contains(&g.path))).map(|g| g.path).collect()
+}
+
+/// Why a delivery without a pull request waits for the founder's approval of gated paths.
+pub(crate) fn gated_delivery_refusal(paths: &[String]) -> String {
+    format!(
+        "this card changes gated paths ({}), so nothing was delivered. Fix: approve the gated paths on the card first, then deliver.",
+        paths.join(", ")
+    )
+}
+
 impl Engine {
     fn open_review(state: &BoardState, review: CardId) -> Result<crate::PullRequest, EngineError> {
         let Some(pr) = state.pull_requests.get(&review) else {
@@ -39,16 +55,27 @@ impl Engine {
                 "card #{review} is not a pull request's Review card. Fix: merge from the Review card that holds the pull request."
             )));
         };
-        let phase = state.cards.iter().find(|c| c.id == review).map(|c| c.phase);
-        if phase == Some(Phase::Shipped) {
+        if state.cards.iter().any(|c| c.id == review && c.phase.is_done()) {
             return Err(EngineError::Invalid(format!("pull request #{review} is already merged")));
         }
         Ok(pr.clone())
     }
 
     pub(crate) fn approve_merge_gate(&self, next: &mut BoardState, review: CardId) -> Result<Vec<Event>, EngineError> {
-        let pr = Self::open_review(next, review)?;
-        let gated = gated_paths_of(next, &pr.tickets);
+        // A card delivered without a pull request is approved for itself, by the same command.
+        let tickets = match next.pull_requests.get(&review) {
+            Some(_) => Self::open_review(next, review)?.tickets,
+            None => {
+                let in_review = next.cards.iter().find(|c| c.id == review).is_some_and(|c| next.stage_of(c) == Stage::Review);
+                if !in_review {
+                    return Err(EngineError::Invalid(format!(
+                        "card #{review} is not a pull request's Review card. Fix: merge from the Review card that holds the pull request."
+                    )));
+                }
+                vec![review]
+            }
+        };
+        let gated = gated_paths_of(next, &tickets);
         if gated.is_empty() {
             return Err(EngineError::Invalid(format!(
                 "pull request #{review} has no gated paths, so there is nothing to approve"
@@ -62,7 +89,7 @@ impl Engine {
             list.dedup();
         }
         self.record(next, review, TimelineKind::MergeGateApproved, text.clone());
-        for t in &pr.tickets {
+        for t in tickets.iter().filter(|t| **t != review) {
             self.record(next, *t, TimelineKind::MergeGateApproved, text.clone());
         }
         Ok(vec![Event::MergeGateApproved { review }])
@@ -119,18 +146,19 @@ impl Engine {
         for card in std::iter::once(review).chain(pr.tickets.iter().copied()) {
             let at = self.ports.clock.now_unix();
             let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { continue };
-            let from = c.phase;
-            c.phase = Phase::Shipped;
+            let from = c.phase.clone();
+            c.phase = Phase::done();
+            c.waiting = false;
             c.status = Status::Idle;
             let timeline = next.timelines.entry(card).or_default();
             timeline.push(crate::TimelineEntry { at, kind: TimelineKind::PullRequestMerged, text: text.clone(), delivered: false });
             timeline.push(crate::TimelineEntry {
                 at,
-                kind: TimelineKind::Moved { from, to: Phase::Shipped, by: Mover::Founder },
-                text: format!("Moved from {from:?} to Shipped"),
+                kind: TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder },
+                text: format!("Moved from {from} to Done"),
                 delivered: false,
             });
-            events.push(Event::CardMoved { card, from, to: Phase::Shipped, by: Mover::Founder });
+            events.push(Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder });
         }
         for t in &pr.tickets {
             let closed = self.ports.github.close_issue(*t);

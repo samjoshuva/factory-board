@@ -17,7 +17,7 @@ let state: &BoardState = engine.state();         // current board
 
 ## Adapters (`ports.rs`)
 
-`AgentRunner`, `Worktrees`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
+`AgentRunner`, `Worktrees`, `CardFolders`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
 through `Ports`. `fakes` has an in-memory version of each (`Fakes::new().ports(now)`); fakes are
 scriptable (for example `FakeAgentRunner.scripted`). Traits are synchronous. The agent runner is
 streaming through a callback: `run(request, sink)` calls the sink per message and the sink answers
@@ -26,7 +26,7 @@ carry on or stop.
 ## Morning review
 
 `engine.morning_review()` derives the queue from the board: Needs you, Failed, Running (by
-status, any phase), then Inbox ideas (idle in Inbox) and Ready (idle in Ready). Blocked and
+status, any phase), then Inbox ideas (idle in Inbox) and Ready (cards waiting at the start of an agent phase). Blocked and
 other idle cards are not queued. The shell's store is a JSON file in the app data dir; the
 GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
 connected, new Ideas get local numbers from `LocalIssues`.
@@ -94,21 +94,141 @@ Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.
 
 ## Workflow file
 
-`workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use four step
-types (`agent`, `checks`, `approval`, `deliver`). `default_workflow.toml` is the software workflow the board
+`workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use step
+types (`agent`, `checks`, `approval`, `deliver`; the person's task and the wait are not built yet). `default_workflow.toml` is the software workflow the board
 ships with. `workflow::parse` returns every problem found.
+A workflow may set `base = "software"` instead of `phases`, plus `[workflows.bugs.override.<Phase>]` tables that
+change single settings of a base phase. `parse` resolves bases before checking (a missing base, a loop or an
+override for an unknown phase is refused), so every other reader sees full phases and the safety floor covers the
+result. `workflow_outline` reports `base` and each phase's `changed` settings.
 
 A run reads the repo's `workflow.toml` (the default when there is none; `engine.project_workflows(repo)`), picks the
-workflow by the card's labels, and takes from it the Planning and Building skill and prompt and the Proving retry
-limit; what it leaves out comes from `factory.toml`. The board's phases are still fixed, so `workflow::not_runnable`
-refuses a file asking for other phases or settings, and the run does not start. A card whose labels two workflows
+workflow by the card's labels, and takes from it the plan and build skill and prompt and the checks retry limit; what
+it leaves out comes from `factory.toml`. Phases are found by Step type, never by name (`Workflow::plan_phase`,
+`build_phase`, `checks_phase`), so a Workflow may name them as it likes. The phase list is the Workflow's own (any names, number and order);
+`workflow::not_runnable` refuses only what the board cannot do yet, and the run does not start. A card whose labels two workflows
 claim is refused too, never decided by name order.
 
 The app shows `workflow_problem(repo)` before a run needs the file, and edits it through `workflow_source`,
 `workflow_text_problems` and `SaveWorkflow`, which writes only a file the board can run.
 
 A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a gated path (`Gate::RuleChange`),
-so the founder approves it before the merge; no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+
+## Phases and placements (`placement.rs`)
+
+The only phase names the engine knows are `Inbox` and `Done`. Every other rule goes by step type and position;
+a grep for a team-chosen name in behaviour code finds nothing. The one place the old fixed words live is the
+migration of a board saved before part 1 (`placement::legacy_phase`: `planning`, `ready`, `building`, `proving`, `review`,
+`shipped`, found in the Workflow by step type). Activity (`activity.rs`) and the Retro digest (`retro.rs`) key time
+per phase by the card's own phase names, so a team's names appear as they wrote them; `avg_inbox_to_shipped_secs`
+means Inbox to Done. Tests: `tests/activity.rs` (`activity_follows_a_teams_own_phase_names`), `tests/placement.rs`.
+
+`Card.phase` is the name of one of its Workflow's phases ("Inbox" and "Done" are reserved and the Workflow may not
+use them); `Card.waiting` means queued at the start of an agent phase (it replaces Ready; order in
+`BoardState.waiting_order`). What a card may do follows the phase's step type and position, not its name: `Stage`
+(`BoardState::stage_of`) is Inbox, Plan (first phase, agent, `wait = true`), Queued, Build, Prove (checks), Review
+(approval), Done, or Lost (the name no longer exists in the Workflow; shown in the first column of the same step type).
+`BoardState.workflows` is the Workflows as last read from `workflow.toml`, refreshed on every save and whenever a
+command names a project folder; `BoardState.placements` is a derived cache, except `Placement.pinned`: the version of
+its Workflow a Card had when it left the Inbox, which `flow_of` (so `stage_of` and every move) follows instead of
+`workflows`. A Card in the Inbox has no pin and takes the current version; a relabel never changes the Workflow of a
+started Card. `CardPage.workflow_update` says a newer version exists and the phase the Card would land in (same name,
+else same place and step type, else first of that step type); `UseCurrentWorkflow { card }` moves it (refused while a
+run is going). A pinned version that no longer passes `workflow::holds_floor` is dropped for the current one when
+cards are placed, so an old version cannot loosen the safety floor. Tests: `tests/pinning.rs`. Moving forward into an agent phase
+queues the card, backward does not; delivering is only reached through an approval and Done.
+
+A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is the instructions. A card in it is Idle, listed in
+`morning_review().needs_you` and counted in `Kanban.need_you`, and `CardPage.task` carries the phase and instructions. Only
+`CompleteTask { card }` (a person) moves it on, recording `TimelineKind::TaskDone`; the agent's moves out of it are refused and
+Autopilot lists it as held, never completing it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
+
+An `approval` phase may carry a `prompt`: the question for the person who approves. `CardPage.approval_question` carries it and the card dialog shows it above the evidence files. It changes nothing about who decides: the approval still waits for a person.
+
+A Workflow file refuses a `prompt`, `commands` entry or `checklist` that looks like a credential (a known token prefix with a long key, an AWS key id, a private-key header); the message never repeats the value. A check whose command cannot start (a missing program) stops the Card as Needs you without spending a retry, since rebuilding cannot fix it. Tests: `tests/workflow_hardening.rs`, `tests/proving.rs`.
+
+A `wait` phase (`Stage::Wait`) waits for something from outside; `prompt` says what and the optional `file` (a plain name inside the
+Card's folder, never `..` or absolute) ends it when it appears. No run starts; the agent's moves out are refused and Autopilot lists it
+as held. `CardPage.waiting_for` and `KanbanColumn.waiting_for` show what is waited for. `CompleteWait { card }` (a person) ends it;
+`CheckWaits` (the shell dispatches it after each sync pass) asks the `CardFolders` port `has_file(card_folder(project, id), file)` and
+moves on each card whose file is there. Both record `TimelineKind::WaitEnded`. Tests: `tests/wait_step.rs` (`fakes.folders.add_file`).
+
+Holds (`approval.rs`) are by step type: delivery (approval to Done), send to review (into an approval phase), plan
+approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
+or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
+
+`not_runnable` refuses what the board cannot do and names it: tools, proof files (tools are checked too), checks
+with neither project checks a checklist nor commands, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
+not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
+Inbox to Done. A checks phase's `on_fail = { back_to, retries }` names the earlier phase a failure returns to (the
+reason goes into that phase's next run) and how often before the card stops as Needs you; `retries` left out is the
+project's `[limits] retries`; a `back_to` that is later or unknown is refused when the file is read. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
+`Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
+
+One Workflow is shown at a time: `engine.kanban_of(name)` (`kanban()` is the default's) returns that Workflow's columns
+and only the cards placed in it, plus `workflow`, `workflows` (default first) and `conflicts`. An unknown name shows the
+default. A card in the Inbox whose labels match two Workflows has no placement it can leave the Inbox with: `MoveCard` and
+`PromoteToTicket` refuse it naming both, and it shows in every Workflow's Inbox and in `Kanban.conflicts`. Morning review
+and `need_you` span every Workflow. The UI keeps the chosen Workflow in a preference (`kanban.workflow`); the switcher shows
+only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo=workflows`.
+
+`Engine::workflow_outline(repo) -> WorkflowOutline` is the read accessor for showing Workflows as a list of phases
+(name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
+`project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
+that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
+`workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates `back_to` of phases that point at it); the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. `edit_workflow_shape(text, ShapeEdit)` adds a phase (by Step type), removes one or moves one, as whole blocks (comments above a header and sub-tables travel with it). `back_to` is by name and is not repaired: a return left pointing at a missing or later phase shows as a problem on that phase and `SaveWorkflow` refuses it. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
+
+Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `default_workflow.toml`; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases (shown before anything is written); `add_workflow_from_template(text, id)` appends one as a new Workflow named `id`, `id-2`... (never an existing name), keeps the existing text untouched, and drops from the new Workflow any `labels` another Workflow already has (`dropped_labels`). Empty text becomes the Template itself. Tests: `tests/workflow_templates.rs`.
+
+## Projects without Git: a Card's own folder (`CardFolders` port)
+
+`ConnectFolder { folder }` connects any folder as the Project (`BoardState.project`, event `FolderConnected { git }`).
+`CardFolders` (`ports.rs`, fake `fakes.folders`: `set_folder(path, git)`, `created()`; real `src-tauri/src/card_folders.rs`)
+says whether the folder is a Git repository and makes folders. When it is not, `is_card_folder_project(repo)` is true and:
+
+- `StartRun` makes `ports::card_folder(project, card)` (`<project>-cards/card-<n>`, beside the project) instead of a
+  worktree: no branch, no `[worktree]` setup, no changed-file diff. `RunRecord.worktree` holds that folder and `branch`
+  is `None`. Resume uses the stored folder. `TeardownRun` is refused: the board never deletes a Card's folder.
+- `project_config` falls back to a built-in default when there is no `factory.toml` (a folder has no branch or merge to describe).
+  A Git project with no file is still an error. The Workflow file is read as before (built-in software Workflow when absent).
+- `GatePolicy.card_folder` / `cards_root` are set, so the guard denies (not approvable) any Edit/Write outside the Card's own
+  folder and any shell command that names another Card's folder or climbs out with `..`. The shell check is lexical like the
+  rest of the guard. Every other rule (outward actions, credentials, release, migrations) applies unchanged.
+- Everything else that needs Git (proving in a worktree, pull requests, merge) is untouched and is for later tickets to
+  adapt; a typed Card is the existing local Card (`LOCAL_ID_BASE`, never matched with an issue).
+- Earlier versions: `CardFolders` also has `snapshot(folder, at, label)` (keeps the folder as a version unless it equals the
+  newest; `None` then), `versions(folder)` (newest first) and `restore(folder, id)`. `finish_run` snapshots a Card folder after every
+  run that did not fail to start (timeline `VersionKept`). `RestoreVersion { card, repo, version }` snapshots the folder as it is
+  now ("Before restoring vN"), restores, records `VersionRestored` and emits `Event::VersionRestored`; it is refused while the
+  Card runs. No version is ever deleted. Read with `card_versions(card, repo)` or `CardPage.versions`. Fake: `fakes.folders.set_content`
+  / `content` stand for what the agent left in the folder. The real adapter copies to `<cards root>/.versions/card-<n>/v<n>`
+  (outside the Card's folder, so the guard keeps the agent out of it).
+
+Tests: `tests/card_folders.rs`.
+
+### Delivery by saving to a folder (`save_delivery.rs`)
+
+A deliver phase with `save_to_folder = true` is a delivery kind, not a Step type: exactly one of `pull_request`, `commands`
+or `save_to_folder` per deliver phase (validation), and it still must be last and follow an approval phase. A person picks
+the destination (`ChooseDestination { phase, folder }`, kept in `BoardState.delivery_folders`, never in `workflow.toml`, so
+an agent-editable file cannot pick where work goes). `SaveToFolder { card, repo, folder: Option, overwrite }` is a person's
+command, valid only while the Card waits at the approval phase: the board copies every file of the Card's folder
+(`CardFolders::list_files` / `has_file` / `copy_file`, `.git` left out) into the destination and moves the Card to Done. If a
+file would be replaced and `overwrite` is false, nothing is saved and `SaveNeedsYes { existing }` lists them; the same
+command with `overwrite = true` replaces them. A relative path, `..`, or a Card folder under `<project>-cards` is refused.
+`TimelineKind::SavedToFolder` records what was saved and where. `MoveCard` to Done on such a phase is refused ("use Save to
+folder"), and by an agent as for any delivery. On a test Card `SaveToFolder` is skipped like the pull-request commands
+(`DeliverySkipped`, nothing copied). `CardPage.save_delivery { phase, folder }` is set while the Card waits for it.
+Fake: `fakes.folders.put_file / file / saved_count`. Tests: `tests/save_delivery.rs`.
+
+A phase's `proof = ["draft.md", "notes/sources.md"]` names files that are its evidence. `CardPage.proof_files` lists them
+(`PhaseProofFile`: phase, name, `missing`, `text` cut at 64 KB, `truncated`) for a Card that waits for a person: at an
+approval step, or waiting at a phase with `wait`. It covers every phase since the previous approval or delivery up to the
+Card's own. Files are read with `CardFolders::read_file(folder, name)` from the Card's run folder (`RunRecord.worktree`, a
+worktree or a Card folder alike); a file not there is `missing`. A name that is empty, absolute, starts with `~` or has a
+`..` part is refused when the file is read (`workflow::proof_path_problem`), and the real adapter also refuses a path that
+resolves outside the folder through a link. Fake: `fakes.folders.put_file(folder, name, text)`. Tests: `tests/phase_proof.rs`.
 
 ## Testing rule
 
@@ -145,6 +265,7 @@ the local checkout holding `factory.toml`.
 - Caps: `[limits] cost_usd_per_card` and `max_turns_per_card`. The engine stops the run itself when a
   usage update reaches a cap, and also passes the remainder to the real command. The reason is plain
   and names the setting to raise. A capped run cannot resume until the file's cap is raised.
+  `max_turns_per_card` defaults to 200 so a runaway agent stops as Needs you; set a larger number for longer work.
 - Teardown runs `[worktree] teardown`, then removes the worktree. The branch is kept.
 - Long runs: the shell does not hold the engine during a run. It calls `prepare_run`,
   `PreparedRun::execute` (touches no engine state) and `finish_run`; the blocking commands do the same
@@ -178,12 +299,12 @@ Not run in tests or CI; needs a signed-in `claude`.
 ## Moves and the Kanban view
 
 `MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
-it lands idle. An agent (`Mover::Agent`) may only take Inbox to Planning, Ready to Building,
-Building to Proving and Proving back to Building. The gates (Planning to Ready, Proving to
-Review, Review to Shipped) and everything backwards or skipping are refused: the command
+it lands idle. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
+the next phase, or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
+phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
 timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
-recorded there too. `engine.kanban()` gives seven columns in order plus the need-you count;
+recorded there too. `engine.kanban()` gives the columns in order (Inbox, the Workflow's phases, Done; each with name, step type and the cards waiting to start, which sit in the build column) plus the need-you count; `MoveToColumn` moves a card to a column;
 idle Review cards also show in the Morning review (`in_review`). Tests: `tests/moves.rs`.
 
 ## Card page: criteria, timeline and comments
@@ -196,6 +317,16 @@ timeline is `BoardState.timelines` (shared with moves): moved, move refused, cap
 delivered. `AddComment` records a comment; `engine.pending_comments(card)` returns those no
 agent run has taken yet, and the runner dispatches `MarkCommentsDelivered` once it has them.
 Tests: `tests/card_page.rs`.
+
+### Connected tools per phase
+
+An agent phase's `tools` lists the connected (MCP) tools it may use, by server name (`analytics`) or full name
+(`mcp__analytics__list_events`); the run's `GatePolicy.tools` carries the list of the phase the card is in. A
+connected tool not listed is denied (not approvable). A listed one whose name starts with a read verb (`get`, `list`,
+`read`, `search`, `find`, `describe`, `query`, `view`, `show`, `fetch`) runs; any other asks under the outward-action
+gate. A phase that lists none keeps the old rule (every connected tool asks). An entry must be a plain name: anything
+shaped like a password or key is refused when the file is read, and the message does not repeat it. Credentials stay
+in the connection's own settings; the policy and prompt carry names only. Tests: `tests/gates.rs`.
 
 ## Gates and approvals
 
@@ -371,6 +502,18 @@ semantics here come from the Claude Code documentation, not from a run.
   test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
+
+### Checklist (`checklist.rs`)
+
+A checks phase may hold `checklist`: the items in plain words (one per line; bullets and numbers are dropped), or the
+name of a file in the project that holds them. With a checklist and `project_checks = false` the phase scores only
+the checklist. In `RunProving`, after the Checks and Proof pass, a second agent runs in the card's worktree with
+`GatePolicy { read_only: true }` (it can look, not change; anything it tries is on the timeline) and answers with a
+fenced `factory-scores` JSON list (`AgentMessage::Scores`, `parse_scores`). Each item becomes a `ChecklistResult` on
+`ProvingRun.checklist` (pass or fail with a reason; an item left unanswered fails). Any failed item fails the run, so the
+phase's `on_fail` sends the card back, and the reasons reach the next build prompt. `OverrideChecklist { card, run,
+item, note }` (a person; note required) keeps the score, records the override, and passes a run whose only failures
+are overridden, releasing a card the retry limit stopped. Tests: `tests/checklist.rs`.
 
 ## Pull request and generated body
 
@@ -561,3 +704,65 @@ repeat it. A Proving failure that sends a card back resumes the build with the f
 The worktree adapter fetches `origin/<base_branch>` and starts cards and base checkouts from it,
 so an unpulled local branch does not make them stale. A local branch that only adds unpushed
 commits is used as it is; with no `origin` (or offline) the repo's own refs are used.
+
+## Approval and delivery (`approval.rs`)
+
+Where a person must act follows the phase's Step type and wait setting, not its name: leaving an agent step that
+waits (plan approval), entering an approval step from checks (send to review), and leaving an approval for Done
+(delivery) are holds. `MoveCard` by an agent refuses a hold as a gate; by the founder, plan approval needs an
+approved plan, send to review needs proved criteria, and delivery of a pull request goes through Merge. Validation
+refuses `wait = false` on an approval or deliver step, `not_runnable` refuses skipping the plan approval, and
+unknown keys are refused, so no Workflow removes a hold. Tests: `tests/approval.rs`.
+
+## Test Cards (`test_card.rs`)
+
+`StartTestCard { repo, workflow }` makes a Ticket in the Inbox (id from `TEST_ID_BASE`, no issue on the remote) that follows the
+named Workflow through every phase by the ordinary commands. It is marked in `BoardState.test_cards` and
+`CardPage.test_workflow`. Delivery is skipped: `OpenPullRequest` and `MergePullRequest` on a test Card push, open and merge
+nothing, record `DeliverySkipped` and bring the Card to Done (only from the approval phase, found by Step type); the founder's `MoveCard` to Done does the same, so no delivery command runs and no secret is read. Every command
+that would write to the remote (`SetBody`, `AddLabel`, sub-issue, blocked-by) is refused. A test Card is left out of Activity and
+Retros. `RemoveTestCard { card, repo }` tears down its worktree, deletes its proof (`ProofFolder::remove`) and drops every record
+of it; it refuses any other Card. The safety floor is unchanged: guard, canary and gates still apply to its runs. Tests: `tests/test_card.rs`.
+## A phase's own commands (`phase_commands.rs`)
+
+A checks or deliver phase may list `commands`. The board runs them in the card's worktree and only after a person
+approved the exact text: `Command::ApproveCommands { repo, workflow, phase, commands }` records it in
+`BoardState.command_approvals` (by Workflow name, phase name and command; an approval saved before Workflows were named has none and applies to nothing until approved again), and is refused when `workflow.toml` no longer lists
+exactly those commands. A new or changed command is unapproved again. `Engine::command_approvals(repo)` lists every
+phase's commands with `approved`, so the app shows the exact text. A checks phase's commands run after the project's
+checks (`prepare_proving` refuses the run, naming the unapproved ones; autopilot leaves the card as Needs you), show up as
+Checks named by their command, and a failure sends the card back like any failed check. A deliver phase's commands run
+when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
+reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
+with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
+
+## Schedules (`schedule.rs`)
+
+A Workflow may carry `[workflows.<name>.schedule]` (`every` = daily, weekly or monthly; `title`; `brief`; optional `starts` = YYYY-MM-DD, UTC; not inherited from a base). `Command::RunSchedules { repo }` reads the clock port: for each Workflow whose next date has passed it creates one Idea in the Inbox (id from `SCHEDULED_ID_BASE`, text = the brief, `BoardState.scheduled_cards` names its Workflow) and moves the next date to the first one still to come, so a schedule missed while the app was closed makes one Card, not one per missed date. `Command::SetSchedulePaused` pauses or resumes; a paused schedule makes nothing and resuming does not make up what was skipped. State is `BoardState.schedules`; `WorkflowSummary.schedule` shows every, title, paused and next date. The shell ticks every 60 seconds (`src-tauri/src/schedules.rs`, no behaviour). A scheduled Card has no special path: same phases, same gates, an agent still cannot approve or deliver. Tests: `tests/schedules.rs`.
+
+## Delivery secrets (`secrets.rs`)
+
+A deliver phase with `commands` may name `secrets = ["NAME"]` (names are environment variable names; only on deliver
+phases with commands). The Workflow holds the names only. Values live in the OS keychain behind the `SecretStore` port
+(`Ports.secrets`; fake `InMemorySecretStore`, real `KeychainSecretStore` in `src-tauri/src/keychain.rs`, one entry per
+name, global to the app). `Command::SetSecret { repo, name, value }` enters or replaces one and `RemoveSecret` removes it;
+both are refused for a name no Workflow of the project names, and the value is a `Secret` whose `Debug` is hidden.
+`Engine::secrets(repo)` lists `SecretStatus { name, stored, used_by }` and never a value. When a person delivers (the
+move to Done), the commands get each secret as an environment variable of the same name; a secret that is not stored
+refuses the move with the names missing (the UI asks first, `DeliverySecrets.tsx`). Only the board's delivery command
+sees it: not a checks command, not an agent run. Command output and start errors are redacted (the value becomes
+`[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
+the timeline, saved or live state, events or repo files).
+
+## Share and import a Workflow (`workflow_share.rs`)
+
+`Engine::export_workflow(repo, name)` returns one Workflow as a stand-alone workflow file (a base is folded in; the file's
+`default` is that Workflow). `Engine::preview_workflow_import(repo, text)` reads a file without writing and returns every
+phase with its commands, whether the name is taken, which labels clash (and with whom), and `problems` (does not parse, the
+board cannot run it: the same `parse` and `not_runnable` floor as saving; or the file holds more than one Workflow).
+`Command::ImportWorkflow { repo, text, name, without_labels }` appends the Workflow to `workflow.toml` (starting from the
+built-in file when the repo has none) and emits `WorkflowImported`. It never overwrites: a taken name (after `name`
+renames it) or a label in use (unless `without_labels`) is refused with nothing written. Commands arrive unapproved
+(`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by Workflow,
+phase and exact command, so an import never inherits an approval, not even one left by a Workflow once called the same. Tests:
+`tests/workflow_share.rs`.

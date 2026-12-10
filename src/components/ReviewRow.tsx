@@ -1,12 +1,13 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useState } from "react";
-import { ArrowDown, ArrowUp, GitMerge, GripVertical, Hand } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderDown, GitMerge, GripVertical, Hand } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
-import { GateNotice, MergeConfirm, NoteDecision, SendAnywayConfirm } from "@/components/Decisions";
+import { GateNotice, MergeConfirm, NoteDecision, SaveToFolderConfirm, SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
+import { useBoard, type Stage } from "@/lib/board";
 import { openCard } from "@/lib/route";
 import { useDensity } from "@/lib/prefs";
 import { useUi } from "@/lib/ui";
@@ -39,18 +40,19 @@ const GATE_WORD: Record<string, string> = {
 };
 
 /** One line saying why the card is here, from its page. */
-function reasonOf(card: Card, page: CardPage | null): string | null {
+function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | null {
   if (!page) return null;
   if (page.pending_approval) {
     const gate = page.pending_approval.gate ? `${GATE_WORD[page.pending_approval.gate]}: ` : "";
     return `Approval pending. ${gate}${page.pending_approval.action}`;
   }
-  if (page.plan?.state === "proposed" && card.phase === "planning") return "Plan waiting for your approval.";
+  if (page.plan?.state === "proposed" && stage === "planning") return "Plan waiting for your approval.";
+  if (page.task) return page.task.instructions || `A task for you in ${page.task.phase}.`;
   if (page.retro) {
     const open = page.retro.proposals.filter((p) => p.state === "proposed").length;
     return open > 0 ? `${open} ${open === 1 ? "proposal" : "proposals"} waiting for your decision.` : "Report ready.";
   }
-  if (card.phase === "proving" && card.status === "needs_you") {
+  if (stage === "proving" && card.status === "needs_you") {
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved").length;
     return unproved > 0 ? `Proving passed. ${unproved} ${unproved === 1 ? "criterion is" : "criteria are"} not proved.` : "Proving passed. Ready to send to Review.";
   }
@@ -64,8 +66,10 @@ function reasonOf(card: Card, page: CardPage | null): string | null {
 
 function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny: () => void }) {
   const actions = useActions();
+  const stage = useBoard().stage(card);
   const [busy, setBusy] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
@@ -88,7 +92,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </>
     );
   }
-  if (page.plan?.state === "proposed" && card.phase === "planning") {
+  if (page.plan?.state === "proposed" && stage === "planning") {
     return (
       <>
         <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
@@ -100,6 +104,13 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </>
     );
   }
+  if (page.task) {
+    return (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.completeTask(card.id))}>
+        Mark done
+      </Button>
+    );
+  }
   if (card.kind === "retro" && card.status === "needs_you") {
     return (
       <Button size="sm" onClick={() => openCard(card.id)}>
@@ -107,7 +118,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </Button>
     );
   }
-  if (card.phase === "proving" && card.status === "needs_you") {
+  if (stage === "proving" && card.status === "needs_you") {
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
     return (
       <>
@@ -118,14 +129,14 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </>
     );
   }
-  if (card.phase === "proving" && card.status === "failed") {
+  if (stage === "proving" && card.status === "failed") {
     return (
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
         Run proving again
       </Button>
     );
   }
-  if (card.kind === "review" && card.phase === "review" && page.pull_request) {
+  if (card.kind === "review" && stage === "review" && page.pull_request) {
     const gated = page.gated_paths.length > 0 && !page.merge_gate_approved;
     return gated ? (
       <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
@@ -141,7 +152,26 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </>
     );
   }
-  if (card.kind === "ticket" && card.phase === "review" && !page.pull_request) {
+  if (stage === "review" && !page.pull_request && page.gated_paths.length > 0 && !page.merge_gate_approved) {
+    // A folder save or a delivery's commands wait for the same approval as a merge.
+    return (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+        Approve gated paths
+      </Button>
+    );
+  }
+  if (stage === "review" && page.save_delivery) {
+    return (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => setSaveOpen(true)}>
+          <FolderDown aria-hidden />
+          Save to folder
+        </Button>
+        <SaveToFolderConfirm open={saveOpen} onOpenChange={setSaveOpen} page={page} />
+      </>
+    );
+  }
+  if (card.kind === "ticket" && stage === "review" && !page.pull_request) {
     return (
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.openPullRequest(card.id))}>
         Open draft pull request
@@ -170,13 +200,14 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
   const compact = density === "compact";
   const { focusedId } = useUi();
   const actions = useActions();
+  const stage = useBoard().stage(card);
   const decides = DECIDES.includes(band);
   const { page } = useCardPage(decides ? card.id : null);
   const [denying, setDenying] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const focused = focusedId === card.id;
   const attention = card.status === "needs_you";
-  const reason = !compact ? reasonOf(card, page) : null;
+  const reason = !compact ? reasonOf(card, page, stage) : null;
   const inboxIdea = band === "inbox_ideas";
 
   return (

@@ -16,7 +16,10 @@ const NO_CRITERIA: &str = "Export the board.\n";
 const CRITERIA: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
 
 fn card(id: u64, phase: Phase, status: Status, kind: CardKind) -> Card {
-    Card { id, title: format!("card {id}"), phase, status, kind, created_at: 0 }
+    // `Ready` stands for a card waiting inside Building.
+    let waiting = phase == "Ready";
+    let phase = if waiting { Phase::new("Building") } else { phase };
+    Card { id, title: format!("card {id}"), phase, waiting, status, kind, created_at: 0 }
 }
 
 fn approved_plan() -> Plan {
@@ -44,10 +47,10 @@ fn board(fakes: &Fakes, toml: &str, cards: Vec<(Card, &str)>) {
 
 fn ready_card(fakes: &Fakes, id: u64, body: &str) {
     let mut state = fakes.store.saved.lock().unwrap();
-    state.cards.push(card(id, Phase::Ready, Status::Idle, CardKind::Ticket));
+    state.cards.push(card(id, Phase::new("Ready"), Status::Idle, CardKind::Ticket));
     state.github.issues.entry(id).or_default().body = body.into();
     state.plans.insert(id, approved_plan());
-    state.ready_order.push(id);
+    state.waiting_order.push(id);
 }
 
 fn on(engine: &mut Engine) {
@@ -60,7 +63,7 @@ fn tick(engine: &mut Engine) -> Vec<Event> {
 
 fn at(engine: &Engine, id: u64) -> (Phase, Status) {
     let c = engine.state().cards.iter().find(|c| c.id == id).unwrap();
-    (c.phase, c.status)
+    (if c.waiting { Phase::new("Ready") } else { c.phase.clone() }, c.status)
 }
 
 fn autopilot_lines(engine: &Engine, id: u64) -> Vec<String> {
@@ -82,7 +85,7 @@ fn autopilot_is_off_by_default_and_a_tick_then_does_nothing() {
     let events = tick(&mut engine);
 
     assert!(events.is_empty());
-    assert_eq!(at(&engine, 1), (Phase::Ready, Status::Idle));
+    assert_eq!(at(&engine, 1), (Phase::new("Ready"), Status::Idle));
     assert!(!engine.autopilot_status().enabled);
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
 }
@@ -111,7 +114,7 @@ fn the_project_file_can_default_autopilot_on_until_the_switch_is_used() {
 
     tick(&mut engine);
     assert!(engine.autopilot_status().from_config);
-    assert_eq!(at(&engine, 1).0, Phase::Proving, "the file's default let the tick build and prove");
+    assert_eq!(at(&engine, 1).0, Phase::new("Proving"), "the file's default let the tick build and prove");
 
     engine.dispatch(Command::SetAutopilot { repo: "/repo".into(), enabled: false }).unwrap();
     assert!(!engine.autopilot_status().enabled, "the founder's switch wins over the file");
@@ -140,7 +143,7 @@ fn one_tick_takes_a_ready_card_through_build_and_proving_and_stops_for_the_found
     let events = tick(&mut engine);
 
     // It stopped in Proving, waiting for the founder: it did not send to review.
-    assert_eq!(at(&engine, 1), (Phase::Proving, Status::NeedsYou));
+    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
     assert_eq!(engine.state().runs[&1].state, RunState::Completed);
     assert!(engine.state().proving[&1].runs[0].passed);
     let reason = events.iter().find_map(|e| match e {
@@ -191,7 +194,7 @@ fn unproved_criteria_also_stop_it_with_the_reason() {
 
     tick(&mut engine);
 
-    assert_eq!(at(&engine, 1), (Phase::Proving, Status::NeedsYou));
+    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
     let last = autopilot_lines(&engine, 1).pop().unwrap();
     assert!(last.contains("criteria 1 are not proved"), "{last}");
 }
@@ -208,12 +211,12 @@ fn it_never_sends_to_review_or_merges_so_the_card_waits_in_proving() {
     tick(&mut engine);
     tick(&mut engine);
 
-    assert_eq!(at(&engine, 1).0, Phase::Proving);
+    assert_eq!(at(&engine, 1).0, Phase::new("Proving"));
     assert!(fakes.github.pull_requests().is_empty());
     assert!(!engine
         .timeline(1)
         .iter()
-        .any(|e| matches!(e.kind, TimelineKind::Moved { to: Phase::Review | Phase::Shipped, .. })));
+        .any(|e| matches!(&e.kind, TimelineKind::Moved { to, .. } if *to == "Review" || to.is_done())));
 }
 
 #[test]
@@ -227,7 +230,7 @@ fn after_the_founders_send_to_review_it_opens_the_draft_pull_request() {
     assert!(fakes.github.pull_requests().is_empty());
 
     engine.dispatch(Command::SendToReview { card: 7, approve_unproved: false }).unwrap();
-    assert_eq!(at(&engine, 7), (Phase::Review, Status::Idle));
+    assert_eq!(at(&engine, 7), (Phase::new("Review"), Status::Idle));
     let events = tick(&mut engine);
 
     let prs = fakes.github.pull_requests();
@@ -238,7 +241,7 @@ fn after_the_founders_send_to_review_it_opens_the_draft_pull_request() {
     assert!(last.contains("opened the draft pull request"), "{last}");
     // Merging is not autopilot's: the Review card is still open.
     let review = engine.state().cards.iter().find(|c| c.kind == CardKind::Review).unwrap();
-    assert_eq!((review.phase, review.status), (Phase::Review, Status::Idle));
+    assert_eq!((review.phase.clone(), review.status), (Phase::new("Review"), Status::Idle));
     // A later tick does not open another.
     tick(&mut engine);
     assert_eq!(fakes.github.pull_requests().len(), 1);
@@ -259,7 +262,7 @@ fn a_failed_proving_sends_it_back_and_autopilot_resumes_the_agent_within_the_ret
     tick(&mut engine);
 
     // Build, prove (fail, sent back, retry 1 of 1), resume with the failure text.
-    assert_eq!(at(&engine, 1).0, Phase::Building);
+    assert_eq!(at(&engine, 1).0, Phase::new("Building"));
     let prompts: Vec<String> = fakes.agent.requests.lock().unwrap().iter().map(|r| r.prompt.clone()).collect();
     assert_eq!(prompts.len(), 2);
     assert!(prompts[1].contains("Proving run 1 failed"), "{}", prompts[1]);
@@ -268,7 +271,7 @@ fn a_failed_proving_sends_it_back_and_autopilot_resumes_the_agent_within_the_ret
 
     // The next tick proves again; it fails again, and with no retries left it stops as Needs you.
     tick(&mut engine);
-    assert_eq!(at(&engine, 1), (Phase::Proving, Status::NeedsYou));
+    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
     assert!(engine.state().proving[&1].stopped.is_some());
     let before = fakes.agent.requests.lock().unwrap().len();
     tick(&mut engine);
@@ -287,8 +290,8 @@ fn it_respects_the_concurrency_limit_and_says_why_it_held_the_rest() {
     tick(&mut engine);
 
     // Card 1 sits in Proving as Needs you, which no longer holds a slot, so card 2 followed in the same pass.
-    assert_eq!(at(&engine, 1).0, Phase::Proving);
-    assert_eq!(at(&engine, 2).0, Phase::Proving);
+    assert_eq!(at(&engine, 1).0, Phase::new("Proving"));
+    assert_eq!(at(&engine, 2).0, Phase::new("Proving"));
 }
 
 #[test]
@@ -314,7 +317,7 @@ fn a_card_that_cannot_start_for_lack_of_a_slot_is_held_with_a_plain_reason() {
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].card, 2);
     assert!(held[0].reason.contains("waiting for a free slot"), "{}", held[0].reason);
-    assert_eq!(at(&engine, 2), (Phase::Ready, Status::Idle));
+    assert_eq!(at(&engine, 2), (Phase::new("Ready"), Status::Idle));
 }
 
 #[test]
@@ -324,9 +327,9 @@ fn blocked_cards_and_ideas_are_held_with_a_reason_and_not_started() {
         &fakes,
         &toml(2, 2, ""),
         vec![
-            (card(1, Phase::Inbox, Status::Idle, CardKind::Idea), ""),
-            (card(2, Phase::Ready, Status::Blocked, CardKind::Ticket), ""),
-            (card(3, Phase::Review, Status::Idle, CardKind::Review), ""),
+            (card(1, Phase::inbox(), Status::Idle, CardKind::Idea), ""),
+            (card(2, Phase::new("Ready"), Status::Blocked, CardKind::Ticket), ""),
+            (card(3, Phase::new("Review"), Status::Idle, CardKind::Review), ""),
         ],
     );
     fakes.store.saved.lock().unwrap().github.issues.get_mut(&2).unwrap().blocked_by = vec![40];
@@ -349,8 +352,8 @@ fn it_drafts_a_plan_for_a_ticket_with_none_and_stops_for_the_approval() {
         &fakes,
         &toml(1, 2, ""),
         vec![
-            (card(1, Phase::Planning, Status::Idle, CardKind::Ticket), CRITERIA),
-            (card(2, Phase::Inbox, Status::Idle, CardKind::Ticket), CRITERIA),
+            (card(1, Phase::new("Planning"), Status::Idle, CardKind::Ticket), CRITERIA),
+            (card(2, Phase::inbox(), Status::Idle, CardKind::Ticket), CRITERIA),
         ],
     );
     let draft = PlanDraft { summary: "Add export".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![], ..Default::default() };
@@ -364,7 +367,7 @@ fn it_drafts_a_plan_for_a_ticket_with_none_and_stops_for_the_approval() {
 
     // Both have a proposed plan and wait for the founder; neither was approved.
     for id in [1, 2] {
-        assert_eq!(at(&engine, id), (Phase::Planning, Status::NeedsYou));
+        assert_eq!(at(&engine, id), (Phase::new("Planning"), Status::NeedsYou));
         assert_eq!(engine.state().plans[&id].state, PlanState::Proposed);
     }
     assert!(autopilot_lines(&engine, 2).iter().any(|l| l.contains("moved this to Planning")));
@@ -392,7 +395,7 @@ fn it_never_moves_a_card_through_a_gate() {
             if let TimelineKind::Moved { from, to, by } = &e.kind {
                 assert_eq!(*by, Mover::Agent);
                 assert!(
-                    matches!((from, to), (Phase::Ready, Phase::Building) | (Phase::Building, Phase::Proving)),
+                    matches!((from.as_str(), to.as_str()), ("Building", "Proving")),
                     "autopilot made {from:?} to {to:?}"
                 );
             }
@@ -417,7 +420,7 @@ fn a_failed_run_is_not_retried_by_autopilot() {
     tick(&mut engine);
     tick(&mut engine);
 
-    assert_eq!(at(&engine, 1), (Phase::Building, Status::Failed));
+    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Failed));
     assert_eq!(fakes.agent.requests.lock().unwrap().len(), 1);
     assert_eq!(engine.autopilot_status().waiting_on_you.len(), 1);
 }
@@ -431,7 +434,7 @@ fn a_step_that_keeps_failing_is_given_up_after_three_tries_and_left_for_the_foun
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards.clear();
-        state.cards.push(card(5, Phase::Review, Status::Idle, CardKind::Ticket));
+        state.cards.push(card(5, Phase::new("Review"), Status::Idle, CardKind::Ticket));
         state.runs.insert(
             5,
             factory_board_engine::RunRecord {
@@ -450,7 +453,7 @@ fn a_step_that_keeps_failing_is_given_up_after_three_tries_and_left_for_the_foun
         tick(&mut engine);
     }
 
-    assert_eq!(at(&engine, 5), (Phase::Review, Status::NeedsYou));
+    assert_eq!(at(&engine, 5), (Phase::new("Review"), Status::NeedsYou));
     assert!(autopilot_lines(&engine, 5).iter().any(|l| l.contains("gave up on open_pr after 3 tries")));
     assert!(fakes.github.pull_requests().is_empty());
 }

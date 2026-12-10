@@ -38,6 +38,7 @@ _Avoid_: Workspace, repo (when Git is not meant)
 
 **Template**:
 A ready-made Workflow someone starts from and changes.
+Shipped: Software, and SEO article (a brief to a saved article).
 _Avoid_: Preset, boilerplate
 
 **Step type**:
@@ -49,15 +50,19 @@ A system Cards come from and report back to, such as GitHub or dpaperwork.
 _Avoid_: Integration, tracker
 
 **Deliver**:
-Work leaving the board after a person approves it: a merged pull request, a sent report, a published page. Never done by an agent.
-_Avoid_: Ship (the phase a delivered Card ends in is Shipped), deploy
+Work leaving the board after a person approves it: a merged pull request, files saved to a folder, a sent report, a published page. Never done by an agent.
+_Avoid_: Ship (a delivered Card ends in Done), deploy
+
+**Schedule**:
+A Workflow's rule for creating a Card by itself on a date, such as a weekly article. A date missed while the app was closed creates one Card, not one for each. The Card goes through the same approvals as any other.
+_Avoid_: Cron, recurring task
 
 **Later**:
 The status of a Card its owner has decided not to work on yet. Nothing starts it, and what it blocks waits.
 _Avoid_: Backlog, snoozed
 
 **Phase**:
-One step of a Workflow, and the column a card in it sits in. Its Step type decides who moves the card on.
+One step of a Workflow, and the column a card in it sits in. The Workflow names them, and their number and order are its own; only Inbox and Done are fixed on every board. Its Step type decides who moves the card on. A card waiting to start an agent phase sits inside that phase; there is no separate Ready column.
 _Avoid_: Stage, lane
 
 **Status**:

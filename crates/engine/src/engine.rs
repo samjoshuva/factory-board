@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
+use crate::approval::Hold;
+use crate::placement::Stage;
 use crate::connect;
 use crate::workflow::{self, WorkflowFile};
-use crate::ConfigFile;
+use crate::{ConfigFile, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary};
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
@@ -11,33 +13,6 @@ use crate::{
     EngineError, Event, GateDecision, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
     PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
-
-/// The phases in board order.
-const PHASES: [Phase; 7] = [
-    Phase::Inbox,
-    Phase::Planning,
-    Phase::Ready,
-    Phase::Building,
-    Phase::Proving,
-    Phase::Review,
-    Phase::Shipped,
-];
-
-/// Why an agent may not make this move, or None if it may. Agents go forward along
-/// the edges below; Proving back to Building is the one way back. Three edges are gates
-/// and need the founder.
-fn agent_refusal(from: Phase, to: Phase) -> Option<String> {
-    use Phase::*;
-    match (from, to) {
-        (Planning, Ready) | (Proving, Review) | (Review, Shipped) => {
-            Some(format!("{from:?} to {to:?} is a gate: only the founder can approve it"))
-        }
-        (Inbox, Planning) | (Ready, Building) | (Building, Proving) | (Proving, Building) => None,
-        _ => Some(format!(
-            "agents move cards forward along allowed edges only (and Proving back to Building); {from:?} to {to:?} is not one"
-        )),
-    }
-}
 
 /// The injected adapters.
 #[derive(Clone)]
@@ -49,10 +24,14 @@ pub struct Ports {
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
     pub worktrees: Arc<dyn Worktrees>,
+    /// The folders a Project without Git gives its Cards.
+    pub folders: Arc<dyn crate::ports::CardFolders>,
     /// GitHub OAuth Device Flow (Sign in with GitHub).
     pub auth: Arc<dyn crate::ports::GitHubAuth>,
     /// Where the OAuth token is kept. Only the shell's adapters and the auth service touch it.
     pub tokens: Arc<dyn crate::ports::TokenStore>,
+    /// Where the secrets delivery commands need are kept (the OS keychain).
+    pub secrets: Arc<dyn crate::ports::SecretStore>,
     /// The OAuth App client id from `FACTORY_BOARD_GITHUB_CLIENT_ID`, read by the shell.
     pub env_client_id: Option<String>,
 }
@@ -67,6 +46,9 @@ pub struct Engine {
     /// Cards already announced as needing the founder (see `recovery.rs`).
     pub(crate) notified: std::collections::BTreeSet<CardId>,
     auth: Arc<crate::auth::GithubAuthService>,
+    /// The project folder the last command named, for reading the workflow file when no command
+    /// is at hand (a sync). Not saved.
+    pub(crate) project_folder: Option<String>,
 }
 
 impl Engine {
@@ -84,7 +66,13 @@ impl Engine {
             state.github.client_id.clone(),
         ));
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None };
+        // A board saved before cards recorded their Workflow is brought up to date here; it is
+        // written back with the next change.
+        let mut migrated = engine.state.clone();
+        engine.migrate(&mut migrated);
+        engine.place_cards(&mut migrated);
+        engine.state = migrated;
         engine.recover()?;
         Ok(engine)
     }
@@ -117,9 +105,20 @@ impl Engine {
         &self.state
     }
 
+    /// Whether the Project is a folder without Git, so its Cards run in folders of their own.
+    pub(crate) fn is_card_folder_project(&self, project: &str) -> bool {
+        self.ports.folders.is_git_repo(project) == Ok(false)
+    }
+
     /// Load and validate a repo's project file. Problems name their line and the fix.
     pub fn project_config(&self, repo: &str) -> Result<ProjectConfig, EngineError> {
-        let text = self.ports.repo.read(repo, config::CONFIG_FILE)?.ok_or_else(|| {
+        let own = self.ports.repo.read(repo, config::CONFIG_FILE)?;
+        // A folder that is not a Git repository needs no project file: there is no branch,
+        // merge or worktree for it to describe.
+        if own.is_none() && self.is_card_folder_project(repo) {
+            return config::parse("[repo]\nbase_branch = \"main\"\n").map_err(|p| EngineError::Invalid(config::describe(&p)));
+        }
+        let text = own.ok_or_else(|| {
             EngineError::Invalid(format!(
                 "{} is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
                 config::CONFIG_FILE
@@ -145,6 +144,102 @@ impl Engine {
     /// What is wrong with the repo's `workflow.toml`, so it can be shown before a run needs it.
     pub fn workflow_problem(&self, repo: &str) -> Option<String> {
         self.project_workflows(repo).err().map(|e| e.to_string())
+    }
+
+    /// The Project's Workflows as a list of phases. Reads the file the board runs and writes
+    /// nothing. A file that cannot be read lists no Workflows; one the board cannot run lists them
+    /// and the problems.
+    pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
+        let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
+        let on_disk = own.is_some();
+        let mut out = self.workflow_outline_of(own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
+        out.on_disk = on_disk;
+        out
+    }
+
+    /// The same list for text the editor holds, saved or not. Problems sit on the phase they are
+    /// about (`PhaseSummary::problems`); the rest are `file_problems`.
+    pub fn workflow_outline_of(&self, text: &str) -> WorkflowOutline {
+        let (file, problems) = match workflow::read(text) {
+            Err(problems) => {
+                return WorkflowOutline { on_disk: true, workflows: vec![], file_problems: problems.clone(), problems }
+            }
+            Ok(read) => read,
+        };
+        let mut rest = problems.clone();
+        let workflows = file
+            .workflows
+            .iter()
+            .map(|(name, w)| WorkflowSummary {
+                name: name.clone(),
+                is_default: *name == file.default,
+                labels: w.labels.clone(),
+                base: w.base.clone(),
+                schedule: w.schedule.as_ref().map(|s| self.schedule_summary(name, s)),
+                phases: w
+                    .phases
+                    .iter()
+                    .map(|p| {
+                        let prefix = format!("workflow \"{name}\", phase \"{}\": ", p.name);
+                        let mine: Vec<String> =
+                            problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
+                        rest.retain(|x| !x.starts_with(&prefix));
+                        PhaseSummary {
+                            name: p.name.clone(),
+                            step: p.step,
+                            waits: p.waits(),
+                            on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
+                            skill: p.skill.clone(),
+                            prompt: p.prompt.clone(),
+                            file: p.file.clone(),
+                            editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
+                            changed: w
+                                .base
+                                .as_ref()
+                                .and_then(|b| file.workflows.get(b))
+                                .and_then(|b| b.phase(&p.name))
+                                .map(|b| p.differences(b))
+                                .unwrap_or_default(),
+                            problems: mine,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        WorkflowOutline { on_disk: true, workflows, problems, file_problems: rest }
+    }
+
+    /// The text with one change to one phase, everything else in the file kept as it was
+    /// (comments included). An error says why the change cannot be made. The result may still have
+    /// problems (see `workflow_outline_of`); saving it is what refuses them.
+    pub fn edit_workflow_text(&self, text: &str, edit: &crate::PhaseEdit) -> Result<String, String> {
+        crate::workflow_edit::edit(text, edit)
+    }
+
+    /// The text with a phase added, removed or moved. Return phases (`back_to`) are by name, so a
+    /// change that leaves one pointing at a phase that is gone or no longer earlier is not
+    /// repaired: it shows as a problem on that phase (see `workflow_outline_of`) and saving refuses it.
+    pub fn edit_workflow_shape(&self, text: &str, edit: &crate::ShapeEdit) -> Result<String, String> {
+        crate::workflow_edit::reshape(text, edit)
+    }
+
+    /// The built-in Templates with their phases, to show before anything is written.
+    pub fn workflow_templates(&self) -> Vec<crate::TemplateSummary> {
+        crate::templates::ALL
+            .iter()
+            .map(|t| crate::TemplateSummary {
+                id: t.id.into(),
+                name: t.name.into(),
+                summary: t.summary.into(),
+                phases: self.workflow_outline_of(t.text).workflows.into_iter().next().map(|w| w.phases).unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// The text with a Template added as a new Workflow. What is already in the text is kept as it
+    /// was; the new one gets a free name and no label another Workflow has. Empty text becomes the Template.
+    pub fn add_workflow_from_template(&self, text: &str, template: &str) -> Result<crate::TemplateAdded, String> {
+        crate::templates::add(text, template)
     }
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
@@ -180,39 +275,58 @@ impl Engine {
     pub fn morning_review(&self) -> MorningReview {
         let mut review = MorningReview::default();
         for card in self.state.cards.iter().filter(|c| c.kind != CardKind::Spec) {
-            let group = match (card.status, card.phase) {
-                (Status::NeedsYou, _) => &mut review.needs_you,
+            let group = match (card.status, self.state.stage_of(card)) {
+                (Status::NeedsYou, _) | (Status::Idle, Stage::Task) => &mut review.needs_you,
                 (Status::Failed, _) => &mut review.failed,
                 (Status::Running, _) => &mut review.running,
-                (Status::Idle, Phase::Inbox) => &mut review.inbox_ideas,
-                (Status::Idle, Phase::Ready) => &mut review.ready,
-                (Status::Idle, Phase::Review) => &mut review.in_review,
+                (Status::Idle, Stage::Inbox) => &mut review.inbox_ideas,
+                (Status::Idle, Stage::Queued) => &mut review.ready,
+                (Status::Idle, Stage::Review) => &mut review.in_review,
                 _ => continue,
             };
             group.push(card.clone());
         }
-        let order = &self.state.ready_order;
+        let order = &self.state.waiting_order;
         review.ready.sort_by_key(|c| order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
         review
     }
 
-    /// The Kanban view: seven phase columns in order. Specs are not cards in a column.
+    /// The Kanban view: Inbox, the Workflow's phases, then Done. A card waiting to start is in
+    /// its phase's column, after the running ones, in the order it will start. Specs are not
+    /// cards in a column.
     pub fn kanban(&self) -> Kanban {
-        let cards = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
-        Kanban {
-            columns: PHASES
-                .iter()
-                .map(|&phase| KanbanColumn {
-                    phase,
-                    cards: if phase == Phase::Ready {
-                        crate::plans::ordered_ready(&self.state)
-                    } else {
-                        cards().filter(|c| c.phase == phase).cloned().collect()
-                    },
-                })
-                .collect(),
-            need_you: cards().filter(|c| c.status == Status::NeedsYou).count(),
-        }
+        self.kanban_of("")
+    }
+
+    /// The Kanban of the Workflow called `workflow`, with only its own cards; the default
+    /// Workflow's when there is none of that name. A card the board cannot place (its labels match
+    /// two Workflows) shows in every Workflow's Inbox.
+    pub fn kanban_of(&self, workflow: &str) -> Kanban {
+        let default = self.default_flow_name();
+        let mut workflows: Vec<String> = self.state.workflows.keys().filter(|n| **n != default).cloned().collect();
+        workflows.insert(0, default.clone());
+        let name = if workflows.iter().any(|n| n == workflow) { workflow.to_string() } else { default };
+        let conflicts = self.label_conflicts();
+        let all = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
+        let mine = |c: &Card| self.flow_name_of(c.id) == name || conflicts.iter().any(|x| x.card == c.id);
+        let cards = || all().filter(|c| mine(c));
+        let defs = self.column_defs_for(&name);
+        let queue = crate::plans::ordered_waiting(&self.state);
+        let columns = defs
+            .iter()
+            .enumerate()
+            .map(|(i, def)| {
+                let here = |c: &&Card| self.column_of(&defs, c) == i;
+                let queued = |c: &Card| self.state.stage_of(c) == Stage::Queued;
+                let mut cards: Vec<Card> = cards().filter(here).filter(|c| !queued(c)).cloned().collect();
+                let waiting: Vec<Card> = queue.iter().filter(|c| here(&c) && queued(c) && mine(c)).cloned().collect();
+                let waiting_ids = waiting.iter().map(|c| c.id).collect();
+                cards.extend(waiting);
+                KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, waiting_for: def.waiting_for.clone(), phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
+            })
+            .collect();
+        let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
+        Kanban { workflow: name, workflows, columns, need_you, conflicts }
     }
 
     /// A card's timeline, oldest first.
@@ -252,15 +366,25 @@ impl Engine {
                 Some(pr) => crate::merge::gated_paths_of(&self.state, &pr.tickets),
                 None => self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
             },
-            merge_gate_approved: self
-                .state
-                .pull_requests
-                .get(&card)
-                .is_some_and(|pr| crate::merge::gate_approved(&self.state, card, &pr.tickets)),
+            merge_gate_approved: match self.state.pull_requests.get(&card) {
+                Some(pr) => crate::merge::gate_approved(&self.state, card, &pr.tickets),
+                None => crate::merge::gate_approved(&self.state, card, &[card]),
+            },
             plan: self.state.plans.get(&card).cloned(),
             proving: self.state.proving.get(&card).cloned(),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
+            workflow_update: self.workflow_update(c),
+            task: self.person_task(c),
+            approval_question: self.approval_question(c),
+            waiting_for: self.waiting_for(c),
+            test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
+            save_delivery: self.save_delivery_of(c),
+            proof_files: self.phase_proof_files(c),
+            versions: match (&self.state.project, self.state.runs.get(&card).and_then(|r| r.worktree.as_deref())) {
+                (Some(p), Some(folder)) if !p.git => self.ports.folders.versions(folder).unwrap_or_default(),
+                _ => vec![],
+            },
         })
     }
 
@@ -274,12 +398,13 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn no_card(card: CardId) -> EngineError {
+    pub(crate) fn no_card(card: CardId) -> EngineError {
         EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board."))
     }
 
     /// Save `next`, then make it the board. A failed save leaves the board as it was.
-    pub(crate) fn commit(&mut self, next: BoardState) -> Result<(), EngineError> {
+    pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
+        self.place_cards(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
         Ok(())
@@ -290,6 +415,25 @@ impl Engine {
         next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
     }
 
+    /// End the wait `c` is in: it moves to the next phase. `file` is the file that appeared, none
+    /// when a person marked it done.
+    fn end_wait(&mut self, next: &mut BoardState, c: &Card, file: Option<String>) -> Result<Vec<Event>, EngineError> {
+        if next.stage_of(c) != Stage::Wait {
+            return Err(EngineError::Invalid(format!("card #{} is not in a wait. Fix: only a card waiting on something can be marked done.", c.id)));
+        }
+        let to = next.next_dest(c).phase;
+        let mut events = self.apply(next, Command::MoveCard { card: c.id, to, by: Mover::Founder })?;
+        if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
+            let text = match &file {
+                Some(f) => format!("{f} appeared; the wait in {} ended", c.phase),
+                None => format!("Wait in {} marked done", c.phase),
+            };
+            self.record(next, c.id, TimelineKind::WaitEnded { phase: c.phase.clone(), file: file.clone() }, text);
+            events.push(Event::WaitEnded { card: c.id, phase: c.phase.clone(), by_file: file.is_some() });
+        }
+        Ok(events)
+    }
+
     /// Progress of every Spec: shipped (closed or in Shipped) of total child cards.
     /// Specs are not cards in a column; this is how a client shows them.
     /// Every card `ApproveAsWritten` would accept now, lowest number first.
@@ -298,7 +442,7 @@ impl Engine {
             .state
             .cards
             .iter()
-            .filter(|c| matches!(c.phase, Phase::Inbox | Phase::Planning))
+            .filter(|c| matches!(self.state.stage_of(c), Stage::Inbox | Stage::Plan))
             .filter(|c| matches!(c.kind, CardKind::Idea | CardKind::Ticket) && c.status != Status::Running)
             .filter_map(|c| {
                 let body = self.state.github.issues.get(&c.id).map(|m| m.body.as_str()).unwrap_or("");
@@ -327,7 +471,7 @@ impl Engine {
                 let shipped = children
                     .iter()
                     .filter(|c| {
-                        c.phase == Phase::Shipped
+                        c.phase.is_done()
                             || issues.get(&c.id).is_some_and(|m| m.state == IssueState::Closed)
                     })
                     .count();
@@ -354,6 +498,13 @@ impl Engine {
         command: Command,
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
+        if let Some(folder) = command.project_folder() {
+            self.project_folder = Some(folder.to_string());
+            // The file may have changed since the last command: cards are placed by what it says now.
+            if let Ok(file) = self.project_workflows(folder) {
+                self.state.workflows = file.workflows;
+            }
+        }
         let mut events = self.dispatch_inner(command, emit)?;
         for e in self.notices() {
             emit(&e);
@@ -473,25 +624,53 @@ impl Engine {
                 Ok(vec![Event::GateDecided { card, decision }])
             }
             Command::MoveCard { card, to, by } => {
+                if let Some(reason) = self.label_conflict(card).filter(|_| !to.is_inbox()) {
+                    return Err(EngineError::Invalid(reason));
+                }
                 let at = self.ports.clock.now_unix();
-                let ready_now: Vec<CardId> = crate::plans::ordered_ready(next).iter().map(|c| c.id).collect();
                 let unproved = crate::proving::unproved_criteria(next, card);
                 let has_pr = crate::pr::pull_request_of(next, card).is_some();
-                let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else {
+                let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
+                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
-                let from = c.phase;
-                if from == to {
-                    return Err(EngineError::Invalid(format!("card #{card} is already in {to:?}")));
+                let Some(dest) = next.dest_named(&c, &to) else {
+                    return Err(EngineError::Invalid(format!(
+                        "there is no phase called {to} in this card's workflow. Fix: choose one of its columns."
+                    )));
+                };
+                let from = c.phase.clone();
+                if from == dest.phase && c.waiting == dest.waiting {
+                    return Err(EngineError::Invalid(format!("card #{card} is already in {to}")));
                 }
-                let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
+                // Moving a waiting card to its own phase starts it.
+                let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
+                let hold = self.hold_between(next, &c, &dest);
+                // A test Card delivers nothing: no command runs and no secret is read.
+                if by == Mover::Founder && hold == Some(Hold::Delivery) && next.test_cards.contains_key(&card) {
+                    return self.skip_delivery(next, card);
+                }
+                // A person delivering runs the delivery phase's approved commands first, by the board.
+                let delivery = if by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
+                    self.run_delivery_commands(next, card)
+                } else {
+                    None
+                };
                 let refusal = if by == Mover::Agent {
-                    agent_refusal(from, to)
-                } else if to == Phase::Shipped && has_pr {
+                    self.agent_refusal(next, &c, &dest)
+                } else if hold == Some(Hold::Delivery) && self.saves_to_folder(next, &c) {
+                    Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string())
+                } else if hold == Some(Hold::Delivery) && has_pr {
                     Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
-                } else if (from, to) == (Phase::Planning, Phase::Ready) && !plan_approved {
-                    Some("Planning to Ready is the plan approval gate: approve the plan on the card (or plan it first)".to_string())
-                } else if (from, to) == (Phase::Proving, Phase::Review) && !unproved.is_empty() {
+                } else if delivery.is_some() {
+                    delivery
+                } else if hold == Some(Hold::PlanApproval) && !plan_approved {
+                    Some(format!(
+                        "{} to {} is the plan approval gate: approve the plan on the card (or plan it first)",
+                        self.phase_label(&from),
+                        self.phase_label(&dest.phase)
+                    ))
+                } else if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
                     Some(format!(
                         "Criteria {} are not proved. Fix: prove them with evidence, mark them not applicable, or use Send to review with explicit approval of the unproved criteria.",
                         unproved.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
@@ -499,34 +678,37 @@ impl Engine {
                 } else {
                     None
                 };
-                let timeline = next.timelines.entry(card).or_default();
+                let to = dest.phase.clone();
                 if let Some(reason) = refusal {
-                    timeline.push(TimelineEntry {
+                    next.timelines.entry(card).or_default().push(TimelineEntry {
                         at,
-                        kind: TimelineKind::MoveRefused { from, to, by, reason: reason.clone() },
+                        kind: TimelineKind::MoveRefused { from: from.clone(), to: to.clone(), by, reason: reason.clone() },
                         text: reason.clone(),
                         delivered: false,
                     });
                     return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
                 }
-                c.phase = to;
-                c.status = Status::Idle;
-                if from == Phase::Proving && by == Mover::Founder {
+                let left_checks = next.stage_of(&c) == Stage::Prove;
+                next.put_card(card, &dest);
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                    c.status = Status::Idle;
+                }
+                if left_checks && by == Mover::Founder {
                     // The founder took over: the retry count and any stop reason start fresh.
                     if let Some(p) = next.proving.get_mut(&card) {
                         p.retries_used = 0;
                         p.stopped = None;
                     }
                 }
-                if to == Phase::Ready {
-                    next.ready_order = ready_now;
-                    next.ready_order.retain(|id| *id != card);
-                    next.ready_order.push(card);
-                }
-                timeline.push(TimelineEntry {
+                let text = if from == to {
+                    format!("Started in {to}")
+                } else {
+                    format!("Moved from {} to {}", self.phase_label(&from), self.phase_label(&to))
+                };
+                next.timelines.entry(card).or_default().push(TimelineEntry {
                     at,
-                    kind: TimelineKind::Moved { from, to, by },
-                    text: format!("Moved from {from:?} to {to:?}"),
+                    kind: TimelineKind::Moved { from: from.clone(), to: to.clone(), by },
+                    text,
                     delivered: false,
                 });
                 Ok(vec![Event::CardMoved { card, from, to, by }])
@@ -560,6 +742,7 @@ impl Engine {
                 next.pending_configs.retain(|d| d.repo != repo);
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
+            Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
                 if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {
                     return Err(EngineError::Invalid(format!(
@@ -649,6 +832,11 @@ impl Engine {
                 Ok(vec![])
             }
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
+            Command::RestoreVersion { card, repo, version } => self.restore_version(next, card, &repo, &version),
+            Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
+            Command::ApproveCommands { repo, workflow, phase, commands } => self.approve_commands(next, &repo, &workflow, &phase, &commands),
+            Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
+            Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),
             Command::StartRun { .. }
             | Command::ResumeRun { .. }
             | Command::PlanCard { .. }
@@ -664,6 +852,17 @@ impl Engine {
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
+            Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
+            Command::RunSchedules { repo } => self.run_schedules(next, &repo),
+            Command::SetSchedulePaused { repo, workflow, paused } => self.set_schedule_paused(next, &repo, &workflow, paused),
+            Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
+            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. } | Command::SaveToFolder { card, .. }
+                if next.test_cards.contains_key(&card) =>
+            {
+                self.skip_delivery(next, card)
+            }
+            Command::ChooseDestination { phase, folder } => self.choose_destination(next, &phase, &folder),
+            Command::SaveToFolder { card, repo, folder, overwrite } => self.save_to_folder(next, card, &repo, folder, overwrite),
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
             Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),
@@ -693,10 +892,55 @@ impl Engine {
                 self.record(next, card, TimelineKind::CapsChanged, text);
                 Ok(vec![Event::CardCapsSet { card }])
             }
+            Command::MoveToColumn { card, column, by } => {
+                let defs = self.column_defs_for(&self.flow_name_of(card));
+                let Some(def) = defs.get(column) else {
+                    return Err(EngineError::Invalid(format!("there is no column {column}. Fix: choose one from the board.")));
+                };
+                self.apply(next, Command::MoveCard { card, to: Phase::new(def.name.clone()), by })
+            }
+            Command::CompleteTask { card } => {
+                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
+                    return Err(Self::no_card(card));
+                };
+                if next.stage_of(&c) != Stage::Task {
+                    return Err(EngineError::Invalid(format!("card #{card} is not in a person's task. Fix: only a card waiting on a task can be marked done.")));
+                }
+                let to = next.next_dest(&c).phase;
+                let mut events = self.apply(next, Command::MoveCard { card, to, by: Mover::Founder })?;
+                if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
+                    self.record(next, card, TimelineKind::TaskDone { phase: c.phase.clone() }, format!("Task done in {}", c.phase));
+                }
+                events.push(Event::TaskDone { card, phase: c.phase });
+                Ok(events)
+            }
+            Command::CompleteWait { card } => {
+                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
+                    return Err(Self::no_card(card));
+                };
+                self.end_wait(next, &c, None)
+            }
+            Command::CheckWaits => {
+                let mut events = vec![];
+                let Some(project) = next.project.as_ref().map(|p| p.folder.clone()) else { return Ok(events) };
+                let cards: Vec<Card> = next.cards.clone();
+                for c in cards {
+                    if next.stage_of(&c) != Stage::Wait {
+                        continue;
+                    }
+                    let Some(file) = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).and_then(|p| p.file.clone()) else { continue };
+                    let folder = crate::ports::card_folder(&project, c.id);
+                    if self.ports.folders.has_file(&folder, &file).unwrap_or(false) {
+                        events.extend(self.end_wait(next, &c, Some(file))?);
+                    }
+                }
+                Ok(events)
+            }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
+            Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds),
-            Command::MoveInReady { card, direction } => Self::move_in_ready(next, card, direction),
+            Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();
                 if title.is_empty() {
@@ -717,7 +961,8 @@ impl Engine {
                 let card = Card {
                     id,
                     title,
-                    phase: Phase::Inbox,
+                    phase: Phase::inbox(),
+                    waiting: false,
                     status: Status::Idle,
                     kind: CardKind::Idea,
                     created_at: self.ports.clock.now_unix(),
@@ -741,6 +986,15 @@ impl Engine {
                 next.github.repo = Some(repo.clone());
                 next.github.etag = None;
                 Ok(vec![Event::RepoConnected { repo }])
+            }
+            Command::ConnectFolder { folder } => {
+                let folder = folder.trim().trim_end_matches('/').to_string();
+                if folder.is_empty() {
+                    return Err(EngineError::Invalid("choose a folder. Fix: pick the folder the work lives in.".into()));
+                }
+                let git = self.ports.folders.is_git_repo(&folder)?;
+                next.project = Some(crate::ProjectFolder { folder: folder.clone(), git });
+                Ok(vec![Event::FolderConnected { folder, git }])
             }
             Command::SetGithubClientId { client_id } => {
                 let id = Some(client_id.trim().to_string()).filter(|s| !s.is_empty());
@@ -771,6 +1025,9 @@ impl Engine {
                 if !is_idea {
                     return Err(EngineError::Invalid("only an idea can be promoted".into()));
                 }
+                if let Some(reason) = self.label_conflict(card) {
+                    return Err(EngineError::Invalid(reason));
+                }
                 // The issue may already carry an "Acceptance criteria" list: use it when none are given.
                 let existing = next.github.issues.get(&card).map(|m| parse_criteria(&m.body)).unwrap_or_default();
                 let effective = if given.is_empty() { existing.clone() } else { given };
@@ -788,9 +1045,13 @@ impl Engine {
                     next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
                     next.github.outbox.push(Write::SetBody { issue: card, body });
                 }
+                let first = {
+                    let c = next.cards.iter().find(|c| c.id == card).expect("checked above");
+                    next.first_dest(c)
+                };
+                next.put_card(card, &first);
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
-                c.phase = Phase::Planning;
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
                 Ok(vec![])
             }
@@ -875,6 +1136,9 @@ impl Engine {
     }
 
     pub(crate) fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
+        if next.test_cards.contains_key(&card) {
+            return Err(EngineError::Invalid("a test Card has no GitHub issue: nothing it does is sent to GitHub".into()));
+        }
         next.github
             .issues
             .get_mut(&card)

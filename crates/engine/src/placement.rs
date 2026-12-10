@@ -1,0 +1,580 @@
+//! Where a card stands in its Workflow, and where it goes next. A card's `phase` is the name of one
+//! of its Workflow's phases, or Inbox or Done; `waiting` says it is queued at the start of an
+//! agent phase. What the board does with a card follows from the phase's step type and the order of
+//! the Workflow's phases, read from `BoardState::workflows`, never from a phase's name.
+
+use serde::{Deserialize, Serialize};
+
+use crate::workflow::{self, StepType, Workflow};
+use crate::{BoardState, Card, Engine, Phase};
+
+/// The version of the saved board. 0 (no field) is a board saved before placements existed; 1
+/// kept the phase in a fixed list of seven; 2 holds the phase's name and whether the card waits.
+pub const BOARD_VERSION: u32 = 2;
+
+/// A card's Workflow and phase in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placement {
+    /// The Workflow the card follows.
+    pub workflow: String,
+    /// The phase's name in that Workflow; "Inbox" before the first phase, "Done" after the last.
+    pub phase: String,
+    /// What the phase does; none for Inbox and Done.
+    pub step: Option<StepType>,
+    /// The card is queued at the start of this phase, not yet started.
+    #[serde(default)]
+    pub waiting: bool,
+    /// The version of the Workflow the card started with, kept so editing the file does not
+    /// disturb it. None while the card is in the Inbox, which takes the current version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<Workflow>,
+}
+
+/// What a card is doing in its phase, by step type. These are the roles the board's behaviour
+/// hangs on; which phase has which role is up to the Workflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// Before the first phase.
+    Inbox,
+    /// The agent phase that drafts a plan, which a person approves before the card moves on.
+    Plan,
+    /// Queued at the start of an agent phase.
+    Queued,
+    /// In an agent phase, started.
+    Build,
+    /// In a checks phase.
+    Prove,
+    /// In an approval phase.
+    Review,
+    /// In a person's task phase.
+    Task,
+    /// In a wait phase: for a person to mark it done, or a file to appear.
+    Wait,
+    /// After the last phase.
+    Done,
+    /// In a phase its Workflow no longer has.
+    Lost,
+}
+
+/// Where a move puts a card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Dest {
+    pub phase: Phase,
+    pub waiting: bool,
+}
+
+impl Dest {
+    fn done() -> Self {
+        Dest { phase: Phase::done(), waiting: false }
+    }
+}
+
+/// The names the fixed phases of boards saved before version 2 had, in the built-in Workflow.
+fn legacy_phase(old: &str, flow: Option<&Workflow>) -> Option<(String, bool)> {
+    let by_step = |step: StepType, fallback: &str, pick: fn(&Workflow) -> Option<&workflow::WorkflowPhase>| {
+        flow.and_then(pick).filter(|p| p.step == step).map(|p| p.name.clone()).unwrap_or_else(|| fallback.to_string())
+    };
+    Some(match old {
+        "inbox" => ("Inbox".into(), false),
+        "planning" => (by_step(StepType::Agent, "Planning", |w| w.phases.first()), false),
+        "ready" => (by_step(StepType::Agent, "Building", |w| w.phases.get(1)), true),
+        "building" => (by_step(StepType::Agent, "Building", |w| w.phases.get(1)), false),
+        "proving" => (by_step(StepType::Checks, "Proving", Workflow::checks_phase), false),
+        "review" => (by_step(StepType::Approval, "Review", |w| w.phases.iter().find(|p| p.step == StepType::Approval)), false),
+        "shipped" => ("Done".into(), false),
+        _ => return None,
+    })
+}
+
+impl BoardState {
+    /// The Workflow a card follows: the version it started with, else the current one it was
+    /// placed in, else the built-in one's name.
+    pub(crate) fn flow_of(&self, card: &Card) -> Option<&Workflow> {
+        let placement = self.placements.get(&card.id);
+        if let Some(pinned) = placement.and_then(|p| p.pinned.as_ref()) {
+            return Some(pinned);
+        }
+        let name = placement.map(|p| p.workflow.as_str()).unwrap_or(workflow::DEFAULT_WORKFLOW_NAME);
+        self.workflows.get(name).or_else(|| self.workflows.get(workflow::DEFAULT_WORKFLOW_NAME)).or_else(|| self.workflows.values().next())
+    }
+
+    /// The position of a card's phase in its Workflow.
+    pub(crate) fn index_of(&self, card: &Card) -> Option<usize> {
+        self.flow_of(card)?.index_of(card.phase.as_str())
+    }
+
+    /// What the card is doing, by its phase's step type.
+    pub(crate) fn stage_of(&self, card: &Card) -> Stage {
+        if card.phase.is_inbox() {
+            return Stage::Inbox;
+        }
+        if card.phase.is_done() {
+            return Stage::Done;
+        }
+        let Some(flow) = self.flow_of(card) else { return Stage::Lost };
+        let Some(at) = flow.index_of(card.phase.as_str()) else { return Stage::Lost };
+        match flow.phases[at].step {
+            StepType::Agent if flow.is_plan(at) => Stage::Plan,
+            StepType::Agent if card.waiting => Stage::Queued,
+            StepType::Agent => Stage::Build,
+            StepType::Checks => Stage::Prove,
+            StepType::Approval => Stage::Review,
+            StepType::Task => Stage::Task,
+            StepType::Wait => Stage::Wait,
+            StepType::Deliver => Stage::Done,
+        }
+    }
+
+    /// Whether the card sits in the plan phase.
+    pub(crate) fn is_planning(&self, card: &Card) -> bool {
+        self.stage_of(card) == Stage::Plan
+    }
+
+    /// Whether the card is in an agent phase, queued or started.
+    pub(crate) fn is_building(&self, card: &Card) -> bool {
+        matches!(self.stage_of(card), Stage::Queued | Stage::Build)
+    }
+
+    /// Whether the phase the card is in asks for a person before the card leaves it.
+    pub(crate) fn leaves_waiting(&self, card: &Card) -> bool {
+        let Some(flow) = self.flow_of(card) else { return false };
+        flow.phase(card.phase.as_str()).is_some_and(|p| p.waits())
+    }
+
+    /// Where a move into phase index `at` of `flow` puts a card: queued when it enters an agent
+    /// phase from before it, started when it comes back.
+    fn dest_at(flow: &Workflow, at: usize, forward: bool) -> Dest {
+        let waiting = forward && flow.phases[at].step == StepType::Agent && !flow.is_plan(at);
+        Dest { phase: Phase::new(flow.phases[at].name.clone()), waiting }
+    }
+
+    /// The first phase of the card's Workflow, or Done when it has none.
+    pub(crate) fn first_dest(&self, card: &Card) -> Dest {
+        match self.flow_of(card) {
+            Some(flow) if !flow.phases.is_empty() => Self::dest_at(flow, 0, true),
+            _ => Dest::done(),
+        }
+    }
+
+    /// Where a card from the Inbox goes when its plan is skipped: the phase after the plan phase,
+    /// or the first phase when the Workflow has no plan phase.
+    pub(crate) fn after_plan_dest(&self, card: &Card) -> Dest {
+        match self.flow_of(card) {
+            Some(flow) if flow.plan_phase().is_some() => match flow.phases.get(1) {
+                Some(p) if p.step != StepType::Deliver => Self::dest_at(flow, 1, true),
+                _ => Dest::done(),
+            },
+            _ => self.first_dest(card),
+        }
+    }
+
+    /// The phase after the card's own: Done after the last, and in place of a delivery, which
+    /// the board does itself.
+    pub(crate) fn next_dest(&self, card: &Card) -> Dest {
+        if card.phase.is_inbox() {
+            return self.first_dest(card);
+        }
+        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return Dest::done() };
+        match flow.phases.get(at + 1) {
+            Some(p) if p.step != StepType::Deliver => Self::dest_at(flow, at + 1, true),
+            _ => Dest::done(),
+        }
+    }
+
+    /// Where a failed check sends the card: the phase named in `on_fail`, else the nearest agent
+    /// phase before it.
+    pub(crate) fn back_dest(&self, card: &Card) -> Option<Dest> {
+        let (flow, at) = (self.flow_of(card)?, self.index_of(card)?);
+        let named = flow.phases[at].on_fail.as_ref().and_then(|f| flow.index_of(&f.back_to));
+        let target = named.or_else(|| self.last_agent_before(flow, at))?;
+        Some(Self::dest_at(flow, target, false))
+    }
+
+    /// Where changes requested on a pull request send the card: the nearest agent phase before
+    /// the approval it is in.
+    pub(crate) fn rework_dest(&self, card: &Card) -> Option<Dest> {
+        let (flow, at) = (self.flow_of(card)?, self.index_of(card)?);
+        let target = self.last_agent_before(flow, at)?;
+        Some(Self::dest_at(flow, target, false))
+    }
+
+    fn last_agent_before(&self, flow: &Workflow, at: usize) -> Option<usize> {
+        (0..at).rev().find(|i| flow.phases[*i].step == StepType::Agent && !flow.is_plan(*i))
+    }
+
+    /// Where a move to the phase called `to` puts the card, or none if the Workflow has no such
+    /// phase. A delivery's own phase is Done: the card never sits in it.
+    pub(crate) fn dest_named(&self, card: &Card, to: &Phase) -> Option<Dest> {
+        if to.is_inbox() {
+            return Some(Dest { phase: Phase::inbox(), waiting: false });
+        }
+        if to.is_done() {
+            return Some(Dest::done());
+        }
+        let flow = self.flow_of(card)?;
+        let at = flow.index_of(to.as_str())?;
+        if flow.phases[at].step == StepType::Deliver {
+            return Some(Dest::done());
+        }
+        let forward = self.index_of(card).map_or(!card.phase.is_done(), |from| at > from);
+        Some(Self::dest_at(flow, at, forward))
+    }
+
+    /// Put a card in the review phase of the default Workflow, or leave it in the Inbox when the
+    /// Workflow has none. For cards the board makes itself, such as a Retro.
+    pub(crate) fn put_in_review(&self, card: &mut Card) {
+        let flow = self.workflows.get(workflow::DEFAULT_WORKFLOW_NAME).or_else(|| self.workflows.values().next());
+        let review = flow.and_then(|f| f.phases.iter().find(|p| p.step == StepType::Approval));
+        card.phase = review.map(|p| Phase::new(p.name.clone())).unwrap_or_else(Phase::inbox);
+        card.waiting = false;
+    }
+
+    /// Put the card at `dest`, joining the queue when it waits. Status is the caller's.
+    pub(crate) fn put_card(&mut self, card: crate::CardId, dest: &Dest) {
+        if dest.waiting {
+            self.join_waiting(card);
+        }
+        if let Some(c) = self.cards.iter_mut().find(|c| c.id == card) {
+            c.phase = dest.phase.clone();
+            c.waiting = dest.waiting;
+        }
+    }
+
+    /// Put a card at the bottom of the queue of cards waiting to start. Call before the card's
+    /// phase changes, so the cards already waiting keep their places above it.
+    pub(crate) fn join_waiting(&mut self, card: crate::CardId) {
+        self.waiting_order = crate::plans::ordered_waiting(self).iter().map(|c| c.id).collect();
+        self.waiting_order.retain(|id| *id != card);
+        self.waiting_order.push(card);
+    }
+}
+
+/// Whether a Workflow has a plan phase.
+fn file_plan(flow: Option<&Workflow>) -> bool {
+    flow.is_some_and(|w| w.plan_phase().is_some())
+}
+
+/// One Kanban column: its name and its step type.
+pub(crate) struct ColumnDef {
+    pub name: String,
+    pub step: Option<StepType>,
+    pub plan: bool,
+    /// A wait phase: what it waits for.
+    pub waiting_for: Option<String>,
+}
+
+impl Engine {
+    /// The default Workflow's phases, as the board last read them.
+    fn default_flow(&self) -> Option<&Workflow> {
+        let state = &self.state;
+        state.workflows.get(workflow::DEFAULT_WORKFLOW_NAME).or_else(|| state.workflows.values().next())
+    }
+
+    /// The project's workflow file as the board reads it now, else the built-in one.
+    pub(crate) fn workflow_file(&self) -> Option<workflow::WorkflowFile> {
+        self.project_workflows(self.project_folder.as_deref().unwrap_or(""))
+            .ok()
+            .or_else(|| workflow::parse(workflow::DEFAULT_WORKFLOW).ok())
+    }
+
+    /// The name of the Workflow the Kanban shows when none is chosen.
+    pub(crate) fn default_flow_name(&self) -> String {
+        self.workflow_file()
+            .map(|f| f.default)
+            .or_else(|| self.state.workflows.keys().next().cloned())
+            .unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string())
+    }
+
+    /// The Kanban columns of the Workflow called `name` (the default when there is none of that
+    /// name): Inbox, its phases, then Done.
+    pub(crate) fn column_defs_for(&self, name: &str) -> Vec<ColumnDef> {
+        let file = self.workflow_file();
+        let flow = file
+            .as_ref()
+            .and_then(|f| f.workflows.get(name).or_else(|| f.workflows.get(&f.default)))
+            .or_else(|| self.state.workflows.get(name))
+            .or_else(|| self.default_flow());
+        let phases = flow.map(|w| w.phases.clone()).unwrap_or_default();
+        let plan = file_plan(flow);
+        let mut out = vec![ColumnDef { name: Phase::INBOX.into(), step: None, plan: false, waiting_for: None }];
+        out.extend(phases.iter().enumerate().map(|(i, p)| ColumnDef {
+            name: p.name.clone(),
+            step: Some(p.step),
+            plan: plan && i == 0,
+            waiting_for: (p.step == StepType::Wait).then(|| wait_words(p)),
+        }));
+        out.push(ColumnDef { name: Phase::DONE.into(), step: None, plan: false, waiting_for: None });
+        out
+    }
+
+    /// The Workflow a card follows: where it was placed, else the default.
+    pub(crate) fn flow_name_of(&self, card: crate::CardId) -> String {
+        self.state.placements.get(&card).map(|p| p.workflow.clone()).unwrap_or_else(|| self.default_flow_name())
+    }
+
+    /// Inbox cards whose labels match more than one Workflow. They cannot leave the Inbox until
+    /// a label is removed, and show on every Workflow's board so they are not lost.
+    pub(crate) fn label_conflicts(&self) -> Vec<crate::LabelConflict> {
+        let Some(file) = self.workflow_file() else { return vec![] };
+        self.state
+            .cards
+            .iter()
+            .filter(|c| c.phase.is_inbox())
+            .filter_map(|c| {
+                let labels = self.state.github.issues.get(&c.id)?.labels.as_slice();
+                file.for_labels(labels).err().map(|reason| crate::LabelConflict { card: c.id, reason })
+            })
+            .collect()
+    }
+
+    /// Why this card may not leave the Inbox: its labels match more than one Workflow.
+    pub(crate) fn label_conflict(&self, card: crate::CardId) -> Option<String> {
+        self.label_conflicts().into_iter().find(|c| c.card == card).map(|c| c.reason)
+    }
+
+    /// The column a card shows in: its phase's, else the first with the same step type, else Inbox.
+    pub(crate) fn column_of(&self, defs: &[ColumnDef], card: &Card) -> usize {
+        let last = defs.len() - 1;
+        if card.phase.is_done() {
+            return last;
+        }
+        if let Some(i) = defs.iter().take(last).position(|d| d.name == card.phase.as_str()) {
+            return i;
+        }
+        let step = self.state.flow_of(card).and_then(|f| f.phase(card.phase.as_str())).map(|p| p.step);
+        step.and_then(|s| defs.iter().take(last).position(|d| d.step == Some(s))).unwrap_or(0)
+    }
+
+    /// A phase as a person reads it: its name.
+    pub(crate) fn phase_label(&self, phase: &Phase) -> String {
+        phase.to_string()
+    }
+
+    /// The person's task the card waits on, with the phase's instructions; None outside a task phase.
+    pub(crate) fn person_task(&self, card: &Card) -> Option<crate::types::PersonTask> {
+        if self.state.stage_of(card) != Stage::Task {
+            return None;
+        }
+        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
+        Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: phase.prompt.clone().unwrap_or_default() })
+    }
+
+    /// The question an approval phase asks the person, if its Workflow wrote one.
+    pub(crate) fn approval_question(&self, card: &Card) -> Option<crate::types::PersonTask> {
+        if self.state.stage_of(card) != Stage::Review {
+            return None;
+        }
+        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
+        let question = phase.prompt.clone().filter(|p| !p.trim().is_empty())?;
+        Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: question })
+    }
+
+    /// What the card in a wait phase waits for; None outside one.
+    pub(crate) fn waiting_for(&self, card: &Card) -> Option<crate::types::WaitingFor> {
+        if self.state.stage_of(card) != Stage::Wait {
+            return None;
+        }
+        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
+        Some(crate::types::WaitingFor {
+            phase: card.phase.clone(),
+            description: wait_words(phase),
+            file: phase.file.clone(),
+        })
+    }
+
+    /// The newer version of a started card's Workflow, with the phase the card would land in.
+    /// None when the card follows the current version, is in the Inbox or Done, or its Workflow
+    /// is no longer in the file.
+    pub(crate) fn workflow_update(&self, card: &Card) -> Option<crate::types::WorkflowUpdate> {
+        let state = &self.state;
+        let placement = state.placements.get(&card.id)?;
+        let pinned = placement.pinned.as_ref()?;
+        let current = state.workflows.get(&placement.workflow)?;
+        if pinned == current || card.phase.is_inbox() || card.phase.is_done() {
+            return None;
+        }
+        let dest = Self::landing(card, pinned, current);
+        Some(crate::types::WorkflowUpdate { workflow: placement.workflow.clone(), lands_in: dest.phase })
+    }
+
+    /// Where a card in `old` lands in `new`: the phase of the same name, else the one in the same
+    /// place of the same step type, else the first of that step type, else the first phase.
+    fn landing(card: &Card, old: &Workflow, new: &Workflow) -> Dest {
+        if new.phases.is_empty() {
+            return Dest::done();
+        }
+        let step = old.phase(card.phase.as_str()).map(|p| p.step);
+        let at = new
+            .index_of(card.phase.as_str())
+            .or_else(|| old.index_of(card.phase.as_str()).filter(|i| new.phases.get(*i).map(|p| p.step) == step))
+            .or_else(|| new.phases.iter().position(|p| Some(p.step) == step))
+            .unwrap_or(0);
+        if new.phases[at].step == StepType::Deliver {
+            return Dest::done();
+        }
+        BoardState::dest_at(new, at, card.waiting)
+    }
+
+    /// Apply `UseCurrentWorkflow`: move a started card to the current version of its Workflow.
+    pub(crate) fn use_current_workflow(
+        &self,
+        next: &mut BoardState,
+        card: crate::CardId,
+    ) -> Result<Vec<crate::Event>, crate::EngineError> {
+        use crate::{EngineError, Event, Mover, TimelineKind};
+        let found = next
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .cloned()
+            .ok_or_else(|| EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board.")))?;
+        if found.status == crate::Status::Running {
+            return Err(EngineError::Invalid(format!(
+                "card #{card} has a run going. Fix: wait for it to stop, then move it to the new version."
+            )));
+        }
+        let name = next.placements.get(&card).map(|p| p.workflow.clone()).unwrap_or_default();
+        let kept = next.placements.get(&card).and_then(|p| p.pinned.clone());
+        let (Some(pinned), Some(current)) = (kept, next.workflows.get(&name).cloned()) else {
+            return Err(EngineError::Invalid(format!("card #{card} has no newer Workflow version to move to.")));
+        };
+        if pinned == current || found.phase.is_inbox() || found.phase.is_done() {
+            return Err(EngineError::Invalid(format!("card #{card} already follows the current version of {name}.")));
+        }
+        let dest = Self::landing(&found, &pinned, &current);
+        if let Some(p) = next.placements.get_mut(&card) {
+            p.pinned = Some(current);
+        }
+        next.put_card(card, &dest);
+        let (from, to) = (found.phase.clone(), dest.phase.clone());
+        self.record(
+            next,
+            card,
+            TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder },
+            format!("You moved this card to the newer version of {name}: {from} to {to}"),
+        );
+        Ok(vec![Event::CardMoved { card, from, to, by: Mover::Founder }])
+    }
+
+    /// Where a card stands in its Workflow, once the board has seen it.
+    pub fn placement(&self, card: crate::CardId) -> Option<Placement> {
+        self.state.placements.get(&card).cloned()
+    }
+
+    /// Bring the board up to date before it is saved: read the Workflows, stamp the version and
+    /// give every card its placement. A card takes its Workflow from its labels while it is still
+    /// in the Inbox, then keeps it. Cheap and idempotent, so it runs on load and before every save.
+    pub(crate) fn place_cards(&self, state: &mut BoardState) {
+        state.version = BOARD_VERSION;
+        let file = self.project_workflows(self.project_folder.as_deref().unwrap_or("")).ok();
+        match &file {
+            Some(file) if self.project_folder.is_some() || state.workflows.is_empty() => {
+                state.workflows = file.workflows.clone();
+            }
+            None if state.workflows.is_empty() => {
+                if let Ok(file) = workflow::parse(workflow::DEFAULT_WORKFLOW) {
+                    state.workflows = file.workflows;
+                }
+            }
+            _ => {}
+        }
+        let live: std::collections::BTreeSet<_> = state.cards.iter().map(|c| c.id).collect();
+        state.placements.retain(|id, _| live.contains(id));
+        let mut placed = std::collections::BTreeMap::new();
+        for card in &state.cards {
+            let kept = state.placements.get(&card.id).map(|p| p.workflow.clone());
+            let workflow = match kept {
+                Some(w) if !card.phase.is_inbox() || state.test_cards.contains_key(&card.id) || state.scheduled_cards.contains_key(&card.id) => w,
+                _ => {
+                    let labels = state.github.issues.get(&card.id).map(|m| m.labels.as_slice()).unwrap_or_default();
+                    file.as_ref()
+                        .and_then(|f| f.for_labels(labels).ok().map(|(name, _)| name.to_string()))
+                        .unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string())
+                }
+            };
+            // A card that has started keeps the version it started with, unless that version no
+            // longer holds the safety floor; it then takes the current one.
+            let pinned = if card.phase.is_inbox() {
+                None
+            } else {
+                state
+                    .placements
+                    .get(&card.id)
+                    .filter(|p| p.workflow == workflow)
+                    .and_then(|p| p.pinned.clone())
+                    .filter(|w| workflow::holds_floor(&workflow, w))
+                    .or_else(|| state.workflows.get(&workflow).cloned())
+            };
+            let step = pinned
+                .as_ref()
+                .or_else(|| state.workflows.get(&workflow))
+                .and_then(|w| w.phase(card.phase.as_str()))
+                .map(|p| p.step)
+                .filter(|_| !card.phase.is_inbox() && !card.phase.is_done());
+            placed.insert(
+                card.id,
+                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting, pinned },
+            );
+        }
+        state.placements = placed;
+    }
+
+    /// Bring a board saved before version 2 up to date: the fixed phase names become the
+    /// Workflow's own, and a card that was Ready is waiting inside its build phase. A version 1
+    /// board knows each card's phase name already, in its placement.
+    pub(crate) fn migrate(&self, state: &mut BoardState) {
+        if state.version >= BOARD_VERSION {
+            return;
+        }
+        let file = self.project_workflows(self.project_folder.as_deref().unwrap_or("")).ok();
+        let flow_named = |name: &str| {
+            file.as_ref().and_then(|f| f.workflows.get(name).or_else(|| f.workflows.get(&f.default)))
+        };
+        let placements = state.placements.clone();
+        let mut flows = std::collections::BTreeMap::new();
+        for card in state.cards.iter_mut() {
+            let name = placements.get(&card.id).map(|p| p.workflow.clone()).unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string());
+            let flow = flow_named(&name);
+            flows.insert(card.id, name);
+            match placements.get(&card.id) {
+                Some(p) if state.version == 1 => {
+                    card.phase = Phase::new(p.phase.clone());
+                    card.waiting = p.waiting;
+                }
+                _ => {
+                    if let Some((phase, waiting)) = legacy_phase(card.phase.as_str(), flow) {
+                        card.phase = Phase::new(phase);
+                        card.waiting = waiting;
+                    }
+                }
+            }
+        }
+        for (id, entries) in state.timelines.iter_mut() {
+            let flow = flows.get(id).and_then(|n| flow_named(n));
+            let fix = |p: &mut Phase| {
+                if let Some((name, _)) = legacy_phase(p.as_str(), flow) {
+                    *p = Phase::new(name);
+                }
+            };
+            for e in entries.iter_mut() {
+                match &mut e.kind {
+                    crate::TimelineKind::Moved { from, to, .. } | crate::TimelineKind::MoveRefused { from, to, .. } => {
+                        fix(from);
+                        fix(to);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        state.version = BOARD_VERSION;
+    }
+}
+
+/// What a wait phase waits for, in words: its own description, else the file it names.
+pub(crate) fn wait_words(phase: &crate::workflow::WorkflowPhase) -> String {
+    match (phase.prompt.as_deref().filter(|p| !p.trim().is_empty()), phase.file.as_deref()) {
+        (Some(p), _) => p.to_string(),
+        (None, Some(f)) => format!("The file {f} to appear."),
+        (None, None) => String::new(),
+    }
+}

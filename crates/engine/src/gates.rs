@@ -76,8 +76,18 @@ pub struct GatePolicy {
     pub auth_paths: Vec<String>,
     /// Hosts the project allows the agent to reach without asking.
     pub outward_allow: Vec<String>,
+    /// The connected tools the running phase lists, by server (`analytics`) or full name
+    /// (`mcp__analytics__list_events`). Empty: the phase lists none, so every connected tool asks.
+    #[serde(default)]
+    pub tools: Vec<String>,
     pub grants: Vec<Grant>,
     pub denied: Vec<DeniedAction>,
+    /// A Project without Git: the one folder this Card may write in. `None` for a worktree run.
+    #[serde(default)]
+    pub card_folder: Option<String>,
+    /// The folder holding every Card's folder. Nothing in it but `card_folder` may be written.
+    #[serde(default)]
+    pub cards_root: Option<String>,
 }
 
 /// The guard's answer.
@@ -139,10 +149,10 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     }
 
     let verdict = match tool {
-        "Bash" => classify_bash(policy, &text("command")),
+        "Bash" => worse(classify_bash(policy, &text("command")), outside_own_folder_bash(policy, &text("command"))),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             let path = [text("file_path"), text("notebook_path")].concat();
-            classify_edit(&path)
+            worse(classify_edit(&path), outside_own_folder_edit(policy, &path))
         }
         "WebFetch" | "WebSearch" => {
             let url = text("url");
@@ -156,9 +166,7 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
                 }
             }
         }
-        t if t.starts_with("mcp__") => {
-            Verdict::Ask { gate: Gate::OutwardAction, action: format!("{t} (an external tool)") }
-        }
+        t if t.starts_with("mcp__") => classify_connected(policy, t),
         t if SAFE_TOOLS.contains(&t) => {
             // Read-only or bookkeeping tools, but never the founder's login or credentials.
             let paths = ["file_path", "notebook_path", "path", "pattern"].map(|k| text(k)).join(" ");
@@ -173,6 +181,30 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     };
     apply_decisions(policy, verdict)
 }
+
+/// A connected tool (`mcp__server__tool`). A phase that lists tools refuses any other; a listed
+/// one runs when its name says it only reads, and asks when it may write.
+fn classify_connected(policy: &GatePolicy, tool: &str) -> Verdict {
+    let server = tool.strip_prefix("mcp__").and_then(|r| r.split("__").next()).unwrap_or("");
+    let name = tool.rsplit("__").next().unwrap_or(tool);
+    if !policy.tools.is_empty() {
+        let listed = policy.tools.iter().any(|t| t == tool || t == server);
+        if !listed {
+            return Verdict::Deny {
+                gate: Some(Gate::OutwardAction),
+                action: format!("{tool} (an external tool)"),
+                reason: "this phase does not list that connected tool. Fix: add it to the phase's tools in workflow.toml".into(),
+            };
+        }
+        if READ_VERBS.iter().any(|v| name == *v || name.starts_with(&format!("{v}_"))) {
+            return Verdict::Allow;
+        }
+    }
+    Verdict::Ask { gate: Gate::OutwardAction, action: format!("{tool} (an external tool)") }
+}
+
+/// Leading words of a connected tool's name that only look something up.
+const READ_VERBS: [&str; 10] = ["get", "list", "read", "search", "find", "describe", "query", "view", "show", "fetch"];
 
 /// Tools that only read, search or keep notes. Anything else not named in `guard` is asked.
 const SAFE_TOOLS: [&str; 14] = [
@@ -233,6 +265,70 @@ fn apply_decisions(policy: &GatePolicy, verdict: Verdict) -> Verdict {
         Verdict::Allow
     } else {
         Verdict::Ask { gate, action }
+    }
+}
+
+/// Lexical path cleanup: a relative path is taken from `base`; `.` and `..` are resolved.
+fn normalise(base: &str, path: &str) -> String {
+    let joined = if path.starts_with('/') { path.to_string() } else { format!("{base}/{path}") };
+    let mut parts: Vec<&str> = vec![];
+    for part in joined.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+fn own_folder_denied(action: String, folder: &str) -> Verdict {
+    Verdict::Deny {
+        gate: None,
+        action,
+        reason: format!(
+            "this Card works only in its own folder, {folder}. Fix: keep this Card's files there; another Card's folder is not yours to change."
+        ),
+    }
+}
+
+fn within(root: &str, path: &str) -> bool {
+    path == root || path.starts_with(&format!("{root}/"))
+}
+
+/// A Card of a Project without Git may only write inside its own folder.
+fn outside_own_folder_edit(policy: &GatePolicy, path: &str) -> Verdict {
+    let Some(folder) = policy.card_folder.as_deref() else { return Verdict::Allow };
+    let own = normalise("/", folder);
+    if within(&own, &normalise(&own, path)) {
+        Verdict::Allow
+    } else {
+        own_folder_denied(format!("Edit {path}"), folder)
+    }
+}
+
+/// A shell command may not name another Card's folder or climb out of its own with `..`. A
+/// lexical check like the rest of the guard: it stops the plain ways to reach a sibling, not every
+/// trick a shell allows.
+fn outside_own_folder_bash(policy: &GatePolicy, command: &str) -> Verdict {
+    let (Some(folder), Some(root)) = (policy.card_folder.as_deref(), policy.cards_root.as_deref()) else {
+        return Verdict::Allow;
+    };
+    let (own, root) = (normalise("/", folder), normalise("/", root));
+    let reaches_out = command.split(|c: char| c.is_whitespace() || "\"'=<>;|&()".contains(c)).any(|word| {
+        let climbs = word == ".." || word.starts_with("../");
+        let into_root = word.starts_with('/') && {
+            let abs = normalise("/", word);
+            within(&root, &abs) && !within(&own, &abs)
+        };
+        climbs || into_root
+    });
+    if reaches_out {
+        own_folder_denied(command.to_string(), folder)
+    } else {
+        Verdict::Allow
     }
 }
 

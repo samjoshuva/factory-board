@@ -157,7 +157,8 @@ impl AgentRunner for FakeAgentRunner {
                 AgentMessage::Progress { .. }
                 | AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
-                | AgentMessage::Retro(_) => {}
+                | AgentMessage::Retro(_)
+                | AgentMessage::Scores(_) => {}
             }
             if !sink(message) {
                 result.outcome = RunOutcome::Stopped;
@@ -213,6 +214,7 @@ struct FakeWorktreeState {
     worktrees: Vec<String>,
     databases: Vec<String>,
     commands: Vec<String>,
+    envs: Vec<(String, Vec<(String, String)>)>,
     fail_on: Option<String>,
     changed: Vec<String>,
     /// Scripted answers for `run_check` and `run_on_base`: the latest matching one wins.
@@ -248,6 +250,7 @@ impl FakeWorktrees {
 
 struct ScriptedCheck {
     contains: String,
+    cannot_start: bool,
     on_base: bool,
     success: bool,
     output: String,
@@ -263,6 +266,10 @@ impl FakeWorktrees {
         self.inner.lock().unwrap().databases.clone()
     }
     /// Commands run, in order, as `<worktree>: <command>`.
+    /// The environment each `run_check` command was given, by command text.
+    pub fn command_envs(&self) -> Vec<(String, Vec<(String, String)>)> {
+        self.inner.lock().unwrap().envs.clone()
+    }
     pub fn commands(&self) -> Vec<String> {
         self.inner.lock().unwrap().commands.clone()
     }
@@ -275,9 +282,20 @@ impl FakeWorktrees {
     pub fn script_check(&self, contains: &str, success: bool, output: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
+            cannot_start: false,
             on_base: false,
             success,
             output: output.into(),
+        });
+    }
+    /// Make a command containing `contains` fail to start at all (a missing program).
+    pub fn script_unstartable(&self, contains: &str) {
+        self.inner.lock().unwrap().checks.push(ScriptedCheck {
+            contains: contains.into(),
+            cannot_start: true,
+            on_base: false,
+            success: false,
+            output: String::new(),
         });
     }
     /// Script what a command containing `contains` does when run against the base branch with
@@ -286,6 +304,7 @@ impl FakeWorktrees {
     pub fn script_on_base(&self, contains: &str, success: bool, output: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
+            cannot_start: false,
             on_base: true,
             success,
             output: output.into(),
@@ -364,16 +383,20 @@ impl Worktrees for FakeWorktrees {
     fn changed_files(&self, _worktree: &str, _base: &str) -> Result<Vec<String>, EngineError> {
         Ok(self.inner.lock().unwrap().changed.clone())
     }
-    fn run_check(&self, worktree: &str, command: &str, _env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
         if !s.worktrees.iter().any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
+        s.envs.push((command.to_string(), env.to_vec()));
         if let Some(out) = Self::measured(&mut s, command, false) {
             return Ok(out);
         }
         let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
+        if hit.is_some_and(|c| c.cannot_start) {
+            return Err(EngineError::Invalid("no such program".into()));
+        }
         Ok(match hit {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
             None => CommandOutput { success: true, output: "ok".into() },
@@ -942,6 +965,10 @@ impl ProofFolder for InMemoryProofFolder {
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError> {
         Ok(self.files.lock().unwrap().keys().filter(|(c, _)| *c == card).map(|(_, r)| *r).collect())
     }
+    fn remove(&self, card: CardId) -> Result<(), EngineError> {
+        self.files.lock().unwrap().retain(|(c, _), _| *c != card);
+        Ok(())
+    }
 }
 
 /// An in-memory repo. Paths are relative to the repo root; the repo path is ignored, so a
@@ -988,8 +1015,132 @@ impl RepoFiles for FakeRepoFiles {
     }
 }
 
+/// Pretend project folders. Every folder is a Git repository unless `set_folder` says otherwise;
+/// a folder not named does not exist only after `set_folder(.., ..)` has been used for others.
+#[derive(Default)]
+pub struct FakeCardFolders {
+    inner: Mutex<FakeFolderState>,
+}
+
+#[derive(Default)]
+struct FakeFolderState {
+    /// Folders that exist and whether each is a Git repository. Empty: any folder is a Git repo.
+    projects: BTreeMap<String, bool>,
+    created: Vec<String>,
+    files: BTreeMap<(String, String), Vec<u8>>,
+    /// What each Card folder holds (one text stands for every file).
+    content: BTreeMap<String, String>,
+    /// Kept versions per folder, oldest first: (version, content).
+    versions: BTreeMap<String, Vec<(crate::FolderVersion, String)>>,
+    saved: usize,
+}
+
+impl FakeCardFolders {
+    /// Make `project` exist, as a Git repository or not. Once any is set, unnamed folders do not exist.
+    pub fn set_folder(&self, project: &str, git: bool) {
+        self.inner.lock().unwrap().projects.insert(project.into(), git);
+    }
+    /// Put a file in a Card's folder.
+    pub fn put_file(&self, folder: &str, name: &str, text: &str) {
+        self.inner.lock().unwrap().files.insert((folder.into(), name.into()), text.as_bytes().to_vec());
+    }
+
+    /// Pretend the agent (or a person) left the Card folder holding `text`.
+    pub fn set_content(&self, folder: &str, text: &str) {
+        self.inner.lock().unwrap().content.insert(folder.into(), text.into());
+    }
+    /// What the Card folder holds now (empty when nothing was written).
+    pub fn content(&self, folder: &str) -> String {
+        self.inner.lock().unwrap().content.get(folder).cloned().unwrap_or_default()
+    }
+
+    /// Make `file` appear in `folder`.
+    pub fn add_file(&self, folder: &str, file: &str) {
+        self.inner.lock().unwrap().files.insert((folder.into(), file.into()), Vec::new());
+    }
+
+    /// A file's text, when it is there.
+    pub fn file(&self, folder: &str, name: &str) -> Option<String> {
+        let s = self.inner.lock().unwrap();
+        s.files.get(&(folder.to_string(), name.to_string())).map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+    /// How many files were copied between folders.
+    pub fn saved_count(&self) -> usize {
+        self.inner.lock().unwrap().saved
+    }
+    /// Card folders made, in order.
+    pub fn created(&self) -> Vec<String> {
+        self.inner.lock().unwrap().created.clone()
+    }
+}
+
+impl crate::ports::CardFolders for FakeCardFolders {
+    fn is_git_repo(&self, project: &str) -> Result<bool, EngineError> {
+        let s = self.inner.lock().unwrap();
+        if s.projects.is_empty() {
+            return Ok(true);
+        }
+        s.projects.get(project).copied().ok_or_else(|| {
+            EngineError::Invalid(format!("{project} is not a folder on this computer. Fix: choose a folder that exists."))
+        })
+    }
+    fn create(&self, folder: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if !s.created.iter().any(|f| f == folder) {
+            s.created.push(folder.into());
+        }
+        Ok(())
+    }
+    fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        Ok(self.inner.lock().unwrap().files.get(&(folder.to_string(), name.to_string())).cloned())
+    }
+
+    fn snapshot(&self, folder: &str, at: u64, label: &str) -> Result<Option<crate::FolderVersion>, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let now = s.content.get(folder).cloned().unwrap_or_default();
+        let list = s.versions.entry(folder.into()).or_default();
+        if list.last().map_or(now.is_empty(), |(_, c)| *c == now) {
+            return Ok(None);
+        }
+        let v = crate::FolderVersion { id: format!("v{}", list.len() + 1), at, label: label.into() };
+        list.push((v.clone(), now));
+        Ok(Some(v))
+    }
+    fn versions(&self, folder: &str) -> Result<Vec<crate::FolderVersion>, EngineError> {
+        let s = self.inner.lock().unwrap();
+        Ok(s.versions.get(folder).map(|l| l.iter().rev().map(|(v, _)| v.clone()).collect()).unwrap_or_default())
+    }
+    fn restore(&self, folder: &str, id: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let text = s
+            .versions
+            .get(folder)
+            .and_then(|l| l.iter().find(|(v, _)| v.id == id))
+            .map(|(_, c)| c.clone())
+            .ok_or_else(|| EngineError::Invalid(format!("there is no version {id}")))?;
+        s.content.insert(folder.into(), text);
+        Ok(())
+    }
+
+    fn list_files(&self, folder: &str) -> Result<Vec<String>, EngineError> {
+        let s = self.inner.lock().unwrap();
+        Ok(s.files.keys().filter(|(f, _)| f == folder).map(|(_, n)| n.clone()).collect())
+    }
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
+        Ok(self.file(folder, file).is_some())
+    }
+    fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let content = s.files.get(&(from.to_string(), file.to_string())).cloned().unwrap_or_default();
+        s.files.insert((to.to_string(), file.to_string()), content);
+        s.saved += 1;
+        Ok(())
+    }
+}
+
 /// All fakes wired together; keep the concrete handles to script or inspect them.
 pub struct Fakes {
+    pub folders: Arc<FakeCardFolders>,
     pub agent: Arc<FakeAgentRunner>,
     pub github: Arc<FakeGitHub>,
     pub store: Arc<InMemoryStore>,
@@ -998,11 +1149,13 @@ pub struct Fakes {
     pub worktrees: Arc<FakeWorktrees>,
     pub auth: Arc<FakeGitHubAuth>,
     pub tokens: Arc<InMemoryTokenStore>,
+    pub secrets: Arc<InMemorySecretStore>,
 }
 
 impl Fakes {
     pub fn new() -> Self {
         Self {
+            folders: Arc::default(),
             agent: Arc::default(),
             github: Arc::default(),
             store: Arc::default(),
@@ -1011,6 +1164,7 @@ impl Fakes {
             worktrees: Arc::default(),
             auth: Arc::default(),
             tokens: Arc::default(),
+            secrets: Arc::default(),
         }
     }
 
@@ -1023,8 +1177,10 @@ impl Fakes {
             proof: self.proof.clone(),
             repo: self.repo.clone(),
             worktrees: self.worktrees.clone(),
+            folders: self.folders.clone(),
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),
+            secrets: self.secrets.clone(),
             env_client_id: None,
         }
     }
@@ -1136,6 +1292,33 @@ impl TokenStore for InMemoryTokenStore {
     }
     fn clear(&self) -> Result<(), EngineError> {
         *self.inner.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+/// An in-memory keychain for the secrets delivery commands need. `peek` lets a test see what a
+/// real keychain would hold.
+#[derive(Default)]
+pub struct InMemorySecretStore {
+    inner: Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl InMemorySecretStore {
+    pub fn peek(&self, name: &str) -> Option<String> {
+        self.inner.lock().unwrap().get(name).cloned()
+    }
+}
+
+impl crate::ports::SecretStore for InMemorySecretStore {
+    fn get(&self, name: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().get(name).cloned())
+    }
+    fn set(&self, name: &str, value: &str) -> Result<(), EngineError> {
+        self.inner.lock().unwrap().insert(name.to_string(), value.to_string());
+        Ok(())
+    }
+    fn remove(&self, name: &str) -> Result<(), EngineError> {
+        self.inner.lock().unwrap().remove(name);
         Ok(())
     }
 }

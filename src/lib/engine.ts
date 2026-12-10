@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createMock } from "./mock/backend";
 
-export type Phase = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
+/** The name of one of a Workflow's phases, or "Inbox" before the first and "Done" after the last. */
+export type Phase = string;
 export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
 
 export type CardKind = "idea" | "ticket" | "spec" | "review" | "retro";
@@ -23,6 +24,8 @@ export interface Card {
   id: number;
   title: string;
   phase: Phase;
+  /** Queued at the start of its phase, not yet started. */
+  waiting: boolean;
   status: Status;
   kind: CardKind;
   created_at: number;
@@ -39,14 +42,170 @@ export interface MorningReview {
 
 export type Mover = "founder" | "agent";
 
+type EngineEvent = { type: string; reason?: string };
+
+/** The engine answers a refused move with an event, not an error: say why in plain words. */
+function refusal(events: EngineEvent[]): void {
+  const refused = events.find((e) => e.type === "move_refused");
+  if (refused) throw new Error(refused.reason ?? "The board did not allow that move.");
+}
+
+/** What a Workflow phase does; Inbox and Done have none. */
+export type StepType = "agent" | "checks" | "approval" | "task" | "wait" | "deliver";
+
 export interface KanbanColumn {
+  /** The Workflow's name for the phase; "Inbox" first and "Done" last. */
+  name: string;
+  step: StepType | null;
+  /** The phase drafts a plan that a person approves before the card moves on. */
+  plan: boolean;
+  /** A wait phase: what it waits for, in words. */
+  waiting_for?: string | null;
   phase: Phase;
+  /** Cards in the column; the waiting ones come last, in start order. */
   cards: Card[];
+  /** The cards approved and waiting for their turn to start, in start order. */
+  waiting: number[];
+}
+
+/** An Inbox card whose labels match more than one Workflow. */
+export interface LabelConflict {
+  card: number;
+  /** Names both Workflows and the fix. */
+  reason: string;
 }
 
 export interface Kanban {
+  /** The Workflow these columns belong to. */
+  workflow: string;
+  /** Every Workflow the project has, the default first. */
+  workflows: string[];
   columns: KanbanColumn[];
+  /** Cards needing the founder, across every Workflow. */
   need_you: number;
+  /** Cards the board cannot place; they show in every Workflow's Inbox. */
+  conflicts: LabelConflict[];
+}
+
+/** One phase of a Workflow, as the list shows it. */
+export interface PhaseSummary {
+  name: string;
+  step: StepType;
+  /** A person must say so before the card leaves. */
+  waits: boolean;
+  /** Where a failure goes; null means it stops and asks. */
+  on_fail: { back_to: string; retries: number | null } | null;
+  skill?: string | null;
+  prompt?: string | null;
+  /** The file a wait phase ends on. */
+  file?: string | null;
+  /** The settings the editor offers: only what this Step type uses. */
+  editable?: PhaseField[];
+  /** What is wrong with this phase, in plain words. */
+  problems?: string[];
+  /** Settings that differ from the Workflow's base (names as in the file); empty without a base. */
+  changed: string[];
+}
+
+export type PhaseField = "name" | "skill" | "prompt" | "file" | "wait" | "return_to" | "retries";
+
+/** One change to one phase, applied to the file's text by the engine. */
+export type PhaseChange =
+  | { field: "name"; value: string }
+  | { field: "skill"; value: string | null }
+  | { field: "prompt"; value: string | null }
+  | { field: "file"; value: string | null }
+  | { field: "wait"; value: boolean }
+  | { field: "return_to"; value: string | null }
+  | { field: "retries"; value: number | null };
+
+/** A change to which phases a Workflow has and in what order. */
+export type ShapeChange =
+  | { change: "add"; step: StepType; at: number | null }
+  | { change: "remove"; phase: number }
+  | { change: "move"; from: number; to: number };
+
+export interface WorkflowSummary {
+  name: string;
+  /** The Workflow a card takes when no label picks another. */
+  is_default: boolean;
+  labels: string[];
+  /** The Workflow this one is based on; `phases` is the combined result. */
+  base: string | null;
+  /** Creates a Card by itself now and then; null when it does not. */
+  schedule?: ScheduleSummary | null;
+  phases: PhaseSummary[];
+}
+
+/** A Workflow's schedule: how often, and the next date a Card is made (unix seconds, UTC). */
+export interface ScheduleSummary {
+  every: "daily" | "weekly" | "monthly";
+  title: string;
+  paused: boolean;
+  next_due: number;
+}
+
+/** A Project's Workflows as a list of phases. `workflows` is empty when the file cannot be read; `problems` says why. */
+export interface WorkflowOutline {
+  /** False when the repo has no workflow.toml and these are the built-in Workflow. */
+  on_disk: boolean;
+  workflows: WorkflowSummary[];
+  problems: string[];
+  /** The problems not about one phase; the rest are on their phase. */
+  file_problems?: string[];
+}
+
+/** A ready-made Workflow someone starts from. Its phases show before anything is written. */
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  summary: string;
+  phases: PhaseSummary[];
+}
+
+/** The file text with a Template added as a new Workflow. */
+export interface TemplateAdded {
+  text: string;
+  /** The name the new Workflow has in the file. */
+  workflow: string;
+  /** Labels the Template names that another Workflow already has; the new one does not take them. */
+  dropped_labels: string[];
+}
+
+/** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
+export interface CommandToApprove {
+  command: string;
+  approved: boolean;
+}
+
+/** The commands of one checks or deliver phase. The board runs none of them until each is approved. */
+export interface PhaseCommands {
+  workflow: string;
+  phase: string;
+  step: StepType;
+  commands: CommandToApprove[];
+}
+
+/** A secret a Workflow's delivery names, and whether a person has stored it. The value is never sent back. */
+export interface SecretStatus {
+  name: string;
+  stored: boolean;
+  /** Each Workflow and phase that names it. */
+  used_by: string[];
+}
+
+/** What importing a shared Workflow file would do, read without writing anything. */
+export interface WorkflowImportPreview {
+  /** The Workflow's name in the file, when it has exactly one. */
+  workflow: string | null;
+  labels: string[];
+  /** Every phase with every command it would run once a person approves it. */
+  phases: { phase: string; step: StepType; commands: string[] }[];
+  /** A Workflow of that name already exists in this project. */
+  name_taken: boolean;
+  label_conflicts: { label: string; workflow: string }[];
+  /** Why the file cannot be imported at all (does not parse, or the board cannot run it). */
+  problems: string[];
 }
 
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
@@ -64,6 +223,8 @@ export interface ConfigDraft {
 export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable";
 export type TimelineKind =
   | { type: "moved"; from: Phase; to: Phase; by: Mover }
+  | { type: "task_done"; phase: Phase }
+  | { type: "wait_ended"; phase: Phase; file: string | null }
   | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string }
   | { type: "captured" }
   | { type: "imported" }
@@ -75,6 +236,8 @@ export type TimelineKind =
   | { type: "run_progress" }
   | { type: "run_ended" }
   | { type: "run_cap_reached" }
+  | { type: "version_kept" }
+  | { type: "version_restored" }
   | { type: "gate_blocked" }
   | { type: "gate_decision" }
   | { type: "plan_drafted" }
@@ -92,6 +255,9 @@ export type TimelineKind =
   | { type: "pull_request_warning" }
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
+  | { type: "delivery_skipped" }
+  | { type: "saved_to_folder" }
+  | { type: "save_held" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
   | { type: "caps_changed" }
@@ -119,11 +285,27 @@ export interface ProofItem {
   files: string[];
 }
 
+/** A person's override of a failed checklist item. The score itself is kept. */
+export interface ChecklistOverride {
+  note: string;
+  at: number;
+}
+
+/** One item of a checks phase's written checklist, scored by a second agent. */
+export interface ChecklistResult {
+  number: number;
+  item: string;
+  status: ResultStatus;
+  reason: string;
+  overridden: ChecklistOverride | null;
+}
+
 export interface ProvingRun {
   number: number;
   at: number;
   checks: CheckResult[];
   proofs: ProofItem[];
+  checklist: ChecklistResult[];
   passed: boolean;
   explanation: string | null;
 }
@@ -298,6 +480,68 @@ export interface CardPage {
   merge_gate_approved: boolean;
   /** Retro card: the report, figures, ranked proposals and re-measures. */
   retro: RetroRecord | null;
+  /** A newer version of the card's Workflow exists than the one it started with. */
+  workflow_update: WorkflowUpdate | null;
+  /** The person's task the card waits on, with the phase's instructions. */
+  task: PersonTask | null;
+  approval_question: PersonTask | null;
+  /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
+  test_workflow: string | null;
+  /** A project without Git: the kept versions of the Card's folder, newest first. */
+  versions: FolderVersion[];
+  /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
+  proof_files: PhaseProofFile[];
+  /** What the card waits for in a wait phase. */
+  waiting_for: WaitingFor | null;
+  /** Set while the card waits for a person to deliver it by saving to a folder. */
+  save_delivery: SaveDelivery | null;
+}
+
+/** One kept version of a Card's folder (a project without Git). */
+export interface FolderVersion {
+  id: string;
+  /** Unix seconds. */
+  at: number;
+  label: string;
+}
+
+/** A delivery that saves the card's files to a folder a person chooses. */
+export interface SaveDelivery {
+  phase: string;
+  /** The folder chosen for this phase, once there is one. */
+  folder: string | null;
+}
+
+/** One file a phase named as its evidence. */
+export interface PhaseProofFile {
+  phase: Phase;
+  /** The name as the phase wrote it, relative to the Card's folder. */
+  name: string;
+  /** The file is not in the Card's folder. */
+  missing: boolean;
+  /** What the file says (cut at 64 KB); null when missing. */
+  text: string | null;
+  truncated: boolean;
+}
+
+/** What a card in a wait phase waits for. A person can end the wait; a file in the card's folder ends it too. */
+export interface WaitingFor {
+  phase: Phase;
+  description: string;
+  file: string | null;
+}
+
+/** A phase only a person can do. Marking it done is a person's action; the agent and Autopilot never do it. */
+export interface PersonTask {
+  phase: Phase;
+  instructions: string;
+}
+
+/** An offer to move a started card to the current version of its Workflow. */
+export interface WorkflowUpdate {
+  workflow: string;
+  /** The phase the card would land in. */
+  lands_in: Phase;
 }
 
 export interface RepoInspection {
@@ -331,6 +575,12 @@ const tauriEngine = {
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  /** Mark the person's task a card waits on as done; the card moves on. */
+  completeTask: (card: number) => invoke("dispatch", { command: { type: "complete_task", card } }),
+  /** End the wait a card is in; the card moves on. */
+  completeWait: (card: number) => invoke("dispatch", { command: { type: "complete_wait", card } }),
+  /** Move a started card to the current version of its Workflow. */
+  useCurrentWorkflow: (card: number) => invoke("dispatch", { command: { type: "use_current_workflow", card } }),
   /** Take a Ticket with acceptance criteria to Ready with no planning run. */
   approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
     invoke("dispatch", { command: { type: "approve_as_written", card, proof_kinds: proofKinds } }),
@@ -364,15 +614,29 @@ const tauriEngine = {
    */
   mergePullRequest: (card: number, repo: string) =>
     invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
+  /**
+   * Deliver by saving the card's files to a folder (a person's click only). `folder` null uses the
+   * one chosen before. A `save_needs_yes` event lists files that would be replaced: nothing was
+   * saved; call again with `overwrite` true to replace them.
+   */
+  saveToFolder: (card: number, repo: string, folder: string | null, overwrite: boolean) =>
+    invoke<{ type: string; existing?: string[]; files?: string[] }[]>("dispatch", {
+      command: { type: "save_to_folder", card, repo, folder, overwrite },
+    }),
   /** The full text of a stored proof file, such as a check log. */
   proofBytes: (card: number, run: number, name: string) => invoke<number[] | null>("proof_bytes", { card, run, name }),
   proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),
+  /** Put a Card's folder back to a kept version. The folder as it is now is kept first, so no version is lost. */
+  restoreVersion: (card: number, repo: string, version: string) =>
+    invoke("dispatch", { command: { type: "restore_version", card, repo, version } }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>
     invoke("decide_gate", { card, repo, decision }),
   addComment: (card: number, text: string) =>
     invoke("dispatch", { command: { type: "add_comment", card, text } }),
+  overrideChecklist: (card: number, run: number, item: number, note: string) =>
+    invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
     invoke("dispatch", { command: { type: "set_criterion", card, number, state, evidence } }),
   pendingConfigs: async () =>
@@ -384,16 +648,62 @@ const tauriEngine = {
   /** What is wrong with the repo's workflow.toml, or null. */
   checkWorkflow: (folder: string) => invoke<string | null>("check_workflow", { folder }),
   readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
+  /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
+  workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
+  /** The same list for text being edited, saved or not. */
+  workflowOutlineOf: (text: string) => invoke<WorkflowOutline>("workflow_outline_of", { text }),
+  /** The text with one phase setting changed; rejects with the reason it cannot be. */
+  editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
+    invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
+  /** The text with a phase added, removed or moved. A return phase left pointing nowhere shows as a problem on that phase; saving refuses it. */
+  editWorkflowShape: (text: string, workflow: string, change: ShapeChange) =>
+    invoke<string>("edit_workflow_shape", { text, edit: { workflow, change } }),
+  /** The built-in Templates, each with its phases. */
+  workflowTemplates: () => invoke<WorkflowTemplate[]>("workflow_templates"),
+  /** The text with a Template added as a new Workflow; what is there is kept, and no taken label is claimed. */
+  addWorkflowFromTemplate: (text: string, template: string) =>
+    invoke<TemplateAdded>("add_workflow_from_template", { text, template }),
+  /** The commands the workflow file asks to run, with what is approved. */
+  commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
+  /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
+  approveCommands: (repo: string, workflow: string, phase: string, commands: string[]) =>
+    invoke("dispatch", { command: { type: "approve_commands", repo, workflow, phase, commands } }),
+  /** The secrets the Workflows name, and which are stored in the keychain. */
+  secrets: (folder: string) => invoke<SecretStatus[]>("secrets", { folder }),
+  /** Enter or replace a secret. It goes to the keychain and is never shown again. */
+  setSecret: (repo: string, name: string, value: string) =>
+    invoke("dispatch", { command: { type: "set_secret", repo, name, value } }),
+  removeSecret: (repo: string, name: string) => invoke("dispatch", { command: { type: "remove_secret", repo, name } }),
+  /** One Workflow as a file to give to another team. */
+  exportWorkflow: (folder: string, workflow: string) => invoke<string>("export_workflow", { folder, workflow }),
+  /** What importing this file would do. Writes nothing. */
+  previewWorkflowImport: (folder: string, text: string) => invoke<WorkflowImportPreview>("preview_workflow_import", { folder, text }),
+  /** Add a shared Workflow to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
+  importWorkflow: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
+    invoke("dispatch", { command: { type: "import_workflow", repo, text, name, without_labels: withoutLabels } }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
+  /** Try a Workflow end to end with a test Card that delivers nothing. */
+  startTestCard: (repo: string, workflow: string) =>
+    invoke("dispatch", { command: { type: "start_test_card", repo, workflow } }),
+  /** Pause or resume a Workflow's schedule. Resuming does not make up the dates skipped. */
+  setSchedulePaused: (repo: string, workflow: string, paused: boolean) =>
+    invoke("dispatch", { command: { type: "set_schedule_paused", repo, workflow, paused } }),
+  /** Remove a test Card and what it created. */
+  removeTestCard: (card: number, repo: string) =>
+    invoke("dispatch", { command: { type: "remove_test_card", card, repo } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
-  kanban: () => invoke<Kanban>("kanban"),
+  /** The board of one Workflow (the default when none is given or the name is unknown). */
+  kanban: (workflow?: string) => invoke<Kanban>("kanban", { workflow: workflow ?? null }),
   timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),
   moveCard: (card: number, to: Phase) =>
-    invoke("dispatch", { command: { type: "move_card", card, to, by: "founder" } }),
+    invoke<EngineEvent[]>("dispatch", { command: { type: "move_card", card, to, by: "founder" } }).then(refusal),
+  /** Move a card to a Kanban column, by its position in `kanban().columns`. Throws the plain reason when refused. */
+  moveToColumn: (card: number, column: number) =>
+    invoke<EngineEvent[]>("dispatch", { command: { type: "move_to_column", card, column, by: "founder" } }).then(refusal),
   specs: () => invoke<SpecProgress[]>("specs"),
   /** Cards that `approveAsWritten` would accept now. */
   asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),
@@ -401,6 +711,8 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
   captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
+  /** Connect any folder as the Project, Git or not. Without Git each card works in its own folder beside it (`<folder>-cards/card-<n>`). */
+  connectFolder: (folder: string) => invoke("dispatch", { command: { type: "connect_folder", folder } }),
   /** Read-only look at a local folder: its GitHub remote and whether it has a valid project file. */
   inspectRepo: (folder: string) => invoke<RepoInspection>("inspect_repo", { folder }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),

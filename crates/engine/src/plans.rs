@@ -94,7 +94,7 @@ impl PreparedPlan {
                 plan = Some(draft);
                 true
             }
-            AgentMessage::Retro(_) => true,
+            AgentMessage::Retro(_) | AgentMessage::Scores(_) => true,
             AgentMessage::GateBlocked { action, approvable, .. } => {
                 if approvable && blocked.is_none() {
                     blocked = Some(action);
@@ -187,7 +187,7 @@ fn checked_plan(state: &BoardState, card: CardId, draft: &PlanDraft) -> Plan {
     }
     let ships = |id: &CardId| {
         state.cards.iter().any(|c| {
-            c.id == *id && matches!(c.kind, CardKind::Idea | CardKind::Ticket) && c.phase != Phase::Shipped
+            c.id == *id && matches!(c.kind, CardKind::Idea | CardKind::Ticket) && !c.phase.is_done()
         })
     };
     let mut group = vec![card];
@@ -220,21 +220,17 @@ pub(crate) fn has_open_blocker(state: &BoardState, card: CardId) -> bool {
     })
 }
 
-/// Cards in Ready in the founder's order: those in `ready_order` first, then the rest in
-/// board order. Specs are not cards in a column and never appear.
-pub(crate) fn ordered_ready(state: &BoardState) -> Vec<Card> {
-    let mut cards: Vec<Card> =
-        state.cards.iter().filter(|c| c.phase == Phase::Ready && c.kind != CardKind::Spec).cloned().collect();
-    cards.sort_by_key(|c| state.ready_order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
+/// Cards waiting to start, in the founder's order: those in `waiting_order` first, then the rest
+/// in board order. Specs are not cards in a column and never appear.
+pub(crate) fn ordered_waiting(state: &BoardState) -> Vec<Card> {
+    let mut cards: Vec<Card> = state
+        .cards
+        .iter()
+        .filter(|c| c.kind != CardKind::Spec && state.stage_of(c) == crate::placement::Stage::Queued)
+        .cloned()
+        .collect();
+    cards.sort_by_key(|c| state.waiting_order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
     cards
-}
-
-/// Put a card at the bottom of the Ready order. Call before the card's phase changes, so the
-/// cards already in Ready keep their places above it.
-pub(crate) fn join_ready(state: &mut BoardState, card: CardId) {
-    state.ready_order = ordered_ready(state).iter().map(|c| c.id).collect();
-    state.ready_order.retain(|id| *id != card);
-    state.ready_order.push(card);
 }
 
 impl Engine {
@@ -247,9 +243,9 @@ impl Engine {
             .iter()
             .find(|c| c.id == card)
             .ok_or_else(|| invalid(format!("there is no card #{card}")))?;
-        if found.phase != Phase::Planning {
+        if !self.state.is_planning(found) {
             return Err(invalid(format!(
-                "card #{card} must be in Planning to be planned. Fix: move it to Planning first."
+                "card #{card} must be in its plan phase to be planned. Fix: move it there first."
             )));
         }
         if found.status == Status::Running {
@@ -358,7 +354,7 @@ impl Engine {
     /// The planning prompt with the workflow's skill and instructions for this step.
     fn with_planning_step(&self, card: CardId, repo: &str, prompt: String) -> Result<String, EngineError> {
         let workflow = self.card_workflow(card, repo)?;
-        let Some(phase) = workflow.phase("Planning") else { return Ok(prompt) };
+        let Some(phase) = workflow.plan_phase() else { return Ok(prompt) };
         let mut out = match phase.skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty()) {
             Some(skill) => format!("/{skill} {prompt}"),
             None => prompt,
@@ -402,7 +398,7 @@ text the founder approves and the build agent receives.\n"
             .state
             .cards
             .iter()
-            .filter(|c| c.id != card && c.kind == CardKind::Ticket && c.phase != Phase::Shipped)
+            .filter(|c| c.id != card && c.kind == CardKind::Ticket && !c.phase.is_done())
             .map(|c| format!("- #{} {}", c.id, c.title))
             .collect();
         if others.is_empty() {
@@ -467,21 +463,21 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         if !plan.split.is_empty() {
             return self.split_ticket(next, card);
         }
-        join_ready(next, card);
+        let to = self.approved_dest(next, card);
+        next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-            c.phase = Phase::Ready;
             c.status = Status::Idle;
         }
         self.record(next, card, TimelineKind::PlanApproved, "You approved the plan");
         self.record(
             next,
             card,
-            TimelineKind::Moved { from: phase, to: Phase::Ready, by: Mover::Founder },
-            "Moved from Planning to Ready",
+            TimelineKind::Moved { from: phase.clone(), to: to.phase.clone(), by: Mover::Founder },
+            format!("Moved from {phase} to {}", to.phase),
         );
         Ok(vec![
             Event::PlanApproved { card },
-            Event::CardMoved { card, from: phase, to: Phase::Ready, by: Mover::Founder },
+            Event::CardMoved { card, from: phase, to: to.phase, by: Mover::Founder },
         ])
     }
 
@@ -498,7 +494,9 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             .iter()
             .find(|c| c.id == card)
             .ok_or_else(|| invalid(format!("card #{card} is not on the board")))?;
-        if !matches!(found.phase, Phase::Inbox | Phase::Planning) || !matches!(found.kind, CardKind::Idea | CardKind::Ticket) {
+        if !matches!(next.stage_of(found), crate::placement::Stage::Inbox | crate::placement::Stage::Plan)
+            || !matches!(found.kind, CardKind::Idea | CardKind::Ticket)
+        {
             return Err(invalid(format!("card #{card} is not a ticket waiting to be planned")));
         }
         if found.status == Status::Running {
@@ -510,7 +508,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
                 "a ticket needs acceptance criteria to be built as written. Fix: add an 'Acceptance criteria' list to the issue, or plan it.".into(),
             ));
         }
-        let from = found.phase;
+        let from = found.phase.clone();
         let mut kinds: Vec<ProofKind> = vec![];
         for k in proof_kinds {
             if k != ProofKind::None && !kinds.contains(&k) {
@@ -534,15 +532,20 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
                 approved_at: Some(at),
             },
         );
-        join_ready(next, card);
+        let to = self.approved_dest(next, card);
+        next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.kind = CardKind::Ticket;
-            c.phase = Phase::Ready;
             c.status = Status::Idle;
         }
         self.record(next, card, TimelineKind::PlanApproved, "You approved the ticket as written, with no plan");
-        self.record(next, card, TimelineKind::Moved { from, to: Phase::Ready, by: Mover::Founder }, format!("Moved from {from:?} to Ready"));
-        Ok(vec![Event::PlanApproved { card }, Event::CardMoved { card, from, to: Phase::Ready, by: Mover::Founder }])
+        self.record(
+            next,
+            card,
+            TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by: Mover::Founder },
+            format!("Moved from {from} to {}", to.phase),
+        );
+        Ok(vec![Event::PlanApproved { card }, Event::CardMoved { card, from, to: to.phase, by: Mover::Founder }])
     }
 
     /// Make the Tickets an approved split proposes, as sub-issues of the card.
@@ -567,14 +570,23 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             );
             next.github.outbox.push(Write::SetBody { issue: id, body });
             next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
-            next.cards.push(Card {
+            let mut made_card = Card {
                 id,
                 title: child.title.trim().to_string(),
-                phase: Phase::Planning,
+                phase: Phase::inbox(),
+                waiting: false,
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: at,
-            });
+            };
+            // The Workflow of the card that was split; the first phase is where a ticket starts.
+            if let Some(parent) = next.placements.get(&card).cloned() {
+                next.placements.insert(id, parent);
+            }
+            let first = next.first_dest(&made_card);
+            made_card.phase = first.phase;
+            made_card.waiting = first.waiting;
+            next.cards.push(made_card);
             self.record(next, id, TimelineKind::Promoted, format!("Created by splitting #{card}"));
             made.push(id);
         }
@@ -603,27 +615,39 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         Ok(vec![Event::PlanDenied { card, note }])
     }
 
+    /// Where an approved plan puts a card: the phase after the plan phase, queued if it starts
+    /// an agent.
+    fn approved_dest(&self, next: &BoardState, card: CardId) -> crate::placement::Dest {
+        let found = next.cards.iter().find(|c| c.id == card).expect("the card was found by the caller");
+        if next.stage_of(found) == crate::placement::Stage::Inbox {
+            next.after_plan_dest(found)
+        } else {
+            next.next_dest(found)
+        }
+    }
+
     fn planning_card(next: &BoardState, card: CardId) -> Result<Phase, EngineError> {
         let found = next
             .cards
             .iter()
             .find(|c| c.id == card)
             .ok_or_else(|| EngineError::Invalid(format!("card #{card} is not on the board")))?;
-        if found.phase != Phase::Planning {
-            return Err(EngineError::Invalid(format!("card #{card} is not in Planning")));
+        if !next.is_planning(found) {
+            return Err(EngineError::Invalid(format!("card #{card} is not in its plan phase")));
         }
-        Ok(found.phase)
+        Ok(found.phase.clone())
     }
 
-    /// Apply `MoveInReady`: swap with the neighbour. At the edge nothing changes.
-    pub(crate) fn move_in_ready(
+    /// Apply `MoveInReady`: swap with the neighbour in the queue of cards waiting to start. At the
+    /// edge nothing changes.
+    pub(crate) fn move_in_waiting(
         next: &mut BoardState,
         card: CardId,
         direction: Direction,
     ) -> Result<Vec<Event>, EngineError> {
-        let mut order: Vec<CardId> = ordered_ready(next).iter().map(|c| c.id).collect();
+        let mut order: Vec<CardId> = ordered_waiting(next).iter().map(|c| c.id).collect();
         let Some(at) = order.iter().position(|id| *id == card) else {
-            return Err(EngineError::Invalid(format!("card #{card} is not in Ready")));
+            return Err(EngineError::Invalid(format!("card #{card} is not waiting to start")));
         };
         let to = match direction {
             Direction::Up if at > 0 => at - 1,
@@ -631,7 +655,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             _ => return Ok(vec![]),
         };
         order.swap(at, to);
-        next.ready_order = order;
+        next.waiting_order = order;
         Ok(vec![Event::ReadyReordered { card }])
     }
 
@@ -643,10 +667,10 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             .state
             .cards
             .iter()
-            .filter(|c| c.phase == Phase::Building && c.status == Status::Running)
+            .filter(|c| self.state.stage_of(c) == crate::placement::Stage::Build && c.status == Status::Running)
             .count();
         let slots = (config.limits.concurrency as usize).saturating_sub(running);
-        Ok(ordered_ready(&self.state)
+        Ok(ordered_waiting(&self.state)
             .into_iter()
             .filter(|c| c.status == Status::Idle && !has_open_blocker(&self.state, c.id))
             .map(|c| c.id)

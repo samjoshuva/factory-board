@@ -6,31 +6,44 @@
 //! is an injected adapter from [`ports`]. See README.md in this crate.
 
 mod activity;
+mod approval;
 pub mod auth;
 mod autopilot;
 pub mod config;
 mod connect;
 mod engine;
 mod merge;
+mod phase_commands;
+mod save_delivery;
+mod workflow_share;
+mod phase_proof;
+mod secrets;
+mod placement;
 mod plans;
 pub mod pr;
 mod proof_behaviour;
 mod proof_performance;
 mod proof_ui;
 mod proving;
+pub mod checklist;
 mod recovery;
 mod repos;
+pub mod schedule;
 pub mod retro;
 mod runs;
 pub mod sync;
+pub mod test_card;
 pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
+mod templates;
 mod types;
+mod workflow_edit;
 
 pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
+pub use templates::{TemplateAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
@@ -38,6 +51,7 @@ pub use activity::{
 pub use autopilot::{
     AutopilotAction, AutopilotHeld, AutopilotPass, AutopilotReport, AutopilotState, AutopilotStatus, AutopilotWork,
 };
+pub use placement::{Placement, BOARD_VERSION};
 pub use pr::PullRequest;
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
@@ -45,11 +59,17 @@ pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
+pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
+pub use secrets::{Secret, SecretStatus};
+pub use workflow_share::{ImportLabelConflict, ImportPhase, WorkflowImportPreview};
+pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
+    FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    AsWrittenCandidate, Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
+    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, ResultStatus,
+    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseChange, PhaseEdit, ShapeChange, ShapeEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
+    ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile,
 };

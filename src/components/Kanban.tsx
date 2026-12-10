@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, CheckCheck, Hand, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented";
@@ -8,24 +8,29 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { Button } from "@/components/ui/button";
 import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
-import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { useBoard } from "@/lib/board";
 import { openCard } from "@/lib/route";
 import { prefetchCardPage } from "@/lib/useCardPage";
 import { useDensity, type Density } from "@/lib/prefs";
 import { useQueue, useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
-import type { Card, CardKind, Phase, Status } from "@/lib/engine";
+import type { Card, CardKind, KanbanColumn, Status, StepType } from "@/lib/engine";
 
 type PhaseKind = "resting" | "working" | "terminal";
 
-const PHASE_KIND: Record<Phase, PhaseKind> = {
-  inbox: "resting",
-  planning: "working",
-  ready: "resting",
-  building: "working",
-  proving: "working",
-  review: "resting",
-  shipped: "terminal",
+/** How a column looks follows its Step type: a person moves resting columns on, the board works the others. */
+function columnKind(col: KanbanColumn, last: boolean): PhaseKind {
+  if (last) return "terminal";
+  return col.step === "agent" || col.step === "checks" ? "working" : "resting";
+}
+
+const STEP_LABEL: Record<StepType, string> = {
+  agent: "Agent",
+  checks: "Checks",
+  approval: "Approval",
+  task: "Task",
+  wait: "Wait",
+  deliver: "Deliver",
 };
 
 const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string; head: string }> = {
@@ -34,7 +39,8 @@ const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string;
   terminal: { label: "Terminal", icon: CheckCheck, column: "border-status-success-border bg-status-success-muted", head: "text-status-success-fg" },
 };
 
-function KanbanCard({ card, compact }: { card: Card; compact: boolean }) {
+/** `waitingAt` is the 1-based place in the start order of a card waiting for its turn. */
+function KanbanCard({ card, compact, waitingAt }: { card: Card; compact: boolean; waitingAt?: number }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -69,6 +75,7 @@ function KanbanCard({ card, compact }: { card: Card; compact: boolean }) {
           <>
             <CardNumber id={card.id} />
             <span className="min-w-0 flex-1 truncate">{card.title}</span>
+            {waitingAt ? <Hourglass className="!size-3.5 shrink-0 text-muted-foreground" aria-label={`Waiting, number ${waitingAt} to start`} /> : null}
             <Icon className={cn("!size-3.5 shrink-0", s.text)} aria-label={s.label} />
           </>
         ) : (
@@ -83,6 +90,12 @@ function KanbanCard({ card, compact }: { card: Card; compact: boolean }) {
             <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
               {attention || card.status === "failed" ? <Icon className="!size-3" aria-hidden /> : null}
               {attention || card.status === "failed" ? s.label : <StatusDot status={card.status} />}
+              {waitingAt ? (
+                <span className="ml-auto flex items-center gap-1 font-mono text-muted-foreground">
+                  <Hourglass className="!size-3" aria-hidden />
+                  Waiting, {waitingAt === 1 ? "next" : `number ${waitingAt}`}
+                </span>
+              ) : null}
             </span>
           </>
         )}
@@ -92,13 +105,13 @@ function KanbanCard({ card, compact }: { card: Card; compact: boolean }) {
 }
 
 export function Kanban() {
-  const { kanban, error, refresh, move } = useBoard();
+  const { kanban, error, refresh, moveToColumn, chooseWorkflow } = useBoard();
   const { activityOpen, toggleActivity } = useUi();
   const [density, setDensity] = useDensity();
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<CardKind | "all">("all");
   const [status, setStatus] = useState<Status | "all">("all");
-  const [over, setOver] = useState<Phase | null>(null);
+  const [over, setOver] = useState<number | null>(null);
   const compact = density === "compact";
 
   const q = search.trim().toLowerCase().replace(/^#/, "");
@@ -120,17 +133,31 @@ export function Kanban() {
   const total = kanban?.columns.reduce((n, c) => n + c.cards.length, 0) ?? 0;
   const filtering = kind !== "all" || status !== "all" || q !== "";
 
-  const drop = (e: React.DragEvent, to: Phase) => {
+  const drop = (e: React.DragEvent, column: number) => {
     e.preventDefault();
     setOver(null);
     const id = Number(e.dataTransfer.getData("text/plain"));
-    if (id) void move(id, to);
+    if (id) void moveToColumn(id, column);
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
         <h1 className="text-xl font-semibold">Kanban</h1>
+        {kanban && kanban.workflows.length > 1 && (
+          <Select value={kanban.workflow} onValueChange={chooseWorkflow}>
+            <SelectTrigger aria-label="Workflow" className="h-8 w-36 lg:w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {kanban.workflows.map((name) => (
+                <SelectItem key={name} value={name}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <span className="hidden font-mono text-xs tabular-nums text-muted-foreground lg:inline">{kanban ? `${total} cards` : ""}</span>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -207,6 +234,19 @@ export function Kanban() {
         </IconButton>
       </header>
 
+      {kanban && kanban.conflicts.length > 0 && (
+        <ul className="flex flex-col gap-1 border-b border-status-warning-border bg-status-warning-muted px-4 py-2 text-sm text-status-warning-fg sm:px-6" aria-label="Cards the board cannot place">
+          {kanban.conflicts.map((c) => (
+            <li key={c.card} className="flex items-start gap-2">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span>
+                <CardNumber id={c.card} /> stays in the Inbox: {c.reason}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {error && !kanban ? (
         <div className="p-6">
           <ErrorState message={error} onRetry={() => void refresh()} />
@@ -225,28 +265,29 @@ export function Kanban() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
-          {columns.map((col) => {
-            const kindMeta = KIND[PHASE_KIND[col.phase]];
+          {columns.map((col, index) => {
+            const kindMeta = KIND[columnKind(col, index === columns.length - 1)];
             const KindIcon = kindMeta.icon;
             const empty = col.cards.length === 0;
-            const rail = empty && over !== col.phase;
+            const rail = empty && over !== index;
+            const step = col.step ? STEP_LABEL[col.step] : null;
             return (
               <section
-                key={col.phase}
-                aria-label={`${PHASE_LABEL[col.phase]}, ${kindMeta.label.toLowerCase()}, ${col.cards.length} cards`}
+                key={`${index}-${col.name}`}
+                aria-label={`${col.name}, ${step ? `${step.toLowerCase()} step` : kindMeta.label.toLowerCase()}, ${col.cards.length} cards${col.waiting.length ? `, ${col.waiting.length} waiting` : ""}`}
                 onDragOver={(e) => {
                   e.preventDefault();
-                  setOver(col.phase);
+                  setOver(index);
                 }}
                 onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === col.phase ? null : o));
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === index ? null : o));
                 }}
-                onDrop={(e) => drop(e, col.phase)}
+                onDrop={(e) => drop(e, index)}
                 className={cn(
                   "flex shrink-0 flex-col rounded-lg border",
                   kindMeta.column,
                   rail ? "w-11 items-center gap-2 py-2" : cn("p-2", compact ? "w-56" : "w-64"),
-                  over === col.phase && "ring-2 ring-ring",
+                  over === index && "ring-2 ring-ring",
                 )}
               >
                 {rail ? (
@@ -254,7 +295,7 @@ export function Kanban() {
                     <KindIcon className={cn("size-3.5", kindMeta.head)} aria-hidden />
                     <span className={cn("font-mono text-xs tabular-nums", kindMeta.head)}>0</span>
                     <span className={cn("font-mono text-xs uppercase tracking-widest [writing-mode:vertical-rl]", kindMeta.head)}>
-                      {PHASE_LABEL[col.phase]}
+                      {col.name}
                     </span>
                   </>
                 ) : (
@@ -262,19 +303,25 @@ export function Kanban() {
                     <h2 className={cn("mb-2 flex items-center justify-between px-1 font-mono text-xs uppercase tracking-widest", kindMeta.head)}>
                       <span className="flex items-center gap-1.5">
                         <KindIcon className="size-3" aria-hidden />
-                        {PHASE_LABEL[col.phase]}
+                        <span className="truncate">{col.name}</span>
                       </span>
                       <span className="tabular-nums">{col.cards.length}</span>
                     </h2>
-                    <p className={cn("-mt-1 mb-2 px-1 text-xs", kindMeta.head)}>{kindMeta.label}</p>
+                    <p className={cn("-mt-1 mb-2 px-1 text-xs", kindMeta.head)}>{step ? `${kindMeta.label}, ${step.toLowerCase()}` : kindMeta.label}</p>
+                    {col.waiting_for && (
+                      <p className="-mt-1 mb-2 flex items-start gap-1 px-1 text-xs text-muted-foreground">
+                        <Hourglass className="mt-0.5 size-3 shrink-0" aria-hidden />
+                        <span>Waiting for: {col.waiting_for}</span>
+                      </p>
+                    )}
                     {empty ? (
                       <p className="rounded-md border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">
-                        Drop here to move to {PHASE_LABEL[col.phase]}
+                        Drop here to move to {col.name}
                       </p>
                     ) : (
                       <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
                         {col.cards.map((c) => (
-                          <KanbanCard key={c.id} card={c} compact={compact} />
+                          <KanbanCard key={c.id} card={c} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} />
                         ))}
                       </ul>
                     )}

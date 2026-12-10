@@ -63,6 +63,8 @@ pub enum AgentMessage {
     Plan(crate::PlanDraft),
     /// A Retro run's report and proposals, as the Retro agent wrote them.
     Retro(crate::RetroDraft),
+    /// A checklist scoring run's verdict on each item.
+    Scores(Vec<crate::ItemScore>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +156,44 @@ pub trait Worktrees: Send + Sync {
         shot: &ScreenshotRequest,
         env: &[(String, String)],
     ) -> Result<Vec<u8>, EngineError>;
+}
+
+/// The folders a Project without Git gives its Cards. Each Card works in a folder of its own,
+/// beside the project (`<project>-cards/card-<n>`), so pieces of work cannot overwrite each
+/// other. The real adapter uses the file system; the fake keeps a list.
+pub trait CardFolders: Send + Sync {
+    /// Whether the project folder is a Git repository. Fails when the folder does not exist.
+    fn is_git_repo(&self, project: &str) -> Result<bool, EngineError>;
+    /// Make the Card's folder (nothing happens when it exists). Never deletes anything.
+    fn create(&self, folder: &str) -> Result<(), EngineError>;
+    /// Every file under `folder`, as paths relative to it with `/` separators, sorted. A missing
+    /// folder has none. `.git` is left out.
+    fn list_files(&self, folder: &str) -> Result<Vec<String>, EngineError>;
+    /// Whether `file` (relative) exists in `folder`.
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError>;
+    /// Copy one file from a folder to another, making the folders it needs. Replaces a file that
+    /// is there: the engine decides first whether that is allowed.
+    fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError>;
+    /// Read one file inside a Card's folder; `None` when it is not there. `name` is relative to
+    /// the folder and the adapter refuses anything that resolves outside it.
+    fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError>;
+    /// Keep the folder as it is now as a version, unless it holds the same as the newest version
+    /// (then `None`). `label` says why. Never changes the folder.
+    fn snapshot(&self, folder: &str, at: u64, label: &str) -> Result<Option<crate::FolderVersion>, EngineError>;
+    /// The kept versions of a folder, newest first. Empty when none were kept.
+    fn versions(&self, folder: &str) -> Result<Vec<crate::FolderVersion>, EngineError>;
+    /// Make the folder hold what version `id` held. Deletes no version.
+    fn restore(&self, folder: &str, id: &str) -> Result<(), EngineError>;
+}
+
+/// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.
+pub fn card_folder(project: &str, card: CardId) -> String {
+    format!("{}-cards/card-{card}", project.trim_end_matches('/'))
+}
+
+/// The folder holding every Card folder of a project (what one Card may never reach into).
+pub fn cards_root(project: &str) -> String {
+    format!("{}-cards", project.trim_end_matches('/'))
 }
 
 /// What [`Worktrees::branch_state`] found.
@@ -388,6 +428,10 @@ pub trait ProofFolder: Send + Sync {
     fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError>;
     /// The runs that have proof for this card, ascending.
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError>;
+    /// Delete everything stored for the card (removing a test Card). Nothing stored is fine.
+    fn remove(&self, _card: CardId) -> Result<(), EngineError> {
+        Ok(())
+    }
 }
 
 /// One run's slice of the [`ProofFolder`]: what a proof runner is handed. `write` returns the
@@ -498,4 +542,13 @@ pub trait TokenStore: Send + Sync {
     fn get(&self) -> Result<Option<StoredToken>, EngineError>;
     fn set(&self, token: &StoredToken) -> Result<(), EngineError>;
     fn clear(&self) -> Result<(), EngineError>;
+}
+
+/// Where the secrets a Workflow's delivery commands need are kept: the operating system's
+/// keychain, by name. A value goes in through `set`, is read back only to be handed to the
+/// approved delivery command, and is never copied anywhere else.
+pub trait SecretStore: Send + Sync {
+    fn get(&self, name: &str) -> Result<Option<String>, EngineError>;
+    fn set(&self, name: &str, value: &str) -> Result<(), EngineError>;
+    fn remove(&self, name: &str) -> Result<(), EngineError>;
 }
