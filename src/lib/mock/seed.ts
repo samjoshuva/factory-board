@@ -538,5 +538,6 @@ export function pageOf(r: Rec): CardPage {
     merge_gate_approved: r.gated.length === 0 || r.gateApproved,
     retro: r.retro,
     workflow_update: r.workflowUpdate ?? null,
+    task: null,
   };
 }

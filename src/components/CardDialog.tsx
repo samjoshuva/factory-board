@@ -1,6 +1,6 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -255,6 +255,33 @@ function WorkflowUpdateBanner({ page }: { page: Page }) {
   );
 }
 
+/** A card waiting on a person's task: what to do, and the button that marks it done. */
+function TaskPanel({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const task = page.task;
+  if (!task) return null;
+  return (
+    <section aria-label="Your task" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
+      <h3 className={heading}>Your task: {task.phase}</h3>
+      <p className="whitespace-pre-wrap text-sm">{task.instructions || "No instructions were written for this task."}</p>
+      <div>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await actions.completeTask(page.card.id);
+            setBusy(false);
+          }}
+        >
+          <Check /> Mark done
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 function ReworkBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
@@ -431,6 +458,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
         <WorkflowUpdateBanner page={page} />
+        <TaskPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

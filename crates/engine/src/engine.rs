@@ -211,7 +211,7 @@ impl Engine {
         let mut review = MorningReview::default();
         for card in self.state.cards.iter().filter(|c| c.kind != CardKind::Spec) {
             let group = match (card.status, self.state.stage_of(card)) {
-                (Status::NeedsYou, _) => &mut review.needs_you,
+                (Status::NeedsYou, _) | (Status::Idle, Stage::Task) => &mut review.needs_you,
                 (Status::Failed, _) => &mut review.failed,
                 (Status::Running, _) => &mut review.running,
                 (Status::Idle, Stage::Inbox) => &mut review.inbox_ideas,
@@ -260,7 +260,7 @@ impl Engine {
                 KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
             })
             .collect();
-        let need_you = all().filter(|c| c.status == Status::NeedsYou).count();
+        let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
         Kanban { workflow: name, workflows, columns, need_you, conflicts }
     }
 
@@ -311,6 +311,7 @@ impl Engine {
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
+            task: self.person_task(c),
         })
     }
 
@@ -775,6 +776,21 @@ impl Engine {
                     return Err(EngineError::Invalid(format!("there is no column {column}. Fix: choose one from the board.")));
                 };
                 self.apply(next, Command::MoveCard { card, to: Phase::new(def.name.clone()), by })
+            }
+            Command::CompleteTask { card } => {
+                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
+                    return Err(Self::no_card(card));
+                };
+                if next.stage_of(&c) != Stage::Task {
+                    return Err(EngineError::Invalid(format!("card #{card} is not in a person's task. Fix: only a card waiting on a task can be marked done.")));
+                }
+                let to = next.next_dest(&c).phase;
+                let mut events = self.apply(next, Command::MoveCard { card, to, by: Mover::Founder })?;
+                if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
+                    self.record(next, card, TimelineKind::TaskDone { phase: c.phase.clone() }, format!("Task done in {}", c.phase));
+                }
+                events.push(Event::TaskDone { card, phase: c.phase });
+                Ok(events)
             }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),

@@ -524,6 +524,8 @@ pub struct Criterion {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TimelineKind {
     Moved { from: Phase, to: Phase, by: Mover },
+    /// A person marked their task in `phase` done; the card moved on.
+    TaskDone { phase: Phase },
     /// A move that was asked for and not allowed. The card stayed in `from`.
     MoveRefused { from: Phase, to: Phase, by: Mover, reason: String },
     Captured,
@@ -664,6 +666,16 @@ pub struct CardPage {
     /// A newer version of the card's Workflow exists than the one it started with.
     #[serde(default)]
     pub workflow_update: Option<WorkflowUpdate>,
+    /// The person's task the card waits on, with the phase's instructions.
+    #[serde(default)]
+    pub task: Option<PersonTask>,
+}
+
+/// A phase only a person can do, as shown on the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonTask {
+    pub phase: Phase,
+    pub instructions: String,
 }
 
 /// An offer to move a started Card to the current version of its Workflow.
@@ -897,6 +909,8 @@ pub enum Command {
     CarryTickets { review: CardId, tickets: Vec<CardId> },
     /// Decide on the action a run stopped at. The next `ResumeRun` carries the decision.
     DecideGate { card: CardId, decision: GateDecision },
+    /// A person marks the task the card waits on done; the card moves on. Only a person does this.
+    CompleteTask { card: CardId },
     /// Run the planning agent on a card in Planning (in the repo checkout, no worktree). It
     /// drafts a plan with proposed Proof kinds and PR grouping, stored on the card. A
     /// denied plan is re-planned with the founder's notes.
@@ -1010,6 +1024,7 @@ pub enum Event {
     /// (no merge power, the agent's own guard, a failed guard, an action already denied).
     GateBlocked { card: CardId, gate: Option<Gate>, action: String, explanation: String, approvable: bool },
     GateDecided { card: CardId, decision: GateDecision },
+    TaskDone { card: CardId, phase: Phase },
     CardMoved { card: CardId, from: Phase, to: Phase, by: Mover },
     /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
     MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },
