@@ -301,7 +301,7 @@ export function createMock() {
   const EDITABLE: Record<StepType, PhaseField[]> = {
     agent: ["name", "skill", "prompt", "wait"],
     checks: ["name", "return_to", "retries"],
-    approval: ["name"],
+    approval: ["name", "prompt"],
     task: ["name", "prompt"],
     wait: ["name", "prompt", "file"],
     deliver: ["name"],

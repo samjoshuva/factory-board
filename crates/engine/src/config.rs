@@ -215,7 +215,8 @@ pub struct LimitsSection {
     pub retries: u32,
     /// Cost cap per card, in US dollars.
     pub cost_usd_per_card: Option<f64>,
-    /// Agent turn cap per card.
+    /// Agent turn cap per card. Defaults to `DEFAULT_MAX_TURNS`; raise it in factory.toml for longer work.
+    #[serde(default = "default_max_turns")]
     pub max_turns_per_card: Option<u32>,
     /// Whether autopilot starts on for this project. Only a default: the founder's switch on the
     /// board (`SetAutopilot`) wins once it has been used.
@@ -225,8 +226,15 @@ pub struct LimitsSection {
 
 impl Default for LimitsSection {
     fn default() -> Self {
-        Self { concurrency: 1, retries: 2, cost_usd_per_card: None, max_turns_per_card: None, autopilot: None }
+        Self { concurrency: 1, retries: 2, cost_usd_per_card: None, max_turns_per_card: default_max_turns(), autopilot: None }
     }
+}
+
+/// A generous ceiling so a runaway agent stops as Needs you instead of running unbounded.
+pub const DEFAULT_MAX_TURNS: u32 = 200;
+
+fn default_max_turns() -> Option<u32> {
+    Some(DEFAULT_MAX_TURNS)
 }
 
 fn default_concurrency() -> u32 {

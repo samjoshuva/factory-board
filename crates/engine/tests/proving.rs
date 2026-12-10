@@ -445,6 +445,20 @@ fn proving_needs_the_card_to_be_in_proving_with_a_worktree() {
 }
 
 #[test]
+fn a_check_that_cannot_start_stops_without_spending_a_retry() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[]);
+    fakes.worktrees.script_unstartable("cargo test");
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 0);
+    assert!(record.stopped.unwrap().contains("could not start"));
+}
+
+#[test]
 fn a_check_that_also_fails_on_the_base_branch_stops_without_spending_a_retry() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[]);

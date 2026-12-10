@@ -64,7 +64,7 @@ fn each_phase_offers_only_the_fields_its_step_type_uses() {
             (StepType::Agent, vec![Name, Skill, Prompt, Wait]),
             (StepType::Agent, vec![Name, Skill, Prompt, Wait]),
             (StepType::Checks, vec![Name, ReturnTo, Retries]),
-            (StepType::Approval, vec![Name]),
+            (StepType::Approval, vec![Name, Prompt]),
             (StepType::Deliver, vec![Name]),
         ]
     );

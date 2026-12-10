@@ -484,6 +484,7 @@ export interface CardPage {
   workflow_update: WorkflowUpdate | null;
   /** The person's task the card waits on, with the phase's instructions. */
   task: PersonTask | null;
+  approval_question: PersonTask | null;
   /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
   test_workflow: string | null;
   /** A project without Git: the kept versions of the Card's folder, newest first. */

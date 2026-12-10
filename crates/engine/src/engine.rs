@@ -376,6 +376,7 @@ impl Engine {
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
             task: self.person_task(c),
+            approval_question: self.approval_question(c),
             waiting_for: self.waiting_for(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
             save_delivery: self.save_delivery_of(c),

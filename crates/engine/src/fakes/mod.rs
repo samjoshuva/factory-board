@@ -250,6 +250,7 @@ impl FakeWorktrees {
 
 struct ScriptedCheck {
     contains: String,
+    cannot_start: bool,
     on_base: bool,
     success: bool,
     output: String,
@@ -281,9 +282,20 @@ impl FakeWorktrees {
     pub fn script_check(&self, contains: &str, success: bool, output: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
+            cannot_start: false,
             on_base: false,
             success,
             output: output.into(),
+        });
+    }
+    /// Make a command containing `contains` fail to start at all (a missing program).
+    pub fn script_unstartable(&self, contains: &str) {
+        self.inner.lock().unwrap().checks.push(ScriptedCheck {
+            contains: contains.into(),
+            cannot_start: true,
+            on_base: false,
+            success: false,
+            output: String::new(),
         });
     }
     /// Script what a command containing `contains` does when run against the base branch with
@@ -292,6 +304,7 @@ impl FakeWorktrees {
     pub fn script_on_base(&self, contains: &str, success: bool, output: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
+            cannot_start: false,
             on_base: true,
             success,
             output: output.into(),
@@ -381,6 +394,9 @@ impl Worktrees for FakeWorktrees {
             return Ok(out);
         }
         let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
+        if hit.is_some_and(|c| c.cannot_start) {
+            return Err(EngineError::Invalid("no such program".into()));
+        }
         Ok(match hit {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
             None => CommandOutput { success: true, output: "ok".into() },

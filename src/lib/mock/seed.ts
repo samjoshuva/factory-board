@@ -560,6 +560,7 @@ export function pageOf(r: Rec): CardPage {
     retro: r.retro,
     workflow_update: r.workflowUpdate ?? null,
     task: null,
+    approval_question: null,
     waiting_for: null,
     test_workflow: r.testWorkflow ?? null,
     save_delivery: r.savesToFolder && r.card.phase === "Review" ? { phase: "Save", folder: r.saveFolder ?? null } : null,

@@ -721,6 +721,9 @@ pub struct CardPage {
     /// The person's task the card waits on, with the phase's instructions.
     #[serde(default)]
     pub task: Option<PersonTask>,
+    /// The question the Workflow asks the person who approves, when the approval phase has one.
+    #[serde(default)]
+    pub approval_question: Option<PersonTask>,
     /// What the card waits for in a wait phase.
     #[serde(default)]
     pub waiting_for: Option<WaitingFor>,

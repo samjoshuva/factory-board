@@ -144,6 +144,10 @@ A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is 
 `CompleteTask { card }` (a person) moves it on, recording `TimelineKind::TaskDone`; the agent's moves out of it are refused and
 Autopilot lists it as held, never completing it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
 
+An `approval` phase may carry a `prompt`: the question for the person who approves. `CardPage.approval_question` carries it and the card dialog shows it above the evidence files. It changes nothing about who decides: the approval still waits for a person.
+
+A Workflow file refuses a `prompt`, `commands` entry or `checklist` that looks like a credential (a known token prefix with a long key, an AWS key id, a private-key header); the message never repeats the value. A check whose command cannot start (a missing program) stops the Card as Needs you without spending a retry, since rebuilding cannot fix it. Tests: `tests/workflow_hardening.rs`, `tests/proving.rs`.
+
 A `wait` phase (`Stage::Wait`) waits for something from outside; `prompt` says what and the optional `file` (a plain name inside the
 Card's folder, never `..` or absolute) ends it when it appears. No run starts; the agent's moves out are refused and Autopilot lists it
 as held. `CardPage.waiting_for` and `KanbanColumn.waiting_for` show what is waited for. `CompleteWait { card }` (a person) ends it;
@@ -261,6 +265,7 @@ the local checkout holding `factory.toml`.
 - Caps: `[limits] cost_usd_per_card` and `max_turns_per_card`. The engine stops the run itself when a
   usage update reaches a cap, and also passes the remainder to the real command. The reason is plain
   and names the setting to raise. A capped run cannot resume until the file's cap is raised.
+  `max_turns_per_card` defaults to 200 so a runaway agent stops as Needs you; set a larger number for longer work.
 - Teardown runs `[worktree] teardown`, then removes the worktree. The branch is kept.
 - Long runs: the shell does not hold the engine during a run. It calls `prepare_run`,
   `PreparedRun::execute` (touches no engine state) and `finish_run`; the blocking commands do the same

@@ -359,6 +359,16 @@ impl Engine {
         Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: phase.prompt.clone().unwrap_or_default() })
     }
 
+    /// The question an approval phase asks the person, if its Workflow wrote one.
+    pub(crate) fn approval_question(&self, card: &Card) -> Option<crate::types::PersonTask> {
+        if self.state.stage_of(card) != Stage::Review {
+            return None;
+        }
+        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
+        let question = phase.prompt.clone().filter(|p| !p.trim().is_empty())?;
+        Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: question })
+    }
+
     /// What the card in a wait phase waits for; None outside one.
     pub(crate) fn waiting_for(&self, card: &Card) -> Option<crate::types::WaitingFor> {
         if self.state.stage_of(card) != Stage::Wait {

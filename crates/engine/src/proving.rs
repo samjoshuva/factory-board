@@ -100,6 +100,8 @@ pub struct ProvingReport {
     proved: Vec<(u32, String)>,
     /// The Check that failed also fails on the base branch, so a rebuild would not help.
     fails_on_base: Option<String>,
+    /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
+    could_not_start: Option<String>,
     /// What the guard refused the scoring agent.
     scorer_notes: Vec<String>,
 }
@@ -156,6 +158,7 @@ impl PreparedProving {
         let mut why: Option<String> = None;
         let mut proved = vec![];
         let mut fails_on_base = None;
+        let mut could_not_start = None;
         let unfinished = self.unfinished_work();
         let not_run = if unfinished.is_some() {
             "Not run: the work is not committed."
@@ -183,9 +186,13 @@ impl PreparedProving {
                 });
                 continue;
             }
+            let mut start_error = false;
             let (success, output) = match self.worktrees.run_check(&self.worktree, &command, &env) {
                 Ok(o) => (o.success, o.output),
-                Err(e) => (false, format!("The command could not be started: {e}")),
+                Err(e) => {
+                    start_error = true;
+                    (false, format!("The command could not be started: {e}"))
+                }
             };
             let name = format!("checks/{:02}-{}.log", i + 1, slug(&check_name));
             let text = format!("$ {command}\n{output}\n[{}]\n", if success { "passed" } else { "failed" });
@@ -198,7 +205,9 @@ impl PreparedProving {
             };
             let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
             if !success && why.is_none() {
-                if self.also_fails_on_base(i, &check_name, &command, &env) {
+                if start_error {
+                    could_not_start = Some(check_name.to_string());
+                } else if self.also_fails_on_base(i, &check_name, &command, &env) {
                     fails_on_base = Some(check_name.to_string());
                 }
                 why = Some(format!(
@@ -232,7 +241,7 @@ impl PreparedProving {
             run.explanation = Some(reason);
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, scorer_notes }
+        ProvingReport { run, proved, fails_on_base, could_not_start, scorer_notes }
     }
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
@@ -568,7 +577,15 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
-                if let Some(check) = &report.fails_on_base {
+                if let Some(check) = &report.could_not_start {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Stopped without a retry: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run proving again. Last failure: {why}"
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if let Some(check) = &report.fails_on_base {
                     let base = &prepared.config.repo.base_branch;
                     card_status = Status::NeedsYou;
                     let stopped = format!(

@@ -400,8 +400,12 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no(&why);
         }
     }
-    if !agent && (phase.skill.is_some() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait))) {
-        no("skill, prompt and tools belong to an agent step (a task or wait step takes a prompt as its instructions).");
+    let texts = phase.prompt.iter().chain(phase.checklist.iter()).chain(phase.commands.iter());
+    if texts.into_iter().any(|t| text_holds_secret(t)) {
+        no("this text looks like it holds a password or key. Fix: keep credentials out of this file; name a secret in `secrets` on a deliver step, or leave it in the connection's own settings.");
+    }
+    if !agent && (phase.skill.is_some() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
+        no("skill, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
     }
     if phase.step != StepType::Wait && phase.file.is_some() {
         no("file belongs to a wait step.");
@@ -452,6 +456,20 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no("on_fail.retries must be between 1 and 10.");
         }
     }
+}
+
+/// Whether free text (a prompt, a command, a checklist) holds something shaped like a credential:
+/// a known token prefix followed by a long run of key characters, or a private-key header.
+/// Deliberately narrow, so ordinary words and the shipped Templates never trip it.
+fn text_holds_secret(text: &str) -> bool {
+    if text.contains("-----BEGIN") && text.contains("PRIVATE KEY") {
+        return true;
+    }
+    const PREFIXES: [&str; 6] = ["sk-", "ghp_", "gho_", "github_pat_", "xoxb-", "xoxp-"];
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))).any(|word| {
+        let long = word.len() >= 20;
+        (long && PREFIXES.iter().any(|p| word.starts_with(p))) || (word.len() == 20 && word.starts_with("AKIA") && word.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+    })
 }
 
 /// A tool entry is a name: a connected tool's server (`analytics`) or one tool (`mcp__analytics__list_events`).

@@ -12,7 +12,8 @@ pub fn fields_for(step: StepType) -> &'static [PhaseField] {
         StepType::Checks => &[Name, ReturnTo, Retries],
         StepType::Task => &[Name, Prompt],
         StepType::Wait => &[Name, Prompt, File],
-        StepType::Approval | StepType::Deliver => &[Name],
+        StepType::Approval => &[Name, Prompt],
+        StepType::Deliver => &[Name],
     }
 }
 

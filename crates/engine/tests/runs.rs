@@ -305,7 +305,7 @@ allowed_env = ["PATH", "HOME"]
     assert_eq!(request.allowed_env, vec!["PATH", "HOME"]);
     assert!(request.env.contains(&("FACTORY_DB_NAME".into(), "factory_card_7".into())));
     assert!(request.prompt.contains("#7") && request.prompt.contains("Add dark mode"));
-    assert_eq!((request.max_turns, request.max_budget_usd), (None, None));
+    assert_eq!((request.max_turns, request.max_budget_usd), (Some(200), None));
 }
 
 #[test]

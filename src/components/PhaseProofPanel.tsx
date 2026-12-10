@@ -7,11 +7,18 @@ const heading = "font-mono text-xs uppercase tracking-widest text-muted-foregrou
 /** The files the phases named as their evidence, from the Card's folder, shown where a person approves. */
 export function PhaseProofPanel({ page }: { page: Page }) {
   const files = page.proof_files;
-  if (files.length === 0) return null;
+  const question = page.approval_question;
+  if (files.length === 0 && !question) return null;
   const missing = files.filter((f) => f.missing).length;
   return (
     <section aria-label="Evidence files" className="flex flex-col gap-3">
-      <h3 className={heading}>Evidence files</h3>
+      {question && (
+        <div className="flex flex-col gap-1 rounded-lg border bg-muted px-4 py-3">
+          <h3 className={heading}>To check: {question.phase}</h3>
+          <p className="whitespace-pre-wrap text-sm">{question.instructions}</p>
+        </div>
+      )}
+      {files.length > 0 && <h3 className={heading}>Evidence files</h3>}
       {missing > 0 && (
         <p className="flex items-center gap-2 rounded-lg border border-status-warning-border bg-status-warning-muted px-3 py-2 text-sm">
           <TriangleAlert className="size-4 shrink-0" />
