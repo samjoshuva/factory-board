@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
+use crate::approval::Hold;
 use crate::connect;
 use crate::workflow::{self, WorkflowFile};
 use crate::ConfigFile;
@@ -23,19 +24,22 @@ const PHASES: [Phase; 7] = [
     Phase::Shipped,
 ];
 
-/// Why an agent may not make this move, or None if it may. Agents go forward along
-/// the edges below; Proving back to Building is the one way back. Three edges are gates
-/// and need the founder.
-fn agent_refusal(from: Phase, to: Phase) -> Option<String> {
-    use Phase::*;
-    match (from, to) {
-        (Planning, Ready) | (Proving, Review) | (Review, Shipped) => {
-            Some(format!("{from:?} to {to:?} is a gate: only the founder can approve it"))
+impl Engine {
+    /// Why an agent may not make this move, or None if it may. Agents go forward along the
+    /// edges below; Proving back to Building is the one way back. A move that needs a person,
+    /// by Step type and wait setting (see `approval.rs`), is a gate and needs the founder.
+    fn agent_refusal(&self, from: Phase, to: Phase) -> Option<String> {
+        use Phase::*;
+        let edge = matches!((from, to), (Inbox, Planning) | (Ready, Building) | (Building, Proving) | (Proving, Building));
+        if self.hold_between(from, to).is_some() && !edge {
+            return Some(format!("{from:?} to {to:?} is a gate: only the founder can approve it"));
         }
-        (Inbox, Planning) | (Ready, Building) | (Building, Proving) | (Proving, Building) => None,
-        _ => Some(format!(
+        if edge {
+            return None;
+        }
+        Some(format!(
             "agents move cards forward along allowed edges only (and Proving back to Building); {from:?} to {to:?} is not one"
-        )),
+        ))
     }
 }
 
@@ -496,14 +500,15 @@ impl Engine {
                 if from == to {
                     return Err(EngineError::Invalid(format!("card #{card} is already in {to:?}")));
                 }
+                let hold = self.hold_between(from, to);
                 let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
                 let refusal = if by == Mover::Agent {
-                    agent_refusal(from, to)
-                } else if to == Phase::Shipped && has_pr {
+                    self.agent_refusal(from, to)
+                } else if hold == Some(Hold::Delivery) && has_pr {
                     Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
-                } else if (from, to) == (Phase::Planning, Phase::Ready) && !plan_approved {
+                } else if hold == Some(Hold::PlanApproval) && !plan_approved {
                     Some("Planning to Ready is the plan approval gate: approve the plan on the card (or plan it first)".to_string())
-                } else if (from, to) == (Phase::Proving, Phase::Review) && !unproved.is_empty() {
+                } else if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
                     Some(format!(
                         "Criteria {} are not proved. Fix: prove them with evidence, mark them not applicable, or use Send to review with explicit approval of the unproved criteria.",
                         unproved.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")

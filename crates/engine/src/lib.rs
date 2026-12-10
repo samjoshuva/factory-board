@@ -6,6 +6,7 @@
 //! is an injected adapter from [`ports`]. See README.md in this crate.
 
 mod activity;
+mod approval;
 pub mod auth;
 mod autopilot;
 pub mod config;

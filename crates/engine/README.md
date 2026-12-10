@@ -573,3 +573,12 @@ repeat it. A Proving failure that sends a card back resumes the build with the f
 The worktree adapter fetches `origin/<base_branch>` and starts cards and base checkouts from it,
 so an unpulled local branch does not make them stale. A local branch that only adds unpushed
 commits is used as it is; with no `origin` (or offline) the repo's own refs are used.
+
+## Approval and delivery (`approval.rs`)
+
+Where a person must act follows the phase's Step type and wait setting, not its name: leaving an agent step that
+waits (plan approval), entering an approval step from checks (send to review), and leaving an approval for Done
+(delivery) are holds. `MoveCard` by an agent refuses a hold as a gate; by the founder, plan approval needs an
+approved plan, send to review needs proved criteria, and delivery of a pull request goes through Merge. Validation
+refuses `wait = false` on an approval or deliver step, `not_runnable` refuses skipping the plan approval, and
+unknown keys are refused, so no Workflow removes a hold. Tests: `tests/approval.rs`.
