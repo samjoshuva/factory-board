@@ -24,6 +24,10 @@ pub struct Placement {
     /// The card is queued at the start of this phase, not yet started.
     #[serde(default)]
     pub waiting: bool,
+    /// The version of the Workflow the card started with, kept so editing the file does not
+    /// disturb it. None while the card is in the Inbox, which takes the current version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<Workflow>,
 }
 
 /// What a card is doing in its phase, by step type. These are the roles the board's behaviour
@@ -79,9 +83,14 @@ fn legacy_phase(old: &str, flow: Option<&Workflow>) -> Option<(String, bool)> {
 }
 
 impl BoardState {
-    /// The Workflow a card follows: the one it was placed in, else the built-in one's name.
+    /// The Workflow a card follows: the version it started with, else the current one it was
+    /// placed in, else the built-in one's name.
     pub(crate) fn flow_of(&self, card: &Card) -> Option<&Workflow> {
-        let name = self.placements.get(&card.id).map(|p| p.workflow.as_str()).unwrap_or(workflow::DEFAULT_WORKFLOW_NAME);
+        let placement = self.placements.get(&card.id);
+        if let Some(pinned) = placement.and_then(|p| p.pinned.as_ref()) {
+            return Some(pinned);
+        }
+        let name = placement.map(|p| p.workflow.as_str()).unwrap_or(workflow::DEFAULT_WORKFLOW_NAME);
         self.workflows.get(name).or_else(|| self.workflows.get(workflow::DEFAULT_WORKFLOW_NAME)).or_else(|| self.workflows.values().next())
     }
 
@@ -294,6 +303,80 @@ impl Engine {
         phase.to_string()
     }
 
+    /// The newer version of a started card's Workflow, with the phase the card would land in.
+    /// None when the card follows the current version, is in the Inbox or Done, or its Workflow
+    /// is no longer in the file.
+    pub(crate) fn workflow_update(&self, card: &Card) -> Option<crate::types::WorkflowUpdate> {
+        let state = &self.state;
+        let placement = state.placements.get(&card.id)?;
+        let pinned = placement.pinned.as_ref()?;
+        let current = state.workflows.get(&placement.workflow)?;
+        if pinned == current || card.phase.is_inbox() || card.phase.is_done() {
+            return None;
+        }
+        let dest = Self::landing(card, pinned, current);
+        Some(crate::types::WorkflowUpdate { workflow: placement.workflow.clone(), lands_in: dest.phase })
+    }
+
+    /// Where a card in `old` lands in `new`: the phase of the same name, else the one in the same
+    /// place of the same step type, else the first of that step type, else the first phase.
+    fn landing(card: &Card, old: &Workflow, new: &Workflow) -> Dest {
+        if new.phases.is_empty() {
+            return Dest::done();
+        }
+        let step = old.phase(card.phase.as_str()).map(|p| p.step);
+        let at = new
+            .index_of(card.phase.as_str())
+            .or_else(|| old.index_of(card.phase.as_str()).filter(|i| new.phases.get(*i).map(|p| p.step) == step))
+            .or_else(|| new.phases.iter().position(|p| Some(p.step) == step))
+            .unwrap_or(0);
+        if new.phases[at].step == StepType::Deliver {
+            return Dest::done();
+        }
+        BoardState::dest_at(new, at, card.waiting)
+    }
+
+    /// Apply `UseCurrentWorkflow`: move a started card to the current version of its Workflow.
+    pub(crate) fn use_current_workflow(
+        &self,
+        next: &mut BoardState,
+        card: crate::CardId,
+    ) -> Result<Vec<crate::Event>, crate::EngineError> {
+        use crate::{EngineError, Event, Mover, TimelineKind};
+        let found = next
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .cloned()
+            .ok_or_else(|| EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board.")))?;
+        if found.status == crate::Status::Running {
+            return Err(EngineError::Invalid(format!(
+                "card #{card} has a run going. Fix: wait for it to stop, then move it to the new version."
+            )));
+        }
+        let name = next.placements.get(&card).map(|p| p.workflow.clone()).unwrap_or_default();
+        let kept = next.placements.get(&card).and_then(|p| p.pinned.clone());
+        let (Some(pinned), Some(current)) = (kept, next.workflows.get(&name).cloned()) else {
+            return Err(EngineError::Invalid(format!("card #{card} has no newer Workflow version to move to.")));
+        };
+        if pinned == current || found.phase.is_inbox() || found.phase.is_done() {
+            return Err(EngineError::Invalid(format!("card #{card} already follows the current version of {name}.")));
+        }
+        let dest = Self::landing(&found, &pinned, &current);
+        if let Some(p) = next.placements.get_mut(&card) {
+            p.pinned = Some(current);
+        }
+        next.put_card(card, &dest);
+        let (from, to) = (found.phase.clone(), dest.phase.clone());
+        self.record(
+            next,
+            card,
+            TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder },
+            format!("You moved this card to the newer version of {name}: {from} to {to}"),
+        );
+        Ok(vec![Event::CardMoved { card, from, to, by: Mover::Founder }])
+    }
+
     /// Where a card stands in its Workflow, once the board has seen it.
     pub fn placement(&self, card: crate::CardId) -> Option<Placement> {
         self.state.placements.get(&card).cloned()
@@ -330,15 +413,28 @@ impl Engine {
                         .unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string())
                 }
             };
-            let step = state
-                .workflows
-                .get(&workflow)
+            // A card that has started keeps the version it started with, unless that version no
+            // longer holds the safety floor; it then takes the current one.
+            let pinned = if card.phase.is_inbox() {
+                None
+            } else {
+                state
+                    .placements
+                    .get(&card.id)
+                    .filter(|p| p.workflow == workflow)
+                    .and_then(|p| p.pinned.clone())
+                    .filter(|w| workflow::holds_floor(&workflow, w))
+                    .or_else(|| state.workflows.get(&workflow).cloned())
+            };
+            let step = pinned
+                .as_ref()
+                .or_else(|| state.workflows.get(&workflow))
                 .and_then(|w| w.phase(card.phase.as_str()))
                 .map(|p| p.step)
                 .filter(|_| !card.phase.is_inbox() && !card.phase.is_done());
             placed.insert(
                 card.id,
-                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting },
+                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting, pinned },
             );
         }
         state.placements = placed;

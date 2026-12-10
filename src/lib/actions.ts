@@ -48,6 +48,8 @@ export function useActions() {
       needRepo,
       approvePlan: (card: number) =>
         attempt(() => engine.approvePlan(card), { title: `Plan approved for #${card}`, description: "The card is Ready to build." }, `Could not approve the plan for #${card}`, "Nothing changed; try again."),
+      useCurrentWorkflow: (card: number) =>
+        attempt(() => engine.useCurrentWorkflow(card), { title: `Moved #${card} to the newer version`, description: "It follows the current workflow from here." }, `Could not move #${card} to the newer version`, "Nothing changed; try again."),
       denyPlan: (card: number, note: string) =>
         attempt(() => engine.denyPlan(card, note), { title: `Plan sent back for #${card}`, description: "It stays in Planning; the next plan uses your note." }, `Could not send the plan back for #${card}`, "Your note is still in the box; try again."),
       decideGate: async (card: number, decision: GateDecision) => {

@@ -13,6 +13,7 @@ import type {
   Status,
   TimelineEntry,
   TimelineKind,
+  WorkflowUpdate,
 } from "../engine";
 
 /** Everything the demo backend keeps about one card. */
@@ -27,6 +28,8 @@ export interface Rec {
   gated: GatedPath[];
   gateApproved: boolean;
   retro: RetroRecord | null;
+  /** Set when the Workflow file changed under a started card. */
+  workflowUpdate?: WorkflowUpdate | null;
   carries: number[];
   parent: number | null;
 }
@@ -528,5 +531,6 @@ export function pageOf(r: Rec): CardPage {
     pull_request: r.pr,
     merge_gate_approved: r.gated.length === 0 || r.gateApproved,
     retro: r.retro,
+    workflow_update: r.workflowUpdate ?? null,
   };
 }

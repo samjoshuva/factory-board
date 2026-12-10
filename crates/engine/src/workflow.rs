@@ -277,6 +277,18 @@ impl Workflow {
     }
 }
 
+/// Whether one Workflow, kept from an earlier read of the file, still holds the safety floor and
+/// is something the board can run. A kept version that fails is never followed: the card takes the
+/// current one instead, so an old version cannot loosen the floor.
+pub fn holds_floor(name: &str, workflow: &Workflow) -> bool {
+    let file = WorkflowFile {
+        version: VERSION,
+        default: name.to_string(),
+        workflows: BTreeMap::from([(name.to_string(), workflow.clone())]),
+    };
+    problems(&file).is_empty() && not_runnable(&file).is_empty()
+}
+
 /// What in a valid file the board cannot do yet; empty when it can run all of it. Any list of
 /// phases runs: added, removed, renamed and reordered. What is refused is what the board has no way
 /// to do (limit tools, show named proof files, a workflow's own commands or checklist) and a

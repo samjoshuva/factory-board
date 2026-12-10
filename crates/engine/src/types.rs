@@ -613,6 +613,18 @@ pub struct CardPage {
     /// For a Retro card: the report, figures, proposals and re-measures.
     #[serde(default)]
     pub retro: Option<crate::retro::RetroRecord>,
+    /// A newer version of the card's Workflow exists than the one it started with.
+    #[serde(default)]
+    pub workflow_update: Option<WorkflowUpdate>,
+}
+
+/// An offer to move a started Card to the current version of its Workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowUpdate {
+    /// The Workflow's name.
+    pub workflow: String,
+    /// The phase the Card would land in.
+    pub lands_in: Phase,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -836,6 +848,8 @@ pub enum Command {
     PlanCard { card: CardId, repo: String },
     /// Approve the card's proposed plan: stores it as approved and moves the card to Ready.
     ApprovePlan { card: CardId },
+    /// Move a started card to the current version of its Workflow, landing in the phase the card page says.
+    UseCurrentWorkflow { card: CardId },
     /// The founder takes a Ticket as it is written, with no planning run: the issue is the plan.
     /// Needs acceptance criteria. Moves it from Inbox or Planning to Ready, running the Proof
     /// kinds given (none by default). No criterion is linked to a Proof, so the founder judges

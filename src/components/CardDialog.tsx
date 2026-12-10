@@ -1,6 +1,6 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ExternalLink, Link2, Play, RotateCcw, Send, ShieldAlert } from "lucide-react";
+import { ArrowLeft, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -227,6 +227,34 @@ function awaitingRework(page: Page, stage: Stage): boolean {
   return last?.kind.type === "changes_requested";
 }
 
+function WorkflowUpdateBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const update = page.workflow_update;
+  if (!update) return null;
+  const same = update.lands_in === page.card.phase;
+  return (
+    <section aria-label="Newer workflow version" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
+      <p className="text-sm">
+        The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it
+        {same ? <> and stays in {update.lands_in}.</> : <> and lands in {update.lands_in}.</>}
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await actions.useCurrentWorkflow(page.card.id);
+          setBusy(false);
+        }}
+      >
+        <RefreshCw /> Move to the new version
+      </Button>
+    </section>
+  );
+}
+
 function ReworkBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
@@ -402,6 +430,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {isRecovered(page) && <RecoveryBanner page={page} />}
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
+        <WorkflowUpdateBanner page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

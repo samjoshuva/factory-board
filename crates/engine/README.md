@@ -120,7 +120,13 @@ use them); `Card.waiting` means queued at the start of an agent phase (it replac
 (`BoardState::stage_of`) is Inbox, Plan (first phase, agent, `wait = true`), Queued, Build, Prove (checks), Review
 (approval), Done, or Lost (the name no longer exists in the Workflow; shown in the first column of the same step type).
 `BoardState.workflows` is the Workflows as last read from `workflow.toml`, refreshed on every save and whenever a
-command names a project folder; `BoardState.placements` is a derived cache. Moving forward into an agent phase
+command names a project folder; `BoardState.placements` is a derived cache, except `Placement.pinned`: the version of
+its Workflow a Card had when it left the Inbox, which `flow_of` (so `stage_of` and every move) follows instead of
+`workflows`. A Card in the Inbox has no pin and takes the current version; a relabel never changes the Workflow of a
+started Card. `CardPage.workflow_update` says a newer version exists and the phase the Card would land in (same name,
+else same place and step type, else first of that step type); `UseCurrentWorkflow { card }` moves it (refused while a
+run is going). A pinned version that no longer passes `workflow::holds_floor` is dropped for the current one when
+cards are placed, so an old version cannot loosen the safety floor. Tests: `tests/pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 
 Holds (`approval.rs`) are by step type: delivery (approval to Done), send to review (into an approval phase), plan
