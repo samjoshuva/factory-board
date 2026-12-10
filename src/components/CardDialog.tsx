@@ -62,6 +62,9 @@ const KIND_LABEL: Record<string, string> = {
   merge_gate_approved: "Gate approved",
   pull_request_merged: "Merged",
   merge_refused: "Merge refused",
+  changes_requested: "Changes asked",
+  caps_changed: "Cap changed",
+  teardown_failed: "Teardown failed",
   autopilot: "Autopilot",
   recovered: "Recovered",
 };
@@ -176,6 +179,72 @@ function RecoveryBanner({ page }: { page: Page }) {
         </div>
       </div>
       {buttons && <div className="flex flex-wrap gap-2 pl-7">{buttons}</div>}
+    </section>
+  );
+}
+
+/** The build stopped at its cap: raise this card's, then continue the same session. */
+function CapBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const [dollars, setDollars] = useState("");
+  const [turns, setTurns] = useState("");
+  const [busy, setBusy] = useState(false);
+  const cents = dollars ? Math.round(Number(dollars) * 100) : null;
+  const maxTurns = turns ? Math.round(Number(turns)) : null;
+  const valid = (cents ?? maxTurns) !== null && (cents === null || cents > 0) && (maxTurns === null || maxTurns > 0);
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid || busy) return;
+    setBusy(true);
+    if (await actions.setCardCaps(page.card.id, cents, maxTurns)) await actions.startRun(page.card.id, true);
+    setBusy(false);
+  };
+  return (
+    <form onSubmit={send} aria-label="Raise the cap" className="flex flex-col gap-2 rounded-lg border bg-muted px-4 py-3">
+      <p className="text-sm">
+        The build stopped at its cap. Set a higher one for this card only; the figures include what it has already used.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input aria-label="Cost cap in dollars" inputMode="decimal" placeholder="Cost cap ($)" value={dollars} onChange={(e) => setDollars(e.target.value)} className="h-8 w-36" />
+        <Input aria-label="Turn cap" inputMode="numeric" placeholder="Turn cap" value={turns} onChange={(e) => setTurns(e.target.value)} className="h-8 w-32" />
+        <Button type="submit" size="sm" disabled={!valid || busy}>
+          <Play /> Raise and resume
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function stoppedAtCap(page: Page): boolean {
+  if (page.card.phase !== "building" || page.card.status !== "needs_you") return false;
+  const last = [...page.timeline].reverse().find((e) => e.kind.type === "run_cap_reached" || e.kind.type === "run_started");
+  return last?.kind.type === "run_cap_reached";
+}
+
+/** Sent back from a pull request, and no run started since. */
+function awaitingRework(page: Page): boolean {
+  if (page.card.phase !== "building" || page.card.status !== "idle") return false;
+  const last = [...page.timeline].reverse().find((e) => e.kind.type === "changes_requested" || e.kind.type === "run_started");
+  return last?.kind.type === "changes_requested";
+}
+
+function ReworkBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  return (
+    <section aria-label="Changes requested" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
+      <p className="text-sm">You asked for changes. Resume the build to make them; autopilot does this too when it is on.</p>
+      <Button
+        size="sm"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          await actions.startRun(page.card.id, true);
+          setBusy(false);
+        }}
+      >
+        <Play /> Resume with the changes
+      </Button>
     </section>
   );
 }
@@ -328,6 +397,8 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
     <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="flex min-w-0 flex-col gap-6">
         {isRecovered(page) && <RecoveryBanner page={page} />}
+        {stoppedAtCap(page) && <CapBanner page={page} />}
+        {awaitingRework(page) && <ReworkBanner page={page} />}
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

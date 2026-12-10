@@ -49,6 +49,6 @@ pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
-    TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, ProofKind, CheckResult,
+    TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
     ProofItem, ProvingRecord, ProvingRun, ResultStatus,
 };

@@ -489,6 +489,37 @@ export function createMock() {
       log(r, { type: "plan_denied" }, note ? `You sent the plan back: ${note}` : "You sent the plan back.");
       return delay(undefined);
     },
+    approveAsWritten: async (card, proofKinds) => {
+      const r = get(card);
+      if (r.criteria.length === 0) throw new Error("A ticket needs acceptance criteria to be built as written");
+      r.card.kind = "ticket";
+      r.plan = {
+        summary: "",
+        proof_kinds: proofKinds.length ? proofKinds : ["none"],
+        pr_group: [card],
+        state: "approved",
+        notes: [],
+        approved_at: nowSec(),
+      };
+      place(r, "ready", "idle");
+      log(r, { type: "plan_approved" }, "You approved the ticket as written, with no plan.");
+      return delay(undefined);
+    },
+    requestChanges: async (card, note) => {
+      const r = get(card);
+      const lead = r.pr ? get(r.pr.lead) : null;
+      if (!r.pr || !lead) throw new Error("This card has no pull request to change");
+      if (!note.trim()) throw new Error("Write what to change (the demo has no review comments)");
+      place(lead, "building", "idle");
+      log(r, { type: "changes_requested" }, `You asked for changes: ${note}`);
+      log(lead, { type: "changes_requested" }, `You asked for changes: ${note}`);
+      return delay(undefined);
+    },
+    setCardCaps: async (card, costCents, maxTurns) => {
+      const parts = [costCents !== null ? `cost $${(costCents / 100).toFixed(2)}` : "", maxTurns !== null ? `${maxTurns} turns` : ""];
+      log(get(card), { type: "caps_changed" }, `You set this card's cap: ${parts.filter(Boolean).join(", ")}`);
+      return delay(undefined);
+    },
     moveInReady: async (card, direction) => {
       const i = readyOrder.indexOf(card);
       if (i < 0) throw new Error(`#${card} is not in Ready`);

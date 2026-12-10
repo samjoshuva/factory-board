@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
-    AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
+    BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
     filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
@@ -222,6 +222,12 @@ struct FakeWorktreeState {
     commits: Option<(String, String)>,
     capture_error: Option<String>,
     base_capture_error: Option<String>,
+    /// What `branch_state` reports; `None` means clean, one commit ahead.
+    branch_state: Option<BranchState>,
+    merge_conflict: Option<String>,
+    merged: Vec<(String, String)>,
+    checkouts: Vec<String>,
+    checkouts_made: usize,
 }
 
 struct ScriptedMeasure {
@@ -296,6 +302,23 @@ impl FakeWorktrees {
             values: values.to_vec(),
             used: 0,
         });
+    }
+    /// Set what `branch_state` reports: uncommitted files and commits beyond the base.
+    pub fn set_branch_state(&self, uncommitted: &[&str], commits_ahead: u32) {
+        self.inner.lock().unwrap().branch_state =
+            Some(BranchState { uncommitted: uncommitted.iter().map(|f| f.to_string()).collect(), commits_ahead });
+    }
+    /// Make merging this branch fail as a conflict would.
+    pub fn conflict_on(&self, branch: &str) {
+        self.inner.lock().unwrap().merge_conflict = Some(branch.into());
+    }
+    /// Branches merged into worktrees, as (worktree, branch).
+    pub fn merged(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().merged.clone()
+    }
+    /// Read-only base checkouts that exist now.
+    pub fn checkouts(&self) -> Vec<String> {
+        self.inner.lock().unwrap().checkouts.clone()
     }
     /// Set the commits `commit_ids` reports: base branch tip, card head.
     pub fn set_commits(&self, base: &str, head: &str) {
@@ -403,6 +426,28 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
     }
+    fn branch_state(&self, _worktree: &str, _base: &str) -> Result<BranchState, EngineError> {
+        let s = self.inner.lock().unwrap();
+        Ok(s.branch_state.clone().unwrap_or(BranchState { uncommitted: vec![], commits_ahead: 1 }))
+    }
+    fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if s.merge_conflict.as_deref() == Some(branch) {
+            return Err(EngineError::Invalid(format!("{branch} conflicts with this branch, so nothing was merged")));
+        }
+        s.merged.push((worktree.into(), branch.into()));
+        Ok(())
+    }
+    fn checkout_base(&self, _repo: &str, base: &str) -> Result<String, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        s.checkouts_made += 1;
+        let path = format!("/fake/checkouts/{base}-{}", s.checkouts_made);
+        s.checkouts.push(path.clone());
+        Ok(path)
+    }
+    fn remove_checkout(&self, _repo: &str, path: &str) {
+        self.inner.lock().unwrap().checkouts.retain(|p| p != path);
+    }
     fn commit_ids(&self, _worktree: &str, _base: &str) -> Result<(String, String), EngineError> {
         Ok(self.inner.lock().unwrap().commits.clone().unwrap_or(("aaaaaaa".into(), "bbbbbbb".into())))
     }
@@ -462,6 +507,7 @@ struct FakeRepo {
     local_numbers: bool,
     repos: Vec<RepoSummary>,
     repo_listing_failure: Option<String>,
+    pr_comments: Vec<(u64, PrComment)>,
 }
 
 /// A pull request as the fake GitHub holds it.
@@ -506,6 +552,7 @@ impl Default for FakeGitHub {
                 local_numbers: false,
                 repos: vec![],
                 repo_listing_failure: None,
+                pr_comments: vec![],
             }),
         }
     }
@@ -544,6 +591,12 @@ impl FakeGitHub {
     /// Closing an issue fails from now on (GitHub did not answer), while everything else works.
     pub fn fail_close(&self, fail: bool) {
         self.inner.lock().unwrap().fail_close = fail;
+    }
+    /// Someone comments on a pull request; `trusted` means they can write to the repo.
+    pub fn comment_on_pr(&self, number: u64, author: &str, text: &str, trusted: bool) {
+        let mut r = self.inner.lock().unwrap();
+        let id = format!("c{}", r.pr_comments.len() + 1);
+        r.pr_comments.push((number, PrComment { id, author: author.into(), text: text.into(), trusted, path: None }));
     }
     /// The repos the founder can see on GitHub, in the order GitHub lists them.
     pub fn set_repos(&self, repos: Vec<RepoSummary>) {
@@ -790,6 +843,10 @@ impl GitHub for FakeGitHub {
         pr.draft = false;
         pr.merge_method = Some(method.as_str().to_string());
         Ok(())
+    }
+    fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError> {
+        let r = self.inner.lock().unwrap();
+        Ok(r.pr_comments.iter().filter(|(n, _)| *n == number).map(|(_, c)| c.clone()).collect())
     }
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
         if self.inner.lock().unwrap().fail_close {

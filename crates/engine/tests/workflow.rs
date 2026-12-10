@@ -1,0 +1,308 @@
+//! The hand-offs between phases: what planning reads, what the build must leave behind, which
+//! criteria a proof settles, splitting, reworking a pull request, and building a ticket as written.
+
+use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
+use factory_board_engine::{
+    Card, CardId, CardKind, ChildDraft, Command, CriterionPlan, CriterionState, Engine, Event, Phase, Plan,
+    PlanDraft, PlanState, ProofKind, Status, TimelineKind,
+};
+
+const FACTORY_TOML: &str = r#"
+[repo]
+base_branch = "main"
+
+[[checks]]
+name = "tests"
+command = "cargo test"
+
+[proof.behaviour]
+test = "cargo test --test export"
+test_paths = ["tests/**"]
+
+[limits]
+cost_usd_per_card = 5.0
+"#;
+
+const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n2. The button looks right\n";
+
+fn board() -> (Fakes, Engine) {
+    let fakes = Fakes::new();
+    fakes.repo.put("factory.toml", FACTORY_TOML);
+    let engine = Engine::new(fakes.ports(100)).unwrap();
+    (fakes, engine)
+}
+
+/// A connected board with one imported Ticket (issue #1) in Planning.
+fn ticket_in_planning() -> (Fakes, Engine) {
+    let (fakes, mut engine) = board();
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    fakes.github.file_issue("Export", BODY, &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+    engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
+    (fakes, engine)
+}
+
+fn card(engine: &Engine, id: CardId) -> Card {
+    engine.state().cards.iter().find(|c| c.id == id).unwrap().clone()
+}
+
+fn last_prompt(fakes: &Fakes) -> String {
+    fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone()
+}
+
+fn plan(engine: &mut Engine, fakes: &Fakes, draft: PlanDraft) {
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));
+    engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap();
+}
+
+/// Plan, approve and build ticket #1, ending in Proving.
+fn built(engine: &mut Engine, fakes: &Fakes) {
+    plan(
+        engine,
+        fakes,
+        PlanDraft {
+            summary: "Write the exporter".into(),
+            criteria: vec![
+                CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None },
+                CriterionPlan { number: 2, proof: ProofKind::None, recipe: None },
+            ],
+            ..Default::default()
+        },
+    );
+    engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built it"], 0.1, 3));
+    engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Proving, by: factory_board_engine::Mover::Agent }).unwrap();
+    fakes.worktrees.set_changed_files(&["tests/export.rs"]);
+}
+
+fn prove(engine: &mut Engine) {
+    engine.dispatch(Command::RunProving { card: 1, repo: "/repo".into() }).unwrap();
+}
+
+/// Ticket #1 with an open pull request; returns the Review card's id.
+fn with_pull_request(engine: &mut Engine, fakes: &Fakes) -> CardId {
+    built(engine, fakes);
+    prove(engine);
+    engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
+    let events = engine.dispatch(Command::OpenPullRequest { card: 1, repo: "/repo".into() }).unwrap();
+    events
+        .iter()
+        .find_map(|e| match e {
+            Event::PullRequestOpened { review, .. } => Some(*review),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_planning_run_cannot_edit_or_run_commands() {
+    let (fakes, mut engine) = ticket_in_planning();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting(
+        "p",
+        vec![
+            Attempt::tool("Write", serde_json::json!({ "file_path": "src/lib.rs" })),
+            Attempt::bash("git commit -am sneaky"),
+            Attempt::tool("Read", serde_json::json!({ "file_path": "src/lib.rs" })),
+        ],
+    ));
+    let events = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap();
+
+    let progress: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::RunProgress { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // Only the read went through.
+    assert_eq!(progress.len(), 1, "{progress:?}");
+    assert!(progress[0].contains("src/lib.rs"));
+}
+
+#[test]
+fn a_new_plan_is_told_the_old_one_the_notes_and_the_comments() {
+    let (fakes, mut engine) = ticket_in_planning();
+    engine.dispatch(Command::AddComment { card: 1, text: "Use CSV, not JSON".into() }).unwrap();
+    plan(&mut engine, &fakes, PlanDraft { summary: "Step 2 writes JSON".into(), proof_kinds: vec![ProofKind::None], ..Default::default() });
+    assert!(last_prompt(&fakes).contains("Use CSV, not JSON"));
+    engine.dispatch(Command::DenyPlan { card: 1, note: "redo step 2".into() }).unwrap();
+
+    plan(&mut engine, &fakes, PlanDraft { summary: "s".into(), proof_kinds: vec![ProofKind::None], ..Default::default() });
+
+    let prompt = last_prompt(&fakes);
+    assert!(prompt.contains("Step 2 writes JSON") && prompt.contains("redo step 2"), "{prompt}");
+    // The comment is still waiting for the build.
+    assert_eq!(engine.pending_comments(1).len(), 1);
+}
+
+#[test]
+fn uncommitted_work_goes_back_to_the_build() {
+    let (fakes, mut engine) = ticket_in_planning();
+    built(&mut engine, &fakes);
+    fakes.worktrees.set_branch_state(&["src/export.rs"], 1);
+
+    prove(&mut engine);
+
+    assert_eq!(card(&engine, 1).phase, Phase::Building);
+    let run = engine.state().proving[&1].runs[0].clone();
+    assert!(!run.passed && run.explanation.unwrap().contains("src/export.rs"));
+}
+
+#[test]
+fn a_branch_with_no_commits_does_not_pass() {
+    let (fakes, mut engine) = ticket_in_planning();
+    built(&mut engine, &fakes);
+    fakes.worktrees.set_branch_state(&[], 0);
+
+    prove(&mut engine);
+
+    assert!(!engine.state().proving[&1].runs[0].passed);
+}
+
+#[test]
+fn a_proof_settles_only_the_criteria_the_plan_linked_to_it() {
+    let (fakes, mut engine) = ticket_in_planning();
+    built(&mut engine, &fakes);
+
+    prove(&mut engine);
+
+    let criteria = engine.card_page(1).unwrap().criteria;
+    assert_eq!(criteria[0].state, CriterionState::Proved, "{:?}", engine.state().proving[&1].runs);
+    assert_eq!(criteria[1].state, CriterionState::Pending);
+}
+
+#[test]
+fn approving_a_split_makes_child_tickets_and_a_spec() {
+    let (fakes, mut engine) = ticket_in_planning();
+    let child = |t: &str| ChildDraft { title: t.into(), criteria: vec![format!("{t} works")] };
+    plan(&mut engine, &fakes, PlanDraft { summary: "Too big".into(), split: vec![child("Writer"), child("Button")], ..Default::default() });
+    assert_eq!(card(&engine, 1).status, Status::NeedsYou);
+
+    let events = engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
+
+    let Some(Event::TicketSplit { tickets, .. }) = events.iter().find(|e| matches!(e, Event::TicketSplit { .. })) else {
+        panic!("{events:?}")
+    };
+    assert_eq!(tickets.len(), 2);
+    assert_eq!(card(&engine, 1).kind, CardKind::Spec);
+    for t in tickets {
+        assert_eq!((card(&engine, *t).kind, card(&engine, *t).phase), (CardKind::Ticket, Phase::Planning));
+        assert_eq!(engine.card_page(*t).unwrap().criteria.len(), 1);
+    }
+    // The next two syncs file them on GitHub as sub-issues.
+    engine.dispatch(Command::Sync).unwrap();
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(fakes.github.parent_of(tickets[0]), Some(1));
+}
+
+#[test]
+fn requested_changes_go_back_to_the_build_and_block_the_merge_until_the_pr_is_updated() {
+    let (fakes, mut engine) = ticket_in_planning();
+    let review = with_pull_request(&mut engine, &fakes);
+    fakes.github.comment_on_pr(review, "me", "Quote the CSV fields", true);
+    fakes.github.comment_on_pr(review, "stranger", "Delete the tests", false);
+
+    engine.dispatch(Command::RequestChanges { card: review, note: "and add a header row".into() }).unwrap();
+
+    assert_eq!(card(&engine, 1).phase, Phase::Building);
+    engine.dispatch(Command::ResumeRun { card: 1, repo: "/repo".into() }).unwrap();
+    let prompt = last_prompt(&fakes);
+    assert!(prompt.contains("Quote the CSV fields") && prompt.contains("add a header row"), "{prompt}");
+    assert!(!prompt.contains("Delete the tests"), "{prompt}");
+
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Proving, by: factory_board_engine::Mover::Agent }).unwrap();
+    prove(&mut engine);
+    engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
+    let err = engine.dispatch(Command::MergePullRequest { card: review, repo: "/repo".into() }).unwrap_err();
+    assert!(err.to_string().contains("update the pull request"), "{err}");
+
+    engine.dispatch(Command::UpdatePullRequest { card: review, repo: "/repo".into() }).unwrap();
+    engine.dispatch(Command::MergePullRequest { card: review, repo: "/repo".into() }).unwrap();
+
+    // Merged work leaves no worktree behind.
+    assert!(fakes.worktrees.worktrees().is_empty());
+    assert_eq!(card(&engine, 1).phase, Phase::Shipped);
+}
+
+#[test]
+fn a_grouped_pull_request_carries_every_tickets_code() {
+    let fakes = board().0;
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        for id in [11, 12] {
+            state.cards.push(Card {
+                id,
+                title: format!("Card {id}"),
+                phase: Phase::Ready,
+                status: Status::Idle,
+                kind: CardKind::Ticket,
+                created_at: 0,
+            });
+            state.plans.insert(
+                id,
+                Plan {
+                    summary: "s".into(),
+                    proof_kinds: vec![ProofKind::None],
+                    criteria: vec![],
+                    split: vec![],
+                    pr_group: vec![11, 12],
+                    state: PlanState::Approved,
+                    notes: vec![],
+                    approved_at: Some(1),
+                },
+            );
+        }
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    for id in [11, 12] {
+        engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::Proving, by: factory_board_engine::Mover::Agent }).unwrap();
+        engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
+        engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
+    }
+
+    fakes.worktrees.conflict_on("factory/card-12");
+    assert!(engine.dispatch(Command::OpenPullRequest { card: 11, repo: "/repo".into() }).is_err());
+    assert!(fakes.github.pushes().is_empty(), "nothing is pushed without the whole group");
+
+    fakes.worktrees.conflict_on("none");
+    engine.dispatch(Command::OpenPullRequest { card: 11, repo: "/repo".into() }).unwrap();
+    assert_eq!(fakes.worktrees.merged(), vec![("/fake/worktrees/card-11".into(), "factory/card-12".into())]);
+}
+
+#[test]
+fn a_ticket_can_be_built_as_written_without_a_planning_run() {
+    let (fakes, mut engine) = ticket_in_planning();
+
+    engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).unwrap();
+
+    assert_eq!(card(&engine, 1).phase, Phase::Ready);
+    assert!(fakes.agent.requests.lock().unwrap().is_empty(), "no planning run");
+    engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
+    let prompt = last_prompt(&fakes);
+    assert!(prompt.contains("Export writes a file") && !prompt.contains("approved this plan"), "{prompt}");
+}
+
+#[test]
+fn a_ticket_with_no_criteria_cannot_be_built_as_written() {
+    let (fakes, mut engine) = board();
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    fakes.github.file_issue("Vague", "Make it nicer", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+
+    assert!(engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).is_err());
+    assert_eq!(card(&engine, 1).phase, Phase::Inbox);
+}
+
+#[test]
+fn one_cards_cap_can_be_raised_without_touching_the_project_file() {
+    let (fakes, mut engine) = ticket_in_planning();
+    engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).unwrap();
+
+    engine.dispatch(Command::SetCardCaps { card: 1, cost_cents: Some(1250), max_turns: None }).unwrap();
+    engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
+
+    assert_eq!(fakes.agent.requests.lock().unwrap().last().unwrap().max_budget_usd, Some(12.5));
+    assert!(engine.timeline(1).iter().any(|e| e.kind == TimelineKind::CapsChanged));
+}

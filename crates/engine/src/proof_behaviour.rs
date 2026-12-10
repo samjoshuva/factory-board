@@ -14,7 +14,7 @@ pub struct BehaviourProof;
 fn failed(name: &str, summary: String, files: Vec<String>) -> ProofOutcome {
     ProofOutcome {
         items: vec![ProofItem { kind: ProofKind::BehaviourOrData, name: name.into(), status: ResultStatus::Failed, summary, files }],
-        proved: vec![],
+        evidence: vec![],
     }
 }
 
@@ -98,12 +98,12 @@ impl ProofRunner for BehaviourProof {
                 files: vec![link],
             });
         }
-        let proved = if items.iter().all(|i| i.status == ResultStatus::Passed) {
-            recipe.criteria.iter().map(|n| (*n, after_link.clone())).collect()
+        let evidence = if items.iter().all(|i| i.status == ResultStatus::Passed) {
+            vec![(None, after_link)]
         } else {
             vec![]
         };
-        Ok(ProofOutcome { items, proved })
+        Ok(ProofOutcome { items, evidence })
     }
 }
 

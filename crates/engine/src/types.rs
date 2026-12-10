@@ -122,6 +122,9 @@ pub struct BoardState {
     /// Autopilot: the project-level switch and what the last passes did.
     #[serde(default)]
     pub autopilot: crate::autopilot::AutopilotState,
+    /// Per-card caps the founder set, used instead of the project file's.
+    #[serde(default)]
+    pub cap_overrides: std::collections::BTreeMap<CardId, CapOverride>,
     /// One entry per finished agent run (spend, turns, time), for the activity ledger.
     #[serde(default)]
     pub ledger: Vec<crate::activity::LedgerEntry>,
@@ -203,12 +206,46 @@ pub enum ProofKind {
     None,
 }
 
-/// A plan as the planning agent proposes it.
+/// A card's own cost and turn caps. `None` keeps the project file's value.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct CapOverride {
+    pub cost_usd: Option<f64>,
+    pub max_turns: Option<u32>,
+}
+
+/// How one acceptance criterion of this Ticket is shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CriterionPlan {
+    /// The criterion's number on the card.
+    pub number: u32,
+    /// The Proof kind that settles it; `None` means no automatic proof can.
+    pub proof: ProofKind,
+    /// For UI proof, the screenshot recipe that shows it.
+    #[serde(default)]
+    pub recipe: Option<String>,
+}
+
+/// A smaller Ticket proposed in place of one that is too big for one agent run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChildDraft {
+    pub title: String,
+    #[serde(default)]
+    pub criteria: Vec<String>,
+}
+
+/// A plan as the planning agent proposes it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PlanDraft {
     /// The plan in plain words.
     pub summary: String,
+    #[serde(default)]
     pub proof_kinds: Vec<ProofKind>,
+    /// Which Proof settles each acceptance criterion.
+    #[serde(default)]
+    pub criteria: Vec<CriterionPlan>,
+    /// Not empty when the Ticket is too big: the smaller Tickets to make instead.
+    #[serde(default)]
+    pub split: Vec<ChildDraft>,
     /// The Tickets that ship in one pull request with this card (this card included).
     /// Empty means this card ships alone.
     #[serde(default)]
@@ -225,12 +262,16 @@ pub enum PlanState {
     Denied,
 }
 
-/// A card's plan, stored on the card for later phases to read: the approved Proof kinds
-/// (Proving) and the PR grouping (the pull request).
+/// A card's plan, stored on the card for later phases to read: the summary (the build), the
+/// Proof kinds and criteria links (Proving) and the PR grouping (the pull request).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub summary: String,
     pub proof_kinds: Vec<ProofKind>,
+    #[serde(default)]
+    pub criteria: Vec<CriterionPlan>,
+    #[serde(default)]
+    pub split: Vec<ChildDraft>,
     /// Tickets sharing one pull request, this card included.
     pub pr_group: Vec<CardId>,
     pub state: PlanState,
@@ -421,6 +462,12 @@ pub enum TimelineKind {
     PullRequestMerged,
     /// GitHub refused the merge; the card keeps its place.
     MergeRefused,
+    /// The founder sent a pull request back with changes to make.
+    ChangesRequested,
+    /// The founder changed this card's cost or turn cap.
+    CapsChanged,
+    /// A worktree could not be torn down after a merge.
+    TeardownFailed,
     /// Autopilot did something board-owned and non-gate (the text says what and why).
     Autopilot,
     /// The app closed while this card ran; the board put it right at the next start.
@@ -660,6 +707,11 @@ pub enum Command {
     PlanCard { card: CardId, repo: String },
     /// Approve the card's proposed plan: stores it as approved and moves the card to Ready.
     ApprovePlan { card: CardId },
+    /// The founder takes a Ticket as it is written, with no planning run: the issue is the plan.
+    /// Needs acceptance criteria. Moves it from Inbox or Planning to Ready, running the Proof
+    /// kinds given (none by default). No criterion is linked to a Proof, so the founder judges
+    /// each one at review.
+    ApproveAsWritten { card: CardId, #[serde(default)] proof_kinds: Vec<ProofKind> },
     /// Send the proposed plan back with a note; the card stays in Planning to be re-planned.
     DenyPlan { card: CardId, note: String },
     /// Move a card one place up or down the Ready order.
@@ -692,6 +744,12 @@ pub enum Command {
     /// the card and nothing changes. After a merge the carried Tickets are Shipped and their
     /// issues closed.
     MergePullRequest { card: CardId, repo: String },
+    /// The founder asks for changes on a pull request: the board gathers its new review
+    /// comments and `note`, and sends the Ticket whose branch it is back to Building with them.
+    /// `card` is the Review card or a carried Ticket.
+    RequestChanges { card: CardId, note: String },
+    /// Set one card's own cost and turn caps, instead of the project file's.
+    SetCardCaps { card: CardId, cost_cents: Option<u64>, max_turns: Option<u32> },
     /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
     /// local checkout holding `factory.toml`. Blocks until done.
     RunRetroNow { repo: String },
@@ -775,6 +833,11 @@ pub enum Event {
     PullRequestMerged { review: CardId, method: String, tickets: Vec<CardId> },
     /// GitHub refused the merge (branch protection, a failing check). Nothing changed.
     MergeRefused { review: CardId, reason: String },
+    /// A pull request was sent back; `card` is the Ticket now in Building.
+    ChangesRequested { review: CardId, card: CardId },
+    CardCapsSet { card: CardId },
+    /// An approved plan split a Ticket: it is now a Spec with these child Tickets.
+    TicketSplit { spec: CardId, tickets: Vec<CardId> },
     /// A Retro ran: how many proposals it holds and how many the board refused.
     RetroFinished { card: CardId, proposals: usize, refused: usize },
     ProposalDecided { retro: CardId, number: u32, approved: bool },

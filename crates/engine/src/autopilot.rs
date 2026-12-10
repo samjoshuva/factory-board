@@ -389,6 +389,18 @@ impl Engine {
             return self.open_pr(pass, c.id);
         }
 
+        // 1b. A rework the founder sent to review again: update its pull request.
+        let stale = self.state.pull_requests.values().find(|pr| {
+            cards.iter().any(|c| c.id == pr.lead && c.phase == Phase::Review && self.todo(pass, c, "update_pr"))
+                && !self.state.cards.iter().any(|c| c.id == pr.number && c.phase == Phase::Shipped)
+                && crate::pr::is_stale(&self.state, pr)
+                && Self::require_in_review(&self.state, &pr.tickets).is_ok()
+        });
+        if let Some(lead) = stale.map(|pr| pr.lead) {
+            pass.done.insert((lead, "update_pr"));
+            return self.update_pr(pass, lead);
+        }
+
         // 2. Proving cards: prove the new build, or stop at a pass.
         for c in cards.iter().filter(|c| c.phase == Phase::Proving) {
             match proving_need(&self.state, c.id) {
@@ -545,6 +557,25 @@ impl Engine {
         self.commit(next)?;
         pass.events.extend(self.notices());
         Ok(Pick::Again)
+    }
+
+    fn update_pr(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {
+        let mut next = self.state.clone();
+        match self.update_pull_request(&mut next, card, &pass.repo.clone()) {
+            Ok(events) => {
+                pass.events.extend(events);
+                self.note_in(
+                    &mut next,
+                    pass,
+                    card,
+                    "updated_pr",
+                    "Autopilot updated the pull request because you sent the rework to review. Merging stays yours.".into(),
+                );
+                self.commit(next)?;
+                Ok(Pick::Again)
+            }
+            Err(e) => self.step_failed(pass, card, "update_pr", format!("the pull request could not be updated: {e}")),
+        }
     }
 
     fn open_pr(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {

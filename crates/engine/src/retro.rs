@@ -739,7 +739,7 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(id, &database_name(id)),
-            gate: gate_policy(id, &config, &CardGates::default()),
+            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, &config, &CardGates::default()) },
         };
         Ok(Some(PreparedRetro { card: id, request, agent: self.ports.agent.clone() }))
     }
@@ -1042,6 +1042,8 @@ impl Engine {
             Plan {
                 summary: format!("Apply the changes the founder approved in Retro #{retro}."),
                 proof_kinds: vec![ProofKind::None],
+                criteria: vec![],
+                split: vec![],
                 pr_group: vec![id],
                 state: PlanState::Approved,
                 notes: vec![],

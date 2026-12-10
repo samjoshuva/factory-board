@@ -93,6 +93,9 @@ export type TimelineKind =
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
   | { type: "merge_refused" }
+  | { type: "changes_requested" }
+  | { type: "caps_changed" }
+  | { type: "teardown_failed" }
   | { type: "autopilot" }
   | { type: "recovered" };
 
@@ -136,10 +139,26 @@ export interface ProvingRecord {
 export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
 export type PlanState = "proposed" | "approved" | "denied";
 
-/** A card's plan: approved Proof kinds and the PR grouping are read from here by later phases. */
+/** Which Proof settles one acceptance criterion; `none` means no automatic proof can. */
+export interface CriterionPlan {
+  number: number;
+  proof: ProofKind;
+  recipe?: string | null;
+}
+
+/** A smaller Ticket proposed in place of one too big for one agent run. */
+export interface ChildDraft {
+  title: string;
+  criteria: string[];
+}
+
+/** A card's plan: the build reads the summary, later phases the Proof kinds and PR grouping. */
 export interface Plan {
   summary: string;
   proof_kinds: ProofKind[];
+  criteria?: CriterionPlan[];
+  /** Not empty: approving makes these Tickets instead of building this one. */
+  split?: ChildDraft[];
   /** Tickets sharing one pull request, this card included. */
   pr_group: number[];
   state: PlanState;
@@ -302,6 +321,15 @@ const tauriEngine = {
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  /** Take a Ticket with acceptance criteria to Ready with no planning run. */
+  approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
+    invoke("dispatch", { command: { type: "approve_as_written", card, proof_kinds: proofKinds } }),
+  /** Send a pull request back: new review comments and the note go to the build. */
+  requestChanges: (card: number, note: string) =>
+    invoke("dispatch", { command: { type: "request_changes", card, note } }),
+  /** One card's own caps, instead of the project file's. */
+  setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
+    invoke("dispatch", { command: { type: "set_card_caps", card, cost_cents: costCents, max_turns: maxTurns } }),
   moveInReady: (card: number, direction: "up" | "down") =>
     invoke("dispatch", { command: { type: "move_in_ready", card, direction } }),
   /** Start Building on the top Ready cards with closed blockers, up to the concurrency limit. */

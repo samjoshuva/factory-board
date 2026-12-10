@@ -132,6 +132,15 @@ pub trait Worktrees: Send + Sync {
         count: u32,
         env: &[(String, String)],
     ) -> Result<SeriesOutput, EngineError>;
+    /// What the card's branch holds: files not committed, and commits since the base branch.
+    fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError>;
+    /// Merge another card's branch into this worktree's branch (a grouped pull request). On a
+    /// conflict nothing changes and the error says so.
+    fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
+    /// A throwaway checkout of `base_branch` outside the repo, for a run that only reads.
+    /// Returns its folder; remove it with [`Worktrees::remove_checkout`].
+    fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError>;
+    fn remove_checkout(&self, repo: &str, path: &str);
     /// The commits a proof compares: (base branch tip, card branch head), as short ids.
     fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError>;
     /// Take one screenshot of the app (UI proof). With `base_branch` set, of a throwaway
@@ -145,6 +154,28 @@ pub trait Worktrees: Send + Sync {
         shot: &ScreenshotRequest,
         env: &[(String, String)],
     ) -> Result<Vec<u8>, EngineError>;
+}
+
+/// What [`Worktrees::branch_state`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchState {
+    /// Changed or new files that are not committed.
+    pub uncommitted: Vec<String>,
+    /// Commits on the branch that the base branch does not have.
+    pub commits_ahead: u32,
+}
+
+/// One review comment on a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrComment {
+    /// Stable id, so a comment is handed to the agent once.
+    pub id: String,
+    pub author: String,
+    /// Whether the author can write to the repo (owner, member or collaborator).
+    pub trusted: bool,
+    /// The file it is on, for inline comments.
+    pub path: Option<String>,
+    pub text: String,
 }
 
 /// A build and then the same measuring command run several times, as [`Worktrees::run_series_on_base`]
@@ -287,6 +318,8 @@ pub trait GitHub: Send + Sync {
     /// `Err` carries GitHub's own words, such as a branch protection message; the engine shows
     /// it on the card and changes nothing.
     fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError>;
+    /// Review comments on a pull request: review bodies, inline comments and conversation.
+    fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError>;
     /// Close an issue (a Ticket that shipped).
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError>;
     /// The repos the founder can see (owned, collaborated on, or through an organization), most

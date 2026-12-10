@@ -15,8 +15,8 @@ use crate::ports::{
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
 };
 use crate::{
-    BoardState, CardId, Engine, EngineError, Event, GatedPath, Phase, PendingApproval, RunRecord, RunState,
-    Status, TimelineKind,
+    BoardState, CardId, Engine, EngineError, Event, GatedPath, Phase, PendingApproval, PlanState, RunRecord,
+    RunState, Status, TimelineKind,
 };
 
 /// How many progress lines a card keeps.
@@ -67,6 +67,7 @@ pub(crate) fn expand(command: &str, card: CardId, database: &str) -> String {
 /// What the guard enforces for a card's agent, from the project file and the founder's decisions.
 pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::CardGates) -> GatePolicy {
     GatePolicy {
+        read_only: false,
         card,
         branch: format!("factory/card-{card}"),
         base_branch: config.repo.base_branch.clone(),
@@ -260,7 +261,7 @@ impl PreparedRun {
 
 fn cost_cap_reason(cap: f64, spent: f64) -> String {
     format!(
-        "Stopped at the cost cap: this card has spent {} of its {} limit. Fix: raise cost_usd_per_card in factory.toml, then resume.",
+        "Stopped at the cost cap: this card has spent {} of its {} limit. Fix: raise this card's cap, or cost_usd_per_card in factory.toml, then resume.",
         money(spent),
         money(cap)
     )
@@ -268,7 +269,7 @@ fn cost_cap_reason(cap: f64, spent: f64) -> String {
 
 fn turn_cap_reason(cap: u32) -> String {
     format!(
-        "Stopped at the turn cap: this card used its {cap} agent turns. Fix: raise max_turns_per_card in factory.toml, then resume."
+        "Stopped at the turn cap: this card used its {cap} agent turns. Fix: raise this card's cap, or max_turns_per_card in factory.toml, then resume."
     )
 }
 
@@ -319,7 +320,7 @@ impl Engine {
             }
         }
 
-        let config = self.project_config(repo)?;
+        let config = self.card_config(card, repo)?;
         let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
             Some(r) if resume => (r.cost_usd, r.turns),
             _ => (0.0, 0),
@@ -601,10 +602,27 @@ impl Engine {
         Ok(vec![Event::RunTornDown { card }])
     }
 
+    /// The project config with this card's own caps applied.
+    pub(crate) fn card_config(&self, card: CardId, repo: &str) -> Result<ProjectConfig, EngineError> {
+        let mut config = self.project_config(repo)?;
+        if let Some(caps) = self.state.cap_overrides.get(&card) {
+            config.limits.cost_usd_per_card = caps.cost_usd.or(config.limits.cost_usd_per_card);
+            config.limits.max_turns_per_card = caps.max_turns.or(config.limits.max_turns_per_card);
+        }
+        Ok(config)
+    }
+
     fn default_prompt(&self, card: CardId, config: &ProjectConfig) -> String {
         let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
         let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
         let mut prompt = format!("Work on issue #{card}: {title}\n\n{body}\n\n");
+        if let Some(plan) = self.state.plans.get(&card).filter(|p| p.state == PlanState::Approved && !p.summary.trim().is_empty())
+        {
+            prompt.push_str(&format!(
+                "The founder approved this plan. Follow it. If the code shows it is wrong, say where you differ and why.\n\n{}\n\n",
+                plan.summary
+            ));
+        }
         if !config.instructions.files.is_empty() {
             prompt.push_str(&format!(
                 "Read and follow these rules files first: {}.\n",

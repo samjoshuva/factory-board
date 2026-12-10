@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use factory_board_engine::ports::{CommandOutput, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees};
+use factory_board_engine::ports::{
+    BranchState, CommandOutput, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
+};
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -74,16 +76,26 @@ struct BaseCheckout<'a> {
     path: PathBuf,
 }
 
+/// A detached checkout of the latest `base_branch` in a new temporary folder.
+fn add_base_checkout(dir: &str, base_branch: &str, label: &str) -> Result<PathBuf, EngineError> {
+    let path = std::env::temp_dir().join(format!("factory-board-{label}-{}-{}", std::process::id(), nanos()));
+    fetch_base(dir, base_branch);
+    let base = base_ref(dir, base_branch);
+    let out = git(dir, &["worktree", "add", "--detach", &path.to_string_lossy(), &base])?;
+    if !out.status.success() {
+        return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
+    }
+    Ok(path)
+}
+
+fn drop_checkout(dir: &str, path: &str) {
+    let _ = git(dir, &["worktree", "remove", "--force", path]);
+    let _ = git(dir, &["worktree", "prune"]);
+}
+
 impl<'a> BaseCheckout<'a> {
     fn new(worktree: &'a str, base_branch: &str, label: &str) -> Result<Self, EngineError> {
-        let path = std::env::temp_dir().join(format!("factory-board-{label}-{}-{}", std::process::id(), nanos()));
-        fetch_base(worktree, base_branch);
-        let base = base_ref(worktree, base_branch);
-        let out = git(worktree, &["worktree", "add", "--detach", &path.to_string_lossy(), &base])?;
-        if !out.status.success() {
-            return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
-        }
-        Ok(Self { worktree, path })
+        Ok(Self { worktree, path: add_base_checkout(worktree, base_branch, label)? })
     }
 
     fn dir(&self) -> String {
@@ -103,8 +115,7 @@ impl<'a> BaseCheckout<'a> {
 
 impl Drop for BaseCheckout<'_> {
     fn drop(&mut self) {
-        let _ = git(self.worktree, &["worktree", "remove", "--force", &self.dir()]);
-        let _ = git(self.worktree, &["worktree", "prune"]);
+        drop_checkout(self.worktree, &self.dir());
     }
 }
 
@@ -248,6 +259,46 @@ impl Worktrees for GitWorktrees {
         Ok(SeriesOutput { build: built, runs })
     }
 
+    fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError> {
+        let status = git(worktree, &["status", "--porcelain"])?;
+        if !status.status.success() {
+            return Err(err(stderr(&status)));
+        }
+        let uncommitted = String::from_utf8_lossy(&status.stdout)
+            .lines()
+            .filter_map(|l| l.get(3..))
+            .map(str::to_string)
+            .collect();
+        let range = format!("{}..HEAD", base_ref(worktree, base_branch));
+        let count = git(worktree, &["rev-list", "--count", &range])?;
+        if !count.status.success() {
+            return Err(err(stderr(&count)));
+        }
+        let commits_ahead = String::from_utf8_lossy(&count.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| err("git did not count the branch's commits"))?;
+        Ok(BranchState { uncommitted, commits_ahead })
+    }
+
+    fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
+        let out = git(worktree, &["merge", "--no-edit", branch])?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let said = format!("{} {}", String::from_utf8_lossy(&out.stdout).trim(), stderr(&out));
+        let _ = git(worktree, &["merge", "--abort"]);
+        Err(err(format!("could not merge {branch} into this branch, so nothing was changed: {}", said.trim())))
+    }
+
+    fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError> {
+        Ok(add_base_checkout(repo, base_branch, "read")?.to_string_lossy().into_owned())
+    }
+
+    fn remove_checkout(&self, repo: &str, path: &str) {
+        drop_checkout(repo, path);
+    }
+
     fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError> {
         let id = |rev: &str| -> Result<String, EngineError> {
             let out = git(worktree, &["rev-parse", "--short", rev])?;
@@ -389,6 +440,20 @@ mod tests {
             .capture_screenshot(d, None, &shot("printf \"$FACTORY_SHOT_THEME\" > \"$FACTORY_SHOT_OUT\""), &[])
             .unwrap();
         assert_eq!(bytes, b"dark");
+    }
+
+    #[test]
+    fn branch_state_sees_uncommitted_files_and_commits() {
+        let tmp = std::env::temp_dir().join(format!("fb-state-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().into_owned();
+        let run = |c: &str| assert!(shell(&dir, c, &[]).unwrap().status.success(), "{c}");
+        run("git init -q -b main && git config user.email t@t.test && git config user.name t");
+        run("echo a > a && git add a && git commit -qm a && git checkout -qb work");
+        run("echo b > b && git add b && git commit -qm b && echo c > c");
+        let state = GitWorktrees.branch_state(&dir, "main").unwrap();
+        assert_eq!(state, BranchState { uncommitted: vec!["c".into()], commits_ahead: 1 });
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

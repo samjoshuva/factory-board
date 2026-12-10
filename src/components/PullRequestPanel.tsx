@@ -2,7 +2,7 @@ import { useState } from "react";
 import { GitMerge, GitPullRequestDraft, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MergeConfirm } from "@/components/Decisions";
+import { MergeConfirm, NoteDecision } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import type { CardPage } from "@/lib/engine";
 
@@ -15,6 +15,7 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [changing, setChanging] = useState(false);
 
   const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
@@ -69,6 +70,25 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
           </ul>
         </div>
       )}
+      {canMerge &&
+        (changing ? (
+          <NoteDecision
+            id={`changes-${card.id}`}
+            label="What should change? New review comments on GitHub are included."
+            placeholder="For example: handle the empty list"
+            confirm="Send back to Building"
+            onSubmit={async (note) => {
+              const ok = await actions.requestChanges(card.id, note);
+              if (ok) setChanging(false);
+              return ok;
+            }}
+            onCancel={() => setChanging(false)}
+          />
+        ) : (
+          <Button size="sm" variant="outline" className="self-start" onClick={() => setChanging(true)}>
+            Request changes
+          </Button>
+        ))}
       {canMerge && (
         <div className="flex flex-wrap items-center gap-2 border-t pt-3">
           {gated && !page.merge_gate_approved ? (

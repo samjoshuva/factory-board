@@ -23,6 +23,8 @@ fn approved_plan() -> Plan {
     Plan {
         summary: "Do it".into(),
         proof_kinds: vec![ProofKind::None],
+        criteria: Default::default(),
+        split: Default::default(),
         pr_group: vec![],
         state: PlanState::Approved,
         notes: vec![],
@@ -351,7 +353,7 @@ fn it_drafts_a_plan_for_a_ticket_with_none_and_stops_for_the_approval() {
             (card(2, Phase::Inbox, Status::Idle, CardKind::Ticket), CRITERIA),
         ],
     );
-    let draft = PlanDraft { summary: "Add export".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![] };
+    let draft = PlanDraft { summary: "Add export".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![], ..Default::default() };
     for s in ["p1", "p2"] {
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning(s, draft.clone()));
     }

@@ -279,13 +279,24 @@ semantics here come from the Claude Code documentation, not from a run.
 
 `plans.rs`; tests in `tests/plans.rs` with scripted `ScriptedRun::planning`.
 
-- `PlanCard { card, repo }` runs the planning agent in the repo checkout (no worktree) for a card in
-  Planning. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
+- `PlanCard { card, repo }` runs the planning agent for a card in Planning, in a throwaway checkout of
+  `origin/<base_branch>` (`Worktrees::checkout_base`), with a `read_only` gate policy: only reading tools are
+  allowed, and edits, commands and network calls are refused with nothing to approve. Retro runs are read-only too.
+  The prompt carries the criteria by number, the screenshot recipe names, the other open Tickets, the card's
+  comments and, after a denial, the plan that was sent back with the notes. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
   `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`
   (`Plan`: summary, `proof_kinds` of UI / performance / behaviour or data / none, `pr_group` of the Tickets
   sharing one pull request with this card included, state, denial notes) and shown on `CardPage.plan`. The
   card stays in Planning, Needs you. A plan with no Proof kinds is refused (card Failed). Later phases read
-  the approved `Plan`: Proving reads `proof_kinds`, the PR step reads `pr_group`.
+  the approved `Plan`: the build prompt carries `summary` (the planning agent is told to put its steps there),
+  Proving reads `proof_kinds` and `criteria` (which Proof kind, and for UI which recipe, settles each criterion),
+  the PR step reads `pr_group` (only Ideas and Tickets that have not shipped). A plan that is not approved is not
+  given to the builder.
+- Split: a Ticket too big for one run comes back with `split` (2 to 8 smaller Tickets, each with criteria).
+  `ApprovePlan` then creates them as sub-issues in Planning and the card becomes their Spec. Needs a connected repo.
+- As written: `ApproveAsWritten { card, proof_kinds }` takes a Ticket (or an Idea) with acceptance criteria from
+  Inbox or Planning to Ready with no planning run. The issue is the build's whole prompt; no criterion is linked to
+  a Proof, so the founder judges each one at review.
 - `ApprovePlan` stores it as approved and moves the card to Ready (bottom of the order). `DenyPlan { note }`
   keeps it in Planning, idle; the next `PlanCard` prompt carries every note. Planning to Ready by `MoveCard`
   is refused for the founder too unless the plan is approved (the plan approval gate).
@@ -294,6 +305,8 @@ semantics here come from the Claude Code documentation, not from a run.
 - `RunBuilder { repo }` (and `Engine::build_candidates` for clients that start runs themselves) takes Ready
   cards in order that are idle with every blocker closed, at most `[limits] concurrency` minus cards in
   Building that are Running, and starts each through `StartRun`. Blocked cards are skipped.
+- `SetCardCaps { card, cost_cents, max_turns }` gives one card its own caps instead of the project file's (both
+  `None` goes back). The figures are totals, including what the card already used.
 - Shell: `plan_card` and `run_builder` Tauri commands run in the background like `start_run`.
 
 ## Proving: Checks, Proof and retries
@@ -307,6 +320,11 @@ semantics here come from the Claude Code documentation, not from a run.
   `BoardState.proving[card].runs[n]` (`CheckResult`, `log_tail`), full log in the ProofFolder at `checks/NN-name.log`.
   If all Checks pass, each Proof kind of the approved plan runs (below). Three-step form for the shell:
   `prepare_proving`, `PreparedProving::execute`, `finish_proving` (Tauri command `run_proving`).
+- Committed work: before any Check, `Worktrees::branch_state` must show a clean tree and at least one commit beyond
+  the base branch, because only commits are pushed. Otherwise the run fails (Checks `Skipped`) and is retried like
+  any failure.
+- Which criteria a Proof settles comes from the approved plan, per Ticket. The `criteria` key of a proof recipe in
+  `factory.toml` is still accepted and no longer used.
 - Failing on the base branch: when a Check fails, `[worktree] setup` and that Check run again on a clean checkout of the
   base branch (`Worktrees::run_on_clean_base`). If setup works there and the Check still fails, the card stops as Needs
   you with no retry spent (log: `checks/NN-name.base.log`). It compares pass or fail, not the output. If setup fails
@@ -343,7 +361,9 @@ semantics here come from the Claude Code documentation, not from a run.
   base branch. The group is the card plus its approved plan's `pr_group`; every member must be in Review. A Review
   card is created whose id is the PR number (issues and PRs share one number space); it carries the group
   (`BoardState.carries`, `BoardState.pull_requests`, `CardPage.pull_request` on the Review card and each Ticket).
-  The group shares the lead's branch: the other Tickets' own branches are not pushed (open point for grouped builds).
+  Each grouped Ticket is built on its own branch; before every push the board merges the others into the lead's
+  (`Worktrees::merge_branch`). A conflict stops the command with nothing pushed. The combination is not run by the
+  board, and the body says so.
 - The body is generated, never hand-written, from stored records: `## Summary` (the plan's agent-written text,
   labelled unverified), `## Tickets` (criteria with state and evidence; an unproved criterion is bold with the
   founder's approval recorded, or "NOT approved"), `## Proof` (latest run's items and screenshots), `## Checks`,
@@ -354,6 +374,10 @@ semantics here come from the Claude Code documentation, not from a run.
   board records a `PullRequestWarning` on the timeline (Review card and Tickets) and an event; the command succeeds.
 - Rework: the founder moves a Ticket back, it is proved again (a new run) and sent to review, then
   `UpdatePullRequest { card }` pushes again and edits the same PR: the latest run is shown, earlier runs collapse.
+- `RequestChanges { card, note }` gathers the pull request's new review comments (`GitHub::pr_comments`, only from
+  owners, members and collaborators, since the text goes into the agent's prompt) and the founder's note, and moves
+  the lead Ticket back to Building with them. It resumes the same session. After the founder sends it to review
+  again, `UpdatePullRequest` (or Autopilot) pushes; until then merging is refused.
 - Credentials: the agent never gets the board's `gh` login (`pr::BOARD_GH_ENV` is stripped from `allowed_env`,
   `GH_CONFIG_DIR` is pinned to a nonexistent folder) and merge is never allowed. See
   `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
@@ -378,6 +402,8 @@ semantics here come from the Claude Code documentation, not from a run.
 
 `MergePullRequest { card, repo }` is the founder's one click on a Review card; no agent can issue it (the agent's mover refuses Review to Shipped, its guard denies `gh pr merge`, and a founder `MoveCard` to Shipped is refused for a card that has a pull request: use Merge). It asks GitHub to merge with the method `[repo.merge_method]` sets for the PR's target branch (`merge`, `squash` or `rebase`; squash when unlisted) through `GitHub::merge_pr`.
 
+- After the merge each carried Ticket's worktree is torn down (`[worktree] teardown`, then removal). A failing step
+  keeps the worktree and records `TeardownFailed`; the merge stands.
 - A gate badge (gated paths on any carried Ticket) must be approved first with `ApproveMergeGate`, recorded on the timeline. The approval covers the paths seen then; a rework that adds a gated path needs a new one.
 - GitHub branch protection is the real guard. If GitHub refuses, `Event::MergeRefused` and a `MergeRefused` timeline entry carry its words on the Review card and each Ticket; no phase, issue or record changes.
 - After a merge the Review card and every carried Ticket move to Shipped, the Ticket issues are closed (`GitHub::close_issue`; a close that fails is queued as `Write::CloseIssue` and sent by the next sync), and Spec rollups follow.
@@ -428,6 +454,7 @@ value is a plain config error naming the setting. `AutopilotTick { repo }` does 
 
 One pass does, in this order, only what agents and the board may already do:
 
+- update the pull request of a rework the founder has sent to Review again;
 - open the draft pull request for a Ticket the founder has sent to Review (`OpenPullRequest`; the group rules of the
   pull request section apply, so it waits for the other Tickets of the group to reach Review);
 - Proving cards: when the current build has not been proved yet (the last move into Proving is newer than the last

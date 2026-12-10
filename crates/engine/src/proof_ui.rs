@@ -42,12 +42,12 @@ impl ProofRunner for UiProof {
                     "The plan asks for UI proof but factory.toml has no [[proof.screenshot]] recipe. Fix: add one with `name`, `url` and `capture`.".into(),
                     vec![],
                 )],
-                proved: vec![],
+                evidence: vec![],
             });
         }
         let base = ctx.config.repo.base_branch.as_str();
         let mut items = vec![];
-        let mut proved = vec![];
+        let mut evidence = vec![];
         let mut pairs = 0;
         let mut ignored: Vec<String> = vec![];
         let mut all_passed = true;
@@ -145,14 +145,16 @@ impl ProofRunner for UiProof {
         }
         if all_passed && items.iter().all(|i| i.status == ResultStatus::Passed || i.name == "screenshot limit") {
             for recipe in recipes {
-                for n in &recipe.criteria {
-                    let slug = file_slug(&recipe.name);
-                    if let Some(link) = items.iter().find(|i| i.name == recipe.name).and_then(|i| i.files.iter().find(|f| f.contains(&format!("{slug}-after-")))) {
-                        proved.push((*n, link.clone()));
-                    }
+                let slug = file_slug(&recipe.name);
+                if let Some(link) = items
+                    .iter()
+                    .find(|i| i.name == recipe.name)
+                    .and_then(|i| i.files.iter().find(|f| f.contains(&format!("{slug}-after-"))))
+                {
+                    evidence.push((Some(recipe.name.clone()), link.clone()));
                 }
             }
         }
-        Ok(ProofOutcome { items, proved })
+        Ok(ProofOutcome { items, evidence })
     }
 }

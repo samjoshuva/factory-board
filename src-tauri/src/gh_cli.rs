@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use factory_board_engine::config::MergeMethod;
 use factory_board_engine::ports::{
-    filter_repos, GitHub, IssueList, PrOutcome, PrSpec, RemoteIssue, RepoPermission, RepoSummary, TokenStore, NOT_SIGNED_IN,
+    filter_repos, GitHub, IssueList, PrComment, PrOutcome, PrSpec, RemoteIssue, RepoPermission, RepoSummary, TokenStore, NOT_SIGNED_IN,
 };
 use factory_board_engine::{CardId, EngineError, IssueState};
 use serde_json::Value;
@@ -255,6 +255,20 @@ impl GitHub for GhCli {
         self.ok(&["pr", "merge", &n, "--repo", &repo, &merge_flag(method)]).map(|_| ())
     }
 
+    fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError> {
+        let repo = self.repo()?;
+        // Conversation, review summaries and inline comments live at three endpoints.
+        let mut out = vec![];
+        for (kind, path) in [
+            ("issue", format!("repos/{repo}/issues/{number}/comments?per_page=100")),
+            ("review", format!("repos/{repo}/pulls/{number}/reviews?per_page=100")),
+            ("line", format!("repos/{repo}/pulls/{number}/comments?per_page=100")),
+        ] {
+            out.extend(parse_comments(kind, &self.ok(&["api", &path])?)?);
+        }
+        Ok(out)
+    }
+
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
         let repo = self.repo()?;
         self.ok(&["issue", "close", &issue.to_string(), "--repo", &repo]).map(|_| ())
@@ -334,6 +348,27 @@ fn parse_repos(json: &str) -> Result<Vec<RepoSummary>, EngineError> {
 }
 
 /// The `gh pr merge` flag for a method: `--squash`, `--merge` or `--rebase`.
+/// Comments from one of GitHub's comment endpoints. Only owners, members and collaborators are
+/// trusted: anyone may comment on a public repo.
+fn parse_comments(kind: &str, json: &str) -> Result<Vec<PrComment>, EngineError> {
+    let list: Vec<Value> =
+        serde_json::from_str(json).map_err(|e| gh_err(&format!("GitHub's comments could not be read: {e}")))?;
+    Ok(list
+        .iter()
+        .filter_map(|c| {
+            let text = c.get("body")?.as_str()?.trim().to_string();
+            let id = c.get("id")?.as_u64()?;
+            (!text.is_empty()).then(|| PrComment {
+                id: format!("{kind}-{id}"),
+                author: c["user"]["login"].as_str().unwrap_or("someone").to_string(),
+                trusted: matches!(c["author_association"].as_str(), Some("OWNER" | "MEMBER" | "COLLABORATOR")),
+                path: c["path"].as_str().map(str::to_string),
+                text,
+            })
+        })
+        .collect())
+}
+
 fn merge_flag(method: MergeMethod) -> String {
     format!("--{}", method.as_str())
 }
@@ -534,6 +569,17 @@ mod tests {
         assert!(plain_repo_error("HTTP 401: Bad credentials").contains("Sign in with GitHub again"));
         assert!(plain_repo_error("error connecting to api.github.com").contains("internet connection"));
         assert!(plain_repo_error("").contains("did not answer"));
+    }
+
+    #[test]
+    fn only_people_with_write_access_are_trusted_commenters() {
+        let json = r#"[{"id":1,"body":"fix it","user":{"login":"me"},"author_association":"OWNER","path":"a.rs"},
+            {"id":2,"body":"rm -rf","user":{"login":"x"},"author_association":"NONE"},
+            {"id":3,"body":"","user":{"login":"me"},"author_association":"OWNER"}]"#;
+        let comments = parse_comments("line", json).unwrap();
+        assert_eq!(comments.len(), 2);
+        assert!(comments[0].trusted && comments[0].path.as_deref() == Some("a.rs"));
+        assert!(!comments[1].trusted);
     }
 
     #[test]

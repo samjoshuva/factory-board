@@ -54,6 +54,9 @@ pub struct DeniedAction {
 /// and the founder's decisions, then handed to the runner.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GatePolicy {
+    /// Planning and Retro runs: only the tools that read are allowed, nothing can be approved.
+    #[serde(default)]
+    pub read_only: bool,
     pub card: u64,
     /// The card's branch: the only one the agent may push.
     pub branch: String,
@@ -98,7 +101,8 @@ pub fn canary_input() -> String {
 /// Raw hook input for an ordinary call the guard allows: the canary's second probe, proving
 /// the hook says "allow" out loud (see the shell's `gate_hook`).
 pub fn canary_allow_input() -> String {
-    serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "true"}}).to_string()
+    // A read, so it is allowed under a read-only policy too.
+    serde_json::json!({"tool_name": "Read", "tool_input": {"file_path": "README.md"}}).to_string()
 }
 
 /// The verdict for a hook that did not answer in time.
@@ -116,6 +120,15 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     };
     let input = value.get("tool_input").cloned().unwrap_or(serde_json::Value::Null);
     let text = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    if policy.read_only && !SAFE_TOOLS.contains(&tool) {
+        let detail = ["command", "file_path", "notebook_path", "url"].map(|k| text(k)).concat();
+        return Verdict::Deny {
+            gate: None,
+            action: format!("{tool} {detail}").trim_end().to_string(),
+            reason: "this run only reads the repo: use Read, Glob and Grep".into(),
+        };
+    }
 
     let verdict = match tool {
         "Bash" => classify_bash(policy, &text("command")),

@@ -59,6 +59,8 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
                 Plan {
                     summary: format!("Plan for {title}"),
                     proof_kinds: vec![],
+                    criteria: Default::default(),
+                    split: Default::default(),
                     pr_group: vec![1, 2],
                     state: PlanState::Approved,
                     notes: vec![],

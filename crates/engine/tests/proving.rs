@@ -56,6 +56,8 @@ fn proving_card(fakes: &Fakes, kinds: &[ProofKind]) -> Engine {
             factory_board_engine::Plan {
                 summary: "Add export".into(),
                 proof_kinds: kinds.to_vec(),
+                criteria: kinds.iter().map(|k| factory_board_engine::CriterionPlan { number: 1, proof: *k, recipe: None }).take(1).collect(),
+                split: Default::default(),
                 pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],

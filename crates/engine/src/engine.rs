@@ -599,8 +599,34 @@ impl Engine {
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
             Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),
             Command::UpdatePullRequest { card, repo } => self.update_pull_request(next, card, &repo),
+            Command::RequestChanges { card, note } => self.request_changes(next, card, &note),
+            Command::SetCardCaps { card, cost_cents, max_turns } => {
+                let cost_usd = cost_cents.map(|c| c as f64 / 100.0);
+                if !next.cards.iter().any(|c| c.id == card) {
+                    return Err(Self::no_card(card));
+                }
+                if cost_cents == Some(0) || max_turns == Some(0) {
+                    return Err(EngineError::Invalid("a cap must be more than zero".into()));
+                }
+                let text = match (cost_usd, max_turns) {
+                    (None, None) => {
+                        next.cap_overrides.remove(&card);
+                        "This card uses the project file's caps again".to_string()
+                    }
+                    _ => {
+                        next.cap_overrides.insert(card, crate::CapOverride { cost_usd, max_turns });
+                        let cost = cost_usd.map(|c| format!("cost ${c:.2}"));
+                        let turns = max_turns.map(|t| format!("{t} turns"));
+                        let parts: Vec<String> = cost.into_iter().chain(turns).collect();
+                        format!("You set this card's cap: {}", parts.join(", "))
+                    }
+                };
+                self.record(next, card, TimelineKind::CapsChanged, text);
+                Ok(vec![Event::CardCapsSet { card }])
+            }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
+            Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds),
             Command::MoveInReady { card, direction } => Self::move_in_ready(next, card, direction),
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();

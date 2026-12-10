@@ -47,7 +47,7 @@ fn parse_number(output: &str) -> Option<f64> {
 fn failed(summary: String, files: Vec<String>) -> ProofOutcome {
     ProofOutcome {
         items: vec![ProofItem { kind: ProofKind::Performance, name: NAME.into(), status: ResultStatus::Failed, summary, files }],
-        proved: vec![],
+        evidence: vec![],
     }
 }
 
@@ -169,7 +169,7 @@ impl ProofRunner for PerformanceProof {
                     ),
                     files,
                 }],
-                proved: vec![],
+                evidence: vec![],
             });
         }
         let direction = if diff < 0.0 { "lower" } else { "higher" };
@@ -181,7 +181,7 @@ impl ProofRunner for PerformanceProof {
                 summary: format!("{facts} The median is {} {direction}, more than the spread of {}.", num(diff.abs()), num(noise)),
                 files,
             }],
-            proved: recipe.criteria.iter().map(|n| (*n, result_link.clone())).collect(),
+            evidence: vec![(None, result_link)],
         })
     }
 }

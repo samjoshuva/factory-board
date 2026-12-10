@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { useBoard } from "@/lib/board";
-import { engine, type CriterionState, type GateDecision } from "@/lib/engine";
+import { engine, type CriterionState, type GateDecision, type ProofKind } from "@/lib/engine";
 import { repoForRun } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
 
@@ -131,6 +131,12 @@ export function useActions() {
         if (!repo) return false;
         return attempt(() => engine.planCard(card, repo), { title: `Planning started for #${card}` }, `Could not start planning for #${card}`, "Try again.");
       },
+      approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
+        attempt(() => engine.approveAsWritten(card, proofKinds), { title: `#${card} is Ready`, description: "It is built from the ticket as written." }, `Could not approve #${card}`, "Try again, or plan it."),
+      requestChanges: (card: number, note: string) =>
+        attempt(() => engine.requestChanges(card, note), { title: "Sent back to Building", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
+      setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
+        attempt(() => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for #${card}` }, `Could not set the cap for #${card}`, "Use numbers above zero."),
       runProving: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
