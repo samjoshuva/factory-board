@@ -66,9 +66,23 @@ export interface KanbanColumn {
   waiting: number[];
 }
 
+/** An Inbox card whose labels match more than one Workflow. */
+export interface LabelConflict {
+  card: number;
+  /** Names both Workflows and the fix. */
+  reason: string;
+}
+
 export interface Kanban {
+  /** The Workflow these columns belong to. */
+  workflow: string;
+  /** Every Workflow the project has, the default first. */
+  workflows: string[];
   columns: KanbanColumn[];
+  /** Cards needing the founder, across every Workflow. */
   need_you: number;
+  /** Cards the board cannot place; they show in every Workflow's Inbox. */
+  conflicts: LabelConflict[];
 }
 
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
@@ -412,7 +426,8 @@ const tauriEngine = {
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
-  kanban: () => invoke<Kanban>("kanban"),
+  /** The board of one Workflow (the default when none is given or the name is unknown). */
+  kanban: (workflow?: string) => invoke<Kanban>("kanban", { workflow: workflow ?? null }),
   timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),
   moveCard: (card: number, to: Phase) =>
     invoke<EngineEvent[]>("dispatch", { command: { type: "move_card", card, to, by: "founder" } }).then(refusal),

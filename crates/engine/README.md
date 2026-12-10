@@ -133,6 +133,13 @@ not last or does not follow an approval (a delivery would skip a person). Any ot
 Inbox to Done. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
 `Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
 
+One Workflow is shown at a time: `engine.kanban_of(name)` (`kanban()` is the default's) returns that Workflow's columns
+and only the cards placed in it, plus `workflow`, `workflows` (default first) and `conflicts`. An unknown name shows the
+default. A card in the Inbox whose labels match two Workflows has no placement it can leave the Inbox with: `MoveCard` and
+`PromoteToTicket` refuse it naming both, and it shows in every Workflow's Inbox and in `Kanban.conflicts`. Morning review
+and `need_you` span every Workflow. The UI keeps the chosen Workflow in a preference (`kanban.workflow`); the switcher shows
+only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo=workflows`.
+
 ## Testing rule
 
 Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `project_config`, `timeline`, `kanban`, `morning_review`, `specs`, `pending_comments`, `proof_file`) with the fakes (see `tests/scenarios.rs`). Do not

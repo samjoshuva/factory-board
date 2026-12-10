@@ -52,7 +52,7 @@ pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, Syn
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    AsWrittenCandidate, Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
+    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
     ProofItem, ProvingRecord, ProvingRun, ResultStatus,
 };
