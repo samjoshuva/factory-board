@@ -348,6 +348,7 @@ impl Engine {
             workflow_update: self.workflow_update(c),
             task: self.person_task(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
+            proof_files: self.phase_proof_files(c),
         })
     }
 

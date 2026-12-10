@@ -188,6 +188,14 @@ says whether the folder is a Git repository and makes folders. When it is not, `
 
 Tests: `tests/card_folders.rs`.
 
+A phase's `proof = ["draft.md", "notes/sources.md"]` names files that are its evidence. `CardPage.proof_files` lists them
+(`PhaseProofFile`: phase, name, `missing`, `text` cut at 64 KB, `truncated`) for a Card that waits for a person: at an
+approval step, or waiting at a phase with `wait`. It covers every phase since the previous approval or delivery up to the
+Card's own. Files are read with `CardFolders::read_file(folder, name)` from the Card's run folder (`RunRecord.worktree`, a
+worktree or a Card folder alike); a file not there is `missing`. A name that is empty, absolute, starts with `~` or has a
+`..` part is refused when the file is read (`workflow::proof_path_problem`), and the real adapter also refuses a path that
+resolves outside the folder through a link. Fake: `fakes.folders.put_file(folder, name, text)`. Tests: `tests/phase_proof.rs`.
+
 ## Testing rule
 
 Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `project_config`, `timeline`, `kanban`, `morning_review`, `specs`, `pending_comments`, `proof_file`) with the fakes (see `tests/scenarios.rs`). Do not

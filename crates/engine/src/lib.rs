@@ -14,6 +14,7 @@ mod connect;
 mod engine;
 mod merge;
 mod phase_commands;
+mod phase_proof;
 mod placement;
 mod plans;
 pub mod pr;
@@ -61,5 +62,5 @@ pub use types::{
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
     ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseChange, PhaseEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
-    ChecklistOverride, ChecklistResult, ItemScore,
+    ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile,
 };

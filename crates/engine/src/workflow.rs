@@ -341,6 +341,17 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
     out
 }
 
+/// Why a proof file name cannot be named, when it cannot: it must stay inside the Card's folder.
+pub fn proof_path_problem(file: &str) -> Option<String> {
+    let bad = file.trim().is_empty()
+        || file.starts_with(['/', '\\', '~'])
+        || file.chars().nth(1) == Some(':')
+        || file.split(['/', '\\']).any(|part| part == "..");
+    bad.then(|| {
+        format!("proof file \"{file}\" is outside the Card's own folder. Fix: name a path inside it, such as report.md or notes/sources.md.")
+    })
+}
+
 fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str>, out: &mut Vec<String>) {
     let at = format!("workflow \"{workflow}\", phase \"{}\"", phase.name);
     let mut no = |what: &str| out.push(format!("{at}: {what}"));
@@ -351,6 +362,11 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
         no("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
     }
 
+    for file in &phase.proof {
+        if let Some(why) = proof_path_problem(file) {
+            no(&why);
+        }
+    }
     let agent = phase.step == StepType::Agent;
     let checks = phase.step == StepType::Checks;
     let deliver = phase.step == StepType::Deliver;
@@ -447,7 +463,7 @@ pub fn holds_floor(name: &str, workflow: &Workflow) -> bool {
 
 /// What in a valid file the board cannot do yet; empty when it can run all of it. Any list of
 /// phases runs: added, removed, renamed and reordered. What is refused is what the board has no way
-/// to do (show named proof files) and a
+/// to do and a
 /// delivery that would skip a person. Phases are told apart by their step type, never their name.
 pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
     let mut out = vec![];
@@ -457,9 +473,6 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             let mut no = |what: &str| {
                 out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
             };
-            if !phase.proof.is_empty() {
-                no("show named proof files");
-            }
             match phase.step {
                 StepType::Checks if !phase.project_checks && phase.checklist.is_none() && phase.commands.is_empty() => no("skip the project's checks"),
                 StepType::Checks if phase.wait == Some(true) => no("wait for a person after the checks"),
