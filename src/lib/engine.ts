@@ -93,7 +93,24 @@ export interface PhaseSummary {
   waits: boolean;
   /** Where a failure goes; null means it stops and asks. */
   on_fail: { back_to: string; retries: number | null } | null;
+  skill?: string | null;
+  prompt?: string | null;
+  /** The settings the editor offers: only what this Step type uses. */
+  editable?: PhaseField[];
+  /** What is wrong with this phase, in plain words. */
+  problems?: string[];
 }
+
+export type PhaseField = "name" | "skill" | "prompt" | "wait" | "return_to" | "retries";
+
+/** One change to one phase, applied to the file's text by the engine. */
+export type PhaseChange =
+  | { field: "name"; value: string }
+  | { field: "skill"; value: string | null }
+  | { field: "prompt"; value: string | null }
+  | { field: "wait"; value: boolean }
+  | { field: "return_to"; value: string | null }
+  | { field: "retries"; value: number | null };
 
 export interface WorkflowSummary {
   name: string;
@@ -109,6 +126,8 @@ export interface WorkflowOutline {
   on_disk: boolean;
   workflows: WorkflowSummary[];
   problems: string[];
+  /** The problems not about one phase; the rest are on their phase. */
+  file_problems?: string[];
 }
 
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
@@ -477,6 +496,11 @@ const tauriEngine = {
   readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
   /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
   workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
+  /** The same list for text being edited, saved or not. */
+  workflowOutlineOf: (text: string) => invoke<WorkflowOutline>("workflow_outline_of", { text }),
+  /** The text with one phase setting changed; rejects with the reason it cannot be. */
+  editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
+    invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),

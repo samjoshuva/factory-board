@@ -804,6 +804,9 @@ pub struct WorkflowOutline {
     pub workflows: Vec<WorkflowSummary>,
     /// Everything wrong with the file, in plain words.
     pub problems: Vec<String>,
+    /// The problems not about one phase: shown above the list. The rest sit on their phase.
+    #[serde(default)]
+    pub file_problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -824,6 +827,52 @@ pub struct PhaseSummary {
     pub waits: bool,
     /// Where a failure goes; none means it stops and asks.
     pub on_fail: Option<FailRoute>,
+    /// The skill an agent phase starts with.
+    #[serde(default)]
+    pub skill: Option<String>,
+    /// The instructions an agent phase adds to the card's text.
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// The settings the editor offers for this phase: only what its Step type uses.
+    #[serde(default)]
+    pub editable: Vec<PhaseField>,
+    /// What is wrong with this phase, in plain words.
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+/// A setting of a phase the editor can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhaseField {
+    Name,
+    Skill,
+    Prompt,
+    /// Whether a person must say so before the card leaves.
+    Wait,
+    /// The earlier phase a failure goes back to.
+    ReturnTo,
+    Retries,
+}
+
+/// One change to one phase of one Workflow in the file's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseEdit {
+    pub workflow: String,
+    /// The phase's position in its Workflow.
+    pub phase: usize,
+    pub change: PhaseChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "snake_case")]
+pub enum PhaseChange {
+    Name(String),
+    Skill(Option<String>),
+    Prompt(Option<String>),
+    Wait(bool),
+    ReturnTo(Option<String>),
+    Retries(Option<u32>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

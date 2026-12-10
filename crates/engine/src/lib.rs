@@ -31,6 +31,7 @@ pub mod fakes;
 pub mod gates;
 pub mod ports;
 mod types;
+mod workflow_edit;
 
 pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
@@ -55,6 +56,6 @@ pub use types::{
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary,
+    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseChange, PhaseEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
     ChecklistOverride, ChecklistResult, ItemScore,
 };

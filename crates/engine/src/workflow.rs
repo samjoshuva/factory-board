@@ -143,17 +143,31 @@ impl WorkflowFile {
 
 /// Parse and check the file text. Every problem found is returned, not just the first.
 pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
-    let file: WorkflowFile = toml::from_str(text).map_err(|e| {
-        let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
-        let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
-        vec![format!("{at}{}. Fix: compare this entry with the default workflow.", e.message().trim_end_matches('.'))]
-    })?;
+    let file = read_toml(text)?;
     let problems = problems(&file);
     if problems.is_empty() {
         Ok(file)
     } else {
         Err(problems)
     }
+}
+
+fn read_toml(text: &str) -> Result<WorkflowFile, Vec<String>> {
+    toml::from_str(text).map_err(|e| {
+        let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+        let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
+        vec![format!("{at}{}. Fix: compare this entry with the default workflow.", e.message().trim_end_matches('.'))]
+    })
+}
+
+/// The file as far as it reads, with every problem the board has with it (invalid, or valid but
+/// not runnable). Only text that is not TOML of the right shape gives no file. For the editor,
+/// which shows a half-fixed file with its problems beside the phases concerned.
+pub fn read(text: &str) -> Result<(WorkflowFile, Vec<String>), Vec<String>> {
+    let file = read_toml(text)?;
+    let mut all = problems(&file);
+    all.extend(not_runnable(&file));
+    Ok((file, all))
 }
 
 fn problems(file: &WorkflowFile) -> Vec<String> {

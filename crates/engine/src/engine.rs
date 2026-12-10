@@ -137,36 +137,58 @@ impl Engine {
     pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
         let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
         let on_disk = own.is_some();
-        let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
-        let (workflows, problems) = match workflow::parse(text) {
-            Err(problems) => (vec![], problems),
-            Ok(file) => {
-                let list = file
-                    .workflows
-                    .iter()
-                    .map(|(name, w)| WorkflowSummary {
-                        name: name.clone(),
-                        is_default: *name == file.default,
-                        labels: w.labels.clone(),
-                        phases: w
-                            .phases
-                            .iter()
-                            .map(|p| PhaseSummary {
-                                name: p.name.clone(),
-                                step: p.step,
-                                waits: p.waits(),
-                                on_fail: p
-                                    .on_fail
-                                    .as_ref()
-                                    .map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
-                            })
-                            .collect(),
-                    })
-                    .collect();
-                (list, workflow::not_runnable(&file))
+        let mut out = self.workflow_outline_of(own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
+        out.on_disk = on_disk;
+        out
+    }
+
+    /// The same list for text the editor holds, saved or not. Problems sit on the phase they are
+    /// about (`PhaseSummary::problems`); the rest are `file_problems`.
+    pub fn workflow_outline_of(&self, text: &str) -> WorkflowOutline {
+        let (file, problems) = match workflow::read(text) {
+            Err(problems) => {
+                return WorkflowOutline { on_disk: true, workflows: vec![], file_problems: problems.clone(), problems }
             }
+            Ok(read) => read,
         };
-        WorkflowOutline { on_disk, workflows, problems }
+        let mut rest = problems.clone();
+        let workflows = file
+            .workflows
+            .iter()
+            .map(|(name, w)| WorkflowSummary {
+                name: name.clone(),
+                is_default: *name == file.default,
+                labels: w.labels.clone(),
+                phases: w
+                    .phases
+                    .iter()
+                    .map(|p| {
+                        let prefix = format!("workflow \"{name}\", phase \"{}\": ", p.name);
+                        let mine: Vec<String> =
+                            problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
+                        rest.retain(|x| !x.starts_with(&prefix));
+                        PhaseSummary {
+                            name: p.name.clone(),
+                            step: p.step,
+                            waits: p.waits(),
+                            on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
+                            skill: p.skill.clone(),
+                            prompt: p.prompt.clone(),
+                            editable: crate::workflow_edit::fields_for(p.step).to_vec(),
+                            problems: mine,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        WorkflowOutline { on_disk: true, workflows, problems, file_problems: rest }
+    }
+
+    /// The text with one change to one phase, everything else in the file kept as it was
+    /// (comments included). An error says why the change cannot be made. The result may still have
+    /// problems (see `workflow_outline_of`); saving it is what refuses them.
+    pub fn edit_workflow_text(&self, text: &str, edit: &crate::PhaseEdit) -> Result<String, String> {
+        crate::workflow_edit::edit(text, edit)
     }
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
