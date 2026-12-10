@@ -6,7 +6,7 @@ import { Missing } from "@/components/ActivityView";
 import { CardNumber } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";
 import { spanOf, usd } from "@/lib/age";
-import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { phaseLabel, useBoard } from "@/lib/board";
 import { navigate, openCard } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { useActivity } from "@/lib/useActivity";
@@ -26,7 +26,7 @@ function RunItem({ card, running, spent }: { card: Card; running: RunningCard | 
     <li className="flex flex-col gap-2 rounded-lg border bg-card p-3 shadow-card">
       <div className="flex items-center gap-2">
         <CardNumber id={card.id} />
-        <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{PHASE_LABEL[card.phase]}</span>
+        <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{phaseLabel(card)}</span>
         <span className="flex-1" />
         <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {startedAt ? `Running ${spanOf(Date.now() / 1000 - startedAt)}` : <Missing name="Run time" why="The engine did not report when this run started." />}

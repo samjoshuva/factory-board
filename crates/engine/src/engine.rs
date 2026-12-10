@@ -197,7 +197,7 @@ impl Engine {
                 let waiting: Vec<Card> = queue.iter().filter(|c| here(&c) && queued(c)).cloned().collect();
                 let waiting_ids = waiting.iter().map(|c| c.id).collect();
                 cards.extend(waiting);
-                KanbanColumn { name: def.name.clone(), step: def.step, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
+                KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
             })
             .collect();
         Kanban { columns, need_you: cards().filter(|c| c.status == Status::NeedsYou).count() }

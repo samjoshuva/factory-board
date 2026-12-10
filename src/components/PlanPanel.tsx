@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NoteDecision } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
+import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import type { CardPage as Page, ProofKind } from "@/lib/engine";
 
@@ -20,20 +21,21 @@ const heading = "font-mono text-xs uppercase tracking-widest";
 export function PlanPanel({ page }: { page: Page }) {
   const { card, plan } = page;
   const actions = useActions();
+  const stage = useBoard().stage(card);
   const [busy, setBusy] = useState(false);
   const [denying, setDenying] = useState(false);
   const [asWritten, setAsWritten] = useState<ProofKind[]>([]);
 
   // A Ticket (or an idea that came with criteria) can be built from what it says, unplanned.
   const canSkip =
-    (card.phase === "inbox" || card.phase === "planning") &&
+    (stage === "inbox" || stage === "planning") &&
     (card.kind === "ticket" || card.kind === "idea") &&
     card.status !== "running" &&
     page.criteria.length > 0;
 
-  if (!plan && card.phase !== "planning" && !canSkip) return null;
+  if (!plan && stage !== "planning" && !canSkip) return null;
 
-  const planning = card.phase === "planning";
+  const planning = stage === "planning";
   const waiting = plan?.state === "proposed" && planning;
   const split = plan?.split ?? [];
   const links = plan?.criteria ?? [];

@@ -234,10 +234,16 @@ impl BoardState {
     }
 }
 
+/// Whether a Workflow has a plan phase.
+fn file_plan(flow: Option<&Workflow>) -> bool {
+    flow.is_some_and(|w| w.plan_phase().is_some())
+}
+
 /// One Kanban column: its name and its step type.
 pub(crate) struct ColumnDef {
     pub name: String,
     pub step: Option<StepType>,
+    pub plan: bool,
 }
 
 impl Engine {
@@ -259,9 +265,14 @@ impl Engine {
             .or_else(|| self.default_flow())
             .map(|w| w.phases.clone())
             .unwrap_or_default();
-        let mut out = vec![ColumnDef { name: Phase::INBOX.into(), step: None }];
-        out.extend(phases.iter().map(|p| ColumnDef { name: p.name.clone(), step: Some(p.step) }));
-        out.push(ColumnDef { name: Phase::DONE.into(), step: None });
+        let plan = file_plan(file.as_ref().and_then(|f| f.workflows.get(&f.default)).or_else(|| self.default_flow()));
+        let mut out = vec![ColumnDef { name: Phase::INBOX.into(), step: None, plan: false }];
+        out.extend(phases.iter().enumerate().map(|(i, p)| ColumnDef {
+            name: p.name.clone(),
+            step: Some(p.step),
+            plan: plan && i == 0,
+        }));
+        out.push(ColumnDef { name: Phase::DONE.into(), step: None, plan: false });
         out
     }
 

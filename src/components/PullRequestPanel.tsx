@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MergeConfirm, NoteDecision } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
+import { useBoard } from "@/lib/board";
 import type { CardPage } from "@/lib/engine";
 
 /**
@@ -13,6 +14,7 @@ import type { CardPage } from "@/lib/engine";
 export function PullRequestPanel({ page }: { page: CardPage }) {
   const { card, pull_request: pr } = page;
   const actions = useActions();
+  const stage = useBoard().stage(card);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [changing, setChanging] = useState(false);
@@ -23,10 +25,10 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
     setBusy(false);
   };
 
-  const canMerge = card.kind === "review" && card.phase === "review" && !!pr;
+  const canMerge = card.kind === "review" && stage === "review" && !!pr;
   const gated = page.gated_paths.length > 0;
 
-  if (!pr && !(card.kind === "ticket" && card.phase === "review")) return null;
+  if (!pr && !(card.kind === "ticket" && stage === "review")) return null;
   return (
     <section aria-label="Pull request" className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-card">
       <h3 className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">

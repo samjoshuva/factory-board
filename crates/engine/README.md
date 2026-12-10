@@ -112,15 +112,26 @@ The app shows `workflow_problem(repo)` before a run needs the file, and edits it
 A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a gated path (`Gate::RuleChange`),
 so the founder approves it before the merge; no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
-## Placements (`placement.rs`)
+## Phases and placements (`placement.rs`)
 
-`BoardState.placements` records, per card, its Workflow, its phase by name and step type, and `waiting` (today's
-Ready: queued at the start of Building). Read it with `Engine::placement(card)`. It sits beside the fixed `Phase`,
-which still drives behaviour, and is recomputed from it on every save (`commit`) and on load. Inbox cards take their
-Workflow from their labels (re-picked until they leave Inbox, then pinned); a repo with no `workflow.toml` uses the
-built-in "software". Names: Inbox, Planning, Building (Ready = waiting), Proving, Review, Done (Shipped).
-`BoardState.version` is 0 for a board saved before this existed; `Engine::new` fills the placements, and the next
-change saves them. Tests: `tests/placement.rs`.
+`Card.phase` is the name of one of its Workflow's phases ("Inbox" and "Done" are reserved and the Workflow may not
+use them); `Card.waiting` means queued at the start of an agent phase (it replaces Ready; order in
+`BoardState.waiting_order`). What a card may do follows the phase's step type and position, not its name: `Stage`
+(`BoardState::stage_of`) is Inbox, Plan (first phase, agent, `wait = true`), Queued, Build, Prove (checks), Review
+(approval), Done, or Lost (the name no longer exists in the Workflow; shown in the first column of the same step type).
+`BoardState.workflows` is the Workflows as last read from `workflow.toml`, refreshed on every save and whenever a
+command names a project folder; `BoardState.placements` is a derived cache. Moving forward into an agent phase
+queues the card, backward does not; delivering is only reached through an approval and Done.
+
+Holds (`approval.rs`) are by step type: delivery (approval to Done), send to review (into an approval phase), plan
+approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
+or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
+
+`not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands or checklists, checks
+without project checks, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
+not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
+Inbox to Done. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
+`Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
 
 ## Testing rule
 

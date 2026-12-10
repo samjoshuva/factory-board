@@ -566,6 +566,9 @@ pub struct KanbanColumn {
     pub name: String,
     /// What the phase does; none for Inbox and Done.
     pub step: Option<crate::workflow::StepType>,
+    /// The phase drafts a plan that a person approves before the card moves on.
+    #[serde(default)]
+    pub plan: bool,
     /// The phase this column stands for: its name.
     pub phase: Phase,
     /// Cards in the column. Those waiting to start come last, in the order they will start.

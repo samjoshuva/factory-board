@@ -1,16 +1,34 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { engine, onRunEvent, type Card, type Kanban, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
+import { engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
-export const PHASE_LABEL: Record<Phase, string> = {
-  inbox: "Inbox",
-  planning: "Planning",
-  ready: "Waiting to build",
-  building: "Building",
-  proving: "Proving",
-  review: "Review",
-  shipped: "Done",
-};
+/**
+ * What a card is doing, by its phase's step type: the Workflow names the phases, the board decides
+ * what each kind of phase lets a person do. Mirrors the engine's `Stage`.
+ */
+export type Stage = "inbox" | "planning" | "waiting" | "building" | "proving" | "review" | "done";
+
+/** The stage of a card, from the board's columns (the engine says which column is which step). */
+export function stageIn(columns: KanbanColumn[] | undefined, card: Card): Stage {
+  if (card.phase === "Inbox") return "inbox";
+  if (card.phase === "Done") return "done";
+  const col = columns?.find((c) => c.name === card.phase);
+  switch (col?.step) {
+    case "agent":
+      return col.plan ? "planning" : card.waiting ? "waiting" : "building";
+    case "checks":
+      return "proving";
+    case "approval":
+      return "review";
+    default:
+      return "inbox";
+  }
+}
+
+/** A phase as a person reads it: its name, and that the card is queued when it is. */
+export function phaseLabel(card: Pick<Card, "phase" | "waiting">): string {
+  return card.waiting ? `${card.phase}, waiting` : card.phase;
+}
 
 interface BoardState {
   review: MorningReview | null;
@@ -22,6 +40,8 @@ interface BoardState {
   version: number;
   cards: Card[];
   cardById: (id: number) => Card | undefined;
+  /** What a card is doing, by its phase's step type. */
+  stage: (card: Card) => Stage;
   refresh: (force?: boolean) => Promise<void>;
   /** Optimistic: the idea shows at once. Resolves false (and restores the caller's text) on failure. */
   capture: (title: string) => Promise<boolean>;
@@ -99,6 +119,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
 
   const cards = useMemo(() => kanban?.columns.flatMap((c) => c.cards) ?? [], [kanban]);
   const cardById = useCallback((id: number) => cards.find((c) => c.id === id), [cards]);
+  const stage = useCallback((card: Card) => stageIn(kanban?.columns, card), [kanban]);
 
   /** Runs `change` on the screen at once; on failure puts the previous screen back. */
   const optimistic = useCallback(
@@ -128,12 +149,12 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     async (title: string) => {
       const text = title.trim();
       if (!text) return false;
-      const temp: Card = { id: -Date.now(), title: text, phase: "inbox", status: "idle", kind: "idea", created_at: Date.now() / 1000 };
+      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 };
       const result = await optimistic(
         () => {
           setReview((r) => (r ? { ...r, inbox_ideas: [...r.inbox_ideas, temp] } : r));
           setKanban((k) =>
-            k ? { ...k, columns: k.columns.map((c) => (c.phase === "inbox" ? { ...c, cards: [...c.cards, temp] } : c)) } : k,
+            k ? { ...k, columns: k.columns.map((c) => (c.phase === "Inbox" ? { ...c, cards: [...c.cards, temp] } : c)) } : k,
           );
         },
         () => engine.captureIdea(text),
@@ -157,7 +178,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
               ...k,
               columns: k.columns.map((c) => {
                 const rest = c.cards.filter((x) => x.id !== id);
-                return c.phase === to ? { ...c, cards: [...rest, { ...card, phase: to }] } : { ...c, cards: rest };
+                return c.phase === to ? { ...c, cards: [...rest, { ...card, phase: to, waiting: false }] } : { ...c, cards: rest };
               }),
             };
           }),
@@ -173,19 +194,19 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
       if (!from || from === to) return false;
       const result = await moveOnce(id, to);
       if (!result.ok) {
-        toast.error(`Could not move #${id} to ${PHASE_LABEL[to]}`, {
-          description: `${result.error} The card stays in ${PHASE_LABEL[from]}.`,
+        toast.error(`Could not move #${id} to ${to}`, {
+          description: `${result.error} The card stays in ${from}.`,
         });
         return false;
       }
-      toast.success(`#${id} moved to ${PHASE_LABEL[to]}`, {
+      toast.success(`#${id} moved to ${to}`, {
         action: {
           label: "Undo",
           onClick: () => {
             void moveOnce(id, from).then((r) =>
               r.ok
-                ? toast.success(`#${id} is back in ${PHASE_LABEL[from]}`)
-                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${PHASE_LABEL[to]}.` }),
+                ? toast.success(`#${id} is back in ${from}`)
+                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${to}.` }),
             );
           },
         },
@@ -279,8 +300,8 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<BoardState>(
-    () => ({ review, kanban, specs, error, version, cards, cardById, refresh, capture, move, moveToColumn, reorderReady }),
-    [review, kanban, specs, error, version, cards, cardById, refresh, capture, move, moveToColumn, reorderReady],
+    () => ({ review, kanban, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady }),
+    [review, kanban, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

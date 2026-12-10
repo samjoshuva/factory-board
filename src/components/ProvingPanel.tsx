@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
+import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import { engine, type CardPage, type CheckResult, type ResultStatus } from "@/lib/engine";
 
@@ -94,9 +95,10 @@ function CheckRow({ card, run, c }: { card: number; run: number; c: CheckResult 
 export function ProvingPanel({ page }: { page: CardPage }) {
   const { card, proving, criteria } = page;
   const actions = useActions();
+  const inProving = useBoard().stage(card) === "proving";
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  if (card.phase !== "proving" && !proving) return null;
+  if (!inProving && !proving) return null;
   const unproved = criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
   const run = async (fn: () => Promise<boolean>) => {
@@ -109,7 +111,7 @@ export function ProvingPanel({ page }: { page: CardPage }) {
     <section aria-label="Checks and Proof" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Checks and Proof</h3>
-        {card.phase === "proving" && (
+        {inProving && (
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" disabled={busy || card.status === "running"} onClick={() => void run(() => actions.runProving(card.id))}>
               Run proving

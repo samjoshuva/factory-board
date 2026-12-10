@@ -28,7 +28,9 @@ import type {
 import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, type Rec } from "./seed";
 
-const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
+/** What the demo's board logic calls a card's place; the phase names come from the Workflow, a waiting card is "ready". */
+type Place = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
+const ORDER: Place[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
 
 const clone = <T>(value: T): T => structuredClone(value);
 const delay = <T>(value: T, ms = 90): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), ms));
@@ -100,16 +102,20 @@ export function createMock() {
     const shape = found.map((f) => f.step).join();
     return shape === "agent,agent,checks,approval,deliver" ? found : fallback;
   };
-  const PHASE_OF_STEP: Phase[] = ["planning", "building", "proving", "review", "shipped"];
-  const columnDefs = (): { name: string; step: StepType | null; phase: Phase }[] => [
-    { name: "Inbox", step: null, phase: "inbox" },
-    ...workflowPhases().map((p, i) => ({ ...p, phase: PHASE_OF_STEP[i] })),
-    { name: "Done", step: null, phase: "shipped" },
+  const PLACE_OF_STEP: Place[] = ["planning", "building", "proving", "review", "shipped"];
+  const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => [
+    { name: "Inbox", step: null, plan: false, phase: "Inbox", place: "inbox" },
+    ...workflowPhases().map((p, i) => ({ ...p, plan: i === 0, phase: p.name, place: PLACE_OF_STEP[i] })),
+    { name: "Done", step: null, plan: false, phase: "Done", place: "shipped" },
   ];
-  const phaseLabel = (phase: Phase) => {
-    const want = phase === "ready" ? "building" : phase;
-    return [...columnDefs()].reverse().find((c) => c.phase === want)?.name ?? phase;
+  /** The demo's place for a card, from its phase name and whether it waits. */
+  const ph = (c: Pick<Card, "phase" | "waiting">): Place => {
+    if (c.waiting) return "ready";
+    return columnDefs().find((d) => d.name === c.phase)?.place ?? "inbox";
   };
+  /** The Workflow's name for a place. */
+  const nm = (p: Place) => columnDefs().find((d) => d.place === (p === "ready" ? "building" : p))?.name ?? p;
+  const phaseLabel = (phase: string) => phase;
 
   // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
   const t0 = nowSec();
@@ -146,15 +152,16 @@ export function createMock() {
   const log = (r: Rec, kind: TimelineKind, text: string, delivered = true) => {
     r.timeline.push({ at: nowSec(), kind, text, delivered });
   };
-  const place = (r: Rec, phase: Phase, status: Card["status"]) => {
-    r.card.phase = phase;
+  const place = (r: Rec, at: Place, status: Card["status"]) => {
+    r.card.phase = nm(at);
+    r.card.waiting = at === "ready";
     r.card.status = status;
     readyOrder = readyOrder.filter((id) => id !== r.card.id);
-    if (phase === "ready") readyOrder.push(r.card.id);
+    if (at === "ready") readyOrder.push(r.card.id);
   };
-  const create = (partial: Omit<Card, "id" | "created_at">, over: Partial<Rec> = {}, fixedId?: number): Rec => {
+  const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting"> & { phase: Place }, over: Partial<Rec> = {}, fixedId?: number): Rec => {
     const id = fixedId ?? nextId++;
-    const card: Card = { ...partial, id, created_at: nowSec() };
+    const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec() };
     const r: Rec = {
       card,
       criteria: [],
@@ -171,7 +178,7 @@ export function createMock() {
       ...over,
     };
     recs.set(id, r);
-    if (card.phase === "ready") readyOrder.push(id);
+    if (card.waiting) readyOrder.push(id);
     return r;
   };
   const cards = () => [...recs.values()].map((r) => r.card);
@@ -187,7 +194,7 @@ export function createMock() {
   let tick = 0;
   setInterval(() => {
     for (const r of recs.values()) {
-      if (r.card.status !== "running" || r.card.phase !== "building") continue;
+      if (r.card.status !== "running" || ph(r.card) !== "building") continue;
       // While autopilot drives the board its own tick reports progress.
       if (ap.enabled) continue;
       log(r, { type: "run_progress" }, progress[tick % progress.length]);
@@ -205,10 +212,10 @@ export function createMock() {
     };
     const needs_you = pick((c) => c.status === "needs_you");
     const failed = pick((c) => c.status === "failed");
-    const inbox_ideas = pick((c) => c.phase === "inbox" && c.kind === "idea" && c.status === "idle");
-    const ready = readyOrder.map((id) => recs.get(id)!.card).filter((c) => !taken.has(c.id) && c.phase === "ready");
+    const inbox_ideas = pick((c) => ph(c) === "inbox" && c.kind === "idea" && c.status === "idle");
+    const ready = readyOrder.map((id) => recs.get(id)!.card).filter((c) => !taken.has(c.id) && ph(c) === "ready");
     ready.forEach((c) => taken.add(c.id));
-    const in_review = pick((c) => c.phase === "review" && c.status === "idle");
+    const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
     return clone({ needs_you, failed, inbox_ideas, ready, running, in_review });
   };
@@ -225,7 +232,7 @@ export function createMock() {
     if (ap.did.length > 20) ap.did.shift();
   };
 
-  const activeSlots = () => cards().filter((c) => c.status === "running" && (c.phase === "building" || c.phase === "proving")).length;
+  const activeSlots = () => cards().filter((c) => c.status === "running" && (ph(c) === "building" || ph(c) === "proving")).length;
 
   const whyWaiting = (r: Rec): string => {
     if (r.pending) return `Blocked at a gate: ${r.pending.action}. Your decision resumes the run.`;
@@ -234,7 +241,7 @@ export function createMock() {
       return last ? last.text : "A run failed.";
     }
     if (r.plan?.state === "proposed") return "Its plan waits for your approval.";
-    if (r.card.phase === "proving") {
+    if (ph(r.card) === "proving") {
       const open = unprovedOf(r);
       return open.length > 0
         ? `Ready to send to review, but criteria ${open.map((c) => c.number).join(", ")} are not proved.`
@@ -286,7 +293,7 @@ export function createMock() {
     const all = [...recs.values()];
 
     // Proving that was running finishes; the card then waits for the founder to send it to review.
-    for (const r of all.filter((x) => x.card.phase === "proving" && x.card.status === "running")) {
+    for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "running")) {
       const number = (r.proving?.runs.length ?? 0) + 1;
       r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] };
       r.proving.runs.push({
@@ -305,7 +312,7 @@ export function createMock() {
     }
 
     // Building cards report progress, and a clean finished build moves to Proving (the agent edge).
-    for (const r of all.filter((x) => x.card.phase === "building" && x.card.status === "running" && !touched.has(x.card.id))) {
+    for (const r of all.filter((x) => ph(x.card) === "building" && x.card.status === "running" && !touched.has(x.card.id))) {
       const n = (buildTicks.get(r.card.id) ?? 0) + 1;
       buildTicks.set(r.card.id, n);
       if (n < BUILD_TICKS) {
@@ -317,13 +324,13 @@ export function createMock() {
       ledger.push({ card: r.card.id, at: nowSec(), kind: "build", cost: 0.4 + 0.07 * n, turns: 14 + 3 * n, secs: Math.max(1, nowSec() - started) });
       log(r, { type: "run_ended" }, "The build finished cleanly.");
       place(r, "proving", "idle");
-      log(r, { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent.");
+      log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
       did(r, "moved_to_proving", "Autopilot moved this to Proving because the build finished cleanly.");
       touched.add(r.card.id);
     }
 
     // Proving starts for builds that have not been proved yet.
-    for (const r of all.filter((x) => x.card.phase === "proving" && x.card.status === "idle" && !touched.has(x.card.id))) {
+    for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "idle" && !touched.has(x.card.id))) {
       if (activeSlots() >= CONCURRENCY) break;
       r.card.status = "running";
       log(r, { type: "proving_started" }, "Proving started: running the Checks.");
@@ -337,7 +344,7 @@ export function createMock() {
       const r = get(id);
       if (r.card.kind !== "ticket" || touched.has(id)) continue;
       place(r, "building", "running");
-      log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
+      log(r, { type: "moved", from: nm("building"), to: nm("building"), by: "agent" }, `Started in ${nm("building")} by the agent.`);
       buildTicks.set(id, 0);
       log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
       log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
@@ -346,7 +353,7 @@ export function createMock() {
     }
 
     // A Ticket in Planning with no plan gets one drafted; approving it stays with the founder.
-    for (const r of all.filter((x) => x.card.phase === "planning" && x.card.kind === "ticket" && x.card.status === "idle" && !x.plan)) {
+    for (const r of all.filter((x) => ph(x.card) === "planning" && x.card.kind === "ticket" && x.card.status === "idle" && !x.plan)) {
       r.plan = {
         summary: "Read the affected modules, change them in two steps, and add a test for each criterion.",
         proof_kinds: ["behaviour_or_data"],
@@ -388,7 +395,7 @@ export function createMock() {
       .map((r) => {
         const mine = ledger.filter((e) => e.card === r.card.id);
         const moves = r.timeline.filter((e) => e.kind.type === "moved");
-        const trail: { phase: Phase; from: number }[] = [];
+        const trail: { phase: string; from: number }[] = [];
         if (moves.length === 0) trail.push({ phase: r.card.phase, from: r.card.created_at });
         else {
           trail.push({ phase: (moves[0].kind as Moved).from, from: r.card.created_at });
@@ -420,7 +427,7 @@ export function createMock() {
     });
 
     const results = all.flatMap((r) => r.proving?.runs.flatMap((x) => x.checks) ?? []).filter((c) => c.status !== "skipped");
-    const shipped = all.filter((r) => r.card.phase === "shipped" && (r.card.kind === "idea" || r.card.kind === "ticket"));
+    const shipped = all.filter((r) => ph(r.card) === "shipped" && (r.card.kind === "idea" || r.card.kind === "ticket"));
     const spans = shipped.flatMap((r) => {
       const end = [...r.timeline].reverse().find((e) => e.kind.type === "pull_request_merged")?.at;
       return end ? [end - r.card.created_at] : [];
@@ -453,7 +460,7 @@ export function createMock() {
         ledger.push({ card, at: nowSec(), kind: "build", cost: 0.35, turns: 13, secs: 4 });
         log(r, { type: "run_ended" }, "The build finished cleanly.");
         place(r, "proving", "idle");
-        log(r, { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent.");
+        log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
       }, 4000);
       return delay(undefined);
     },
@@ -526,7 +533,7 @@ export function createMock() {
       r.plan.state = "approved";
       r.plan.approved_at = nowSec();
       place(r, "ready", "idle");
-      log(r, { type: "plan_approved" }, "You approved the plan. The card is Ready.");
+      log(r, { type: "plan_approved" }, `You approved the plan. The card is waiting in ${nm("building")}.`);
       return delay(undefined);
     },
     denyPlan: async (card, note) => {
@@ -583,7 +590,7 @@ export function createMock() {
         if (started.length >= 2) break;
         const r = get(id);
         place(r, "building", "running");
-        log(r, { type: "moved", from: "ready", to: "building", by: "agent" }, "Moved from Ready to Building by the agent.");
+        log(r, { type: "moved", from: nm("building"), to: nm("building"), by: "agent" }, `Started in ${nm("building")} by the agent.`);
         log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
         log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
         started.push(id);
@@ -619,7 +626,7 @@ export function createMock() {
       }
       if (unproved.length > 0) log(r, { type: "unproved_approved" }, `You approved criteria ${unproved.map((c) => c.number).join(", ")} without proof.`);
       place(r, "review", "idle");
-      log(r, { type: "moved", from: "proving", to: "review", by: "founder" }, "Sent to Review by you.");
+      log(r, { type: "moved", from: nm("proving"), to: nm("review"), by: "founder" }, `Sent to ${nm("review")} by you.`);
       return delay(undefined);
     },
     openPullRequest: async (card) => {
@@ -737,7 +744,12 @@ export function createMock() {
     readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflow, on_disk: workflowFile !== null }, 80),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
+      // Cards keep their place when phases are renamed: carry each one to the new name for its place.
+      const before = [...recs.values()].map((r) => ({ r, at: ph(r.card) }));
       workflowFile = text;
+      for (const { r, at } of before) {
+        r.card.phase = nm(at);
+      }
       return delay(undefined);
     },
     saveConfig: async (_repo, text) => {
@@ -748,14 +760,15 @@ export function createMock() {
     kanban: async () => {
       const all = cards();
       const defs = columnDefs();
-      const waiting = readyOrder.map((id) => get(id).card).filter((c) => c.phase === "ready");
+      const waiting = readyOrder.map((id) => get(id).card).filter((c) => ph(c) === "ready");
       const k: Kanban = {
         columns: defs.map((def, i) => {
-          const isBuild = def.phase === "building" && def.step !== null;
-          const here = all.filter((c) => (c.phase === "shipped" ? i === defs.length - 1 : c.phase !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
+          const isBuild = def.place === "building" && def.step !== null;
+          const here = all.filter((c) => (ph(c) === "shipped" ? i === defs.length - 1 : ph(c) !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
           return {
             name: def.name,
             step: def.step,
+            plan: def.plan,
             phase: def.phase,
             cards: isBuild ? [...here, ...waiting] : here,
             waiting: isBuild ? waiting.map((c) => c.id) : [],
@@ -768,30 +781,38 @@ export function createMock() {
     timeline: async (card): Promise<TimelineEntry[]> => delay(clone(get(card).timeline), 40),
     moveCard: async (card, to) => {
       const r = get(card);
-      if (r.card.phase === to) return delay(undefined, 30);
-      if (r.card.kind === "idea" && PHASES.indexOf(to) > PHASES.indexOf("planning")) {
-        const text = `#${card} is an idea. Promote it to a ticket with criteria before it moves past Planning.`;
-        log(r, { type: "move_refused", from: r.card.phase, to, by: "founder", reason: text }, `Refused: ${text}`);
-        throw new Error(text);
-      }
+      const target = columnDefs().find((d) => d.name === to);
+      if (!target) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
       const from = r.card.phase;
-      place(r, to, to === "inbox" || to === "ready" || to === "review" || to === "shipped" ? "idle" : r.card.status === "running" ? "idle" : r.card.status);
-      log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${phaseLabel(from)} to ${phaseLabel(to)} by you.`);
+      const here = ph(r.card);
+      const refuse = (text: string) => {
+        log(r, { type: "move_refused", from, to, by: "founder", reason: text }, `Refused: ${text}`);
+        throw new Error(text);
+      };
+      if (here === "ready" && target.place === "building") {
+        place(r, "building", "running");
+        log(r, { type: "moved", from, to, by: "founder" }, `Started in ${to} by you.`);
+        return delay(undefined, 60);
+      }
+      if (from === to) return delay(undefined, 30);
+      if (r.card.kind === "idea" && ORDER.indexOf(target.place) > ORDER.indexOf("planning")) {
+        refuse(`#${card} is an idea. Promote it to a ticket with criteria before it moves past ${nm("planning")}.`);
+      }
+      let at: Place = target.place;
+      if (here === "planning" && target.place === "building") {
+        if (r.plan?.state !== "approved") {
+          refuse(`${from} to ${to} is the plan approval gate: approve the plan on the card (or plan it first)`);
+        }
+        at = "ready";
+      }
+      place(r, at, at === "inbox" || at === "ready" || at === "review" || at === "shipped" ? "idle" : r.card.status === "running" ? "idle" : r.card.status);
+      log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
       return delay(undefined, 60);
     },
     moveToColumn: async (card, column) => {
-      const defs = columnDefs();
-      const def = defs[column];
+      const def = columnDefs()[column];
       if (!def) throw new Error(`There is no column ${column}. Fix: choose one from the board.`);
-      const r = get(card);
-      const from = r.card.phase;
-      const to: Phase = from === "planning" && def.phase === "building" ? "ready" : def.phase;
-      if (to === "ready" && r.plan?.state !== "approved") {
-        const text = `${phaseLabel(from)} to ${phaseLabel(to)} is the plan approval gate: approve the plan on the card (or plan it first)`;
-        log(r, { type: "move_refused", from, to, by: "founder", reason: text }, `Refused: ${text}`);
-        throw new Error(text);
-      }
-      return engine.moveCard(card, to);
+      return engine.moveCard(card, def.name);
     },
     specs: async () => {
       const out: SpecProgress[] = [...recs.values()]
@@ -801,7 +822,7 @@ export function createMock() {
           return {
             id: spec.card.id,
             title: spec.card.title,
-            shipped: kids.filter((c) => c.phase === "shipped").length,
+            shipped: kids.filter((c) => ph(c) === "shipped").length,
             total: kids.length,
             children: kids,
           };
@@ -810,7 +831,7 @@ export function createMock() {
     },
     asWrittenCandidates: async () => {
       const out = [...recs.values()]
-        .filter((r) => (r.card.phase === "inbox" || r.card.phase === "planning") && (r.card.kind === "idea" || r.card.kind === "ticket"))
+        .filter((r) => (ph(r.card) === "inbox" || ph(r.card) === "planning") && (r.card.kind === "idea" || r.card.kind === "ticket"))
         .filter((r) => r.card.status !== "running" && r.criteria.length > 0)
         .map((r) => ({ id: r.card.id, title: r.card.title, criteria: r.criteria.length, has_plan: r.plan?.state === "proposed" }))
         .sort((a, b) => a.id - b.id);
