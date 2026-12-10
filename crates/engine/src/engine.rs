@@ -714,6 +714,13 @@ impl Engine {
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
+            Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
+            Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
+            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. }
+                if next.test_cards.contains_key(&card) =>
+            {
+                self.skip_delivery(next, card)
+            }
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
             Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),

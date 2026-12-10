@@ -26,6 +26,7 @@ mod repos;
 pub mod retro;
 mod runs;
 pub mod sync;
+pub mod test_card;
 pub mod workflow;
 pub mod fakes;
 pub mod gates;
@@ -49,6 +50,7 @@ pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
+pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
