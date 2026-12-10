@@ -92,6 +92,13 @@ is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.spe
 its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
 Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
 
+## Workflow file
+
+`workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use four step
+types (`agent`, `checks`, `approval`, `deliver`). `default_workflow.toml` is the software workflow the board
+ships with. `workflow::parse` returns every problem found. The engine does not run the file yet: its phases are
+still fixed. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+
 ## Testing rule
 
 Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `project_config`, `timeline`, `kanban`, `morning_review`, `specs`, `pending_comments`, `proof_file`) with the fakes (see `tests/scenarios.rs`). Do not

@@ -23,6 +23,7 @@ mod repos;
 pub mod retro;
 mod runs;
 pub mod sync;
+pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
