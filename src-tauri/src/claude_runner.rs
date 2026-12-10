@@ -166,6 +166,10 @@ pub fn parse_line(line: &str) -> Parsed {
                         if let Some(retro) = factory_board_engine::parse_retro(full) {
                             out.push(AgentMessage::Retro(retro));
                         }
+                        // A checklist scoring run ends with a fenced factory-scores block.
+                        if let Some(scores) = factory_board_engine::checklist::parse_scores(full) {
+                            out.push(AgentMessage::Scores(scores));
+                        }
                         let text = short(full, 240);
                         if !text.is_empty() {
                             out.push(AgentMessage::Progress { text });

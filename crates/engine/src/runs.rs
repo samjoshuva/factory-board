@@ -195,7 +195,7 @@ impl PreparedRun {
         let mut blocked: Option<PendingApproval> = None;
         let mut gate_log: Vec<String> = vec![];
         let result = self.agent.run(&request, &mut |message| match message {
-            AgentMessage::Session { .. } | AgentMessage::Plan(_) | AgentMessage::Retro(_) => true,
+            AgentMessage::Session { .. } | AgentMessage::Plan(_) | AgentMessage::Retro(_) | AgentMessage::Scores(_) => true,
             AgentMessage::Progress { text } => {
                 progress.push(text.clone());
                 emit(Event::RunProgress { card, text });

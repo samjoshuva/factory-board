@@ -6,7 +6,8 @@ import { SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
-import { engine, type CardPage, type CheckResult, type ResultStatus } from "@/lib/engine";
+import { Textarea } from "@/components/ui/textarea";
+import { engine, type CardPage, type CheckResult, type ChecklistResult, type ResultStatus } from "@/lib/engine";
 
 const TONE: Record<ResultStatus, string> = {
   passed: "bg-status-success-muted text-status-success-fg",
@@ -91,6 +92,52 @@ function CheckRow({ card, run, c }: { card: number; run: number; c: CheckResult 
   );
 }
 
+/** One checklist item: the scorer's verdict and reason, and a person's override with a note. */
+function ChecklistRow({ card, run, c }: { card: number; run: number; c: ChecklistResult }) {
+  const actions = useActions();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    const ok = await actions.overrideChecklist(card, run, c.number, note);
+    setBusy(false);
+    if (ok) setOpen(false);
+  };
+  return (
+    <li className="flex flex-col gap-1 py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <ResultBadge status={c.status} />
+        <span className="font-medium">{c.item}</span>
+        {c.status === "failed" && !c.overridden && !open && (
+          <Button variant="link" size="sm" className="px-0" onClick={() => setOpen(true)}>
+            Override
+          </Button>
+        )}
+      </div>
+      <p className="text-muted-foreground">{c.reason}</p>
+      {c.overridden && (
+        <p className="rounded-md bg-muted p-2 text-xs">
+          <span className="font-mono uppercase tracking-wider text-muted-foreground">Overridden by you</span> {c.overridden.note}
+        </p>
+      )}
+      {open && (
+        <div className="flex flex-col gap-2">
+          <Textarea rows={2} placeholder="Why this item is fine as it is" value={note} onChange={(e) => setNote(e.target.value)} aria-label={`Note for overriding item ${c.number}`} />
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy || note.trim() === ""} onClick={() => void save()}>
+              Override with note
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** Check results and Proof per run, why a stopped card stopped, and the send to review control. */
 export function ProvingPanel({ page }: { page: CardPage }) {
   const { card, proving, criteria } = page;
@@ -146,6 +193,13 @@ export function ProvingPanel({ page }: { page: CardPage }) {
                 <CheckRow key={c.name} card={card.id} run={r.number} c={c} />
               ))}
             </ul>
+            {r.checklist.length > 0 && (
+              <ul className="mt-2 divide-y border-t" aria-label="Checklist">
+                {r.checklist.map((c) => (
+                  <ChecklistRow key={c.number} card={card.id} run={r.number} c={c} />
+                ))}
+              </ul>
+            )}
             {r.proofs.length > 0 && (
               <ul className="mt-2 flex flex-col gap-1 border-t pt-2">
                 {r.proofs.map((p) => (

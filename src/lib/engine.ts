@@ -167,11 +167,27 @@ export interface ProofItem {
   files: string[];
 }
 
+/** A person's override of a failed checklist item. The score itself is kept. */
+export interface ChecklistOverride {
+  note: string;
+  at: number;
+}
+
+/** One item of a checks phase's written checklist, scored by a second agent. */
+export interface ChecklistResult {
+  number: number;
+  item: string;
+  status: ResultStatus;
+  reason: string;
+  overridden: ChecklistOverride | null;
+}
+
 export interface ProvingRun {
   number: number;
   at: number;
   checks: CheckResult[];
   proofs: ProofItem[];
+  checklist: ChecklistResult[];
   passed: boolean;
   explanation: string | null;
 }
@@ -432,6 +448,8 @@ const tauriEngine = {
     invoke("decide_gate", { card, repo, decision }),
   addComment: (card: number, text: string) =>
     invoke("dispatch", { command: { type: "add_comment", card, text } }),
+  overrideChecklist: (card: number, run: number, item: number, note: string) =>
+    invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
     invoke("dispatch", { command: { type: "set_criterion", card, number, state, evidence } }),
   pendingConfigs: async () =>

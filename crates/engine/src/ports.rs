@@ -63,6 +63,8 @@ pub enum AgentMessage {
     Plan(crate::PlanDraft),
     /// A Retro run's report and proposals, as the Retro agent wrote them.
     Retro(crate::RetroDraft),
+    /// A checklist scoring run's verdict on each item.
+    Scores(Vec<crate::ItemScore>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

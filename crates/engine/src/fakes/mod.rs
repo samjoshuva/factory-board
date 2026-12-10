@@ -157,7 +157,8 @@ impl AgentRunner for FakeAgentRunner {
                 AgentMessage::Progress { .. }
                 | AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
-                | AgentMessage::Retro(_) => {}
+                | AgentMessage::Retro(_)
+                | AgentMessage::Scores(_) => {}
             }
             if !sink(message) {
                 result.outcome = RunOutcome::Stopped;

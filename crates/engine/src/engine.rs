@@ -698,6 +698,7 @@ impl Engine {
                 Ok(vec![])
             }
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
+            Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::StartRun { .. }
             | Command::ResumeRun { .. }
             | Command::PlanCard { .. }

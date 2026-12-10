@@ -368,6 +368,7 @@ export function createMock() {
         at: nowSec(),
         checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
         proofs: [],
+        checklist: [],
         passed: true,
         explanation: null,
       });
@@ -686,6 +687,7 @@ export function createMock() {
           at: nowSec(),
           checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
           proofs: [],
+          checklist: [],
           passed: true,
           explanation: null,
         });
@@ -784,6 +786,15 @@ export function createMock() {
     },
     addComment: async (card, text) => {
       log(get(card), { type: "comment" }, text, false);
+      return delay(undefined);
+    },
+    overrideChecklist: async (card, run, item, note) => {
+      const r = get(card);
+      const entry = r.proving?.runs.find((x) => x.number === run)?.checklist.find((x) => x.number === item);
+      if (!entry || entry.status !== "failed") throw new Error(`Checklist item ${item} did not fail`);
+      if (!note.trim()) throw new Error("An override needs a note saying why.");
+      entry.overridden = { note: note.trim(), at: nowSec() };
+      log(r, { type: "proof_recorded" }, `You overrode checklist item ${item} "${entry.item}" of run ${run}: ${note.trim()}`);
       return delay(undefined);
     },
     setCriterion: async (card, number, state: CriterionState, evidence) => {
