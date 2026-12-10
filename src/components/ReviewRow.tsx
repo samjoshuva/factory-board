@@ -10,7 +10,7 @@ import { useActions } from "@/lib/actions";
 import { openCard } from "@/lib/route";
 import { useDensity } from "@/lib/prefs";
 import { useUi } from "@/lib/ui";
-import { useCardPage } from "@/lib/useCardPage";
+import { prefetchCardPage, useCardPage } from "@/lib/useCardPage";
 import { cn } from "@/lib/utils";
 import type { Card, CardPage } from "@/lib/engine";
 
@@ -181,6 +181,8 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
   return (
     <li
       data-card-row={card.id}
+      onPointerEnter={() => prefetchCardPage(card.id)}
+      onFocus={() => prefetchCardPage(card.id)}
       data-focused={focused || undefined}
       {...ready?.drag}
       className={cn(

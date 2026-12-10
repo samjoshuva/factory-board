@@ -439,6 +439,16 @@ export function onAutopilotStatus(cb: (status: AutopilotStatus) => void): () => 
   return () => void pending.then((off) => off());
 }
 
+/**
+ * Subscribe to everything background work reports (`run-event`): runs, Proving, moves, sync. The
+ * demo backend has no such stream; its changes arrive through the board's poll.
+ */
+export function onRunEvent(cb: () => void): () => void {
+  if (mock) return () => undefined;
+  const pending = listen("run-event", () => cb());
+  return () => void pending.then((off) => off());
+}
+
 /** Subscribe to `needs_you` events (the Tauri `run-event` stream, filtered). Returns an unsubscribe. */
 export function onNeedsYou(cb: (notice: NeedsYou) => void): () => void {
   if (mock) return mock.onNeedsYou(cb);

@@ -21,7 +21,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className
     )}
     {...props}
@@ -38,7 +38,7 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] max-[768px]:left-0 max-[768px]:top-auto max-[768px]:bottom-[var(--kb,0px)] max-[768px]:h-auto max-[768px]:max-h-[min(92dvh,calc(var(--vvh,100dvh)-0.5rem))] max-[768px]:content-start max-[768px]:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-[768px]:w-full max-[768px]:max-w-none max-[768px]:translate-x-0 max-[768px]:translate-y-0 max-[768px]:overflow-y-auto max-[768px]:rounded-t-xl max-[768px]:rounded-b-none max-[768px]:border-x-0 max-[768px]:border-b-0 max-[768px]:data-[state=closed]:zoom-out-100 max-[768px]:data-[state=open]:zoom-in-100 max-[768px]:data-[state=closed]:slide-out-to-bottom max-[768px]:data-[state=closed]:slide-out-to-left-0 max-[768px]:data-[state=closed]:slide-out-to-top-0 max-[768px]:data-[state=open]:slide-in-from-bottom max-[768px]:data-[state=open]:slide-in-from-left-0 max-[768px]:data-[state=open]:slide-in-from-top-0",
+        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-border bg-background p-6 shadow-lg data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] max-[768px]:left-0 max-[768px]:top-auto max-[768px]:bottom-[var(--kb,0px)] max-[768px]:h-auto max-[768px]:max-h-[min(92dvh,calc(var(--vvh,100dvh)-0.5rem))] max-[768px]:content-start max-[768px]:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-[768px]:w-full max-[768px]:max-w-none max-[768px]:translate-x-0 max-[768px]:translate-y-0 max-[768px]:overflow-y-auto max-[768px]:rounded-t-xl max-[768px]:rounded-b-none max-[768px]:border-x-0 max-[768px]:border-b-0 max-[768px]:data-[state=closed]:zoom-out-100 max-[768px]:data-[state=open]:zoom-in-100 max-[768px]:data-[state=closed]:slide-out-to-bottom max-[768px]:data-[state=closed]:slide-out-to-left-0 max-[768px]:data-[state=closed]:slide-out-to-top-0 max-[768px]:data-[state=open]:slide-in-from-bottom max-[768px]:data-[state=open]:slide-in-from-left-0 max-[768px]:data-[state=open]:slide-in-from-top-0",
         className
       )}
       {...props}

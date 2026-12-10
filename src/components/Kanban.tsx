@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
 import { PHASE_LABEL, useBoard } from "@/lib/board";
 import { openCard } from "@/lib/route";
+import { prefetchCardPage } from "@/lib/useCardPage";
 import { useDensity, type Density } from "@/lib/prefs";
 import { useQueue, useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
@@ -41,6 +42,8 @@ function KanbanCard({ card, compact }: { card: Card; compact: boolean }) {
     <li
       draggable
       data-card-row={card.id}
+      onPointerEnter={() => prefetchCardPage(card.id)}
+      onFocus={() => prefetchCardPage(card.id)}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/plain", String(card.id));
         e.dataTransfer.effectAllowed = "move";
