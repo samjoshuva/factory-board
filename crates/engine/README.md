@@ -127,7 +127,7 @@ Holds (`approval.rs`) are by step type: delivery (approval to Done), send to rev
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
 
-`not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands or checklists, checks
+`not_runnable` refuses what the board cannot do and names it: proof files, own commands or checklists, checks
 without project checks, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
 not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
 Inbox to Done. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
@@ -219,6 +219,16 @@ timeline is `BoardState.timelines` (shared with moves): moved, move refused, cap
 delivered. `AddComment` records a comment; `engine.pending_comments(card)` returns those no
 agent run has taken yet, and the runner dispatches `MarkCommentsDelivered` once it has them.
 Tests: `tests/card_page.rs`.
+
+### Connected tools per phase
+
+An agent phase's `tools` lists the connected (MCP) tools it may use, by server name (`analytics`) or full name
+(`mcp__analytics__list_events`); the run's `GatePolicy.tools` carries the list of the phase the card is in. A
+connected tool not listed is denied (not approvable). A listed one whose name starts with a read verb (`get`, `list`,
+`read`, `search`, `find`, `describe`, `query`, `view`, `show`, `fetch`) runs; any other asks under the outward-action
+gate. A phase that lists none keeps the old rule (every connected tool asks). An entry must be a plain name: anything
+shaped like a password or key is refused when the file is read, and the message does not repeat it. Credentials stay
+in the connection's own settings; the policy and prompt carry names only. Tests: `tests/gates.rs`.
 
 ## Gates and approvals
 

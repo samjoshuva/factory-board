@@ -76,6 +76,10 @@ pub struct GatePolicy {
     pub auth_paths: Vec<String>,
     /// Hosts the project allows the agent to reach without asking.
     pub outward_allow: Vec<String>,
+    /// The connected tools the running phase lists, by server (`analytics`) or full name
+    /// (`mcp__analytics__list_events`). Empty: the phase lists none, so every connected tool asks.
+    #[serde(default)]
+    pub tools: Vec<String>,
     pub grants: Vec<Grant>,
     pub denied: Vec<DeniedAction>,
 }
@@ -156,9 +160,7 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
                 }
             }
         }
-        t if t.starts_with("mcp__") => {
-            Verdict::Ask { gate: Gate::OutwardAction, action: format!("{t} (an external tool)") }
-        }
+        t if t.starts_with("mcp__") => classify_connected(policy, t),
         t if SAFE_TOOLS.contains(&t) => {
             // Read-only or bookkeeping tools, but never the founder's login or credentials.
             let paths = ["file_path", "notebook_path", "path", "pattern"].map(|k| text(k)).join(" ");
@@ -173,6 +175,30 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     };
     apply_decisions(policy, verdict)
 }
+
+/// A connected tool (`mcp__server__tool`). A phase that lists tools refuses any other; a listed
+/// one runs when its name says it only reads, and asks when it may write.
+fn classify_connected(policy: &GatePolicy, tool: &str) -> Verdict {
+    let server = tool.strip_prefix("mcp__").and_then(|r| r.split("__").next()).unwrap_or("");
+    let name = tool.rsplit("__").next().unwrap_or(tool);
+    if !policy.tools.is_empty() {
+        let listed = policy.tools.iter().any(|t| t == tool || t == server);
+        if !listed {
+            return Verdict::Deny {
+                gate: Some(Gate::OutwardAction),
+                action: format!("{tool} (an external tool)"),
+                reason: "this phase does not list that connected tool. Fix: add it to the phase's tools in workflow.toml".into(),
+            };
+        }
+        if READ_VERBS.iter().any(|v| name == *v || name.starts_with(&format!("{v}_"))) {
+            return Verdict::Allow;
+        }
+    }
+    Verdict::Ask { gate: Gate::OutwardAction, action: format!("{tool} (an external tool)") }
+}
+
+/// Leading words of a connected tool's name that only look something up.
+const READ_VERBS: [&str; 10] = ["get", "list", "read", "search", "find", "describe", "query", "view", "show", "fetch"];
 
 /// Tools that only read, search or keep notes. Anything else not named in `guard` is asked.
 const SAFE_TOOLS: [&str; 14] = [
