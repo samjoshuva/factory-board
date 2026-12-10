@@ -169,6 +169,8 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
 `workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates `back_to` of phases that point at it); the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. `edit_workflow_shape(text, ShapeEdit)` adds a phase (by Step type), removes one or moves one, as whole blocks (comments above a header and sub-tables travel with it). `back_to` is by name and is not repaired: a return left pointing at a missing or later phase shows as a problem on that phase and `SaveWorkflow` refuses it. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
 
+Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `default_workflow.toml`). A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases (shown before anything is written); `add_workflow_from_template(text, id)` appends one as a new Workflow named `id`, `id-2`... (never an existing name), keeps the existing text untouched, and drops from the new Workflow any `labels` another Workflow already has (`dropped_labels`). Empty text becomes the Template itself. Tests: `tests/workflow_templates.rs`.
+
 ## Projects without Git: a Card's own folder (`CardFolders` port)
 
 `ConnectFolder { folder }` connects any folder as the Project (`BoardState.project`, event `FolderConnected { git }`).
@@ -187,6 +189,14 @@ says whether the folder is a Git repository and makes folders. When it is not, `
   adapt; a typed Card is the existing local Card (`LOCAL_ID_BASE`, never matched with an issue).
 
 Tests: `tests/card_folders.rs`.
+
+A phase's `proof = ["draft.md", "notes/sources.md"]` names files that are its evidence. `CardPage.proof_files` lists them
+(`PhaseProofFile`: phase, name, `missing`, `text` cut at 64 KB, `truncated`) for a Card that waits for a person: at an
+approval step, or waiting at a phase with `wait`. It covers every phase since the previous approval or delivery up to the
+Card's own. Files are read with `CardFolders::read_file(folder, name)` from the Card's run folder (`RunRecord.worktree`, a
+worktree or a Card folder alike); a file not there is `missing`. A name that is empty, absolute, starts with `~` or has a
+`..` part is refused when the file is read (`workflow::proof_path_problem`), and the real adapter also refuses a path that
+resolves outside the folder through a link. Fake: `fakes.folders.put_file(folder, name, text)`. Tests: `tests/phase_proof.rs`.
 
 ## Testing rule
 

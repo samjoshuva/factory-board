@@ -24,6 +24,16 @@ impl CardFolders for FsCardFolders {
         std::fs::create_dir_all(folder)
             .map_err(|e| EngineError::Invalid(format!("could not make the folder {folder}: {e}")))
     }
+
+    fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        // Only a path that stays inside the folder is read, links included.
+        let Ok(root) = Path::new(folder).canonicalize() else { return Ok(None) };
+        let Ok(file) = root.join(name).canonicalize() else { return Ok(None) };
+        if !file.starts_with(&root) || !file.is_file() {
+            return Ok(None);
+        }
+        Ok(std::fs::read(file).ok())
+    }
 }
 
 #[cfg(test)]

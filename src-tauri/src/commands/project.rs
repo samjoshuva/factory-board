@@ -76,6 +76,16 @@ pub fn edit_workflow_shape(engine: State<AppEngine>, text: String, edit: factory
 }
 
 #[tauri::command(async)]
+pub fn workflow_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
+    engine.lock().workflow_templates()
+}
+
+#[tauri::command(async)]
+pub fn add_workflow_from_template(engine: State<AppEngine>, text: String, template: String) -> Result<factory_board_engine::TemplateAdded, String> {
+    engine.lock().add_workflow_from_template(&text, &template)
+}
+
+#[tauri::command(async)]
 pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
     engine.lock().workflow_text_problems(&text)
 }
