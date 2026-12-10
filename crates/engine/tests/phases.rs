@@ -312,10 +312,10 @@ fn a_delivery_that_skips_a_person_is_refused_with_a_reason() {
 
 #[test]
 fn a_file_asking_for_what_the_board_cannot_do_yet_is_refused_and_named() {
-    let text = workflow(&[PLANNING, "Building|agent|proof = [\"report.md\"]", PROVING, REVIEW, MERGE]);
+    let text = workflow(&[PLANNING, BUILDING, "Proving|checks|project_checks = true;wait = true", REVIEW, MERGE]);
     let (fakes, mut engine) = board(&text);
     let why = engine.workflow_problem(REPO).expect("reported before any run");
-    assert!(why.contains("Building") && why.contains("show named proof files"), "{why}");
+    assert!(why.contains("Proving") && why.contains("wait for a person after the checks"), "{why}");
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     assert!(engine.dispatch(Command::PlanCard { card: 1, repo: REPO.into() }).is_err());
     assert!(fakes.agent.requests.lock().unwrap().is_empty());

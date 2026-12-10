@@ -690,6 +690,23 @@ pub struct CardPage {
     /// Set on a test Card: the Workflow it was made to try. It delivers nothing.
     #[serde(default)]
     pub test_workflow: Option<String>,
+    /// At an approval: the files the phases since the last approval named as their evidence.
+    #[serde(default)]
+    pub proof_files: Vec<PhaseProofFile>,
+}
+
+/// One file a phase named as its evidence, read from the Card's own folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseProofFile {
+    pub phase: Phase,
+    /// The name as the phase wrote it, relative to the Card's folder.
+    pub name: String,
+    /// The file is not in the Card's folder.
+    pub missing: bool,
+    /// What the file says (cut at 64 KB); `None` when it is missing.
+    pub text: Option<String>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// A phase only a person can do, as shown on the card.

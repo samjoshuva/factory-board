@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { GateNotice } from "@/components/Decisions";
+import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanPanel } from "@/components/PlanPanel";
 import { ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
@@ -487,6 +488,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <TestCardBanner page={page} />
         <WorkflowUpdateBanner page={page} />
         <TaskPanel page={page} />
+        <PhaseProofPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

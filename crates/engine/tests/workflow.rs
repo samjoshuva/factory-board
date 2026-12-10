@@ -185,12 +185,12 @@ fn a_workflow_the_board_cannot_run_stops_the_run_and_says_why() {
     let (fakes, mut engine) = ticket_in_planning();
     fakes.repo.put(
         "workflow.toml",
-        &DEFAULT_WORKFLOW.replacen("name = \"Building\"\n", "name = \"Building\"\nproof = [\"report.md\"]\n", 1),
+        &DEFAULT_WORKFLOW.replacen("project_checks = true\n", "project_checks = true\nwait = true\n", 1),
     );
 
     let refused = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap_err();
 
-    assert!(refused.to_string().contains("cannot show named proof files"), "{refused}");
+    assert!(refused.to_string().contains("cannot wait for a person after the checks"), "{refused}");
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
 }
 

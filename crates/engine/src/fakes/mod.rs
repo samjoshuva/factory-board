@@ -1005,12 +1005,17 @@ struct FakeFolderState {
     /// Folders that exist and whether each is a Git repository. Empty: any folder is a Git repo.
     projects: BTreeMap<String, bool>,
     created: Vec<String>,
+    files: BTreeMap<(String, String), Vec<u8>>,
 }
 
 impl FakeCardFolders {
     /// Make `project` exist, as a Git repository or not. Once any is set, unnamed folders do not exist.
     pub fn set_folder(&self, project: &str, git: bool) {
         self.inner.lock().unwrap().projects.insert(project.into(), git);
+    }
+    /// Put a file in a Card's folder.
+    pub fn put_file(&self, folder: &str, name: &str, text: &str) {
+        self.inner.lock().unwrap().files.insert((folder.into(), name.into()), text.as_bytes().to_vec());
     }
     /// Card folders made, in order.
     pub fn created(&self) -> Vec<String> {
@@ -1034,6 +1039,9 @@ impl crate::ports::CardFolders for FakeCardFolders {
             s.created.push(folder.into());
         }
         Ok(())
+    }
+    fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        Ok(self.inner.lock().unwrap().files.get(&(folder.to_string(), name.to_string())).cloned())
     }
 }
 
