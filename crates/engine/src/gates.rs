@@ -531,6 +531,16 @@ fn classify_segment(policy: &GatePolicy, segment: &str, depth: u8) -> Verdict {
         };
     }
 
+    // Looking things up on GitHub changes nothing there: `gh issue list`, `gh pr view` and the like.
+    // Anything that writes, and the raw `gh api`, still asks.
+    if program == "gh"
+        && matches!(word(1), "issue" | "pr" | "repo" | "run" | "search")
+        && (word(1) == "search" || matches!(word(2), "list" | "view" | "status" | "diff" | "checks"))
+        && !lower.contains("--web")
+    {
+        return Verdict::Allow;
+    }
+
     if OUTWARD_PROGRAMS.contains(&program) || program == "gh" {
         let hosts = hosts_in(segment);
         if program != "gh" && !hosts.is_empty() && hosts.iter().all(|h| host_allowed(policy, h)) {

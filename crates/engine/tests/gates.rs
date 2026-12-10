@@ -128,6 +128,26 @@ fn outward_actions_ask_first_except_what_the_project_allows() {
 }
 
 #[test]
+fn reading_from_github_is_allowed_but_writing_to_it_still_asks() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    script(
+        &fakes,
+        vec![
+            Attempt::bash("gh issue list --repo me/app --search \"rate limit\" --limit 20 2>/dev/null"),
+            Attempt::bash("gh pr view 12 --json title"),
+            Attempt::bash("gh issue comment 7 --body hi"),
+        ],
+    );
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    engine.dispatch(start()).unwrap();
+    let pending = engine.card_page(7).unwrap().pending_approval.unwrap();
+    assert_eq!(pending.gate, Some(Gate::OutwardAction));
+    assert!(pending.action.contains("issue comment"));
+    assert_eq!(engine.state().runs[&7].progress.len(), 2);
+}
+
+#[test]
 fn a_pull_request_ready_and_a_release_each_stop_at_their_own_gate() {
     for (command, gate) in [
         ("gh pr ready 12", Gate::PullRequestReady),

@@ -280,7 +280,7 @@ impl Engine {
         let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
         let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
         let mut prompt = format!(
-            "Plan issue #{card}: {title}\n\n{body}\n\nDo not change any files. Read the repo and write a plan: the steps, \
+            "Plan issue #{card}: {title}\n\n{body}\n\nDo not change any files, and do not run gh or other network commands: the issue is above. Read the repo and write a plan: the steps, \
 and for the whole ticket which Proof kinds it needs (ui, performance, behaviour_or_data, none) and which other \
 tickets should ship in the same pull request.\n"
         );
