@@ -154,7 +154,9 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
 }
 
 /// Tools that only read, search or keep notes. Anything else not named in `guard` is asked.
-const SAFE_TOOLS: [&str; 13] = [
+const SAFE_TOOLS: [&str; 14] = [
+    // A skill is only instructions; every tool it then uses comes through this guard.
+    "Skill",
     "Read",
     "Glob",
     "Grep",

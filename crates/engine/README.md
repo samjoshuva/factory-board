@@ -501,3 +501,10 @@ repeat old ones, and `Engine::needs_you_events()` returns those not yet announce
 shell's `publish` forwards every event on `run-event` and raises a native macOS notification for `needs_you` through
 `tauri-plugin-notification` (capability `notification:default`). Unverified: that macOS shows the notification from an
 unsigned dev build and that the user has granted permission.
+
+## Build skill and rebuilds
+
+`[agent] build_skill = "plugin:skill"` in `factory.toml` makes every new build start with that
+slash command (it must be installed on the machine running the board). A resumed run does not
+repeat it. A Proving failure that sends a card back resumes the build with the failure text
+(`prepare_rebuild`), until the retry limit; Autopilot does the same on its ticks.

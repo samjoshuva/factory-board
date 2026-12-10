@@ -35,14 +35,36 @@ pub fn spawn<J: Send + 'static, R: 'static>(
 /// An agent build in the background, followed by Proving if it ended cleanly.
 pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: String) {
     std::thread::spawn(move || {
-        if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_none() {
-            return;
-        }
-        // A refusal (no project file, say) leaves the card in Proving, where "Run proving"
-        // says why.
-        let next = app.state::<AppEngine>().lock().prepare_follow_up(card, &repo);
-        if let Ok(Some(proving)) = next {
-            run(&app, &proving, PreparedProving::execute, Engine::finish_proving);
+        if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_some() {
+            prove_and_rebuild(&app, card, &repo, None);
         }
     });
+}
+
+/// Proving in the background; a failure that sends the card back resumes the build.
+pub fn spawn_proving(app: AppHandle, prepared: PreparedProving, card: u64, repo: String) {
+    std::thread::spawn(move || prove_and_rebuild(&app, card, &repo, Some(prepared)));
+}
+
+/// Prove, rebuild on failure, prove again, until the card passes or the engine stops it (the
+/// retry limit, a Check that fails on the base, or anything that needs the founder).
+fn prove_and_rebuild(app: &AppHandle, card: u64, repo: &str, mut proving: Option<PreparedProving>) {
+    loop {
+        // A refusal (no project file, say) leaves the card where "Run proving" says why.
+        let job = match proving.take() {
+            Some(job) => job,
+            None => match app.state::<AppEngine>().lock().prepare_follow_up(card, repo) {
+                Ok(Some(job)) => job,
+                _ => return,
+            },
+        };
+        if run(app, &job, PreparedProving::execute, Engine::finish_proving).is_none() {
+            return;
+        }
+        let rebuild = app.state::<AppEngine>().lock().prepare_rebuild(card, repo);
+        let Ok(Some(build)) = rebuild else { return };
+        if run(app, &build, PreparedRun::execute, Engine::finish_run).is_none() {
+            return;
+        }
+    }
 }

@@ -338,7 +338,12 @@ impl Engine {
         }
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
         let policy = gate_policy(card, &config, &gates);
-        let mut prompt = prompt.unwrap_or_else(|| self.default_prompt(card, &config));
+        // A resumed session already has the skill's instructions; only a new build invokes it.
+        let skill = config.agent.build_skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty());
+        let mut prompt = prompt.unwrap_or_else(|| match skill {
+            Some(skill) if !resume => format!("/{skill} {}", self.default_prompt(card, &config)),
+            _ => self.default_prompt(card, &config),
+        });
         if !gates.notes.is_empty() {
             prompt.push_str("\n\nThe founder decided on actions you were blocked on:\n");
             for note in &gates.notes {
@@ -504,6 +509,23 @@ impl Engine {
         }
         self.dispatch(crate::Command::MoveCard { card, to: Phase::Proving, by: crate::Mover::Agent })?;
         self.prepare_proving(card, repo).map(Some)
+    }
+
+    /// What follows a failed Proving that sent the card back: the same session resumes with the
+    /// failure text. `None` when there is nothing to rebuild (passed, stopped for the founder, or
+    /// a run is already going). The retry limit is Proving's, which stops sending cards back.
+    pub fn prepare_rebuild(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedRun>, EngineError> {
+        let sent_back = self
+            .state
+            .cards
+            .iter()
+            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            && self.state.proving.get(&card).is_some_and(|p| p.feedback.is_some())
+            && self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.session_id.is_some());
+        if !sent_back {
+            return Ok(None);
+        }
+        self.prepare_run(card, repo, None, true).map(Some)
     }
 
     /// All three steps in one go, for `Command::StartRun` and `Command::ResumeRun`.

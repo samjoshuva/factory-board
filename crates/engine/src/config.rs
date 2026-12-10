@@ -81,6 +81,9 @@ pub struct AgentSection {
     #[serde(default)]
     pub agent: AgentKind,
     pub model: Option<String>,
+    /// A skill or slash command every new build starts with, for example
+    /// "mattpocock-skills:implement". It must be installed on this machine.
+    pub build_skill: Option<String>,
     /// Fall back to an API key instead of the local login. The key itself is never in the file.
     #[serde(default)]
     pub api_key_switch: bool,

@@ -480,3 +480,16 @@ fn a_check_that_passes_on_the_base_branch_is_retried() {
 
     assert_eq!(phase(&engine), (Phase::Building, Status::Idle));
 }
+
+#[test]
+fn a_failed_proving_can_resume_the_build_with_the_failure_text() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[]);
+    assert!(engine.prepare_rebuild(7, "/repo").unwrap().is_none());
+    // Fails in the worktree, passes on a clean base checkout: the card's own fault.
+    fakes.worktrees.script_check("cargo build", false, "boom");
+    prove(&mut engine);
+    assert_eq!(phase(&engine), (Phase::Building, Status::Idle));
+    assert!(engine.prepare_rebuild(7, "/repo").unwrap().is_some());
+    assert_eq!(phase(&engine), (Phase::Building, Status::Running));
+}

@@ -62,7 +62,7 @@ pub fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, 
 #[tauri::command(async)]
 pub fn run_proving(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
     let prepared = engine.lock().prepare_proving(card, &repo).map_err(|e| e.to_string())?;
-    jobs::spawn(app, prepared, PreparedProving::execute, Engine::finish_proving);
+    jobs::spawn_proving(app, prepared, card, repo);
     Ok(())
 }
 
