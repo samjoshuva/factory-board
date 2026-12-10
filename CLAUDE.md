@@ -1,4 +1,4 @@
-# Factory Board
+# dpaperwork Factory
 
 Desktop board (Tauri v2 + React + Tailwind + shadcn, Rust engine). Words are fixed in `GLOSSARY.md`; tracker conventions in `docs/agents/issue-tracker.md`.
 
