@@ -1005,12 +1005,24 @@ struct FakeFolderState {
     /// Folders that exist and whether each is a Git repository. Empty: any folder is a Git repo.
     projects: BTreeMap<String, bool>,
     created: Vec<String>,
+    /// What each Card folder holds (one text stands for every file).
+    content: BTreeMap<String, String>,
+    /// Kept versions per folder, oldest first: (version, content).
+    versions: BTreeMap<String, Vec<(crate::FolderVersion, String)>>,
 }
 
 impl FakeCardFolders {
     /// Make `project` exist, as a Git repository or not. Once any is set, unnamed folders do not exist.
     pub fn set_folder(&self, project: &str, git: bool) {
         self.inner.lock().unwrap().projects.insert(project.into(), git);
+    }
+    /// Pretend the agent (or a person) left the Card folder holding `text`.
+    pub fn set_content(&self, folder: &str, text: &str) {
+        self.inner.lock().unwrap().content.insert(folder.into(), text.into());
+    }
+    /// What the Card folder holds now (empty when nothing was written).
+    pub fn content(&self, folder: &str) -> String {
+        self.inner.lock().unwrap().content.get(folder).cloned().unwrap_or_default()
     }
     /// Card folders made, in order.
     pub fn created(&self) -> Vec<String> {
@@ -1033,6 +1045,32 @@ impl crate::ports::CardFolders for FakeCardFolders {
         if !s.created.iter().any(|f| f == folder) {
             s.created.push(folder.into());
         }
+        Ok(())
+    }
+    fn snapshot(&self, folder: &str, at: u64, label: &str) -> Result<Option<crate::FolderVersion>, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let now = s.content.get(folder).cloned().unwrap_or_default();
+        let list = s.versions.entry(folder.into()).or_default();
+        if list.last().map_or(now.is_empty(), |(_, c)| *c == now) {
+            return Ok(None);
+        }
+        let v = crate::FolderVersion { id: format!("v{}", list.len() + 1), at, label: label.into() };
+        list.push((v.clone(), now));
+        Ok(Some(v))
+    }
+    fn versions(&self, folder: &str) -> Result<Vec<crate::FolderVersion>, EngineError> {
+        let s = self.inner.lock().unwrap();
+        Ok(s.versions.get(folder).map(|l| l.iter().rev().map(|(v, _)| v.clone()).collect()).unwrap_or_default())
+    }
+    fn restore(&self, folder: &str, id: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let text = s
+            .versions
+            .get(folder)
+            .and_then(|l| l.iter().find(|(v, _)| v.id == id))
+            .map(|(_, c)| c.clone())
+            .ok_or_else(|| EngineError::Invalid(format!("there is no version {id}")))?;
+        s.content.insert(folder.into(), text);
         Ok(())
     }
 }

@@ -16,6 +16,7 @@ import { GateNotice } from "@/components/Decisions";
 import { PlanPanel } from "@/components/PlanPanel";
 import { ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
+import { VersionsPanel } from "@/components/VersionsPanel";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
 import { phaseLabel, useBoard, type Stage } from "@/lib/board";
@@ -44,6 +45,8 @@ const KIND_LABEL: Record<string, string> = {
   run_progress: "Progress",
   run_ended: "Run ended",
   run_cap_reached: "Cap reached",
+  version_kept: "Version kept",
+  version_restored: "Restored",
   gate_blocked: "Blocked",
   gate_decision: "Decision",
   plan_drafted: "Plan",
@@ -491,6 +494,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />
         <PullRequestPanel page={page} />
+        <VersionsPanel page={page} />
         {decidingProof && <ProvingPanel page={page} />}
         {card.kind === "retro" && page.retro && (
           <section aria-label="Retro report" className="flex flex-col gap-3">

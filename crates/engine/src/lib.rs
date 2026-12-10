@@ -56,6 +56,7 @@ pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
+    FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, SpecProgress, Status,

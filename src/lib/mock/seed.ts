@@ -32,6 +32,8 @@ export interface Rec {
   workflowUpdate?: WorkflowUpdate | null;
   /** Set on a test Card: the Workflow it tries. */
   testWorkflow?: string | null;
+  /** Kept versions of the Card folder (`?demo=folder`), oldest first. */
+  versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
 }
@@ -542,5 +544,6 @@ export function pageOf(r: Rec): CardPage {
     workflow_update: r.workflowUpdate ?? null,
     task: null,
     test_workflow: r.testWorkflow ?? null,
+    versions: [...(r.versions ?? [])].reverse(),
   };
 }

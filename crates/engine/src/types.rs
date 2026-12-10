@@ -554,6 +554,10 @@ pub enum TimelineKind {
     RunProgress,
     RunEnded,
     RunCapReached,
+    /// A run changed the Card's folder; the version before it is kept.
+    VersionKept,
+    /// The founder put the Card's folder back to an earlier version.
+    VersionRestored,
     /// The guard blocked an action (asking, refused outright, or the guard itself failed).
     GateBlocked,
     /// The founder decided on a blocked action.
@@ -596,6 +600,17 @@ pub enum TimelineKind {
     Autopilot,
     /// The app closed while this card ran; the board put it right at the next start.
     Recovered,
+}
+
+/// One kept version of a Card's folder (a project without Git). Newest first when listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderVersion {
+    /// Stable id, what `RestoreVersion` names.
+    pub id: String,
+    /// Unix seconds, from the injected clock.
+    pub at: u64,
+    /// Why it was kept, in plain words ("After a run", "Before restoring v1").
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -690,6 +705,9 @@ pub struct CardPage {
     /// Set on a test Card: the Workflow it was made to try. It delivers nothing.
     #[serde(default)]
     pub test_workflow: Option<String>,
+    /// A project without Git: the kept versions of the Card's folder, newest first. Empty otherwise.
+    #[serde(default)]
+    pub versions: Vec<FolderVersion>,
 }
 
 /// A phase only a person can do, as shown on the card.
@@ -965,6 +983,9 @@ pub enum Command {
     ResumeRun { card: CardId, repo: String },
     /// Remove the card's worktree and its private database.
     TeardownRun { card: CardId, repo: String },
+    /// Put a Card's folder back to a kept version (a project without Git). The folder as it is now
+    /// is kept first as a version of its own, so restoring loses nothing.
+    RestoreVersion { card: CardId, repo: String, version: String },
     /// Move a card to a phase. The founder can always do this; an agent only moves a card
     /// forward along an allowed edge (or Proving back to Building), never through a gate.
     MoveCard { card: CardId, to: Phase, by: Mover },
@@ -1105,6 +1126,8 @@ pub enum Event {
     /// The run ended. `reason` is set unless it completed.
     RunEnded { card: CardId, state: RunState, reason: Option<String> },
     RunTornDown { card: CardId },
+    /// A Card's folder was put back to an earlier version. The state it had before is kept too.
+    VersionRestored { card: CardId, version: String },
     /// The guard blocked an action. `approvable` is false when there is nothing to decide
     /// (no merge power, the agent's own guard, a failed guard, an action already denied).
     GateBlocked { card: CardId, gate: Option<Gate>, action: String, explanation: String, approvable: bool },
@@ -1193,6 +1216,7 @@ impl Command {
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }
+            | Command::RestoreVersion { repo, .. }
             | Command::PlanCard { repo, .. }
             | Command::RunBuilder { repo }
             | Command::RunProving { repo, .. }

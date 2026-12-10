@@ -388,6 +388,7 @@ export function createMock() {
     if (!r) throw new Error(`Card #${id} does not exist on this board`);
     return r;
   };
+  const folderDemo = new URLSearchParams(location.search).get("demo") === "folder";
   const log = (r: Rec, kind: TimelineKind, text: string, delivered = true) => {
     r.timeline.push({ at: nowSec(), kind, text, delivered });
   };
@@ -717,6 +718,11 @@ export function createMock() {
       setTimeout(() => {
         ledger.push({ card, at: nowSec(), kind: "build", cost: 0.35, turns: 13, secs: 4 });
         log(r, { type: "run_ended" }, "The build finished cleanly.");
+        if (folderDemo) {
+          const v = { id: `v${(r.versions?.length ?? 0) + 1}`, at: nowSec(), label: "After a run" };
+          (r.versions ??= []).push(v);
+          log(r, { type: "version_kept" }, `Version ${v.id} kept: the run changed the folder`);
+        }
         place(r, "proving", "idle");
         log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
       }, 4000);
@@ -986,6 +992,15 @@ export function createMock() {
         }
       }
       return delay([{ type: "pull_request_merged" }]);
+    },
+    restoreVersion: async (card, _repo, version) => {
+      const r = get(card);
+      const list = (r.versions ??= []);
+      if (!list.some((v) => v.id === version)) throw new Error(`Card #${card} has no version ${version}. Fix: pick one from its list of versions.`);
+      if (r.card.status === "running") throw new Error(`Card #${card} is running. Fix: stop it before restoring a version.`);
+      list.push({ id: `v${list.length + 1}`, at: nowSec(), label: `Before restoring ${version}` });
+      log(r, { type: "version_restored" }, `Restored version ${version}. Every version is still kept.`);
+      return delay(undefined);
     },
     proofBytes: async () => delay(null, 10),
     proofText: async (_card, _run, name) => delay(`$ ${name}\n(demo data: the full log is not stored)`, 10),

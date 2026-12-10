@@ -166,6 +166,13 @@ pub trait CardFolders: Send + Sync {
     fn is_git_repo(&self, project: &str) -> Result<bool, EngineError>;
     /// Make the Card's folder (nothing happens when it exists). Never deletes anything.
     fn create(&self, folder: &str) -> Result<(), EngineError>;
+    /// Keep the folder as it is now as a version, unless it holds the same as the newest version
+    /// (then `None`). `label` says why. Never changes the folder.
+    fn snapshot(&self, folder: &str, at: u64, label: &str) -> Result<Option<crate::FolderVersion>, EngineError>;
+    /// The kept versions of a folder, newest first. Empty when none were kept.
+    fn versions(&self, folder: &str) -> Result<Vec<crate::FolderVersion>, EngineError>;
+    /// Make the folder hold what version `id` held. Deletes no version.
+    fn restore(&self, folder: &str, id: &str) -> Result<(), EngineError>;
 }
 
 /// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.
