@@ -212,6 +212,32 @@ impl Engine {
         crate::workflow_edit::edit(text, edit)
     }
 
+    /// The text with a phase added, removed or moved. Return phases (`back_to`) are by name, so a
+    /// change that leaves one pointing at a phase that is gone or no longer earlier is not
+    /// repaired: it shows as a problem on that phase (see `workflow_outline_of`) and saving refuses it.
+    pub fn edit_workflow_shape(&self, text: &str, edit: &crate::ShapeEdit) -> Result<String, String> {
+        crate::workflow_edit::reshape(text, edit)
+    }
+
+    /// The built-in Templates with their phases, to show before anything is written.
+    pub fn workflow_templates(&self) -> Vec<crate::TemplateSummary> {
+        crate::templates::ALL
+            .iter()
+            .map(|t| crate::TemplateSummary {
+                id: t.id.into(),
+                name: t.name.into(),
+                summary: t.summary.into(),
+                phases: self.workflow_outline_of(t.text).workflows.into_iter().next().map(|w| w.phases).unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// The text with a Template added as a new Workflow. What is already in the text is kept as it
+    /// was; the new one gets a free name and no label another Workflow has. Empty text becomes the Template.
+    pub fn add_workflow_from_template(&self, text: &str, template: &str) -> Result<crate::TemplateAdded, String> {
+        crate::templates::add(text, template)
+    }
+
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
     pub fn workflow_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
         Ok(match self.ports.repo.read(repo, workflow::WORKFLOW_FILE)? {
@@ -349,6 +375,7 @@ impl Engine {
             task: self.person_task(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
             save_delivery: self.save_delivery_of(c),
+            proof_files: self.phase_proof_files(c),
         })
     }
 

@@ -174,6 +174,9 @@ pub trait CardFolders: Send + Sync {
     /// Copy one file from a folder to another, making the folders it needs. Replaces a file that
     /// is there: the engine decides first whether that is allowed.
     fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError>;
+    /// Read one file inside a Card's folder; `None` when it is not there. `name` is relative to
+    /// the folder and the adapter refuses anything that resolves outside it.
+    fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError>;
 }
 
 /// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.

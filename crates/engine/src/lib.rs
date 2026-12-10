@@ -15,6 +15,7 @@ mod engine;
 mod merge;
 mod phase_commands;
 mod save_delivery;
+mod phase_proof;
 mod placement;
 mod plans;
 pub mod pr;
@@ -33,11 +34,13 @@ pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
+mod templates;
 mod types;
 mod workflow_edit;
 
 pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
+pub use templates::{TemplateAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
@@ -61,6 +64,6 @@ pub use types::{
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseChange, PhaseEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
-    ChecklistOverride, ChecklistResult, ItemScore,
+    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseChange, PhaseEdit, ShapeChange, ShapeEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
+    ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile,
 };

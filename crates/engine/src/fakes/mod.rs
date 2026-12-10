@@ -1005,8 +1005,7 @@ struct FakeFolderState {
     /// Folders that exist and whether each is a Git repository. Empty: any folder is a Git repo.
     projects: BTreeMap<String, bool>,
     created: Vec<String>,
-    /// Files by folder, then relative path.
-    files: BTreeMap<String, BTreeMap<String, String>>,
+    files: BTreeMap<(String, String), Vec<u8>>,
     saved: usize,
 }
 
@@ -1015,13 +1014,14 @@ impl FakeCardFolders {
     pub fn set_folder(&self, project: &str, git: bool) {
         self.inner.lock().unwrap().projects.insert(project.into(), git);
     }
-    /// Put a file in a folder.
-    pub fn put_file(&self, folder: &str, file: &str, content: &str) {
-        self.inner.lock().unwrap().files.entry(folder.into()).or_default().insert(file.into(), content.into());
+    /// Put a file in a Card's folder.
+    pub fn put_file(&self, folder: &str, name: &str, text: &str) {
+        self.inner.lock().unwrap().files.insert((folder.into(), name.into()), text.as_bytes().to_vec());
     }
-    /// A file's content, when it is there.
-    pub fn file(&self, folder: &str, file: &str) -> Option<String> {
-        self.inner.lock().unwrap().files.get(folder).and_then(|f| f.get(file)).cloned()
+    /// A file's text, when it is there.
+    pub fn file(&self, folder: &str, name: &str) -> Option<String> {
+        let s = self.inner.lock().unwrap();
+        s.files.get(&(folder.to_string(), name.to_string())).map(|b| String::from_utf8_lossy(b).into_owned())
     }
     /// How many files were copied between folders.
     pub fn saved_count(&self) -> usize {
@@ -1050,16 +1050,20 @@ impl crate::ports::CardFolders for FakeCardFolders {
         }
         Ok(())
     }
+    fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError> {
+        Ok(self.inner.lock().unwrap().files.get(&(folder.to_string(), name.to_string())).cloned())
+    }
     fn list_files(&self, folder: &str) -> Result<Vec<String>, EngineError> {
-        Ok(self.inner.lock().unwrap().files.get(folder).map(|f| f.keys().cloned().collect()).unwrap_or_default())
+        let s = self.inner.lock().unwrap();
+        Ok(s.files.keys().filter(|(f, _)| f == folder).map(|(_, n)| n.clone()).collect())
     }
     fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
         Ok(self.file(folder, file).is_some())
     }
     fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError> {
         let mut s = self.inner.lock().unwrap();
-        let content = s.files.get(from).and_then(|f| f.get(file)).cloned().unwrap_or_default();
-        s.files.entry(to.into()).or_default().insert(file.into(), content);
+        let content = s.files.get(&(from.to_string(), file.to_string())).cloned().unwrap_or_default();
+        s.files.insert((to.to_string(), file.to_string()), content);
         s.saved += 1;
         Ok(())
     }

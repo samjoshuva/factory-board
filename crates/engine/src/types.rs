@@ -701,6 +701,9 @@ pub struct CardPage {
     /// Set while the card waits for a person to deliver it by saving to a folder.
     #[serde(default)]
     pub save_delivery: Option<SaveDelivery>,
+    /// At an approval: the files the phases since the last approval named as their evidence.
+    #[serde(default)]
+    pub proof_files: Vec<PhaseProofFile>,
 }
 
 /// A delivery that saves to a folder, as shown on the card.
@@ -709,6 +712,20 @@ pub struct SaveDelivery {
     pub phase: Phase,
     /// The folder a person chose for this phase, if they have.
     pub folder: Option<String>,
+}
+
+/// One file a phase named as its evidence, read from the Card's own folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseProofFile {
+    pub phase: Phase,
+    /// The name as the phase wrote it, relative to the Card's folder.
+    pub name: String,
+    /// The file is not in the Card's folder.
+    pub missing: bool,
+    /// What the file says (cut at 64 KB); `None` when it is missing.
+    pub text: Option<String>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// A phase only a person can do, as shown on the card.
@@ -921,6 +938,23 @@ pub struct PhaseEdit {
     /// The phase's position in its Workflow.
     pub phase: usize,
     pub change: PhaseChange,
+}
+
+/// A change to the shape of one Workflow: which phases it has and in what order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeEdit {
+    pub workflow: String,
+    pub change: ShapeChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum ShapeChange {
+    /// A new phase of this Step type at position `at` (the end, but before a closing delivery, when absent).
+    Add { step: crate::workflow::StepType, at: Option<usize> },
+    Remove { phase: usize },
+    /// Take the phase at `from` and put it at position `to` (counted after it is taken out).
+    Move { from: usize, to: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

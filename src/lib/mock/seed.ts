@@ -6,6 +6,7 @@ import type {
   GatedPath,
   PendingApproval,
   Phase,
+  PhaseProofFile,
   Plan,
   ProvingRecord,
   PullRequest,
@@ -35,6 +36,8 @@ export interface Rec {
   /** Its delivery saves to a folder; `saveFolder` is the one a person chose, if any. */
   savesToFolder?: boolean;
   saveFolder?: string | null;
+  /** Files the phases named as evidence, shown at the approval. */
+  proofFiles?: PhaseProofFile[];
   carries: number[];
   parent: number | null;
 }
@@ -322,6 +325,10 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(13, "ticket", "review", "idle", "Empty-state copy for the Specs page", ago(2, 8)), {
       parent: 3,
+      proofFiles: [
+        { phase: "Building", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
+        { phase: "Building", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },
+      ],
       criteria: [crit(1, "An empty Specs page names one next action", "proved", "https://example.com/proof/13/specs.png")],
       timeline: [
         entry(ago(2, 8), { type: "captured" }, "Captured: Empty-state copy for the Specs page"),
@@ -553,5 +560,6 @@ export function pageOf(r: Rec): CardPage {
     task: null,
     test_workflow: r.testWorkflow ?? null,
     save_delivery: r.savesToFolder && r.card.phase === "Review" ? { phase: "Save", folder: r.saveFolder ?? null } : null,
+    proof_files: r.proofFiles ?? [],
   };
 }
