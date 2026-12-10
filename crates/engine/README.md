@@ -692,3 +692,16 @@ Checks named by their command, and a failure sends the card back like any failed
 when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
 reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
 with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
+
+## Share and import a Workflow (`workflow_share.rs`)
+
+`Engine::export_workflow(repo, name)` returns one Workflow as a stand-alone workflow file (a base is folded in; the file's
+`default` is that Workflow). `Engine::preview_workflow_import(repo, text)` reads a file without writing and returns every
+phase with its commands, whether the name is taken, which labels clash (and with whom), and `problems` (does not parse, the
+board cannot run it: the same `parse` and `not_runnable` floor as saving; or the file holds more than one Workflow).
+`Command::ImportWorkflow { repo, text, name, without_labels }` appends the Workflow to `workflow.toml` (starting from the
+built-in file when the repo has none) and emits `WorkflowImported`. It never overwrites: a taken name (after `name`
+renames it) or a label in use (unless `without_labels`) is refused with nothing written. Commands arrive unapproved
+(`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by phase
+name and exact command, so a command a person already approved under the same phase name shows as approved. Tests:
+`tests/workflow_share.rs`.

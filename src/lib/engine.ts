@@ -154,6 +154,20 @@ export interface PhaseCommands {
   commands: CommandToApprove[];
 }
 
+/** What importing a shared Workflow file would do, read without writing anything. */
+export interface WorkflowImportPreview {
+  /** The Workflow's name in the file, when it has exactly one. */
+  workflow: string | null;
+  labels: string[];
+  /** Every phase with every command it would run once a person approves it. */
+  phases: { phase: string; step: StepType; commands: string[] }[];
+  /** A Workflow of that name already exists in this project. */
+  name_taken: boolean;
+  label_conflicts: { label: string; workflow: string }[];
+  /** Why the file cannot be imported at all (does not parse, or the board cannot run it). */
+  problems: string[];
+}
+
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
 export interface ConfigFile {
   text: string;
@@ -547,6 +561,13 @@ const tauriEngine = {
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
   approveCommands: (repo: string, phase: string, commands: string[]) =>
     invoke("dispatch", { command: { type: "approve_commands", repo, phase, commands } }),
+  /** One Workflow as a file to give to another team. */
+  exportWorkflow: (folder: string, workflow: string) => invoke<string>("export_workflow", { folder, workflow }),
+  /** What importing this file would do. Writes nothing. */
+  previewWorkflowImport: (folder: string, text: string) => invoke<WorkflowImportPreview>("preview_workflow_import", { folder, text }),
+  /** Add a shared Workflow to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
+  importWorkflow: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
+    invoke("dispatch", { command: { type: "import_workflow", repo, text, name, without_labels: withoutLabels } }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),

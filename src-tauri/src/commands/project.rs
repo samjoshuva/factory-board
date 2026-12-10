@@ -125,6 +125,16 @@ pub fn open_in_browser(url: String) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
+pub fn export_workflow(engine: State<AppEngine>, folder: String, workflow: String) -> Result<String, String> {
+    engine.lock().export_workflow(folder.trim(), &workflow).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn preview_workflow_import(engine: State<AppEngine>, folder: String, text: String) -> factory_board_engine::WorkflowImportPreview {
+    engine.lock().preview_workflow_import(folder.trim(), &text)
+}
+
+#[tauri::command(async)]
 pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
     engine.lock().command_approvals(folder.trim())
 }

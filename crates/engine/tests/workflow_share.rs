@@ -1,0 +1,171 @@
+//! Sharing a Workflow as a file and importing one: the receiving team sees every phase and command
+//! first, nothing is overwritten, the safety floor holds, and imported commands wait for a person.
+
+use factory_board_engine::fakes::Fakes;
+use factory_board_engine::ports::RepoFiles;
+use factory_board_engine::{Command, Engine};
+
+const REPO: &str = "/repo";
+
+const WORKFLOW: &str = r#"
+version = 1
+default = "writing"
+
+[workflows.writing]
+labels = ["essay"]
+
+[[workflows.writing.phases]]
+name = "Draft"
+step = "agent"
+
+[[workflows.writing.phases]]
+name = "Check"
+step = "checks"
+commands = ["wc -w draft.md"]
+
+[[workflows.writing.phases]]
+name = "Sign off"
+step = "approval"
+
+[[workflows.writing.phases]]
+name = "Publish"
+step = "deliver"
+commands = ["./publish.sh draft.md"]
+"#;
+
+fn engine_with(text: Option<&str>) -> (Fakes, Engine) {
+    let fakes = Fakes::new();
+    fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
+    if let Some(t) = text {
+        fakes.repo.put("workflow.toml", t);
+    }
+    let engine = Engine::new(fakes.ports(100)).unwrap();
+    (fakes, engine)
+}
+
+fn import(engine: &mut Engine, text: &str, name: Option<&str>, without_labels: bool) -> Result<(), String> {
+    engine
+        .dispatch(Command::ImportWorkflow { repo: REPO.into(), text: text.into(), name: name.map(Into::into), without_labels })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// The shared file of `writing`, as another team would receive it.
+fn shared() -> String {
+    let (_f, engine) = engine_with(Some(WORKFLOW));
+    engine.export_workflow(REPO, "writing").unwrap()
+}
+
+#[test]
+fn an_exported_workflow_is_a_file_that_stands_alone() {
+    let text = shared();
+    let (_f, receiver) = engine_with(None);
+    let preview = receiver.preview_workflow_import(REPO, &text);
+    assert!(preview.problems.is_empty(), "{:?}", preview.problems);
+    assert_eq!(preview.workflow.as_deref(), Some("writing"));
+    assert_eq!(preview.labels, vec!["essay"]);
+    let names: Vec<&str> = preview.phases.iter().map(|p| p.phase.as_str()).collect();
+    assert_eq!(names, ["Draft", "Check", "Sign off", "Publish"]);
+    assert_eq!(preview.phases[1].commands, vec!["wc -w draft.md"]);
+    assert_eq!(preview.phases[3].commands, vec!["./publish.sh draft.md"]);
+}
+
+#[test]
+fn exporting_a_workflow_that_does_not_exist_says_so() {
+    let (_f, engine) = engine_with(Some(WORKFLOW));
+    let why = engine.export_workflow(REPO, "nope").unwrap_err().to_string();
+    assert!(why.contains("nope") && why.contains("Fix"), "{why}");
+}
+
+#[test]
+fn previewing_writes_nothing() {
+    let (fakes, receiver) = engine_with(None);
+    receiver.preview_workflow_import(REPO, &shared());
+    assert_eq!(fakes.repo.read(REPO, "workflow.toml").unwrap(), None);
+}
+
+#[test]
+fn an_import_adds_the_workflow_and_its_commands_wait_for_approval() {
+    let (fakes, mut receiver) = engine_with(None);
+    import(&mut receiver, &shared(), None, false).unwrap();
+    assert!(fakes.repo.read(REPO, "workflow.toml").unwrap().unwrap().contains("[workflows.writing]"));
+    // The receiving team's own workflow is still there.
+    let outline = receiver.workflow_outline(REPO);
+    let names: Vec<&str> = outline.workflows.iter().map(|w| w.name.as_str()).collect();
+    assert!(names.contains(&"writing") && names.contains(&"software"), "{names:?}");
+    let pending = receiver.command_approvals(REPO);
+    assert_eq!(pending.len(), 2);
+    assert!(pending.iter().all(|p| p.commands.iter().all(|c| !c.approved)));
+    assert!(receiver.state().command_approvals.is_empty());
+}
+
+#[test]
+fn a_name_already_in_use_is_reported_not_overwritten() {
+    let (fakes, mut receiver) = engine_with(Some(WORKFLOW));
+    let before = fakes.repo.read(REPO, "workflow.toml").unwrap();
+    let text = shared().replace("\"./publish.sh draft.md\"", "\"./other.sh\"");
+    assert!(receiver.preview_workflow_import(REPO, &text).name_taken);
+    let why = import(&mut receiver, &text, None, false).unwrap_err();
+    assert!(why.contains("writing") && why.contains("already"), "{why}");
+    assert_eq!(fakes.repo.read(REPO, "workflow.toml").unwrap(), before);
+    // Under another name it comes in.
+    import(&mut receiver, &text, Some("writing 2"), true).unwrap();
+    assert!(receiver.workflow_outline(REPO).workflows.iter().any(|w| w.name == "writing 2"));
+}
+
+#[test]
+fn a_label_already_in_use_is_reported() {
+    let (_f, mut receiver) = engine_with(Some(WORKFLOW));
+    let text = shared();
+    let preview = receiver.preview_workflow_import(REPO, &text);
+    assert_eq!(preview.label_conflicts.len(), 1);
+    assert_eq!(preview.label_conflicts[0].label, "essay");
+    assert_eq!(preview.label_conflicts[0].workflow, "writing");
+    let why = import(&mut receiver, &text, Some("essays"), false).unwrap_err();
+    assert!(why.contains("essay") && why.contains("writing"), "{why}");
+    import(&mut receiver, &text, Some("essays"), true).unwrap();
+}
+
+#[test]
+fn an_import_that_lowers_the_safety_floor_is_refused() {
+    // A delivery with no approval before it would skip a person.
+    let text = r#"
+version = 1
+default = "quick"
+
+[workflows.quick]
+
+[[workflows.quick.phases]]
+name = "Do"
+step = "agent"
+
+[[workflows.quick.phases]]
+name = "Ship"
+step = "deliver"
+commands = ["./ship.sh"]
+"#;
+    let (fakes, mut receiver) = engine_with(None);
+    let preview = receiver.preview_workflow_import(REPO, text);
+    assert!(preview.problems.join("\n").contains("skip a person"), "{:?}", preview.problems);
+    let why = import(&mut receiver, text, None, false).unwrap_err();
+    assert!(why.contains("skip a person"), "{why}");
+    assert_eq!(fakes.repo.read(REPO, "workflow.toml").unwrap(), None);
+}
+
+#[test]
+fn a_file_that_does_not_parse_is_refused_with_why() {
+    let (_f, mut receiver) = engine_with(None);
+    let why = import(&mut receiver, "this is not a workflow", None, false).unwrap_err();
+    assert!(why.contains("Fix"), "{why}");
+}
+
+#[test]
+fn a_file_with_several_workflows_is_refused() {
+    let (_f, mut receiver) = engine_with(None);
+    let two = WORKFLOW.replace(
+        "default = \"writing\"",
+        "default = \"writing\"\n\n[workflows.two]\n[[workflows.two.phases]]\nname = \"A\"\nstep = \"agent\"\n",
+    );
+    let why = import(&mut receiver, &two, None, false).unwrap_err();
+    assert!(why.contains("one Workflow"), "{why}");
+}

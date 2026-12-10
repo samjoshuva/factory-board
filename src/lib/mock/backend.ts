@@ -19,6 +19,7 @@ import type {
   PhaseSummary,
   PhaseCommands,
   WorkflowOutline,
+  WorkflowImportPreview,
   PhaseChange,
   ShapeChange,
   PhaseField,
@@ -1128,6 +1129,67 @@ export function createMock() {
       }
       for (const c of commands) approvedCommands.add(`${phase}\n${c}`);
       return delay([{ type: "commands_approved", phase, commands }], 60);
+    },
+    exportWorkflow: async (_folder, workflow) => {
+      const text = workflowFile ?? defaultWorkflowFull();
+      const mine = (l: string) => l === `[workflows.${workflow}]` || l.startsWith(`[[workflows.${workflow}.`);
+      const out: string[] = [];
+      let keep = false;
+      for (const raw of text.split("\n")) {
+        const l = raw.trim();
+        if (l.startsWith("[")) keep = mine(l);
+        if (keep) out.push(raw);
+      }
+      if (!out.length) throw new Error(`this project has no workflow "${workflow}". Fix: pick one from the Workflow view.`);
+      return delay(`version = 1\ndefault = "${workflow}"\n\n${out.join("\n").trim()}\n`, 40);
+    },
+    previewWorkflowImport: async (_folder, text): Promise<WorkflowImportPreview> => {
+      const mineText = workflowFile ?? defaultWorkflowFull();
+      const mine = outlineOf(mineText).workflows;
+      const theirs = outlineOf(text).workflows;
+      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [] };
+      if (!/^\s*version\s*=\s*1\s*$/m.test(text) || theirs.length === 0) {
+        return delay({ ...empty, problems: ["this is not a workflow file. Fix: choose a file saved with Share."] }, 30);
+      }
+      if (theirs.length > 1) {
+        return delay({ ...empty, problems: [`the file holds ${theirs.length} workflows. Fix: a shared file holds one Workflow; share them one at a time.`] }, 30);
+      }
+      const w = theirs[0];
+      const problems: string[] = [];
+      w.phases.forEach((p, i) => {
+        if (p.step === "deliver" && w.phases[i - 1]?.step !== "approval")
+          problems.push(`workflow "${w.name}", phase "${p.name}": a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.`);
+      });
+      const cmds = commandsOf(text);
+      return delay(
+        {
+          workflow: w.name,
+          labels: w.labels,
+          phases: w.phases.map((p) => ({ phase: p.name, step: p.step, commands: cmds.find((c) => c.phase === p.name)?.commands.map((c) => c.command) ?? [] })),
+          name_taken: mine.some((m) => m.name === w.name),
+          label_conflicts: w.labels.flatMap((label) => {
+            const owner = mine.find((m) => m.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
+            return owner ? [{ label, workflow: owner.name }] : [];
+          }),
+          problems,
+        },
+        40,
+      );
+    },
+    importWorkflow: async (_repo, text, name, withoutLabels) => {
+      const preview = await engine.previewWorkflowImport("", text);
+      if (preview.problems.length) throw new Error(preview.problems.join("\n"));
+      const target = name?.trim() || preview.workflow!;
+      if (outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.some((w) => w.name === target))
+        throw new Error(`a workflow named "${target}" already exists in this project. Fix: import it under another name; nothing was changed.`);
+      if (!withoutLabels && preview.label_conflicts.length)
+        throw new Error(
+          `${preview.label_conflicts.map((c) => `label "${c.label}" is already used by workflow "${c.workflow}"`).join("; ")}. Fix: import it without its labels; nothing was changed.`,
+        );
+      let body = text.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`workflows.${preview.workflow}`, `workflows.${target}`);
+      if (withoutLabels) body = body.replace(/^labels\s*=.*\n/m, "");
+      workflowFile = `${(workflowFile ?? defaultWorkflowFull()).trimEnd()}\n\n${body.trim()}\n`;
+      return delay([{ type: "workflow_imported", repo: _repo, workflow: target }], 60);
     },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
