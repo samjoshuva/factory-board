@@ -135,6 +135,12 @@ reason goes into that phase's next run) and how often before the card stops as N
 project's `[limits] retries`; a `back_to` that is later or unknown is refused when the file is read. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
 `Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
 
+`Engine::workflow_outline(repo) -> WorkflowOutline` is the read accessor for showing Workflows as a list of phases
+(name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
+`project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
+that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
+Tests: `tests/workflow_outline.rs`.
+
 ## Testing rule
 
 Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `project_config`, `timeline`, `kanban`, `morning_review`, `specs`, `pending_comments`, `proof_file`) with the fakes (see `tests/scenarios.rs`). Do not

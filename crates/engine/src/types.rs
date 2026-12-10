@@ -735,6 +735,43 @@ pub struct ConfigFile {
     pub on_disk: bool,
 }
 
+/// A Project's Workflows as a list of phases, for reading. Built from the file the board runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowOutline {
+    /// False when the repo has no `workflow.toml` and these are the built-in Workflow.
+    pub on_disk: bool,
+    /// By name. Empty when the file cannot be read; `problems` then says why.
+    pub workflows: Vec<WorkflowSummary>,
+    /// Everything wrong with the file, in plain words.
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowSummary {
+    pub name: String,
+    /// The Workflow a Card takes when no label picks another.
+    pub is_default: bool,
+    /// A Card with one of these labels takes this Workflow.
+    pub labels: Vec<String>,
+    pub phases: Vec<PhaseSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseSummary {
+    pub name: String,
+    pub step: crate::workflow::StepType,
+    /// Whether a person must say so before the card leaves.
+    pub waits: bool,
+    /// Where a failure goes; none means it stops and asks.
+    pub on_fail: Option<FailRoute>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailRoute {
+    pub back_to: String,
+    pub retries: Option<u32>,
+}
+
 /// Everything a client can ask the engine to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
