@@ -84,6 +84,18 @@ fn phase(engine: &Engine) -> (Phase, Status) {
 }
 
 #[test]
+fn a_clean_build_moves_to_proving_and_is_ready_to_check() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[]);
+    // Not in Building any more: there is nothing to follow up.
+    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::Building, by: Mover::Founder }).unwrap();
+    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_some());
+    assert_eq!(phase(&engine), (Phase::Proving, Status::Running));
+}
+
+#[test]
 fn proving_runs_the_checks_in_order_and_stores_each_result_with_its_log() {
     let fakes = Fakes::new();
     fakes.worktrees.script_check("cargo test", true, "test result: ok. 12 passed");

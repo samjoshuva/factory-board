@@ -382,6 +382,24 @@ fn morning_review(engine: State<AppEngine>) -> MorningReview {
     engine.0.lock().unwrap().morning_review()
 }
 
+/// Record a finished build, then start Proving on it if it ended cleanly.
+fn after_run(app: &AppHandle, events: Vec<Event>, card: u64, repo: &str) {
+    for e in events {
+        publish(app, &e);
+    }
+    let engine = app.state::<AppEngine>();
+    let next = engine.0.lock().unwrap().prepare_follow_up(card, repo);
+    // A refusal (no project file, say) leaves the card in Proving, where "Run proving" says why.
+    let Ok(Some(prepared)) = next else { return };
+    let report = prepared.execute(&mut |e| {
+        publish(app, &e);
+    });
+    let finished = engine.0.lock().unwrap().finish_proving(&prepared, report);
+    for e in finished.unwrap_or_default() {
+        publish(app, &e);
+    }
+}
+
 /// Start (or resume) a card's agent run in the background. The engine is held only to check
 /// and mark the card running, and again to record the outcome, so the board stays usable
 /// while the agent works. Live progress goes to the UI as `run-event` events.
@@ -407,9 +425,7 @@ fn start_run(
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
         if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
+            after_run(&app, events, card, &repo);
         }
     });
     Ok(())
@@ -462,7 +478,7 @@ fn run_retro(app: AppHandle, engine: State<AppEngine>, repo: String, only_if_due
 /// events arrive on `run-event`, and it goes through Proving, review and one pull request.
 #[tauri::command]
 fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, repo: String) -> Result<(), String> {
-    let (_ticket, prepared) = engine.0.lock().unwrap().prepare_ship(retro, &repo).map_err(|e| e.to_string())?;
+    let (ticket, prepared) = engine.0.lock().unwrap().prepare_ship(retro, &repo).map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let report = prepared.execute(&mut |e| {
             publish(&app, &e);
@@ -470,9 +486,7 @@ fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, repo
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
         if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
+            after_run(&app, events, ticket, &repo);
         }
     });
     Ok(())
@@ -522,6 +536,7 @@ fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Result
         let Ok(prepared) = engine.prepare_run(card, &repo, None, false) else { continue };
         started.push(card);
         let app = app.clone();
+        let repo = repo.clone();
         std::thread::spawn(move || {
             let report = prepared.execute(&mut |e| {
                 publish(&app, &e);
@@ -529,9 +544,7 @@ fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Result
             let engine = app.state::<AppEngine>();
             let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
             if let Ok(events) = finished {
-                for e in events {
-                    publish(&app, &e);
-                }
+                after_run(&app, events, card, &repo);
             }
         });
     }
@@ -560,9 +573,7 @@ fn decide_gate(
         let engine = app.state::<AppEngine>();
         let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
         if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
+            after_run(&app, events, card, &repo);
         }
     });
     Ok(())

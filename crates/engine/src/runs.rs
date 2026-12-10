@@ -491,6 +491,23 @@ impl Engine {
         Ok(events)
     }
 
+    /// What follows a build that finished cleanly: the card moves to Proving and its Checks are
+    /// prepared to run. Autopilot does the same on its next tick; this is for a build the founder
+    /// started. Does nothing (`None`) unless the card is idle in Building after a completed run.
+    pub fn prepare_follow_up(&mut self, card: CardId, repo: &str) -> Result<Option<crate::PreparedProving>, EngineError> {
+        let finished = self
+            .state
+            .cards
+            .iter()
+            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
+        if !finished {
+            return Ok(None);
+        }
+        self.dispatch(crate::Command::MoveCard { card, to: Phase::Proving, by: crate::Mover::Agent })?;
+        self.prepare_proving(card, repo).map(Some)
+    }
+
     /// All three steps in one go, for `Command::StartRun` and `Command::ResumeRun`.
     pub(crate) fn run_blocking(
         &mut self,
