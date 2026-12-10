@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, CheckCheck, Hand, Hourglass, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented";
@@ -103,7 +103,7 @@ function KanbanCard({ card, compact, waitingAt }: { card: Card; compact: boolean
 }
 
 export function Kanban() {
-  const { kanban, error, refresh, moveToColumn } = useBoard();
+  const { kanban, error, refresh, moveToColumn, chooseWorkflow } = useBoard();
   const { activityOpen, toggleActivity } = useUi();
   const [density, setDensity] = useDensity();
   const [search, setSearch] = useState("");
@@ -142,6 +142,20 @@ export function Kanban() {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
         <h1 className="text-xl font-semibold">Kanban</h1>
+        {kanban && kanban.workflows.length > 1 && (
+          <Select value={kanban.workflow} onValueChange={chooseWorkflow}>
+            <SelectTrigger aria-label="Workflow" className="h-8 w-36 lg:w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {kanban.workflows.map((name) => (
+                <SelectItem key={name} value={name}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <span className="hidden font-mono text-xs tabular-nums text-muted-foreground lg:inline">{kanban ? `${total} cards` : ""}</span>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -217,6 +231,19 @@ export function Kanban() {
           <Activity />
         </IconButton>
       </header>
+
+      {kanban && kanban.conflicts.length > 0 && (
+        <ul className="flex flex-col gap-1 border-b border-status-warning-border bg-status-warning-muted px-4 py-2 text-sm text-status-warning-fg sm:px-6" aria-label="Cards the board cannot place">
+          {kanban.conflicts.map((c) => (
+            <li key={c.card} className="flex items-start gap-2">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span>
+                <CardNumber id={c.card} /> stays in the Inbox: {c.reason}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {error && !kanban ? (
         <div className="p-6">

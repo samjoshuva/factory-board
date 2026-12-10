@@ -222,8 +222,22 @@ impl Engine {
     /// its phase's column, after the running ones, in the order it will start. Specs are not
     /// cards in a column.
     pub fn kanban(&self) -> Kanban {
-        let cards = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
-        let defs = self.column_defs();
+        self.kanban_of("")
+    }
+
+    /// The Kanban of the Workflow called `workflow`, with only its own cards; the default
+    /// Workflow's when there is none of that name. A card the board cannot place (its labels match
+    /// two Workflows) shows in every Workflow's Inbox.
+    pub fn kanban_of(&self, workflow: &str) -> Kanban {
+        let default = self.default_flow_name();
+        let mut workflows: Vec<String> = self.state.workflows.keys().filter(|n| **n != default).cloned().collect();
+        workflows.insert(0, default.clone());
+        let name = if workflows.iter().any(|n| n == workflow) { workflow.to_string() } else { default };
+        let conflicts = self.label_conflicts();
+        let all = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
+        let mine = |c: &Card| self.flow_name_of(c.id) == name || conflicts.iter().any(|x| x.card == c.id);
+        let cards = || all().filter(|c| mine(c));
+        let defs = self.column_defs_for(&name);
         let queue = crate::plans::ordered_waiting(&self.state);
         let columns = defs
             .iter()
@@ -232,13 +246,14 @@ impl Engine {
                 let here = |c: &&Card| self.column_of(&defs, c) == i;
                 let queued = |c: &Card| self.state.stage_of(c) == Stage::Queued;
                 let mut cards: Vec<Card> = cards().filter(here).filter(|c| !queued(c)).cloned().collect();
-                let waiting: Vec<Card> = queue.iter().filter(|c| here(&c) && queued(c)).cloned().collect();
+                let waiting: Vec<Card> = queue.iter().filter(|c| here(&c) && queued(c) && mine(c)).cloned().collect();
                 let waiting_ids = waiting.iter().map(|c| c.id).collect();
                 cards.extend(waiting);
                 KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
             })
             .collect();
-        Kanban { columns, need_you: cards().filter(|c| c.status == Status::NeedsYou).count() }
+        let need_you = all().filter(|c| c.status == Status::NeedsYou).count();
+        Kanban { workflow: name, workflows, columns, need_you, conflicts }
     }
 
     /// A card's timeline, oldest first.
@@ -508,6 +523,9 @@ impl Engine {
                 Ok(vec![Event::GateDecided { card, decision }])
             }
             Command::MoveCard { card, to, by } => {
+                if let Some(reason) = self.label_conflict(card).filter(|_| !to.is_inbox()) {
+                    return Err(EngineError::Invalid(reason));
+                }
                 let at = self.ports.clock.now_unix();
                 let unproved = crate::proving::unproved_criteria(next, card);
                 let has_pr = crate::pr::pull_request_of(next, card).is_some();
@@ -751,7 +769,7 @@ impl Engine {
                 Ok(vec![Event::CardCapsSet { card }])
             }
             Command::MoveToColumn { card, column, by } => {
-                let defs = self.column_defs();
+                let defs = self.column_defs_for(&self.flow_name_of(card));
                 let Some(def) = defs.get(column) else {
                     return Err(EngineError::Invalid(format!("there is no column {column}. Fix: choose one from the board.")));
                 };
@@ -836,6 +854,9 @@ impl Engine {
                 let is_idea = next.cards.iter().any(|c| c.id == card && c.kind == CardKind::Idea);
                 if !is_idea {
                     return Err(EngineError::Invalid("only an idea can be promoted".into()));
+                }
+                if let Some(reason) = self.label_conflict(card) {
+                    return Err(EngineError::Invalid(reason));
                 }
                 // The issue may already carry an "Acceptance criteria" list: use it when none are given.
                 let existing = next.github.issues.get(&card).map(|m| parse_criteria(&m.body)).unwrap_or_default();

@@ -262,19 +262,32 @@ impl Engine {
         state.workflows.get(workflow::DEFAULT_WORKFLOW_NAME).or_else(|| state.workflows.values().next())
     }
 
-    /// The Kanban columns: Inbox, the project's default Workflow's phases, then Done.
-    pub(crate) fn column_defs(&self) -> Vec<ColumnDef> {
-        let file = self
-            .project_workflows(self.project_folder.as_deref().unwrap_or(""))
+    /// The project's workflow file as the board reads it now, else the built-in one.
+    pub(crate) fn workflow_file(&self) -> Option<workflow::WorkflowFile> {
+        self.project_workflows(self.project_folder.as_deref().unwrap_or(""))
             .ok()
-            .or_else(|| workflow::parse(workflow::DEFAULT_WORKFLOW).ok());
-        let phases = file
+            .or_else(|| workflow::parse(workflow::DEFAULT_WORKFLOW).ok())
+    }
+
+    /// The name of the Workflow the Kanban shows when none is chosen.
+    pub(crate) fn default_flow_name(&self) -> String {
+        self.workflow_file()
+            .map(|f| f.default)
+            .or_else(|| self.state.workflows.keys().next().cloned())
+            .unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string())
+    }
+
+    /// The Kanban columns of the Workflow called `name` (the default when there is none of that
+    /// name): Inbox, its phases, then Done.
+    pub(crate) fn column_defs_for(&self, name: &str) -> Vec<ColumnDef> {
+        let file = self.workflow_file();
+        let flow = file
             .as_ref()
-            .and_then(|f| f.workflows.get(&f.default))
-            .or_else(|| self.default_flow())
-            .map(|w| w.phases.clone())
-            .unwrap_or_default();
-        let plan = file_plan(file.as_ref().and_then(|f| f.workflows.get(&f.default)).or_else(|| self.default_flow()));
+            .and_then(|f| f.workflows.get(name).or_else(|| f.workflows.get(&f.default)))
+            .or_else(|| self.state.workflows.get(name))
+            .or_else(|| self.default_flow());
+        let phases = flow.map(|w| w.phases.clone()).unwrap_or_default();
+        let plan = file_plan(flow);
         let mut out = vec![ColumnDef { name: Phase::INBOX.into(), step: None, plan: false }];
         out.extend(phases.iter().enumerate().map(|(i, p)| ColumnDef {
             name: p.name.clone(),
@@ -283,6 +296,31 @@ impl Engine {
         }));
         out.push(ColumnDef { name: Phase::DONE.into(), step: None, plan: false });
         out
+    }
+
+    /// The Workflow a card follows: where it was placed, else the default.
+    pub(crate) fn flow_name_of(&self, card: crate::CardId) -> String {
+        self.state.placements.get(&card).map(|p| p.workflow.clone()).unwrap_or_else(|| self.default_flow_name())
+    }
+
+    /// Inbox cards whose labels match more than one Workflow. They cannot leave the Inbox until
+    /// a label is removed, and show on every Workflow's board so they are not lost.
+    pub(crate) fn label_conflicts(&self) -> Vec<crate::LabelConflict> {
+        let Some(file) = self.workflow_file() else { return vec![] };
+        self.state
+            .cards
+            .iter()
+            .filter(|c| c.phase.is_inbox())
+            .filter_map(|c| {
+                let labels = self.state.github.issues.get(&c.id)?.labels.as_slice();
+                file.for_labels(labels).err().map(|reason| crate::LabelConflict { card: c.id, reason })
+            })
+            .collect()
+    }
+
+    /// Why this card may not leave the Inbox: its labels match more than one Workflow.
+    pub(crate) fn label_conflict(&self, card: crate::CardId) -> Option<String> {
+        self.label_conflicts().into_iter().find(|c| c.card == card).map(|c| c.reason)
     }
 
     /// The column a card shows in: its phase's, else the first with the same step type, else Inbox.

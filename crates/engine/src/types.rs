@@ -616,8 +616,26 @@ pub struct KanbanColumn {
 /// The Kanban view: Inbox, the Workflow's phases and Done, in order, and how many cards need the founder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kanban {
+    /// The Workflow these columns belong to.
+    #[serde(default)]
+    pub workflow: String,
+    /// Every Workflow the project has: the default first, then the rest by name.
+    #[serde(default)]
+    pub workflows: Vec<String>,
     pub columns: Vec<KanbanColumn>,
+    /// How many cards, across every Workflow, need the founder.
     pub need_you: usize,
+    /// Inbox cards the board cannot place; they show in every Workflow's Inbox.
+    #[serde(default)]
+    pub conflicts: Vec<LabelConflict>,
+}
+
+/// An Inbox card whose labels match more than one Workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelConflict {
+    pub card: CardId,
+    /// Names both Workflows and the fix.
+    pub reason: String,
 }
 
 /// Everything the card page shows for one card.

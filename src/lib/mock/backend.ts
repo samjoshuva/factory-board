@@ -105,6 +105,19 @@ export function createMock() {
     const shape = found.map((f) => f.step).join();
     return shape === "agent,agent,checks,approval,deliver" ? found : fallback;
   };
+  // `?demo=workflows` adds a second Workflow ("docs") with its own columns and cards, and one card
+  // whose labels match both Workflows (refused, but visible in every Inbox).
+  const demoWorkflows = new URLSearchParams(location.search).get("demo") === "workflows";
+  const docsCards = new Set<number>();
+  const conflictCards = new Set<number>();
+  const DOCS_COLUMNS: { name: string; step: StepType | null; plan: boolean; phase: string }[] = [
+    { name: "Inbox", step: null, plan: false, phase: "Inbox" },
+    { name: "Draft", step: "agent", plan: false, phase: "Draft" },
+    { name: "Sign off", step: "approval", plan: false, phase: "Sign off" },
+    { name: "Done", step: null, plan: false, phase: "Done" },
+  ];
+  const CONFLICT_REASON =
+    'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
   /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
   const defaultWorkflowFull = (): string => {
     const software =
@@ -176,7 +189,10 @@ export function createMock() {
   /** The demo's place for a card, from its phase name and whether it waits. */
   /** Names a started card still holds from an older version of the file, and the place they stood for. */
   const retired = new Map<string, Place>();
-  const ph = (c: Pick<Card, "phase" | "waiting">): Place => {
+  const ph = (c: Pick<Card, "id" | "phase" | "waiting">): Place => {
+    if (docsCards.has(c.id) || conflictCards.has(c.id)) {
+      return c.phase === "Inbox" ? "inbox" : c.phase === "Draft" ? "building" : c.phase === "Sign off" ? "review" : "shipped";
+    }
     if (c.waiting) return "ready";
     return columnDefs().find((d) => d.name === c.phase)?.place ?? retired.get(c.phase) ?? "inbox";
   };
@@ -249,6 +265,16 @@ export function createMock() {
     return r;
   };
   const cards = () => [...recs.values()].map((r) => r.card);
+  if (demoWorkflows) {
+    const writing = create({ title: "Write the onboarding guide", kind: "idea", status: "idle", phase: "inbox" });
+    const drafting = create({ title: "Draft the release notes", kind: "idea", status: "idle", phase: "inbox" });
+    drafting.card.phase = "Draft";
+    const review = create({ title: "Edit the pricing page copy", kind: "idea", status: "idle", phase: "inbox" });
+    review.card.phase = "Sign off";
+    const both = create({ title: "Tidy the changelog", kind: "idea", status: "idle", phase: "inbox" });
+    [writing, drafting, review].forEach((r) => docsCards.add(r.card.id));
+    conflictCards.add(both.card.id);
+  }
 
   // A running card keeps reporting progress, so the activity panel has something live to show.
   const progress = [
@@ -860,14 +886,36 @@ export function createMock() {
       return delay(undefined);
     },
     morningReview: async () => delay(review(), 120),
-    kanban: async () => {
+    kanban: async (workflow) => {
+      const flows = demoWorkflows ? ["software", "docs"] : ["software"];
+      const name = workflow && flows.includes(workflow) ? workflow : "software";
       const all = cards();
+      const mine = all.filter((c) => conflictCards.has(c.id) || docsCards.has(c.id) === (name === "docs"));
+      const conflicts = [...conflictCards].map((card) => ({ card, reason: CONFLICT_REASON }));
+      if (name === "docs") {
+        return delay(
+          clone({
+            workflow: name,
+            workflows: flows,
+            columns: DOCS_COLUMNS.map((def, i) => ({
+              ...def,
+              cards: mine.filter((c) => (c.phase === "Done" ? i === DOCS_COLUMNS.length - 1 : c.phase === def.phase)),
+              waiting: [],
+            })),
+            need_you: all.filter((c) => c.status === "needs_you").length,
+            conflicts,
+          } satisfies Kanban),
+          120,
+        );
+      }
       const defs = columnDefs();
-      const waiting = readyOrder.map((id) => get(id).card).filter((c) => ph(c) === "ready");
+      const waiting = readyOrder.map((id) => get(id).card).filter((c) => ph(c) === "ready" && mine.includes(c));
       const k: Kanban = {
+        workflow: name,
+        workflows: flows,
         columns: defs.map((def, i) => {
           const isBuild = def.place === "building" && def.step !== null;
-          const here = all.filter((c) => (ph(c) === "shipped" ? i === defs.length - 1 : ph(c) !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
+          const here = mine.filter((c) => (ph(c) === "shipped" ? i === defs.length - 1 : ph(c) !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
           return {
             name: def.name,
             step: def.step,
@@ -878,12 +926,21 @@ export function createMock() {
           };
         }),
         need_you: all.filter((c) => c.status === "needs_you").length,
+        conflicts,
       };
       return delay(clone(k), 120);
     },
     timeline: async (card): Promise<TimelineEntry[]> => delay(clone(get(card).timeline), 40),
     moveCard: async (card, to) => {
       const r = get(card);
+      if (conflictCards.has(card)) throw new Error(CONFLICT_REASON.charAt(0).toUpperCase() + CONFLICT_REASON.slice(1));
+      if (docsCards.has(card)) {
+        const from = r.card.phase;
+        if (!DOCS_COLUMNS.some((d) => d.name === to)) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
+        r.card.phase = to;
+        log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
+        return delay(undefined, 60);
+      }
       const target = columnDefs().find((d) => d.name === to);
       if (!target) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
       const from = r.card.phase;
@@ -913,7 +970,7 @@ export function createMock() {
       return delay(undefined, 60);
     },
     moveToColumn: async (card, column) => {
-      const def = columnDefs()[column];
+      const def = (docsCards.has(card) ? DOCS_COLUMNS : columnDefs())[column];
       if (!def) throw new Error(`There is no column ${column}. Fix: choose one from the board.`);
       return engine.moveCard(card, def.name);
     },
