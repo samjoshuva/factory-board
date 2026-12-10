@@ -443,7 +443,26 @@ impl Engine {
                     }
                     return Ok(Pick::Again);
                 }
-                ProvingNeed::Failed => continue,
+                ProvingNeed::Failed => {
+                    // Stopped for the founder, and the project's Checks have since been edited
+                    // (a broken one fixed, say): the same build is worth proving again.
+                    let stopped = self.state.proving.get(&c.id).is_some_and(|p| p.stopped.is_some());
+                    if !stopped
+                        || c.status != Status::NeedsYou
+                        || slots == 0
+                        || pass.done.contains(&(c.id, "reprove"))
+                        || !self.checks_changed(c, config)
+                    {
+                        continue;
+                    }
+                    pass.done.insert((c.id, "reprove"));
+                    let mut next = self.state.clone();
+                    if let Some(card) = next.cards.iter_mut().find(|x| x.id == c.id) {
+                        card.status = Status::Idle;
+                    }
+                    self.commit(next)?;
+                    return self.start_proving(pass, c.id);
+                }
                 ProvingNeed::Run => {
                     if !self.todo(pass, c, "prove") || slots == 0 || self.state.runs.get(&c.id).and_then(|r| r.worktree.as_ref()).is_none() {
                         continue;
@@ -635,6 +654,22 @@ impl Engine {
         pass.events.push(Event::CardMoved { card, from, to: to.phase, by: Mover::Agent });
         self.commit(next)?;
         Ok(())
+    }
+
+    /// Whether the project's Checks differ from the ones the card's last Proving ran.
+    fn checks_changed(&self, c: &Card, config: &crate::config::ProjectConfig) -> bool {
+        let Some(phase) = self.state.flow_of(c).and_then(|f| f.phase(c.phase.as_str())) else { return false };
+        let Some(last) = self.state.proving.get(&c.id).and_then(|p| p.runs.last()) else { return false };
+        let database = self.state.runs.get(&c.id).and_then(|r| r.database.clone()).unwrap_or_default();
+        let now: Vec<String> = config
+            .checks
+            .iter()
+            .filter(|_| phase.project_checks)
+            .map(|k| k.command.as_str())
+            .chain(phase.commands.iter().map(String::as_str))
+            .map(|command| crate::runs::expand(command, c.id, &database))
+            .collect();
+        !last.checks.is_empty() && !now.iter().eq(last.checks.iter().map(|k| &k.command))
     }
 
     /// Whether autopilot may still do `step` for an idle card in this pass.

@@ -289,3 +289,21 @@ fn a_bun_repo_is_drafted_with_bun_and_no_check_runs_twice() {
     let commands: Vec<&str> = draft.text.lines().filter_map(|l| l.strip_prefix("command = ")).collect();
     assert_eq!(commands, ["\"bun run lint\"", "\"bun run build\"", "\"bun run --cwd apps/web build\""]);
 }
+
+#[test]
+fn a_ci_step_is_drafted_with_its_folder_and_plain_values_and_one_needing_a_service_is_left_out() {
+    let (_, mut engine) = engine_with(&[(
+        ".github/workflows/ci.yml",
+        "jobs:\n  site:\n    steps:\n      - run: bun run --cwd apps/site build\n        env:\n          PUBLIC_ORIGIN: https://app.example.com\n          API_KEY: abc\n      - name: Lint the api\n        working-directory: packages/api\n        run: bun run lint\n  db:\n    services:\n      postgres:\n        image: postgres\n    steps:\n      - run: bun run migrate:test\n",
+    )]);
+
+    let events = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
+
+    let Event::ConfigProposed { draft } = &events[0] else { panic!("expected a draft") };
+    let commands: Vec<&str> = draft.text.lines().filter_map(|l| l.strip_prefix("command = ")).collect();
+    assert_eq!(
+        commands,
+        ["\"PUBLIC_ORIGIN=https://app.example.com bun run --cwd apps/site build\"", "\"cd packages/api && bun run lint\""]
+    );
+    assert!(draft.notes.iter().any(|n| n.contains("migrate:test") && n.contains("service")), "{:?}", draft.notes);
+}

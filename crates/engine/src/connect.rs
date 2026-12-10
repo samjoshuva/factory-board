@@ -71,10 +71,8 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     workflows.sort();
     for wf in workflows.iter().filter(|w| w.ends_with(".yml") || w.ends_with(".yaml")) {
         let Some(text) = files.read(repo, &format!(".github/workflows/{wf}"))? else { continue };
-        for line in text.lines() {
-            let Some(cmd) = line.trim_start().trim_start_matches("- ").strip_prefix("run:") else { continue };
-            // Unwrap a YAML-quoted value only; a quote that closes an argument stays.
-            let cmd = unwrap_quotes(cmd.trim());
+        for step in ci_steps(&text) {
+            let cmd = step.run.as_str();
             if cmd.is_empty() || cmd.starts_with('|') || cmd.starts_with('>') {
                 continue;
             }
@@ -94,8 +92,26 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
                 notes.push(format!("Skipped a CI command in {wf}: {why}"));
                 continue;
             }
-            checks.push((slug(cmd), cmd.to_string()));
-            notes.push(format!("Added check \"{cmd}\" from {wf}."));
+            if step.needs_service {
+                notes.push(format!("Left out \"{cmd}\" from {wf}: its CI job starts a database or other service."));
+                continue;
+            }
+            if cmd.contains("${{") {
+                notes.push(format!("Left out \"{cmd}\" from {wf}: it uses a value only CI has."));
+                continue;
+            }
+            // Run it the way CI does: from the step's folder, with the step's plain values.
+            let mut full: String = step.env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
+            full.push_str(cmd);
+            if let Some(dir) = &step.dir {
+                full = format!("cd {dir} && {full}");
+            }
+            let name = match &step.dir {
+                Some(dir) => slug(&format!("{cmd} {dir}")),
+                None => slug(cmd),
+            };
+            notes.push(format!("Added check \"{full}\" from {wf}."));
+            checks.push((name, full));
         }
     }
     // A CI line that was skipped for a secret must not make the draft invalid, and a
@@ -193,6 +209,57 @@ fn covered_by_script<'a>(command: &str, scripts: &[(&'a str, bool)]) -> Option<&
         .iter()
         .find(|(script, turbo)| *script == name && if via_turbo { *turbo && extra.iter().all(narrowing) } else { extra.is_empty() })
         .map(|(script, _)| *script)
+}
+
+/// A `run:` step of a CI file, with what decides how it runs.
+struct CiStep {
+    run: String,
+    dir: Option<String>,
+    /// The step's literal environment values. Expressions and secret-looking names are left out.
+    env: Vec<(String, String)>,
+    needs_service: bool,
+}
+
+/// The one-line `run:` steps of a CI file. This reads indentation, not YAML: enough for the
+/// usual `jobs / steps` layout.
+fn ci_steps(text: &str) -> Vec<CiStep> {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).collect();
+    let mut out = vec![];
+    for (i, line) in lines.iter().enumerate() {
+        let Some(run) = line.trim_start().trim_start_matches("- ").strip_prefix("run:") else { continue };
+        // The step starts at the nearest line above (or here) that opens a list item.
+        let key = indent(line) + if line.trim_start().starts_with("- ") { 2 } else { 0 };
+        let opens = |l: &str| l.trim_start().starts_with("- ") && indent(l) + 2 == key;
+        let start = (0..=i).rev().find(|&j| opens(lines[j])).unwrap_or(i);
+        let end = (i + 1..lines.len()).find(|&j| indent(lines[j]) < key).unwrap_or(lines.len());
+        let step = &lines[start..end];
+        let value = |l: &str, name: &str| {
+            l.trim_start().trim_start_matches("- ").strip_prefix(name).map(|v| unwrap_quotes(v.trim()).to_string())
+        };
+        let dir = step.iter().find_map(|l| value(l, "working-directory:")).filter(|d| !d.contains("${{"));
+        let mut env = vec![];
+        if let Some(at) = step.iter().position(|l| l.trim_start().trim_start_matches("- ") == "env:") {
+            for l in step[at + 1..].iter().take_while(|l| indent(l) > key) {
+                let Some((k, v)) = l.trim().split_once(':') else { continue };
+                let v = unwrap_quotes(v.trim());
+                let plain = !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@".contains(c));
+                let secret = ["TOKEN", "SECRET", "KEY", "PASSWORD", "CREDENTIAL"].iter().any(|w| k.to_uppercase().contains(w));
+                if plain && !secret {
+                    env.push((k.to_string(), v.to_string()));
+                }
+            }
+        }
+        // The job is the nearest line above that is less indented than `steps:`.
+        let steps = (0..start).rev().find(|&j| lines[j].trim() == "steps:");
+        let needs_service = steps.is_some_and(|s| {
+            let level = indent(lines[s]);
+            let job = (0..s).rev().find(|&j| indent(lines[j]) < level);
+            job.is_some_and(|job| lines[job + 1..s].iter().any(|l| l.trim() == "services:"))
+        });
+        out.push(CiStep { run: unwrap_quotes(run.trim()).to_string(), dir, env, needs_service });
+    }
+    out
 }
 
 fn unwrap_quotes(s: &str) -> &str {

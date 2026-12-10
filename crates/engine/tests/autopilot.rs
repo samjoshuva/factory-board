@@ -661,3 +661,22 @@ fn a_run_the_app_lost_by_closing_is_picked_up_again() {
     assert!(autopilot_lines(&engine, 1).iter().any(|l| l.contains("picked this up again")));
     assert_eq!(at(&engine, 1).0, Phase::new("Proving"));
 }
+
+#[test]
+fn a_card_stopped_by_a_broken_check_is_proved_again_once_the_check_is_edited() {
+    let fakes = Fakes::new();
+    board(&fakes, &toml(1, 0, OPEN_PR), vec![]);
+    ready_card(&fakes, 7, NO_CRITERIA);
+    fakes.worktrees.script_check("cargo build", false, "boom");
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+    tick(&mut engine);
+    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::NeedsYou));
+    tick(&mut engine);
+    assert_eq!(engine.state().proving[&7].runs.len(), 1, "nothing changed, so nothing is run again");
+
+    fakes.repo.put("factory.toml", &toml(1, 0, OPEN_PR).replace("cargo build", "cargo check"));
+    tick(&mut engine);
+
+    assert_eq!(fakes.github.pull_requests().len(), 1);
+}
