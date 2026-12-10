@@ -8,6 +8,7 @@ mod commands;
 mod file_store;
 pub mod gate_hook;
 mod gh_cli;
+mod card_folders;
 mod git_worktrees;
 mod host;
 mod jobs;
@@ -72,6 +73,7 @@ pub fn run() {
             let runner = Arc::new(ClaudeRunner::default());
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
+            ports.folders = Arc::new(card_folders::FsCardFolders);
             // Proof lives in the app data folder, never in a project repo.
             ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
             app.manage(runner);

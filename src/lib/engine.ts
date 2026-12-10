@@ -565,6 +565,8 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
   captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
+  /** Connect any folder as the Project, Git or not. Without Git each card works in its own folder beside it (`<folder>-cards/card-<n>`). */
+  connectFolder: (folder: string) => invoke("dispatch", { command: { type: "connect_folder", folder } }),
   /** Read-only look at a local folder: its GitHub remote and whether it has a valid project file. */
   inspectRepo: (folder: string) => invoke<RepoInspection>("inspect_repo", { folder }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),

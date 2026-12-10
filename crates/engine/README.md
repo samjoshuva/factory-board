@@ -17,7 +17,7 @@ let state: &BoardState = engine.state();         // current board
 
 ## Adapters (`ports.rs`)
 
-`AgentRunner`, `Worktrees`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
+`AgentRunner`, `Worktrees`, `CardFolders`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
 through `Ports`. `fakes` has an in-memory version of each (`Fakes::new().ports(now)`); fakes are
 scriptable (for example `FakeAgentRunner.scripted`). Traits are synchronous. The agent runner is
 streaming through a callback: `run(request, sink)` calls the sink per message and the sink answers
@@ -168,6 +168,25 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 `project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
 `workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates `back_to` of phases that point at it); the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
+
+## Projects without Git: a Card's own folder (`CardFolders` port)
+
+`ConnectFolder { folder }` connects any folder as the Project (`BoardState.project`, event `FolderConnected { git }`).
+`CardFolders` (`ports.rs`, fake `fakes.folders`: `set_folder(path, git)`, `created()`; real `src-tauri/src/card_folders.rs`)
+says whether the folder is a Git repository and makes folders. When it is not, `is_card_folder_project(repo)` is true and:
+
+- `StartRun` makes `ports::card_folder(project, card)` (`<project>-cards/card-<n>`, beside the project) instead of a
+  worktree: no branch, no `[worktree]` setup, no changed-file diff. `RunRecord.worktree` holds that folder and `branch`
+  is `None`. Resume uses the stored folder. `TeardownRun` is refused: the board never deletes a Card's folder.
+- `project_config` falls back to a built-in default when there is no `factory.toml` (a folder has no branch or merge to describe).
+  A Git project with no file is still an error. The Workflow file is read as before (built-in software Workflow when absent).
+- `GatePolicy.card_folder` / `cards_root` are set, so the guard denies (not approvable) any Edit/Write outside the Card's own
+  folder and any shell command that names another Card's folder or climbs out with `..`. The shell check is lexical like the
+  rest of the guard. Every other rule (outward actions, credentials, release, migrations) applies unchanged.
+- Everything else that needs Git (proving in a worktree, pull requests, merge) is untouched and is for later tickets to
+  adapt; a typed Card is the existing local Card (`LOCAL_ID_BASE`, never matched with an issue).
+
+Tests: `tests/card_folders.rs`.
 
 ## Testing rule
 

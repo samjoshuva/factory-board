@@ -1227,6 +1227,12 @@ export function createMock() {
       return delay(undefined, 150);
     },
     connectRepo: async () => delay(undefined),
+    connectFolder: async (folder) => {
+      if (!folder.trim().startsWith("/")) {
+        throw new Error(`${folder.trim()} is not a folder on this computer. Fix: choose a folder that exists.`);
+      }
+      return delay(undefined);
+    },
     inspectRepo: async (folder) => {
       const github = demoFolderSlug(folder);
       if (!folder.startsWith("/")) throw new Error(`${folder.trim()} is not a folder on this computer. Check the path and try again.`);

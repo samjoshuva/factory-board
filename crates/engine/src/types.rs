@@ -202,12 +202,22 @@ pub struct BoardState {
     /// One entry per finished agent run (spend, turns, time), for the activity ledger.
     #[serde(default)]
     pub ledger: Vec<crate::activity::LedgerEntry>,
+    /// The folder connected as a Project, whether or not it is a Git repository.
+    #[serde(default)]
+    pub project: Option<ProjectFolder>,
     /// Test Cards by id: Cards that try a Workflow end to end and deliver nothing. See `test_card.rs`.
     #[serde(default)]
     pub test_cards: std::collections::BTreeMap<CardId, crate::test_card::TestCard>,
     /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
     #[serde(default)]
     pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
+}
+
+/// A folder connected as a Project. Without Git each Card works in a folder of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectFolder {
+    pub folder: String,
+    pub git: bool,
 }
 
 /// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
@@ -919,6 +929,9 @@ pub enum Command {
     CaptureIdea { title: String },
     /// Connect a repo (`owner/name`) through the existing `gh` login.
     ConnectRepo { repo: String },
+    /// Connect a folder on this computer as the Project, Git repository or not. Cards of a folder
+    /// that is not a Git repository run in a folder of their own, with no GitHub, branch or pull request.
+    ConnectFolder { folder: String },
     /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
     Sync,
     /// Choose which issues become cards. The next pull starts from scratch (no ETag).
@@ -1076,6 +1089,7 @@ pub enum Command {
 pub enum Event {
     CardCaptured { card: Card },
     RepoConnected { repo: String },
+    FolderConnected { folder: String, git: bool },
     /// A card was created from an `inbox` issue.
     IdeaImported { card: Card },
     /// The body changed on both sides; the board's body was kept and GitHub's is held aside.
@@ -1170,7 +1184,8 @@ impl Command {
     /// The project folder this command names, if any (not the `owner/name` of `ConnectRepo`).
     pub(crate) fn project_folder(&self) -> Option<&str> {
         match self {
-            Command::ProposeConfig { repo }
+            Command::ConnectFolder { folder: repo }
+            | Command::ProposeConfig { repo }
             | Command::ApproveConfig { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveWorkflow { repo, .. }
