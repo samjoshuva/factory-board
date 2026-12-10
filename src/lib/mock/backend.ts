@@ -62,6 +62,10 @@ export function createMock() {
   let projectFile =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
 
+  const defaultWorkflow = 'version = 1\ndefault = "software"\n\n[workflows.software]\n\n[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n';
+  /** Null until the demo saves one: the board then uses its built-in workflow. */
+  let workflowFile: string | null = null;
+
   // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
   const t0 = nowSec();
   const ago = (days: number, hours = 0) => t0 - days * DAY - hours * 3600;
@@ -677,7 +681,20 @@ export function createMock() {
       return delay(undefined);
     },
     readConfig: async () => delay({ text: projectFile, on_disk: true }, 80),
+    checkWorkflow: async () =>
+      delay(
+        new URLSearchParams(window.location.search).get("demo") === "badworkflow"
+          ? 'workflow "bug": the board cannot run a workflow\'s own commands or checklist yet.'
+          : null,
+        30,
+      ),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
+    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflow, on_disk: workflowFile !== null }, 80),
+    checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
+    saveWorkflow: async (_repo, text) => {
+      workflowFile = text;
+      return delay(undefined);
+    },
     saveConfig: async (_repo, text) => {
       projectFile = text;
       return delay(undefined);

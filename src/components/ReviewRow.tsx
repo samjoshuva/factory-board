@@ -32,6 +32,7 @@ const ACTIONS_WIDTH: Record<BandKey, string> = {
 const GATE_WORD: Record<string, string> = {
   plan_approval: "Plan approval",
   migration_or_auth: "Migration or auth change",
+  rule_change: "Change to the board's rules",
   pull_request_ready: "PR ready for review",
   release: "Release",
   outward_action: "Outward action",

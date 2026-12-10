@@ -142,6 +142,27 @@ impl Engine {
         }
     }
 
+    /// What is wrong with the repo's `workflow.toml`, so it can be shown before a run needs it.
+    pub fn workflow_problem(&self, repo: &str) -> Option<String> {
+        self.project_workflows(repo).err().map(|e| e.to_string())
+    }
+
+    /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
+    pub fn workflow_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
+        Ok(match self.ports.repo.read(repo, workflow::WORKFLOW_FILE)? {
+            Some(text) => ConfigFile { text, on_disk: true },
+            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false },
+        })
+    }
+
+    /// Everything that would stop this text running as a workflow file; empty when it can be saved.
+    pub fn workflow_text_problems(&self, text: &str) -> Vec<String> {
+        match workflow::parse(text) {
+            Ok(file) => workflow::not_runnable(&file),
+            Err(problems) => problems,
+        }
+    }
+
     /// The project file as it is on disk (`on_disk`), or a draft for a repo that has none.
     pub fn config_file(&self, repo: &str) -> Result<ConfigFile, EngineError> {
         Ok(match self.ports.repo.read(repo, config::CONFIG_FILE)? {
@@ -538,6 +559,20 @@ impl Engine {
                 self.ports.repo.write(&repo, config::CONFIG_FILE, &text)?;
                 next.pending_configs.retain(|d| d.repo != repo);
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
+            }
+            Command::SaveWorkflow { repo, text, previous } => {
+                if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {
+                    return Err(EngineError::Invalid(format!(
+                        "{} changed on disk since you opened it. Fix: reload it, then make your edit again.",
+                        workflow::WORKFLOW_FILE
+                    )));
+                }
+                let problems = self.workflow_text_problems(&text);
+                if !problems.is_empty() {
+                    return Err(EngineError::Invalid(problems.join("\n")));
+                }
+                self.ports.repo.write(&repo, workflow::WORKFLOW_FILE, &text)?;
+                Ok(vec![Event::ConfigApproved { repo, path: workflow::WORKFLOW_FILE.into() }])
             }
             Command::SetCriterion { card, number, state, evidence } => {
                 if !next.cards.iter().any(|c| c.id == card) {

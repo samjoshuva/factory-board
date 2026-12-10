@@ -113,14 +113,29 @@ pub struct OnFail {
 }
 
 impl WorkflowFile {
-    /// The workflow for a card with these labels: the first by name that claims one, else the default.
-    pub fn for_labels(&self, labels: &[String]) -> (&str, &Workflow) {
-        self.workflows
+    /// The workflow for a card with these labels: the one that claims a label, else the default.
+    /// Labels claimed by two workflows are an error, so the choice is never made silently.
+    pub fn for_labels(&self, labels: &[String]) -> Result<(&str, &Workflow), String> {
+        let claiming: Vec<(&String, &Workflow)> = self
+            .workflows
             .iter()
-            .find(|(_, w)| w.labels.iter().any(|l| labels.iter().any(|x| x.eq_ignore_ascii_case(l))))
-            .or_else(|| self.workflows.get_key_value(&self.default))
-            .map(|(name, w)| (name.as_str(), w))
-            .expect("a parsed file has its default workflow")
+            .filter(|(_, w)| w.labels.iter().any(|l| labels.iter().any(|x| x.eq_ignore_ascii_case(l))))
+            .collect();
+        match claiming[..] {
+            [] => Ok(self
+                .workflows
+                .get_key_value(&self.default)
+                .map(|(name, w)| (name.as_str(), w))
+                .expect("a parsed file has its default workflow")),
+            [(name, w)] => Ok((name.as_str(), w)),
+            _ => {
+                let names: Vec<String> = claiming.iter().map(|(name, _)| format!("\"{name}\"")).collect();
+                Err(format!(
+                    "this card's labels match more than one workflow ({}). Fix: remove one of those labels from the issue.",
+                    names.join(" and ")
+                ))
+            }
+        }
     }
 }
 

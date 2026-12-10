@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { engine } from "@/lib/engine";
@@ -19,9 +20,29 @@ import { useUi } from "@/lib/ui";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Edit the connected repo's factory.toml. The engine validates it; an invalid file is never written. */
+const FILES = {
+  factory: {
+    name: "factory.toml",
+    about: "agent, setup, checks, gates and limits",
+    missing: "This repo has no factory.toml yet. This is a draft; nothing is written until you save.",
+    read: engine.readConfig,
+    check: engine.checkConfig,
+    save: engine.saveConfig,
+  },
+  workflow: {
+    name: "workflow.toml",
+    about: "skills and instructions for each kind of work",
+    missing: "This repo has no workflow.toml, so the board uses the one shown here. Nothing is written until you save.",
+    read: engine.readWorkflow,
+    check: engine.checkWorkflowText,
+    save: engine.saveWorkflow,
+  },
+};
+
+/** Edit the connected repo's two files. The engine validates them; an invalid file is never written. */
 export function ProjectFileDialog() {
-  const { configOpen, setConfigOpen, setConnectOpen } = useUi();
+  const { configOpen, setConfigOpen, setConnectOpen, configKind, setConfigKind } = useUi();
+  const file = FILES[configKind];
   const folder = repoForRun();
   const [text, setText] = useState("");
   /** What is on disk; `null` when the repo has no file yet. `undefined` until loaded. */
@@ -29,21 +50,22 @@ export function ProjectFileDialog() {
   const [problems, setProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<"discard" | "reload" | null>(null);
+  const [confirm, setConfirm] = useState<"discard" | "reload" | "switch" | null>(null);
 
   const load = useCallback(async () => {
     setSaved(undefined);
+    setText("");
     setError(null);
     setProblems([]);
     if (!folder) return;
     try {
-      const file = await engine.readConfig(folder);
-      setText(file.text);
-      setSaved(file.on_disk ? file.text : null);
+      const loadedFile = await file.read(folder);
+      setText(loadedFile.text);
+      setSaved(loadedFile.on_disk ? loadedFile.text : null);
     } catch (e) {
       setError(message(e));
     }
-  }, [folder]);
+  }, [folder, file]);
 
   useEffect(() => {
     if (configOpen) void load();
@@ -54,13 +76,13 @@ export function ProjectFileDialog() {
     if (saved === undefined) return;
     let stale = false;
     const timer = setTimeout(() => {
-      engine.checkConfig(text).then((p) => !stale && setProblems(p), () => {});
+      file.check(text).then((p) => !stale && setProblems(p), () => {});
     }, 300);
     return () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [text, saved]);
+  }, [text, saved, file]);
 
   const loaded = saved !== undefined;
   const dirty = loaded && saved !== null && text !== saved;
@@ -70,9 +92,9 @@ export function ProjectFileDialog() {
     setBusy(true);
     setError(null);
     try {
-      await engine.saveConfig(folder, text, saved);
+      await file.save(folder, text, saved);
       setSaved(text);
-      toast.success("Saved factory.toml", { description: "It applies from the next agent run." });
+      toast.success(`Saved ${file.name}`, { description: "It applies from the next agent run." });
     } catch (e) {
       setError(message(e));
     } finally {
@@ -80,19 +102,39 @@ export function ProjectFileDialog() {
     }
   };
 
+  const other = configKind === "factory" ? "workflow" : "factory";
+  // An untouched draft of a file that does not exist yet is not a change worth asking about.
+  const choose = (kind: typeof configKind) => {
+    if (kind === configKind) return;
+    if (dirty) setConfirm("switch");
+    else setConfigKind(kind);
+  };
+
   return (
     <>
       <Dialog open={configOpen} onOpenChange={(open) => (!open && dirty ? setConfirm("discard") : setConfigOpen(open))}>
         <DialogContent className="max-w-3xl">
           <DialogHeader>
-            <DialogTitle>Edit factory.toml</DialogTitle>
+            <DialogTitle>Edit {file.name}</DialogTitle>
             <DialogDescription>
-              {folder ? `How the board builds and checks ${repoName(folder)}: agent, setup, checks, gates and limits.` : "Connect a repo first."}
+              {folder ? `How the board works on ${repoName(folder)}: ${file.about}.` : "Connect a repo first."}
             </DialogDescription>
           </DialogHeader>
+          {folder && (
+            <SegmentedControl
+              className="w-fit"
+              label="File"
+              value={configKind}
+              onChange={choose}
+              options={[
+                { value: "factory", label: FILES.factory.name },
+                { value: "workflow", label: FILES.workflow.name },
+              ]}
+            />
+          )}
           {!folder ? (
             <Button
-              className="self-start"
+              className="w-fit"
               onClick={() => {
                 setConfigOpen(false);
                 setConnectOpen(true);
@@ -103,11 +145,11 @@ export function ProjectFileDialog() {
           ) : (
             <div className="flex flex-col gap-2">
               {saved === null && (
-                <p className="text-sm text-muted-foreground">This repo has no factory.toml yet. This is a draft; nothing is written until you save.</p>
+                <p className="text-sm text-muted-foreground">{file.missing}</p>
               )}
               {loaded ? (
                 <Textarea
-                  aria-label="factory.toml"
+                  aria-label={file.name}
                   className="h-[50vh] resize-none font-mono leading-relaxed md:text-xs"
                   spellCheck={false}
                   autoCapitalize="off"
@@ -148,13 +190,14 @@ export function ProjectFileDialog() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
-            <AlertDialogDescription>Your edits to factory.toml have not been saved.</AlertDialogDescription>
+            <AlertDialogDescription>Your edits to {file.name} have not been saved.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
             <Button
               onClick={() => {
                 if (confirm === "reload") void load();
+                else if (confirm === "switch") setConfigKind(other);
                 else setConfigOpen(false);
                 setConfirm(null);
               }}

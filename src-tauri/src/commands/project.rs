@@ -45,6 +45,21 @@ pub fn check_config(engine: State<AppEngine>, text: String) -> Vec<String> {
     engine.lock().config_problems(&text)
 }
 
+#[tauri::command(async)]
+pub fn check_workflow(engine: State<AppEngine>, folder: String) -> Option<String> {
+    engine.lock().workflow_problem(folder.trim())
+}
+
+#[tauri::command(async)]
+pub fn read_workflow(engine: State<AppEngine>, folder: String) -> Result<ConfigFile, String> {
+    engine.lock().workflow_source(folder.trim()).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
+    engine.lock().workflow_text_problems(&text)
+}
+
 pub(super) fn home_dir() -> Result<std::path::PathBuf, String> {
     std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or_else(|| "Could not find your home folder.".to_string())
 }

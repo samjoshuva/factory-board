@@ -178,6 +178,7 @@ export interface Plan {
 export type Gate =
   | "plan_approval"
   | "migration_or_auth"
+  | "rule_change"
   | "pull_request_ready"
   | "release"
   | "outward_action";
@@ -380,6 +381,12 @@ const tauriEngine = {
   approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
   readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
   checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
+  /** What is wrong with the repo's workflow.toml, or null. */
+  checkWorkflow: (folder: string) => invoke<string | null>("check_workflow", { folder }),
+  readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
+  checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
+  saveWorkflow: (repo: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),

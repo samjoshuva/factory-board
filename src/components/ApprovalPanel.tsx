@@ -8,6 +8,7 @@ import type { Gate, PendingApproval } from "@/lib/engine";
 const GATE_LABEL: Record<Gate, string> = {
   plan_approval: "Plan approval",
   migration_or_auth: "Migration or auth change",
+  rule_change: "Change to the board's rules",
   pull_request_ready: "PR ready for review",
   release: "Release",
   outward_action: "Outward action",

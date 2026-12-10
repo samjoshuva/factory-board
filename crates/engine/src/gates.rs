@@ -15,6 +15,8 @@ pub enum Gate {
     PlanApproval,
     /// Running a migration, or changing auth and permissions.
     MigrationOrAuth,
+    /// Changing the files the board takes its own rules from ([`RULE_FILES`]). A merge rule.
+    RuleChange,
     /// A pull request leaving draft. The founder decides.
     PullRequestReady,
     /// Publishing or deploying.
@@ -23,11 +25,16 @@ pub enum Gate {
     OutwardAction,
 }
 
+/// The files that set checks, limits, gated paths and workflows. A change to one is always gated at
+/// merge; no project file can turn this off.
+pub const RULE_FILES: [&str; 2] = [crate::config::CONFIG_FILE, crate::workflow::WORKFLOW_FILE];
+
 impl Gate {
     pub fn label(self) -> &'static str {
         match self {
             Gate::PlanApproval => "Plan approval",
             Gate::MigrationOrAuth => "Migration or auth change",
+            Gate::RuleChange => "Change to the board's rules",
             Gate::PullRequestReady => "PR ready for review",
             Gate::Release => "Release",
             Gate::OutwardAction => "Outward action",
@@ -727,6 +734,7 @@ pub fn explain(gate: Gate, action: &str, policy: &GatePolicy) -> String {
         Gate::PlanApproval => {
             format!("The agent wants to act on a plan you have not approved. The action: {action}")
         }
+        Gate::RuleChange => format!("The agent wants to change the board's own rules. The action: {action}"),
     }
 }
 

@@ -43,7 +43,7 @@ fn refused(from: &str, to: &str) -> String {
 fn the_default_workflow_is_one_the_board_can_run() {
     let file = parse(DEFAULT_WORKFLOW).unwrap();
     assert!(not_runnable(&file).is_empty());
-    assert_eq!(file.for_labels(&[]).0, "software");
+    assert_eq!(file.for_labels(&[]).unwrap().0, "software");
     let merge = file.workflows["software"].phases.last().unwrap();
     assert!(merge.step == StepType::Deliver && merge.waits());
 }
