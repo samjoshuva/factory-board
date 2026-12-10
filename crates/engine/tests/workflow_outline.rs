@@ -102,7 +102,7 @@ fn a_broken_file_shows_its_problems_not_an_empty_list() {
 #[test]
 fn a_file_the_board_cannot_run_still_lists_its_phases_with_the_problems() {
     let fakes = Fakes::new();
-    let text = TWO.replace("name = \"Draft\"\nstep = \"agent\"", "name = \"Draft\"\nstep = \"agent\"\ntools = [\"x\"]");
+    let text = TWO.replace("name = \"Draft\"\nstep = \"agent\"", "name = \"Draft\"\nstep = \"agent\"\nproof = [\"x\"]");
     fakes.repo.put("workflow.toml", &text);
     let outline = engine(&fakes).workflow_outline("/repo");
     assert_eq!(outline.workflows.len(), 2);
