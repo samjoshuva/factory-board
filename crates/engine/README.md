@@ -130,7 +130,9 @@ or move on to the next phase or the `on_fail.back_to` phase; it never approves o
 `not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands or checklists, checks
 without project checks, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
 not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
-Inbox to Done. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
+Inbox to Done. A checks phase's `on_fail = { back_to, retries }` names the earlier phase a failure returns to (the
+reason goes into that phase's next run) and how often before the card stops as Needs you; `retries` left out is the
+project's `[limits] retries`; a `back_to` that is later or unknown is refused when the file is read. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
 `Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
 
 ## Testing rule
