@@ -48,7 +48,46 @@ fn agent_or_checks_name(workflow: &workflow::Workflow, step: Option<StepType>, p
     found.map(|p| p.name.clone())
 }
 
+/// The fixed phase each of a runnable Workflow's phases stands for, in order.
+const PHASE_OF_STEP: [Phase; 5] = [Phase::Planning, Phase::Building, Phase::Proving, Phase::Review, Phase::Shipped];
+
+/// One Kanban column: its name, its step type and the fixed phase it stands for.
+pub(crate) struct ColumnDef {
+    pub name: String,
+    pub step: Option<StepType>,
+    pub phase: Phase,
+}
+
 impl Engine {
+    /// The Kanban columns: Inbox, the project's default Workflow's phases, then Done.
+    pub(crate) fn column_defs(&self) -> Vec<ColumnDef> {
+        let file = self
+            .project_workflows(self.project_folder.as_deref().unwrap_or(""))
+            .ok()
+            .or_else(|| workflow::parse(workflow::DEFAULT_WORKFLOW).ok());
+        let phases = file
+            .as_ref()
+            .and_then(|f| f.workflows.get(&f.default))
+            .map(|w| w.phases.clone())
+            .unwrap_or_default();
+        let mut out = vec![ColumnDef { name: "Inbox".into(), step: None, phase: Phase::Inbox }];
+        out.extend(phases.iter().enumerate().map(|(i, p)| ColumnDef {
+            name: p.name.clone(),
+            step: Some(p.step),
+            phase: PHASE_OF_STEP[i.min(PHASE_OF_STEP.len() - 1)],
+        }));
+        out.push(ColumnDef { name: "Done".into(), step: None, phase: Phase::Shipped });
+        out
+    }
+
+    /// The Workflow's name for a fixed phase, as a column shows it. A waiting card is in the
+    /// build column, so Ready reads as Building. Shipped is Done.
+    pub(crate) fn phase_label(&self, phase: Phase) -> String {
+        let phase = if phase == Phase::Ready { Phase::Building } else { phase };
+        let cols = self.column_defs();
+        cols.iter().rev().find(|c| c.phase == phase).map(|c| c.name.clone()).unwrap_or_else(|| format!("{phase:?}"))
+    }
+
     /// Where a card stands in its Workflow, once the board has seen it.
     pub fn placement(&self, card: crate::CardId) -> Option<Placement> {
         self.state.placements.get(&card).cloned()

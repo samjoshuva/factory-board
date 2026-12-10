@@ -39,9 +39,26 @@ export interface MorningReview {
 
 export type Mover = "founder" | "agent";
 
+type EngineEvent = { type: string; reason?: string };
+
+/** The engine answers a refused move with an event, not an error: say why in plain words. */
+function refusal(events: EngineEvent[]): void {
+  const refused = events.find((e) => e.type === "move_refused");
+  if (refused) throw new Error(refused.reason ?? "The board did not allow that move.");
+}
+
+/** What a Workflow phase does; Inbox and Done have none. */
+export type StepType = "agent" | "checks" | "approval" | "deliver";
+
 export interface KanbanColumn {
+  /** The Workflow's name for the phase; "Inbox" first and "Done" last. */
+  name: string;
+  step: StepType | null;
   phase: Phase;
+  /** Cards in the column; the waiting ones come last, in start order. */
   cards: Card[];
+  /** The cards approved and waiting for their turn to start, in start order. */
+  waiting: number[];
 }
 
 export interface Kanban {
@@ -393,7 +410,10 @@ const tauriEngine = {
   kanban: () => invoke<Kanban>("kanban"),
   timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),
   moveCard: (card: number, to: Phase) =>
-    invoke("dispatch", { command: { type: "move_card", card, to, by: "founder" } }),
+    invoke<EngineEvent[]>("dispatch", { command: { type: "move_card", card, to, by: "founder" } }).then(refusal),
+  /** Move a card to a Kanban column, by its position in `kanban().columns`. Throws the plain reason when refused. */
+  moveToColumn: (card: number, column: number) =>
+    invoke<EngineEvent[]>("dispatch", { command: { type: "move_to_column", card, column, by: "founder" } }).then(refusal),
   specs: () => invoke<SpecProgress[]>("specs"),
   /** Cards that `approveAsWritten` would accept now. */
   asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),

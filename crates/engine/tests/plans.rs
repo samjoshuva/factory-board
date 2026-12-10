@@ -194,7 +194,7 @@ fn a_plan_the_founder_has_not_approved_is_not_given_to_the_builder() {
 }
 
 fn ready_ids(e: &Engine) -> Vec<CardId> {
-    e.kanban().columns.iter().find(|c| c.phase == Phase::Ready).unwrap().cards.iter().map(|c| c.id).collect()
+    e.kanban().columns.iter().find(|c| c.name == "Building").unwrap().waiting.clone()
 }
 
 #[test]

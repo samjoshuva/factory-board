@@ -20,6 +20,7 @@ import type {
   RepoLabel,
   SpecProgress,
   SyncSnapshot,
+  StepType,
   SyncStatus,
   TimelineEntry,
   TimelineKind,
@@ -65,6 +66,50 @@ export function createMock() {
   const defaultWorkflow = 'version = 1\ndefault = "software"\n\n[workflows.software]\n\n[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n';
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
+
+  /** The default Workflow's phases (name and step) read from its text, the way the engine reads the file. */
+  const workflowPhases = (): { name: string; step: StepType }[] => {
+    const fallback: { name: string; step: StepType }[] = [
+      { name: "Planning", step: "agent" },
+      { name: "Building", step: "agent" },
+      { name: "Proving", step: "checks" },
+      { name: "Review", step: "approval" },
+      { name: "Merge", step: "deliver" },
+    ];
+    const found: { name: string; step: StepType }[] = [];
+    let current: Partial<{ name: string; step: StepType }> | null = null;
+    const flush = () => {
+      if (current?.name && current.step) found.push({ name: current.name, step: current.step });
+    };
+    for (const line of (workflowFile ?? "").split("\n")) {
+      const text = line.trim();
+      if (/^\[\[workflows\.[^\]]+\.phases\]\]$/.test(text)) {
+        flush();
+        current = {};
+      } else if (text.startsWith("[")) {
+        flush();
+        current = null;
+      } else if (current) {
+        const kv = /^(name|step)\s*=\s*"([^"]*)"/.exec(text);
+        if (kv?.[1] === "name") current.name = kv[2];
+        if (kv?.[1] === "step") current.step = kv[2] as StepType;
+      }
+    }
+    flush();
+    // The board runs five phases: agent, agent, checks, approval, deliver. Anything else is the built-in one.
+    const shape = found.map((f) => f.step).join();
+    return shape === "agent,agent,checks,approval,deliver" ? found : fallback;
+  };
+  const PHASE_OF_STEP: Phase[] = ["planning", "building", "proving", "review", "shipped"];
+  const columnDefs = (): { name: string; step: StepType | null; phase: Phase }[] => [
+    { name: "Inbox", step: null, phase: "inbox" },
+    ...workflowPhases().map((p, i) => ({ ...p, phase: PHASE_OF_STEP[i] })),
+    { name: "Done", step: null, phase: "shipped" },
+  ];
+  const phaseLabel = (phase: Phase) => {
+    const want = phase === "ready" ? "building" : phase;
+    return [...columnDefs()].reverse().find((c) => c.phase === want)?.name ?? phase;
+  };
 
   // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
   const t0 = nowSec();
@@ -702,11 +747,20 @@ export function createMock() {
     morningReview: async () => delay(review(), 120),
     kanban: async () => {
       const all = cards();
+      const defs = columnDefs();
+      const waiting = readyOrder.map((id) => get(id).card).filter((c) => c.phase === "ready");
       const k: Kanban = {
-        columns: PHASES.map((phase) => ({
-          phase,
-          cards: phase === "ready" ? readyOrder.map((id) => get(id).card).filter((c) => c.phase === "ready") : all.filter((c) => c.phase === phase),
-        })),
+        columns: defs.map((def, i) => {
+          const isBuild = def.phase === "building" && def.step !== null;
+          const here = all.filter((c) => (c.phase === "shipped" ? i === defs.length - 1 : c.phase !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
+          return {
+            name: def.name,
+            step: def.step,
+            phase: def.phase,
+            cards: isBuild ? [...here, ...waiting] : here,
+            waiting: isBuild ? waiting.map((c) => c.id) : [],
+          };
+        }),
         need_you: all.filter((c) => c.status === "needs_you").length,
       };
       return delay(clone(k), 120);
@@ -722,8 +776,22 @@ export function createMock() {
       }
       const from = r.card.phase;
       place(r, to, to === "inbox" || to === "ready" || to === "review" || to === "shipped" ? "idle" : r.card.status === "running" ? "idle" : r.card.status);
-      log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${from} to ${to} by you.`);
+      log(r, { type: "moved", from, to, by: "founder" }, `Moved from ${phaseLabel(from)} to ${phaseLabel(to)} by you.`);
       return delay(undefined, 60);
+    },
+    moveToColumn: async (card, column) => {
+      const defs = columnDefs();
+      const def = defs[column];
+      if (!def) throw new Error(`There is no column ${column}. Fix: choose one from the board.`);
+      const r = get(card);
+      const from = r.card.phase;
+      const to: Phase = from === "planning" && def.phase === "building" ? "ready" : def.phase;
+      if (to === "ready" && r.plan?.state !== "approved") {
+        const text = `${phaseLabel(from)} to ${phaseLabel(to)} is the plan approval gate: approve the plan on the card (or plan it first)`;
+        log(r, { type: "move_refused", from, to, by: "founder", reason: text }, `Refused: ${text}`);
+        throw new Error(text);
+      }
+      return engine.moveCard(card, to);
     },
     specs: async () => {
       const out: SpecProgress[] = [...recs.values()]

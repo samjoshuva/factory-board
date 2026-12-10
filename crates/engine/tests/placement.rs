@@ -156,7 +156,7 @@ fn a_board_saved_before_this_change_loads_with_every_card_in_the_matching_phase(
     assert!((1..=7).all(|id| at(&engine, id).0 == "software"));
     // The kanban shows what it showed before.
     let counts: Vec<usize> = engine.kanban().columns.iter().map(|c| c.cards.len()).collect();
-    assert!(counts.iter().all(|n| *n == 1), "{counts:?}");
+    assert_eq!(counts, vec![1, 1, 2, 1, 1, 0, 1], "Ready cards wait inside Building: {counts:?}");
 }
 
 #[test]
