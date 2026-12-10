@@ -241,7 +241,8 @@ Each repo keeps `factory.toml` (this repo's own is at the root). `engine.project
 and validates it (`config.rs`); errors name the line and the fix, and the file is rejected if it
 holds a secret value or a database that is not on this machine. The wizard is a command pair:
 `ProposeConfig { repo }` drafts a file from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`,
-CI workflows (leaving out commands a root script already runs) and rules files
+CI workflows (leaving out commands a root script already runs; a step's `working-directory` and plain `env` values
+come with it, and a command whose job starts a service or uses a CI expression is left out with a note) and rules files
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
 
@@ -645,6 +646,9 @@ One pass does, in this order, only what agents and the board may already do:
 Before all of that, a card whose run, planning or Proving the app lost by closing (`TimelineKind::Recovered`) is put
 back to work, at most three times per card. A build resumes its session, or starts again in the same worktree when it
 closed before the agent had one.
+
+A Proving card stopped for the founder is proved again, once, when the project's check commands no longer match the
+ones its last run used (a broken Check was edited). Nothing is rebuilt for that.
 
 Two settings in the project file, both off by default, let it go further:
 
