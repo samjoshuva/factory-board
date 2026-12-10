@@ -50,14 +50,14 @@ _Avoid_: Integration, tracker
 
 **Deliver**:
 Work leaving the board after a person approves it: a merged pull request, a sent report, a published page. Never done by an agent.
-_Avoid_: Ship (the phase a delivered Card ends in is Shipped), deploy
+_Avoid_: Ship (a delivered Card ends in Done), deploy
 
 **Later**:
 The status of a Card its owner has decided not to work on yet. Nothing starts it, and what it blocks waits.
 _Avoid_: Backlog, snoozed
 
 **Phase**:
-One step of a Workflow, and the column a card in it sits in. Its Step type decides who moves the card on.
+One step of a Workflow, and the column a card in it sits in. The Workflow names them, and their number and order are its own; only Inbox and Done are fixed on every board. Its Step type decides who moves the card on. A card waiting to start an agent phase sits inside that phase; there is no separate Ready column.
 _Avoid_: Stage, lane
 
 **Status**:
