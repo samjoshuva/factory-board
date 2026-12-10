@@ -22,7 +22,7 @@ pub(crate) enum Hold {
 impl Engine {
     /// Whether the phase the card leaves waits for a person, by its step type and wait setting.
     fn leaves_waiting(&self, from: Phase) -> bool {
-        let (name, step, queued) = software_phase(from);
+        let (_, step, queued) = software_phase(from);
         let Some(step) = step else { return false };
         if queued {
             return false;
@@ -35,7 +35,7 @@ impl Engine {
             .project_workflows(folder)
             .ok()
             .or_else(|| workflow::parse(workflow::DEFAULT_WORKFLOW).ok());
-        file.and_then(|f| f.workflows.values().find_map(|w| w.phase(name).map(|p| p.waits()))).unwrap_or(false)
+        file.and_then(|f| f.workflows.values().find_map(|w| w.plan_phase().map(|p| p.waits()))).unwrap_or(false)
     }
 
     /// The person this move needs, or None when an agent may make it.
@@ -46,7 +46,7 @@ impl Engine {
             Some(Hold::Delivery)
         } else if to_step == Some(StepType::Approval) && from_step == Some(StepType::Checks) {
             Some(Hold::SendToReview)
-        } else if from_step == Some(StepType::Agent) && self.leaves_waiting(from) && to == Phase::Ready {
+        } else if from == Phase::Planning && self.leaves_waiting(from) && to == Phase::Ready {
             Some(Hold::PlanApproval)
         } else {
             None
