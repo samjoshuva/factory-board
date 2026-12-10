@@ -448,6 +448,8 @@ export interface CardPage {
   test_workflow: string | null;
   /** A project without Git: the kept versions of the Card's folder, newest first. */
   versions: FolderVersion[];
+  /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
+  proof_files: PhaseProofFile[];
 }
 
 /** One kept version of a Card's folder (a project without Git). */
@@ -456,8 +458,6 @@ export interface FolderVersion {
   /** Unix seconds. */
   at: number;
   label: string;
-  /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
-  proof_files: PhaseProofFile[];
 }
 
 /** One file a phase named as its evidence. */
