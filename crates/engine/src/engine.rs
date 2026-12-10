@@ -249,6 +249,7 @@ impl Engine {
             proving: self.state.proving.get(&card).cloned(),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
+            workflow_update: self.workflow_update(c),
         })
     }
 
@@ -711,6 +712,7 @@ impl Engine {
                 self.apply(next, Command::MoveCard { card, to: Phase::new(def.name.clone()), by })
             }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
+            Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds),
             Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),

@@ -109,9 +109,11 @@ export function createMock() {
     { name: "Done", step: null, plan: false, phase: "Done", place: "shipped" },
   ];
   /** The demo's place for a card, from its phase name and whether it waits. */
+  /** Names a started card still holds from an older version of the file, and the place they stood for. */
+  const retired = new Map<string, Place>();
   const ph = (c: Pick<Card, "phase" | "waiting">): Place => {
     if (c.waiting) return "ready";
-    return columnDefs().find((d) => d.name === c.phase)?.place ?? "inbox";
+    return columnDefs().find((d) => d.name === c.phase)?.place ?? retired.get(c.phase) ?? "inbox";
   };
   /** The Workflow's name for a place. */
   const nm = (p: Place) => columnDefs().find((d) => d.place === (p === "ready" ? "building" : p))?.name ?? p;
@@ -536,6 +538,16 @@ export function createMock() {
       log(r, { type: "plan_approved" }, `You approved the plan. The card is waiting in ${nm("building")}.`);
       return delay(undefined);
     },
+    useCurrentWorkflow: async (card) => {
+      const r = get(card);
+      const update = r.workflowUpdate;
+      if (!update) throw new Error("This card already follows the current version");
+      const from = r.card.phase;
+      r.card.phase = update.lands_in;
+      r.workflowUpdate = null;
+      log(r, { type: "moved", from, to: update.lands_in, by: "founder" }, `You moved this card to the newer version of ${update.workflow}: ${from} to ${update.lands_in}`);
+      return delay(undefined);
+    },
     denyPlan: async (card, note) => {
       const r = get(card);
       if (!r.plan) throw new Error("This card has no plan to send back");
@@ -744,11 +756,18 @@ export function createMock() {
     readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflow, on_disk: workflowFile !== null }, 80),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
-      // Cards keep their place when phases are renamed: carry each one to the new name for its place.
-      const before = [...recs.values()].map((r) => ({ r, at: ph(r.card) }));
+      // A card that has started keeps the version it started with: it holds its old phase name and
+      // the card page offers to move it. A card in the Inbox or Done takes the new names.
+      const before = [...recs.values()].map((r) => ({ r, at: ph(r.card), name: r.card.phase }));
       workflowFile = text;
-      for (const { r, at } of before) {
-        r.card.phase = nm(at);
+      for (const { r, at, name } of before) {
+        const started = at !== "inbox" && at !== "shipped";
+        if (started && nm(at) !== name) {
+          retired.set(name, at);
+          r.workflowUpdate = { workflow: "software", lands_in: nm(at) };
+        } else {
+          r.card.phase = nm(at);
+        }
       }
       return delay(undefined);
     },

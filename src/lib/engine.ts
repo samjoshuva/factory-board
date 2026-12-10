@@ -320,6 +320,15 @@ export interface CardPage {
   merge_gate_approved: boolean;
   /** Retro card: the report, figures, ranked proposals and re-measures. */
   retro: RetroRecord | null;
+  /** A newer version of the card's Workflow exists than the one it started with. */
+  workflow_update: WorkflowUpdate | null;
+}
+
+/** An offer to move a started card to the current version of its Workflow. */
+export interface WorkflowUpdate {
+  workflow: string;
+  /** The phase the card would land in. */
+  lands_in: Phase;
 }
 
 export interface RepoInspection {
@@ -353,6 +362,8 @@ const tauriEngine = {
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  /** Move a started card to the current version of its Workflow. */
+  useCurrentWorkflow: (card: number) => invoke("dispatch", { command: { type: "use_current_workflow", card } }),
   /** Take a Ticket with acceptance criteria to Ready with no planning run. */
   approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
     invoke("dispatch", { command: { type: "approve_as_written", card, proof_kinds: proofKinds } }),
