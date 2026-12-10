@@ -4,7 +4,7 @@ Status: accepted, not yet built.
 
 GitHub only closes a blocking issue at merge, so building each Ticket from the base branch would force one merge per Ticket before the next could start. The `implement-spec` skill already builds a Spec's Tickets in dependency order, in parallel where it can, on one integration branch. We decided a Spec run starts one agent run with that skill, and the board then runs the Checks and opens the pull request itself. The founder approves once to start and reviews once at the end, with each Ticket's criteria listed.
 
-Order and blocking are read from GitHub and the board never invents its own. Blockers outside the Spec must be closed on GitHub. A Ticket marked Later, or closed as "not planned", is left out and its dependents wait. If a Ticket fails, independent Tickets still build and the pull request is held until the failed one is fixed or dropped.
+Order and blocking are read from GitHub and the board never invents its own. Blockers outside the Spec must be closed on GitHub. A Ticket marked Later (a `later` label on GitHub), or closed as "not planned", is left out and its dependents wait. If a Ticket fails, independent Tickets still build and the pull request is held until the failed one is fixed or dropped.
 
 ## Considered options
 
