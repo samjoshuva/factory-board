@@ -10,6 +10,7 @@ pub fn fields_for(step: StepType) -> &'static [PhaseField] {
     match step {
         StepType::Agent => &[Name, Skill, Prompt, Wait],
         StepType::Checks => &[Name, ReturnTo, Retries],
+        StepType::Task => &[Name, Prompt],
         StepType::Approval | StepType::Deliver => &[Name],
     }
 }

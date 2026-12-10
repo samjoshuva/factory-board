@@ -993,8 +993,53 @@ impl RepoFiles for FakeRepoFiles {
     }
 }
 
+/// Pretend project folders. Every folder is a Git repository unless `set_folder` says otherwise;
+/// a folder not named does not exist only after `set_folder(.., ..)` has been used for others.
+#[derive(Default)]
+pub struct FakeCardFolders {
+    inner: Mutex<FakeFolderState>,
+}
+
+#[derive(Default)]
+struct FakeFolderState {
+    /// Folders that exist and whether each is a Git repository. Empty: any folder is a Git repo.
+    projects: BTreeMap<String, bool>,
+    created: Vec<String>,
+}
+
+impl FakeCardFolders {
+    /// Make `project` exist, as a Git repository or not. Once any is set, unnamed folders do not exist.
+    pub fn set_folder(&self, project: &str, git: bool) {
+        self.inner.lock().unwrap().projects.insert(project.into(), git);
+    }
+    /// Card folders made, in order.
+    pub fn created(&self) -> Vec<String> {
+        self.inner.lock().unwrap().created.clone()
+    }
+}
+
+impl crate::ports::CardFolders for FakeCardFolders {
+    fn is_git_repo(&self, project: &str) -> Result<bool, EngineError> {
+        let s = self.inner.lock().unwrap();
+        if s.projects.is_empty() {
+            return Ok(true);
+        }
+        s.projects.get(project).copied().ok_or_else(|| {
+            EngineError::Invalid(format!("{project} is not a folder on this computer. Fix: choose a folder that exists."))
+        })
+    }
+    fn create(&self, folder: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if !s.created.iter().any(|f| f == folder) {
+            s.created.push(folder.into());
+        }
+        Ok(())
+    }
+}
+
 /// All fakes wired together; keep the concrete handles to script or inspect them.
 pub struct Fakes {
+    pub folders: Arc<FakeCardFolders>,
     pub agent: Arc<FakeAgentRunner>,
     pub github: Arc<FakeGitHub>,
     pub store: Arc<InMemoryStore>,
@@ -1008,6 +1053,7 @@ pub struct Fakes {
 impl Fakes {
     pub fn new() -> Self {
         Self {
+            folders: Arc::default(),
             agent: Arc::default(),
             github: Arc::default(),
             store: Arc::default(),
@@ -1028,6 +1074,7 @@ impl Fakes {
             proof: self.proof.clone(),
             repo: self.repo.clone(),
             worktrees: self.worktrees.clone(),
+            folders: self.folders.clone(),
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),
             env_client_id: None,

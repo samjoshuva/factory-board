@@ -807,6 +807,7 @@ impl Engine {
                     format!("the pull request could not be opened ({} of {MAX_TRIES} tries)", tries("open_pr"))
                 }),
             }),
+            Stage::Task => Some("a person's task: marking it done is yours".into()),
             Stage::Done | Stage::Lost => None,
         }
     }

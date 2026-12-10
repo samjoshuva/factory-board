@@ -137,6 +137,8 @@ pub enum StepType {
     Checks,
     /// A person decides.
     Approval,
+    /// A person does the work and marks it done. Never an agent, never Autopilot.
+    Task,
     /// Work leaves the board. Always the board's own act, after a person says so.
     Deliver,
 }
@@ -148,7 +150,7 @@ pub struct WorkflowPhase {
     pub step: StepType,
     /// Agent: the skill or slash command the run starts with.
     pub skill: Option<String>,
-    /// Agent: instructions added to the card's own text.
+    /// Agent: instructions added to the card's own text. Task: what the person is to do.
     pub prompt: Option<String>,
     /// Checks or deliver: shell commands, run in order.
     #[serde(default)]
@@ -180,7 +182,7 @@ impl Workflow {
 
 impl WorkflowPhase {
     pub fn waits(&self) -> bool {
-        matches!(self.step, StepType::Approval | StepType::Deliver) || self.wait.unwrap_or(false)
+        matches!(self.step, StepType::Approval | StepType::Deliver | StepType::Task) || self.wait.unwrap_or(false)
     }
 }
 
@@ -357,8 +359,8 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no(&why);
         }
     }
-    if !agent && (phase.skill.is_some() || phase.prompt.is_some() || !phase.tools.is_empty()) {
-        no("skill, prompt and tools belong to an agent step.");
+    if !agent && (phase.skill.is_some() || !phase.tools.is_empty() || (phase.prompt.is_some() && phase.step != StepType::Task)) {
+        no("skill, prompt and tools belong to an agent step (a task step takes a prompt as its instructions).");
     }
     if !checks && (phase.checklist.is_some() || phase.project_checks) {
         no("checklist and project_checks belong to a checks step.");
@@ -375,7 +377,7 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     if deliver && phase.pull_request == !phase.commands.is_empty() {
         no("a delivery is either pull_request = true or commands, one of the two.");
     }
-    if phase.wait == Some(false) && matches!(phase.step, StepType::Approval | StepType::Deliver) {
+    if phase.wait == Some(false) && matches!(phase.step, StepType::Approval | StepType::Deliver | StepType::Task) {
         no("this step always waits for a person. Fix: remove wait = false.");
     }
     if let Some(on_fail) = &phase.on_fail {

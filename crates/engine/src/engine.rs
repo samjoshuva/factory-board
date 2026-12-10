@@ -24,6 +24,8 @@ pub struct Ports {
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
     pub worktrees: Arc<dyn Worktrees>,
+    /// The folders a Project without Git gives its Cards.
+    pub folders: Arc<dyn crate::ports::CardFolders>,
     /// GitHub OAuth Device Flow (Sign in with GitHub).
     pub auth: Arc<dyn crate::ports::GitHubAuth>,
     /// Where the OAuth token is kept. Only the shell's adapters and the auth service touch it.
@@ -101,9 +103,20 @@ impl Engine {
         &self.state
     }
 
+    /// Whether the Project is a folder without Git, so its Cards run in folders of their own.
+    pub(crate) fn is_card_folder_project(&self, project: &str) -> bool {
+        self.ports.folders.is_git_repo(project) == Ok(false)
+    }
+
     /// Load and validate a repo's project file. Problems name their line and the fix.
     pub fn project_config(&self, repo: &str) -> Result<ProjectConfig, EngineError> {
-        let text = self.ports.repo.read(repo, config::CONFIG_FILE)?.ok_or_else(|| {
+        let own = self.ports.repo.read(repo, config::CONFIG_FILE)?;
+        // A folder that is not a Git repository needs no project file: there is no branch,
+        // merge or worktree for it to describe.
+        if own.is_none() && self.is_card_folder_project(repo) {
+            return config::parse("[repo]\nbase_branch = \"main\"\n").map_err(|p| EngineError::Invalid(config::describe(&p)));
+        }
+        let text = own.ok_or_else(|| {
             EngineError::Invalid(format!(
                 "{} is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
                 config::CONFIG_FILE
@@ -240,7 +253,7 @@ impl Engine {
         let mut review = MorningReview::default();
         for card in self.state.cards.iter().filter(|c| c.kind != CardKind::Spec) {
             let group = match (card.status, self.state.stage_of(card)) {
-                (Status::NeedsYou, _) => &mut review.needs_you,
+                (Status::NeedsYou, _) | (Status::Idle, Stage::Task) => &mut review.needs_you,
                 (Status::Failed, _) => &mut review.failed,
                 (Status::Running, _) => &mut review.running,
                 (Status::Idle, Stage::Inbox) => &mut review.inbox_ideas,
@@ -289,7 +302,7 @@ impl Engine {
                 KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
             })
             .collect();
-        let need_you = all().filter(|c| c.status == Status::NeedsYou).count();
+        let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
         Kanban { workflow: name, workflows, columns, need_you, conflicts }
     }
 
@@ -340,6 +353,7 @@ impl Engine {
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
+            task: self.person_task(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
         })
     }
@@ -822,6 +836,21 @@ impl Engine {
                 };
                 self.apply(next, Command::MoveCard { card, to: Phase::new(def.name.clone()), by })
             }
+            Command::CompleteTask { card } => {
+                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
+                    return Err(Self::no_card(card));
+                };
+                if next.stage_of(&c) != Stage::Task {
+                    return Err(EngineError::Invalid(format!("card #{card} is not in a person's task. Fix: only a card waiting on a task can be marked done.")));
+                }
+                let to = next.next_dest(&c).phase;
+                let mut events = self.apply(next, Command::MoveCard { card, to, by: Mover::Founder })?;
+                if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
+                    self.record(next, card, TimelineKind::TaskDone { phase: c.phase.clone() }, format!("Task done in {}", c.phase));
+                }
+                events.push(Event::TaskDone { card, phase: c.phase });
+                Ok(events)
+            }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
@@ -872,6 +901,15 @@ impl Engine {
                 next.github.repo = Some(repo.clone());
                 next.github.etag = None;
                 Ok(vec![Event::RepoConnected { repo }])
+            }
+            Command::ConnectFolder { folder } => {
+                let folder = folder.trim().trim_end_matches('/').to_string();
+                if folder.is_empty() {
+                    return Err(EngineError::Invalid("choose a folder. Fix: pick the folder the work lives in.".into()));
+                }
+                let git = self.ports.folders.is_git_repo(&folder)?;
+                next.project = Some(crate::ProjectFolder { folder: folder.clone(), git });
+                Ok(vec![Event::FolderConnected { folder, git }])
             }
             Command::SetGithubClientId { client_id } => {
                 let id = Some(client_id.trim().to_string()).filter(|s| !s.is_empty());

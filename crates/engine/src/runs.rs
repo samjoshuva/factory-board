@@ -32,6 +32,9 @@ pub struct PreparedRun {
     config: ProjectConfig,
     agent: Arc<dyn AgentRunner>,
     worktrees: Arc<dyn Worktrees>,
+    folders: Arc<dyn crate::ports::CardFolders>,
+    /// A Project without Git: the Card's own folder, made instead of a worktree.
+    card_folder: Option<String>,
     /// Set when resuming: the existing worktree and session.
     resume: Option<(String, Option<String>)>,
     database: String,
@@ -81,6 +84,8 @@ pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::C
         tools: vec![],
         grants: gates.grants.clone(),
         denied: gates.denied.clone(),
+        card_folder: None,
+        cards_root: None,
     }
 }
 
@@ -114,6 +119,16 @@ impl PreparedRun {
 
         let (path, resumed) = match &self.resume {
             Some((path, session)) => (path.clone(), session.is_some()),
+            None if self.card_folder.is_some() => {
+                // No Git: the Card works in a folder of its own, and nothing is set up or branched.
+                let path = self.card_folder.clone().unwrap_or_default();
+                if let Err(e) = self.folders.create(&path) {
+                    report.failure = Some(format!("Could not make the Card's folder: {e}"));
+                    return report;
+                }
+                report.worktree = Some(WorktreeInfo { path: path.clone(), branch: String::new() });
+                (path, false)
+            }
             None => {
                 let base = &self.config.repo.base_branch;
                 let info = match self.worktrees.create(&self.repo, card, base) {
@@ -236,10 +251,12 @@ impl PreparedRun {
         report.progress = progress;
         report.blocked = blocked;
         report.gate_log = gate_log;
-        report.changed_files = self
-            .worktrees
-            .changed_files(&request.cwd, &self.config.repo.base_branch)
-            .unwrap_or_default();
+        if self.card_folder.is_none() {
+            report.changed_files = self
+                .worktrees
+                .changed_files(&request.cwd, &self.config.repo.base_branch)
+                .unwrap_or_default();
+        }
         match result {
             Ok(result) => {
                 match &result.outcome {
@@ -349,6 +366,12 @@ impl Engine {
         }
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
         let mut policy = gate_policy(card, &config, &gates);
+        // A Project without Git: one folder per Card, and the guard keeps each Card in its own.
+        let card_folder = self.is_card_folder_project(repo).then(|| crate::ports::card_folder(repo, card));
+        if card_folder.is_some() {
+            policy.card_folder = card_folder.clone();
+            policy.cards_root = Some(crate::ports::cards_root(repo));
+        }
         if let Ok(flow) = self.card_workflow(card, repo) {
             let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
             policy.tools = here.or(flow.build_phase()).map(|p| p.tools.clone()).unwrap_or_default();
@@ -414,6 +437,8 @@ impl Engine {
             config,
             agent: self.ports.agent.clone(),
             worktrees: self.ports.worktrees.clone(),
+            folders: self.ports.folders.clone(),
+            card_folder,
             resume: resume_from,
             database: database_name(card),
             spent_cost,
@@ -459,7 +484,7 @@ impl Engine {
         record.reason = reason.clone();
         if let Some(info) = &report.worktree {
             record.worktree = Some(info.path.clone());
-            record.branch = Some(info.branch.clone());
+            record.branch = Some(info.branch.clone()).filter(|b| !b.is_empty());
         }
         if let Some(result) = &report.result {
             if result.session_id.is_some() {
@@ -619,6 +644,11 @@ impl Engine {
         if run.state == RunState::Running {
             return Err(EngineError::Invalid(format!(
                 "card #{card} is running. Fix: stop it before tearing it down."
+            )));
+        }
+        if self.is_card_folder_project(repo) {
+            return Err(EngineError::Invalid(format!(
+                "card #{card} works in its own folder, which holds its work. Fix: the board never deletes a Card's folder; remove it yourself if you no longer need it."
             )));
         }
         let config = self.project_config(repo)?;
