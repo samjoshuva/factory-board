@@ -114,6 +114,12 @@ export type PhaseChange =
   | { field: "return_to"; value: string | null }
   | { field: "retries"; value: number | null };
 
+/** A change to which phases a Workflow has and in what order. */
+export type ShapeChange =
+  | { change: "add"; step: StepType; at: number | null }
+  | { change: "remove"; phase: number }
+  | { change: "move"; from: number; to: number };
+
 export interface WorkflowSummary {
   name: string;
   /** The Workflow a card takes when no label picks another. */
@@ -132,6 +138,23 @@ export interface WorkflowOutline {
   problems: string[];
   /** The problems not about one phase; the rest are on their phase. */
   file_problems?: string[];
+}
+
+/** A ready-made Workflow someone starts from. Its phases show before anything is written. */
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  summary: string;
+  phases: PhaseSummary[];
+}
+
+/** The file text with a Template added as a new Workflow. */
+export interface TemplateAdded {
+  text: string;
+  /** The name the new Workflow has in the file. */
+  workflow: string;
+  /** Labels the Template names that another Workflow already has; the new one does not take them. */
+  dropped_labels: string[];
 }
 
 /** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
@@ -548,6 +571,14 @@ const tauriEngine = {
   /** The text with one phase setting changed; rejects with the reason it cannot be. */
   editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
     invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
+  /** The text with a phase added, removed or moved. A return phase left pointing nowhere shows as a problem on that phase; saving refuses it. */
+  editWorkflowShape: (text: string, workflow: string, change: ShapeChange) =>
+    invoke<string>("edit_workflow_shape", { text, edit: { workflow, change } }),
+  /** The built-in Templates, each with its phases. */
+  workflowTemplates: () => invoke<WorkflowTemplate[]>("workflow_templates"),
+  /** The text with a Template added as a new Workflow; what is there is kept, and no taken label is claimed. */
+  addWorkflowFromTemplate: (text: string, template: string) =>
+    invoke<TemplateAdded>("add_workflow_from_template", { text, template }),
   /** The commands the workflow file asks to run, with what is approved. */
   commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
