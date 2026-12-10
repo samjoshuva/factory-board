@@ -5,11 +5,11 @@ import { engine, onRunEvent, type Card, type Kanban, type MorningReview, type Ph
 export const PHASE_LABEL: Record<Phase, string> = {
   inbox: "Inbox",
   planning: "Planning",
-  ready: "Ready",
+  ready: "Waiting to build",
   building: "Building",
   proving: "Proving",
   review: "Review",
-  shipped: "Shipped",
+  shipped: "Done",
 };
 
 interface BoardState {
@@ -27,7 +27,9 @@ interface BoardState {
   capture: (title: string) => Promise<boolean>;
   /** Optimistic move with an Undo toast that moves the card back. */
   move: (id: number, to: Phase) => Promise<boolean>;
-  /** Optimistic reorder inside Ready, from an index to an index. */
+  /** Move to a Kanban column by its position, with an Undo toast. A card dropped on the build column from Planning waits there. */
+  moveToColumn: (id: number, column: number) => Promise<boolean>;
+  /** Optimistic reorder among the cards waiting to build, from an index to an index. */
   reorderReady: (id: number, toIndex: number) => Promise<boolean>;
 }
 
@@ -193,6 +195,49 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     [cards, moveOnce],
   );
 
+  const moveToColumn = useCallback(
+    async (id: number, column: number) => {
+      const columns = kanban?.columns ?? [];
+      const target = columns[column];
+      const fromColumn = columns.find((c) => c.cards.some((x) => x.id === id));
+      const card = fromColumn?.cards.find((x) => x.id === id);
+      if (!target || !fromColumn || !card || fromColumn === target) return false;
+      const result = await optimistic(
+        () =>
+          setKanban((k) =>
+            k
+              ? {
+                  ...k,
+                  columns: k.columns.map((c, i) => {
+                    const rest = c.cards.filter((x) => x.id !== id);
+                    return i === column ? { ...c, cards: [...rest, card] } : { ...c, cards: rest, waiting: c.waiting.filter((w) => w !== id) };
+                  }),
+                }
+              : k,
+          ),
+        () => engine.moveToColumn(id, column),
+      );
+      if (!result.ok) {
+        toast.error(`Could not move #${id} to ${target.name}`, { description: `${result.error} The card stays in ${fromColumn.name}.` });
+        return false;
+      }
+      toast.success(`#${id} moved to ${target.name}`, {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void moveOnce(id, card.phase).then((r) =>
+              r.ok
+                ? toast.success(`#${id} is back in ${fromColumn.name}`)
+                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${target.name}.` }),
+            );
+          },
+        },
+      });
+      return true;
+    },
+    [kanban, optimistic, moveOnce],
+  );
+
   const reorderReady = useCallback(
     async (id: number, toIndex: number) => {
       const list = review?.ready ?? [];
@@ -210,14 +255,23 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         () => {
           setReview((r) => (r ? { ...r, ready: reorder(r.ready) } : r));
           setKanban((k) =>
-            k ? { ...k, columns: k.columns.map((c) => (c.phase === "ready" ? { ...c, cards: reorder(c.cards) } : c)) } : k,
+            k
+              ? {
+                  ...k,
+                  columns: k.columns.map((c) => {
+                    if (!c.waiting.includes(id)) return c;
+                    const waiting = reorder(c.cards.filter((x) => c.waiting.includes(x.id)));
+                    return { ...c, cards: [...c.cards.filter((x) => !c.waiting.includes(x.id)), ...waiting], waiting: waiting.map((x) => x.id) };
+                  }),
+                }
+              : k,
           );
         },
         async () => {
           for (let i = 0; i < steps; i += 1) await engine.moveInReady(id, direction);
         },
       );
-      if (result.ok) toast.success(`#${id} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in Ready`);
+      if (result.ok) toast.success(`#${id} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in the build queue`);
       else toast.error(`Could not reorder #${id}`, { description: `${result.error} The order is unchanged.` });
       return result.ok;
     },
@@ -225,8 +279,8 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<BoardState>(
-    () => ({ review, kanban, specs, error, version, cards, cardById, refresh, capture, move, reorderReady }),
-    [review, kanban, specs, error, version, cards, cardById, refresh, capture, move, reorderReady],
+    () => ({ review, kanban, specs, error, version, cards, cardById, refresh, capture, move, moveToColumn, reorderReady }),
+    [review, kanban, specs, error, version, cards, cardById, refresh, capture, move, moveToColumn, reorderReady],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

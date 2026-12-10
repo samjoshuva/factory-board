@@ -505,11 +505,20 @@ pub struct TimelineEntry {
 /// One column of the Kanban view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KanbanColumn {
+    /// The Workflow's name for the phase; "Inbox" first and "Done" last.
+    pub name: String,
+    /// What the phase does; none for Inbox and Done.
+    pub step: Option<crate::workflow::StepType>,
+    /// The fixed phase this column stands for, until the engine moves off the enum.
     pub phase: Phase,
+    /// Cards in the column. Those waiting to start come last, in the order they will start.
     pub cards: Vec<Card>,
+    /// The cards in `cards` that are approved and waiting for their turn, in start order.
+    #[serde(default)]
+    pub waiting: Vec<CardId>,
 }
 
-/// The Kanban view: seven phase columns in order, and how many cards need the founder.
+/// The Kanban view: Inbox, the Workflow's phases and Done, in order, and how many cards need the founder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kanban {
     pub columns: Vec<KanbanColumn>,
@@ -710,6 +719,10 @@ pub enum Command {
     /// Move a card to a phase. The founder can always do this; an agent only moves a card
     /// forward along an allowed edge (or Proving back to Building), never through a gate.
     MoveCard { card: CardId, to: Phase, by: Mover },
+    /// Move a card to a Kanban column, by its position in `Engine::kanban().columns`. Dropping a
+    /// card from Planning on the build column sends it to wait there, which needs the plan
+    /// approved; anywhere else it is `MoveCard` to the column's phase.
+    MoveToColumn { card: CardId, column: usize, by: Mover },
     /// Set a criterion's state and evidence link; recorded on the timeline.
     SetCriterion { card: CardId, number: u32, state: CriterionState, evidence: Option<String> },
     /// Send an update or instruction. Recorded on the timeline and kept for the next agent run.

@@ -13,17 +13,6 @@ use crate::{
     PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
 
-/// The phases in board order.
-const PHASES: [Phase; 7] = [
-    Phase::Inbox,
-    Phase::Planning,
-    Phase::Ready,
-    Phase::Building,
-    Phase::Proving,
-    Phase::Review,
-    Phase::Shipped,
-];
-
 impl Engine {
     /// Why an agent may not make this move, or None if it may. Agents go forward along the
     /// edges below; Proving back to Building is the one way back. A move that needs a person,
@@ -32,13 +21,19 @@ impl Engine {
         use Phase::*;
         let edge = matches!((from, to), (Inbox, Planning) | (Ready, Building) | (Building, Proving) | (Proving, Building));
         if self.hold_between(from, to).is_some() && !edge {
-            return Some(format!("{from:?} to {to:?} is a gate: only the founder can approve it"));
+            return Some(format!(
+                "{} to {} is a gate: only the founder can approve it",
+                self.phase_label(from),
+                self.phase_label(to)
+            ));
         }
         if edge {
             return None;
         }
         Some(format!(
-            "agents move cards forward along allowed edges only (and Proving back to Building); {from:?} to {to:?} is not one"
+            "agents move cards forward along allowed edges only (and back from checks to the build phase); {} to {} is not one",
+            self.phase_label(from),
+            self.phase_label(to)
         ))
     }
 }
@@ -208,23 +203,34 @@ impl Engine {
         review
     }
 
-    /// The Kanban view: seven phase columns in order. Specs are not cards in a column.
+    /// The Kanban view: Inbox, the Workflow's phases, then Done. A card waiting to build is in
+    /// the build column, after the running ones, in the order it will start. Specs are not
+    /// cards in a column.
     pub fn kanban(&self) -> Kanban {
         let cards = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
-        Kanban {
-            columns: PHASES
-                .iter()
-                .map(|&phase| KanbanColumn {
-                    phase,
-                    cards: if phase == Phase::Ready {
-                        crate::plans::ordered_ready(&self.state)
-                    } else {
-                        cards().filter(|c| c.phase == phase).cloned().collect()
-                    },
-                })
-                .collect(),
-            need_you: cards().filter(|c| c.status == Status::NeedsYou).count(),
-        }
+        let defs = self.column_defs();
+        let last = defs.len() - 1;
+        let columns = defs
+            .iter()
+            .enumerate()
+            .map(|(i, def)| {
+                let here = |c: &&Card| match c.phase {
+                    Phase::Shipped => i == last,
+                    Phase::Ready => false,
+                    p => i != last && p == def.phase,
+                };
+                let mut cards: Vec<Card> = cards().filter(|c| here(c)).cloned().collect();
+                let waiting = if def.phase == Phase::Building && def.step.is_some() {
+                    crate::plans::ordered_ready(&self.state)
+                } else {
+                    vec![]
+                };
+                let waiting_ids = waiting.iter().map(|c| c.id).collect();
+                cards.extend(waiting);
+                KanbanColumn { name: def.name.clone(), step: def.step, phase: def.phase, cards, waiting: waiting_ids }
+            })
+            .collect();
+        Kanban { columns, need_you: cards().filter(|c| c.status == Status::NeedsYou).count() }
     }
 
     /// A card's timeline, oldest first.
@@ -507,7 +513,11 @@ impl Engine {
                 } else if hold == Some(Hold::Delivery) && has_pr {
                     Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
                 } else if hold == Some(Hold::PlanApproval) && !plan_approved {
-                    Some("Planning to Ready is the plan approval gate: approve the plan on the card (or plan it first)".to_string())
+                    Some(format!(
+                        "{} to {} is the plan approval gate: approve the plan on the card (or plan it first)",
+                        self.phase_label(from),
+                        self.phase_label(to)
+                    ))
                 } else if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
                     Some(format!(
                         "Criteria {} are not proved. Fix: prove them with evidence, mark them not applicable, or use Send to review with explicit approval of the unproved criteria.",
@@ -543,7 +553,7 @@ impl Engine {
                 timeline.push(TimelineEntry {
                     at,
                     kind: TimelineKind::Moved { from, to, by },
-                    text: format!("Moved from {from:?} to {to:?}"),
+                    text: format!("Moved from {} to {}", self.phase_label(from), self.phase_label(to)),
                     delivered: false,
                 });
                 Ok(vec![Event::CardMoved { card, from, to, by }])
@@ -709,6 +719,18 @@ impl Engine {
                 };
                 self.record(next, card, TimelineKind::CapsChanged, text);
                 Ok(vec![Event::CardCapsSet { card }])
+            }
+            Command::MoveToColumn { card, column, by } => {
+                let defs = self.column_defs();
+                let Some(def) = defs.get(column) else {
+                    return Err(EngineError::Invalid(format!("there is no column {column}. Fix: choose one from the board.")));
+                };
+                let from = next.cards.iter().find(|c| c.id == card).map(|c| c.phase);
+                let to = match (from, def.phase) {
+                    (Some(Phase::Planning), Phase::Building) => Phase::Ready,
+                    (_, p) => p,
+                };
+                self.apply(next, Command::MoveCard { card, to, by })
             }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),

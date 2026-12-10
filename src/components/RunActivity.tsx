@@ -70,7 +70,7 @@ export function RunActivity() {
   const actions = useActions();
   const { data } = useActivity();
   const running = cards.filter((c) => c.status === "running");
-  const ready = kanban?.columns.find((c) => c.phase === "ready")?.cards.length ?? 0;
+  const ready = kanban?.columns.reduce((n, c) => n + c.waiting.length, 0) ?? 0;
   return (
     <aside aria-label="Run activity" className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl border bg-background shadow-card md:flex">
       <header className="flex items-center gap-2 border-b px-4 py-3">
@@ -86,7 +86,7 @@ export function RunActivity() {
           <Skeleton className="h-28 w-full" />
         ) : running.length === 0 ? (
           <div className="flex flex-col items-start gap-3 p-1 text-sm text-muted-foreground">
-            <p>Nothing is running.{ready > 0 ? ` ${ready} ${ready === 1 ? "card is" : "cards are"} Ready to build.` : ""}</p>
+            <p>Nothing is running.{ready > 0 ? ` ${ready} ${ready === 1 ? "card is" : "cards are"} waiting to build.` : ""}</p>
             {ready > 0 && (
               <Button size="sm" variant="outline" onClick={() => void actions.runBuilder()}>
                 <Hammer /> Run builder

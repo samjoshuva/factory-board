@@ -195,7 +195,7 @@ Building to Proving and Proving back to Building. The gates (Planning to Ready, 
 Review, Review to Shipped) and everything backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
 timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
-recorded there too. `engine.kanban()` gives seven columns in order plus the need-you count;
+recorded there too. `engine.kanban()` gives the columns in order (Inbox, the Workflow's phases, Done; each with name, step type and the cards waiting to start, which sit in the build column) plus the need-you count; `MoveToColumn` moves a card to a column;
 idle Review cards also show in the Morning review (`in_review`). Tests: `tests/moves.rs`.
 
 ## Card page: criteria, timeline and comments
