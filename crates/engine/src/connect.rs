@@ -139,7 +139,7 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     }
 
     let mut t = String::new();
-    t.push_str("# Factory Board project file. Never put secret values or production database addresses here.\n\n");
+    t.push_str("# dpaperwork Factory project file. Never put secret values or production database addresses here.\n\n");
     t.push_str("[repo]\nbase_branch = \"main\"\n\n[repo.merge_method]\nmain = \"squash\"\n\n");
     t.push_str("[agent]\nagent = \"claude\"\napi_key_switch = false\nallowed_env = [\"PATH\", \"HOME\"]\n\n");
     t.push_str(&format!("[worktree]\nsetup = {}\nteardown = []\n\n", list(&setup)));

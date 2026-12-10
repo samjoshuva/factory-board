@@ -44,9 +44,9 @@ Terminology is fixed in `GLOSSARY.md`: Card, Idea, Ticket, Review card, Spec, Ph
 
 ## Brand Commitments
 
-Name: Factory Board. The mark is "Sawtooth": a factory roof with one lit window, standing for the running build. Near-black and white, with the window in the success green; never recolour it otherwise or add a gradient. No voice guide yet.
+Name: dpaperwork Factory ("dpaperwork" is always lowercase). The repository, package names, app identifier and `factory.toml` keep the older factory-board name. The mark is "Sawtooth": a factory roof with one lit window, standing for the running build. Near-black and white, with the window in the success green; never recolour it otherwise or add a gradient. No voice guide yet.
 
-The app icon is generated from `src-tauri/icons/icon.svg`: run `pnpm tauri icon src-tauri/icons/icon.svg -o <empty folder>` and copy its `icon.png` into `src-tauri/icons/`.
+The app icon is generated from `src-tauri/icons/icon.svg`: run `pnpm tauri icon src-tauri/icons/icon.svg -o <empty folder>` and copy the files listed under `bundle.icon` in `tauri.conf.json` into `src-tauri/icons/`.
 
 ## Evidence on Hand
 

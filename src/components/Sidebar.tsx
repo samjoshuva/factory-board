@@ -83,13 +83,13 @@ export function Sidebar() {
   return (
     <nav
       aria-label="Main"
-      className={cn("flex shrink-0 flex-col gap-3 overflow-y-auto bg-canvas px-3 py-3", collapsed ? "w-[3.75rem] items-center" : "w-56")}
+      className={cn("flex shrink-0 flex-col gap-3 overflow-y-auto bg-canvas px-3 py-3", collapsed ? "w-[3.75rem] items-center" : "w-60")}
     >
       <div className={cn("flex items-center gap-2", collapsed ? "flex-col" : "px-1")}>
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
           <LogoMark />
         </span>
-        {!collapsed && <span className="flex-1 truncate text-sm font-semibold">Factory Board</span>}
+        {!collapsed && <span className="flex-1 truncate text-sm font-semibold">dpaperwork Factory</span>}
         <IconButton dense label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar}>
           {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
         </IconButton>
