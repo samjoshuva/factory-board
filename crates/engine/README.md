@@ -133,9 +133,9 @@ Holds (`approval.rs`) are by step type: delivery (approval to Done), send to rev
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
 
-`not_runnable` refuses what the board cannot do and names it: proof files, own commands or checklists, checks
+`not_runnable` refuses what the board cannot do and names it: proof files, checks
 without project checks, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
-`not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands, checks
+`not_runnable` refuses what the board cannot do and names it: tools, proof files, checks
 with neither project checks nor a checklist, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
 not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
 Inbox to Done. A checks phase's `on_fail = { back_to, retries }` names the earlier phase a failure returns to (the
@@ -638,3 +638,16 @@ waits (plan approval), entering an approval step from checks (send to review), a
 approved plan, send to review needs proved criteria, and delivery of a pull request goes through Merge. Validation
 refuses `wait = false` on an approval or deliver step, `not_runnable` refuses skipping the plan approval, and
 unknown keys are refused, so no Workflow removes a hold. Tests: `tests/approval.rs`.
+
+## A phase's own commands (`phase_commands.rs`)
+
+A checks or deliver phase may list `commands`. The board runs them in the card's worktree and only after a person
+approved the exact text: `Command::ApproveCommands { repo, phase, commands }` records it in
+`BoardState.command_approvals` (by phase name and command), and is refused when `workflow.toml` no longer lists
+exactly those commands. A new or changed command is unapproved again. `Engine::command_approvals(repo)` lists every
+phase's commands with `approved`, so the app shows the exact text. A checks phase's commands run after the project's
+checks (`prepare_proving` refuses the run, naming the unapproved ones; autopilot leaves the card as Needs you), show up as
+Checks named by their command, and a failure sends the card back like any failed check. A deliver phase's commands run
+when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
+reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
+with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.

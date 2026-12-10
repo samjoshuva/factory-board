@@ -108,3 +108,8 @@ pub fn open_in_browser(url: String) -> Result<(), String> {
     std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
     Ok(())
 }
+
+#[tauri::command(async)]
+pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
+    engine.lock().command_approvals(folder.trim())
+}

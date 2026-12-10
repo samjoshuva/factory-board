@@ -545,10 +545,18 @@ impl Engine {
                 // Moving a waiting card to its own phase starts it.
                 let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
                 let hold = self.hold_between(next, &c, &dest);
+                // A person delivering runs the delivery phase's approved commands first, by the board.
+                let delivery = if by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
+                    self.run_delivery_commands(next, card)
+                } else {
+                    None
+                };
                 let refusal = if by == Mover::Agent {
                     self.agent_refusal(next, &c, &dest)
                 } else if hold == Some(Hold::Delivery) && has_pr {
                     Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
+                } else if delivery.is_some() {
+                    delivery
                 } else if hold == Some(Hold::PlanApproval) && !plan_approved {
                     Some(format!(
                         "{} to {} is the plan approval gate: approve the plan on the card (or plan it first)",
@@ -717,6 +725,7 @@ impl Engine {
             }
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
+            Command::ApproveCommands { repo, phase, commands } => self.approve_commands(next, &repo, &phase, &commands),
             Command::StartRun { .. }
             | Command::ResumeRun { .. }
             | Command::PlanCard { .. }

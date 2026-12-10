@@ -184,7 +184,7 @@ fn a_blocked_card_is_not_started_in_a_renamed_workflow() {
 fn what_the_board_cannot_run_is_decided_by_step_type_and_the_failure_route() {
     let shape = |from: &str, to: &str| not_runnable(&parse(&RENAMED.replacen(from, to, 1)).unwrap()).join("\n");
     assert!(shape("project_checks = true", "project_checks = true\nwait = true").contains("wait for a person after the checks"));
-    assert!(shape("project_checks = true", "project_checks = false\ncommands = [\"cargo test\"]").contains("skip the project's checks"));
+    assert!(shape("project_checks = true", "project_checks = false\ncommands = [\"cargo test\"]").is_empty(), "a checks phase with its own commands is runnable");
     // Any phase may wait, or not: a team that drops the plan approval has an ordinary agent phase.
     assert!(shape("wait = true\n", "wait = false\n").is_empty());
     assert!(shape("back_to = \"Make\"", "back_to = \"Think\"").contains("go back to the phase that plans"));

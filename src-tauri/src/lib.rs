@@ -126,6 +126,7 @@ pub fn run() {
             commands::project::read_workflow,
             commands::project::check_workflow_text,
             commands::project::workflow_outline,
+            commands::project::command_approvals,
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,

@@ -17,6 +17,7 @@ import type {
   MorningReview,
   NeedsYou,
   PhaseSummary,
+  PhaseCommands,
   WorkflowOutline,
   WorkflowSummary,
   Phase,
@@ -179,6 +180,39 @@ export function createMock() {
         ? [`default workflow "${dflt}" is not defined. Fix: name one of the workflows.`]
         : [];
     return { on_disk: workflowFile !== null, workflows: problems.length ? [] : list, problems };
+  };
+  /** Commands a person approved, by phase and exact text: a changed command is a new one. */
+  const approvedCommands = new Set<string>();
+  /** The commands of each checks or deliver phase in a workflow file, read the way the engine does. */
+  const commandsOf = (text: string): PhaseCommands[] => {
+    const out: PhaseCommands[] = [];
+    let workflow = "";
+    let phase: { name: string; step: StepType; commands: string[] } | null = null;
+    const flush = () => {
+      if (phase && phase.commands.length)
+        out.push({
+          workflow,
+          phase: phase.name,
+          step: phase.step,
+          commands: phase.commands.map((command) => ({ command, approved: approvedCommands.has(`${phase!.name}\n${command}`) })),
+        });
+    };
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+      if (head) {
+        flush();
+        workflow = head[1];
+        phase = { name: "", step: "agent", commands: [] };
+      } else if (phase) {
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (kv?.[1] === "name") phase.name = kv[2].replace(/"/g, "");
+        if (kv?.[1] === "step") phase.step = kv[2].replace(/"/g, "") as StepType;
+        if (kv?.[1] === "commands") phase.commands = [...kv[2].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+      }
+    }
+    flush();
+    return out;
   };
   const PLACE_OF_STEP: Place[] = ["planning", "building", "proving", "review", "shipped"];
   const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => [
@@ -850,7 +884,7 @@ export function createMock() {
     checkWorkflow: async () =>
       delay(
         new URLSearchParams(window.location.search).get("demo") === "badworkflow"
-          ? 'workflow "bug": the board cannot run a workflow\'s own commands or checklist yet.'
+          ? 'workflow "bug": the board cannot show named proof files yet.'
           : null,
         30,
       ),
@@ -860,9 +894,18 @@ export function createMock() {
       const bad = new URLSearchParams(window.location.search).get("demo") === "badworkflow";
       const out = outlineOf(workflowFile ?? defaultWorkflowFull());
       return delay(
-        bad ? { ...out, problems: ['workflow "bug": the board cannot run a workflow\'s own commands or checklist yet.'] } : out,
+        bad ? { ...out, problems: ['workflow "bug": the board cannot show named proof files yet.'] } : out,
         80,
       );
+    },
+    commandApprovals: async () => delay(commandsOf(workflowFile ?? ""), 60),
+    approveCommands: async (_repo, phase, commands) => {
+      const shown = commandsOf(workflowFile ?? "").find((p) => p.phase === phase);
+      if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
+        throw new Error(`the commands of phase "${phase}" are not what you were shown: workflow.toml changed. Fix: reload and read them again.`);
+      }
+      for (const c of commands) approvedCommands.add(`${phase}\n${c}`);
+      return delay([{ type: "commands_approved", phase, commands }], 60);
     },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
