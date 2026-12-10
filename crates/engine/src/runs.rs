@@ -380,8 +380,7 @@ impl Engine {
             // The agent gets these in its prompt, so they count as delivered from here.
             self.dispatch_delivered(&mut next, card);
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
 
         Ok(PreparedRun {
             card,
@@ -483,8 +482,7 @@ impl Engine {
             None => format!("Run ended ({state:?})"),
         };
         self.record(&mut next, card, TimelineKind::RunEnded, ended);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         // The notice comes first so the run's own closing event stays last.
         let mut events = self.notices();
         events.push(Event::RunEnded { card, state, reason });

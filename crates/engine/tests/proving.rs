@@ -3,7 +3,7 @@
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardPage, Command, CriterionState, Engine, Event, Mover, Phase, PlanState, ProofKind, ResultStatus,
-    Status, TimelineKind,
+    Status, TimelineKind, BASE_SETUP_OK,
 };
 
 const FACTORY_TOML: &str = r#"
@@ -440,4 +440,43 @@ fn proving_needs_the_card_to_be_in_proving_with_a_worktree() {
     let err = engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap_err();
     assert!(err.to_string().contains("Proving"), "{err}");
     assert_eq!(engine.state(), &before);
+}
+
+#[test]
+fn a_check_that_also_fails_on_the_base_branch_stops_without_spending_a_retry() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[]);
+    fakes.worktrees.script_check("cargo test", false, "boom");
+    fakes.worktrees.script_on_base("cargo test", false, &format!("{BASE_SETUP_OK}\nboom"));
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::Proving, Status::NeedsYou));
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 0);
+    assert!(record.stopped.unwrap().contains("fails on main too"));
+}
+
+#[test]
+fn a_base_checkout_that_cannot_be_set_up_is_retried_as_usual() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[]);
+    fakes.worktrees.script_check("cargo test", false, "boom");
+    fakes.worktrees.script_on_base("cargo test", false, "createdb: database already exists");
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::Building, Status::Idle));
+}
+
+#[test]
+fn a_check_that_passes_on_the_base_branch_is_retried() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[]);
+    fakes.worktrees.script_check("cargo test", false, "boom");
+    fakes.worktrees.script_on_base("cargo test", true, &format!("{BASE_SETUP_OK}\nok"));
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::Building, Status::Idle));
 }

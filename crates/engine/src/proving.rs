@@ -86,9 +86,15 @@ pub struct ProvingReport {
     run: ProvingRun,
     /// Criteria proved by Proof, with evidence links. Empty when the run failed.
     proved: Vec<(u32, String)>,
+    /// The Check that failed also fails on the base branch, so a rebuild would not help.
+    fails_on_base: Option<String>,
 }
 
 const LOG_TAIL_CHARS: usize = 4000;
+
+/// Printed once setup has worked in the base checkout, so a failure there is known to be the
+/// Check's own and not a missing install.
+pub const BASE_SETUP_OK: &str = "factory-base-setup-ok";
 
 fn tail(text: &str, max: usize) -> String {
     let count = text.chars().count();
@@ -134,6 +140,7 @@ impl PreparedProving {
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
+        let mut fails_on_base = None;
 
         for (i, check) in self.config.checks.iter().enumerate() {
             let command = expand(&check.command, self.card, &self.database);
@@ -162,6 +169,9 @@ impl PreparedProving {
             };
             let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
             if !success && why.is_none() {
+                if self.also_fails_on_base(i, &check.name, &command, &env) {
+                    fails_on_base = Some(check.name.clone());
+                }
                 why = Some(format!(
                     "Check \"{}\" (`{command}`) failed. Last output: {}",
                     check.name,
@@ -182,7 +192,29 @@ impl PreparedProving {
             run.explanation = Some(reason);
             proved.clear();
         }
-        ProvingReport { run, proved }
+        ProvingReport { run, proved, fails_on_base }
+    }
+
+    /// Run the project's setup and then the failed Check on a clean checkout of the base
+    /// branch. Only a Check that ran there and failed counts: if setup or the checkout fails,
+    /// nothing is known and the card is retried as usual.
+    fn also_fails_on_base(&self, index: usize, name: &str, command: &str, env: &[(String, String)]) -> bool {
+        let mut script: Vec<String> = self
+            .config
+            .worktree
+            .setup
+            .iter()
+            .map(|c| format!("({})", expand(c, self.card, &self.database)))
+            .collect();
+        script.push(format!("echo {BASE_SETUP_OK}"));
+        script.push(format!("({command})"));
+        let base = &self.config.repo.base_branch;
+        let Ok(out) = self.worktrees.run_on_clean_base(&self.worktree, base, &script.join(" && "), env) else {
+            return false;
+        };
+        // Best effort: the log explains the verdict, it does not decide it.
+        let _ = self.folder.write(&format!("checks/{:02}-{}.base.log", index + 1, slug(name)), out.output.as_bytes());
+        !out.success && out.output.contains(BASE_SETUP_OK)
     }
 
     fn prove_all(&self, env: &[(String, String)]) -> (Vec<ProofItem>, Vec<(u32, String)>, Option<String>) {
@@ -326,8 +358,7 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criteria reset for Proving run {number}"));
         }
         self.record(&mut next, card, TimelineKind::ProvingStarted, format!("Proving run {number} started"));
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
 
         Ok(PreparedProving {
             card,
@@ -408,7 +439,16 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
-                if record.retries_used < retries {
+                if let Some(check) = &report.fails_on_base {
+                    let base = &prepared.config.repo.base_branch;
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run proving again. If this card is meant to fix that Check, move it back to Building."
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if record.retries_used < retries {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
                         "Proving run {} failed, so the card came back to Building. Fix this, then it is proved again: {why}",
@@ -460,8 +500,7 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::ProofRecorded, format!("The run summary could not be stored: {e}"));
         }
         events.insert(0, Event::ProvingEnded { card, run: run.number, passed: run.passed, explanation: run.explanation.clone() });
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
     }

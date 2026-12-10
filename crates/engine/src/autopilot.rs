@@ -266,8 +266,7 @@ impl Engine {
         if active && self.state.autopilot.repo.as_deref() != Some(repo) {
             let mut next = self.state.clone();
             next.autopilot.repo = Some(repo.to_string());
-            self.ports.store.save(&next)?;
-            self.state = next;
+            self.commit(next)?;
         }
         Ok(AutopilotPass {
             repo: repo.to_string(),
@@ -332,8 +331,7 @@ impl Engine {
         let excess = a.recent.len().saturating_sub(RECENT_KEPT);
         a.recent.drain(..excess);
         a.held = pass.held;
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(vec![Event::AutopilotTicked { did: pass.did.len() }])
     }
 
@@ -501,8 +499,7 @@ impl Engine {
     fn note(&mut self, pass: &mut AutopilotPass, card: CardId, action: &str, text: String) -> Result<(), EngineError> {
         let mut next = self.state.clone();
         self.note_in(&mut next, pass, card, action, text);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(())
     }
 
@@ -545,8 +542,7 @@ impl Engine {
                 ),
             );
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         pass.events.extend(self.notices());
         Ok(Pick::Again)
     }
@@ -567,8 +563,7 @@ impl Engine {
                         self.note_in(&mut next, pass, *t, "opened_pull_request", text.clone());
                     }
                 }
-                self.ports.store.save(&next)?;
-                self.state = next;
+                self.commit(next)?;
                 self.clear_tries(card, "open_pr");
                 pass.events.extend(events);
                 pass.events.extend(self.notices());
@@ -593,8 +588,7 @@ impl Engine {
             )
         };
         self.note_in(&mut next, pass, card, "ready_for_review", text);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         pass.events.extend(self.notices());
         Ok(())
     }
@@ -615,8 +609,7 @@ impl Engine {
         if moved {
             self.note_in(&mut next, pass, card, action, format!("Autopilot {what}."));
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(())
     }
 

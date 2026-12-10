@@ -38,13 +38,13 @@ pub use autopilot::{
     AutopilotAction, AutopilotHeld, AutopilotPass, AutopilotReport, AutopilotState, AutopilotStatus, AutopilotWork,
 };
 pub use pr::PullRequest;
-pub use repos::RepoChoice;
+pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
 pub use proof_performance::PerformanceProof;
-pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
+pub use proving::{PreparedProving, BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
-pub use sync::{ImportFilter, ImportMode, RepoLabel, SyncResult, SyncStatus, LOCAL_ID_BASE};
+pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,

@@ -300,3 +300,44 @@ fn a_board_saved_before_the_local_id_rule_is_moved_over_on_the_first_pull() {
     assert_eq!(engine.state().ready_order, vec![local]);
     assert_eq!(engine.state().cards.iter().find(|c| c.id == 1).unwrap().title, "Real issue one");
 }
+
+// ---- fetching without holding the engine ----
+
+#[test]
+fn a_pull_in_steps_imports_what_was_fetched() {
+    let (fakes, mut engine) = connected();
+    fakes.github.file_issue("A", "", &["inbox"]);
+
+    let prepared = engine.prepare_sync().unwrap();
+    let fetched = prepared.execute();
+    engine.finish_sync(prepared, fetched).unwrap();
+
+    assert_eq!(titles(&engine), vec!["A"]);
+    assert_eq!(engine.sync_status().last_result, Some(SyncResult::Imported(1)));
+}
+
+#[test]
+fn a_read_overtaken_by_a_board_change_is_read_again() {
+    let (fakes, mut engine) = connected();
+    fakes.github.file_issue("A", "", &["inbox"]);
+
+    let prepared = engine.prepare_sync().unwrap();
+    let fetched = prepared.execute();
+    engine.dispatch(Command::CaptureIdea { title: "local".into() }).unwrap();
+    fakes.github.file_issue("B", "", &["inbox"]);
+    engine.finish_sync(prepared, fetched).unwrap();
+
+    assert_eq!(titles(&engine), vec!["A", "B", "local"]);
+}
+
+#[test]
+fn a_failed_read_in_steps_is_recorded() {
+    let (fakes, mut engine) = connected();
+    fakes.github.fail_listing(true);
+
+    let prepared = engine.prepare_sync().unwrap();
+    let fetched = prepared.execute();
+
+    assert!(engine.finish_sync(prepared, fetched).is_err());
+    assert!(matches!(engine.sync_status().last_result, Some(SyncResult::Error(_))));
+}

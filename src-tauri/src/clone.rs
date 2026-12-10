@@ -57,8 +57,7 @@ pub fn plain_failure(stderr: &str, token: Option<&str>) -> String {
     let last = stderr
         .split(['\r', '\n'])
         .map(str::trim)
-        .filter(|l| !l.is_empty() && parse_progress(l).is_none() && !l.starts_with("Cloning into"))
-        .last()
+        .rfind(|l| !l.is_empty() && parse_progress(l).is_none() && !l.starts_with("Cloning into"))
         .unwrap_or("");
     let last = redact(last, token);
     let lower = last.to_lowercase();

@@ -39,7 +39,9 @@ the outbox), and merges per field: GitHub wins open or closed, labels are unione
 changed on both sides keeps the board's text, holds GitHub's in `body_conflict` and emits
 `BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
-runs `Sync` every minute. Tests: `tests/github_sync.rs` with `FakeGitHub`.
+pulls every minute, in three steps so the engine is not held while GitHub answers: `prepare_sync`,
+`PreparedSync::execute`, `finish_sync` (a list overtaken by a board change is read again; queued
+writes are still sent under the lock). Tests: `tests/github_sync.rs` with `FakeGitHub`.
 
 ### Sync status, import filter, local cards (`sync.rs`)
 
@@ -100,7 +102,8 @@ assert on internals or adapter call order beyond what the outcome needs.
 Each repo keeps `factory.toml` (this repo's own is at the root). `engine.project_config(repo)` loads
 and validates it (`config.rs`); errors name the line and the fix, and the file is rejected if it
 holds a secret value or a database that is not on this machine. The wizard is a command pair:
-`ProposeConfig { repo }` drafts a file from `package.json`, `Cargo.toml`, CI workflows and rules files
+`ProposeConfig { repo }` drafts a file from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`,
+CI workflows (leaving out commands a root script already runs) and rules files
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
 
@@ -304,6 +307,10 @@ semantics here come from the Claude Code documentation, not from a run.
   `BoardState.proving[card].runs[n]` (`CheckResult`, `log_tail`), full log in the ProofFolder at `checks/NN-name.log`.
   If all Checks pass, each Proof kind of the approved plan runs (below). Three-step form for the shell:
   `prepare_proving`, `PreparedProving::execute`, `finish_proving` (Tauri command `run_proving`).
+- Failing on the base branch: when a Check fails, `[worktree] setup` and that Check run again on a clean checkout of the
+  base branch (`Worktrees::run_on_clean_base`). If setup works there and the Check still fails, the card stops as Needs
+  you with no retry spent (log: `checks/NN-name.base.log`). It compares pass or fail, not the output. If setup fails
+  there (a `createdb {db}` step will, as the card's database exists), the card is retried as usual.
 - Retries: a failed run sends the card back to Building (agent edge Proving to Building) while
   `retries_used < [limits] retries` (default 2), and the failure text goes into the next build run's prompt once.
   When the limit is used up the card stays in Proving as Needs you and `ProvingRecord.stopped` holds a plain

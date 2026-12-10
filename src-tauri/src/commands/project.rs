@@ -1,0 +1,90 @@
+//! The connect dialog's folder side: what a folder is, its project file, and the picker.
+
+use factory_board_engine::ConfigFile;
+use tauri::{AppHandle, State};
+
+use crate::github_slug;
+use crate::host::AppEngine;
+
+/// What the connect dialog needs to know about a folder: its GitHub remote (as `owner/name`) and
+/// whether it already has a valid project file. Read-only.
+#[derive(serde::Serialize)]
+pub struct RepoInspection {
+    github: Option<String>,
+    has_config: bool,
+    config_error: Option<String>,
+}
+
+#[tauri::command(async)]
+pub fn inspect_repo(engine: State<AppEngine>, folder: String) -> Result<RepoInspection, String> {
+    let path = std::path::Path::new(folder.trim());
+    if !path.is_dir() {
+        return Err(format!("{} is not a folder on this computer. Check the path and try again.", folder.trim()));
+    }
+    let out = std::process::Command::new("git")
+        .args(["-C", folder.trim(), "remote", "get-url", "origin"])
+        .output()
+        .map_err(|e| format!("could not run git ({e}). Install git and try again."))?;
+    let github = out.status.success().then(|| github_slug(&String::from_utf8_lossy(&out.stdout))).flatten();
+    let has_config = path.join("factory.toml").is_file();
+    let config_error = if has_config {
+        engine.lock().project_config(folder.trim()).err().map(|e| e.to_string())
+    } else {
+        None
+    };
+    Ok(RepoInspection { github, has_config, config_error })
+}
+
+#[tauri::command(async)]
+pub fn read_config(engine: State<AppEngine>, folder: String) -> Result<ConfigFile, String> {
+    engine.lock().config_file(folder.trim()).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn check_config(engine: State<AppEngine>, text: String) -> Vec<String> {
+    engine.lock().config_problems(&text)
+}
+
+pub(super) fn home_dir() -> Result<std::path::PathBuf, String> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or_else(|| "Could not find your home folder.".to_string())
+}
+
+/// Where Clone puts repos unless the founder picks another folder.
+#[tauri::command(async)]
+pub fn default_clone_parent() -> Result<String, String> {
+    Ok(home_dir()?.join("factory-board").join("repos").to_string_lossy().into_owned())
+}
+
+/// The native folder picker. `None` when the founder cancels. The dialog is opened from Rust,
+/// so the window needs no dialog permission of its own.
+#[tauri::command]
+pub async fn choose_folder(app: AppHandle, start: Option<String>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_title("Choose a folder");
+        if let Some(dir) = start.filter(|s| std::path::Path::new(s).is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.blocking_pick_folder().map(|p| p.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Open a page in the founder's browser. Only the few GitHub pages the board links to are
+/// allowed (the device-code page, app settings, the setup steps), all on github.com over HTTPS.
+#[tauri::command(async)]
+pub fn open_in_browser(url: String) -> Result<(), String> {
+    let allowed = [
+        "https://github.com/login/device",
+        "https://github.com/settings/applications",
+        "https://github.com/settings/developers",
+        "https://github.com/samjoshuva/factory-board#sign-in-with-github",
+    ];
+    let ok = allowed.iter().any(|a| url == *a || url.strip_prefix(a).is_some_and(|r| r.starts_with('?')));
+    if !ok {
+        return Err("The board only opens GitHub's sign-in and settings pages from here.".into());
+    }
+    std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
+    Ok(())
+}

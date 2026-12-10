@@ -158,7 +158,7 @@ mod tests {
         std::fs::create_dir_all(base.join("a")).unwrap();
         std::os::unix::fs::symlink(&base, base.join("a/loop")).unwrap();
         repo(&base.join("a/real"), "https://github.com/octo/board", "ref: refs/heads/main\n");
-        let found = find_clones("octo/board", &[base.clone()], &slug);
+        let found = find_clones("octo/board", std::slice::from_ref(&base), &slug);
         assert_eq!(found.len(), 1);
         let _ = std::fs::remove_dir_all(&base);
     }

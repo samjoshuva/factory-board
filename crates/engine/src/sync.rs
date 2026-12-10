@@ -9,11 +9,13 @@
 //! and up) so they never share a number with a real issue; a board saved before that rule
 //! gets its local Ideas moved there on the first pull.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
-use crate::ports::{IssueList, RemoteIssue};
+use crate::ports::{GitHub, IssueList, RemoteIssue};
 use crate::{
-    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, IssueMirror, IssueState, Phase, Status,
+    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, GithubSync, IssueMirror, IssueState, Phase, Status,
     TimelineKind, Write,
 };
 
@@ -111,6 +113,24 @@ impl ImportFilter {
     }
 }
 
+/// A pull that is ready to read GitHub. Holds no borrow of the engine.
+pub struct PreparedSync {
+    adapter: Arc<dyn GitHub>,
+    /// The mirror and cards as they were, to tell whether the read is still current.
+    seen: GithubSync,
+    cards: Vec<Card>,
+}
+
+/// What GitHub answered, for [`Engine::finish_sync`].
+pub struct SyncFetch(Result<IssueList, EngineError>);
+
+impl PreparedSync {
+    /// The conditional issue list read. Touches no engine state.
+    pub fn execute(&self) -> SyncFetch {
+        SyncFetch(self.adapter.list_issues(self.seen.etag.as_deref()))
+    }
+}
+
 impl Engine {
     /// When and how the last pulls went.
     pub fn sync_status(&self) -> SyncStatus {
@@ -178,46 +198,81 @@ impl Engine {
         Ok(vec![])
     }
 
-    /// `Command::Sync`. A failed pass keeps everything else as it was and records why.
+    /// `Command::Sync`: the three steps of a pull in one blocking dispatch.
     pub(crate) fn sync_command(&mut self, emit: &mut dyn FnMut(&Event)) -> Result<Vec<Event>, EngineError> {
+        let prepared = self.prepare_sync()?;
+        let fetched = prepared.execute();
+        let events = self.finish_sync(prepared, fetched)?;
+        for e in &events {
+            emit(e);
+        }
+        Ok(events)
+    }
+
+    /// First step of a pull a client runs without holding the engine during the slow GitHub
+    /// read: this, then [`PreparedSync::execute`], then [`Engine::finish_sync`]. A repo that
+    /// cannot be reached is recorded in the sync status, like any failed pull.
+    pub fn prepare_sync(&mut self) -> Result<PreparedSync, EngineError> {
         if self.state.github.repo.is_none() {
             return Err(EngineError::Invalid("connect a GitHub repo first".into()));
         }
+        let seen = self.state.github.clone();
+        if let Err(e) = self.ensure_connected(&self.state.clone()) {
+            return Err(self.sync_failed(e));
+        }
+        Ok(PreparedSync { adapter: self.ports.github.clone(), cards: self.state.cards.clone(), seen })
+    }
+
+    /// Last step: merge what was fetched, send the queued writes and save. If the board's cards
+    /// or GitHub mirror changed while GitHub was answering, the fetched list may be out of
+    /// date, so it is dropped and read again here.
+    pub fn finish_sync(&mut self, prepared: PreparedSync, fetched: SyncFetch) -> Result<Vec<Event>, EngineError> {
+        let current = prepared.seen == self.state.github && prepared.cards == self.state.cards;
         let mut next = self.state.clone();
-        match self.sync(&mut next) {
-            Ok(events) => {
+        match self.sync(&mut next, current.then_some(fetched.0)) {
+            Ok(mut events) => {
                 Self::refresh_derived(&mut next);
-                self.ports.store.save(&next)?;
-                self.state = next;
-                for e in &events {
-                    emit(e);
-                }
+                self.commit(next)?;
+                events.extend(self.notices());
                 Ok(events)
             }
-            Err(e) => {
-                let mut kept = self.state.clone();
-                let now = self.ports.clock.now_unix();
-                let s = &mut kept.github.sync_status;
-                s.last_attempt_at = Some(now);
-                s.last_result = Some(SyncResult::Error(plain_error(&e)));
-                s.pending_writes = kept.github.outbox.len();
-                self.ports.store.save(&kept)?;
+            Err(e) => Err(self.sync_failed(e)),
+        }
+    }
+
+    /// Record why a pull failed, leaving everything else as it was.
+    fn sync_failed(&mut self, e: EngineError) -> EngineError {
+        let mut kept = self.state.clone();
+        let s = &mut kept.github.sync_status;
+        s.last_attempt_at = Some(self.ports.clock.now_unix());
+        s.last_result = Some(SyncResult::Error(plain_error(&e)));
+        s.pending_writes = kept.github.outbox.len();
+        match self.ports.store.save(&kept) {
+            Ok(()) => {
                 self.state = kept;
-                Err(e)
+                e
             }
+            Err(save) => save,
         }
     }
 
     /// One pull: fetch if changed, import what the filter picks, merge field by field, then
     /// send pending writes one at a time. A failed write stops the run and leaves the rest
     /// queued.
-    pub(crate) fn sync(&mut self, next: &mut BoardState) -> Result<Vec<Event>, EngineError> {
+    fn sync(
+        &mut self,
+        next: &mut BoardState,
+        prefetched: Option<Result<IssueList, EngineError>>,
+    ) -> Result<Vec<Event>, EngineError> {
         if next.github.repo.is_none() {
             return Err(EngineError::Invalid("connect a GitHub repo first".into()));
         }
         self.ensure_connected(next)?;
         let now = self.ports.clock.now_unix();
-        let list = self.ports.github.list_issues(next.github.etag.as_deref())?;
+        let list = match prefetched {
+            Some(list) => list?,
+            None => self.ports.github.list_issues(next.github.etag.as_deref())?,
+        };
         let mut events = vec![];
         let mut imported = 0;
         let mut fetched = false;

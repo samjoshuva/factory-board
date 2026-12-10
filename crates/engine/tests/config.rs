@@ -270,3 +270,22 @@ fn the_founder_can_edit_the_project_file_and_a_bad_or_stale_edit_is_not_written(
     assert!(engine.dispatch(save(first, Some("old"))).is_err());
     assert_eq!(engine.config_file("/repo").unwrap().text, first);
 }
+
+#[test]
+fn a_bun_repo_is_drafted_with_bun_and_no_check_runs_twice() {
+    let (_, mut engine) = engine_with(&[
+        ("bun.lock", ""),
+        ("package.json", r#"{"scripts":{"lint":"turbo run lint","build":"turbo run build"}}"#),
+        (
+            ".github/workflows/ci.yml",
+            "steps:\n  - run: bunx turbo run lint --continue --filter='!@a/b'\n  - run: bun run build\n  - run: bun run --cwd apps/web build\n",
+        ),
+    ]);
+
+    let events = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
+
+    let Event::ConfigProposed { draft } = &events[0] else { panic!("expected a draft") };
+    assert!(draft.text.contains("setup = [\"bun install\"]"), "{}", draft.text);
+    let commands: Vec<&str> = draft.text.lines().filter_map(|l| l.strip_prefix("command = ")).collect();
+    assert_eq!(commands, ["\"bun run lint\"", "\"bun run build\"", "\"bun run --cwd apps/web build\""]);
+}

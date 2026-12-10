@@ -356,6 +356,15 @@ impl Worktrees for FakeWorktrees {
             None => CommandOutput { success: true, output: "ok".into() },
         })
     }
+    fn run_on_clean_base(
+        &self,
+        worktree: &str,
+        base: &str,
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError> {
+        self.run_on_base(worktree, base, &[], command, env)
+    }
     fn run_on_base(
         &self,
         worktree: &str,

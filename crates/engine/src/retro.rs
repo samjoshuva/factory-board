@@ -727,8 +727,7 @@ impl Engine {
             },
         );
         self.record(&mut next, id, TimelineKind::RunStarted, "Retro started");
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         let request = RunRequest {
             card: id,
             prompt,
@@ -848,8 +847,7 @@ impl Engine {
             }
             (None, None) => unreachable!("a missing draft is a failure"),
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
     }
@@ -1078,8 +1076,7 @@ impl Engine {
             ),
         );
         self.record(&mut next, retro, TimelineKind::Comment, format!("Approved changes for {repo} go out as #{id}"));
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
 
         let mut prompt = format!(
             "Make the changes the founder approved in Retro #{retro}. Change only what is listed; touch no other file or setting.\n\n"

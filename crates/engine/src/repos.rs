@@ -2,7 +2,13 @@
 
 use serde::Serialize;
 
-use crate::ports::{RepoPermission, RepoSummary};
+use crate::ports::{GitHub, RepoPermission, RepoSummary};
+use crate::EngineError;
+
+/// The repos the founder can pick, each marked connectable or not. Read-only.
+pub fn repo_choices(github: &dyn GitHub, query: Option<&str>) -> Result<Vec<RepoChoice>, EngineError> {
+    Ok(github.list_repos(query)?.into_iter().map(RepoChoice::from_summary).collect())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RepoChoice {
@@ -14,7 +20,7 @@ pub struct RepoChoice {
 }
 
 impl RepoChoice {
-    pub(crate) fn from_summary(repo: RepoSummary) -> Self {
+    fn from_summary(repo: RepoSummary) -> Self {
         let reason = if repo.archived {
             Some("This repo is archived on GitHub, so nothing can be pushed to it.".to_string())
         } else if repo.permission == RepoPermission::Pull {

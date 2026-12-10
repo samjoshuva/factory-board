@@ -11,7 +11,6 @@ use crate::{
     PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
 
-/// The label that marks an issue as a captured thought. Removed from GitHub on import.
 /// The phases in board order.
 const PHASES: [Phase; 7] = [
     Phase::Inbox,
@@ -104,7 +103,13 @@ impl Engine {
     /// Repos the founder cannot push to are listed but marked not connectable, with the reason
     /// in plain words: the board pushes branches and opens pull requests as the founder.
     pub fn list_repos(&self, query: Option<&str>) -> Result<Vec<crate::RepoChoice>, EngineError> {
-        Ok(self.ports.github.list_repos(query)?.into_iter().map(crate::RepoChoice::from_summary).collect())
+        crate::repos::repo_choices(self.ports.github.as_ref(), query)
+    }
+
+    /// The GitHub adapter, shared so a client can list repos without holding the engine
+    /// (see [`crate::repo_choices`]).
+    pub fn github(&self) -> Arc<dyn GitHub> {
+        self.ports.github.clone()
     }
 
     pub fn state(&self) -> &BoardState {
@@ -237,6 +242,13 @@ impl Engine {
         EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board."))
     }
 
+    /// Save `next`, then make it the board. A failed save leaves the board as it was.
+    pub(crate) fn commit(&mut self, next: BoardState) -> Result<(), EngineError> {
+        self.ports.store.save(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
     pub(crate) fn record(&self, next: &mut BoardState, card: CardId, kind: TimelineKind, text: impl Into<String>) {
         let at = self.ports.clock.now_unix();
         next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
@@ -349,8 +361,7 @@ impl Engine {
         let mut next = self.state.clone();
         let events = self.apply(&mut next, command)?;
         Self::refresh_derived(&mut next);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         for e in &events {
             emit(e);
         }
@@ -577,6 +588,7 @@ impl Engine {
             | Command::Tick { .. }
             | Command::ShipApprovedProposals { .. }
             | Command::AutopilotTick { .. }
+            | Command::Sync
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
             Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
@@ -641,7 +653,6 @@ impl Engine {
                 self.auth.set_saved_client_id(id.clone());
                 Ok(vec![Event::GithubClientIdSaved { saved: id.is_some() }])
             }
-            Command::Sync => self.sync(next),
             Command::SetImportFilter { filter } => self.set_import_filter(next, filter),
             Command::SetBody { card, body } => {
                 let mirror = Self::mirror_mut(next, card)?;

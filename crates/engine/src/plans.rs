@@ -183,8 +183,7 @@ impl Engine {
             c.status = Status::Running;
         }
         self.record(&mut next, card, TimelineKind::RunStarted, "Planning started");
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(PreparedPlan { card, request, agent: self.ports.agent.clone() })
     }
 
@@ -250,8 +249,7 @@ impl Engine {
             c.status = status;
         }
         self.ledger_push(&mut next, card, crate::LedgerKind::Plan, report.cost_usd, 0);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
     }

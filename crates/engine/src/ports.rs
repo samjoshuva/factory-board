@@ -103,6 +103,16 @@ pub trait Worktrees: Send + Sync {
     /// Run a command against the base branch's code with `overlay` (files of the card's
     /// worktree, relative paths) copied on top. This is how a failing-first test is proved: the
     /// card's new test, run without the card's change. Never changes the card's worktree.
+    /// Run `command` in a throwaway checkout of `base_branch` with nothing carried over from the
+    /// card's worktree (no overlaid files, no installed dependencies), so the command can install
+    /// its own. The card's worktree is never touched.
+    fn run_on_clean_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError>;
     fn run_on_base(
         &self,
         worktree: &str,

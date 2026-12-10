@@ -102,8 +102,7 @@ impl Engine {
             }
             self.record(&mut next, card, TimelineKind::Recovered, RECOVERED_TEXT);
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(())
     }
 
