@@ -1,6 +1,6 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -225,6 +225,33 @@ function awaitingRework(page: Page, stage: Stage): boolean {
   if (stage !== "building" || page.card.status !== "idle") return false;
   const last = [...page.timeline].reverse().find((e) => e.kind.type === "changes_requested" || e.kind.type === "run_started");
   return last?.kind.type === "changes_requested";
+}
+
+function TestCardBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  if (!page.test_workflow) return null;
+  return (
+    <section aria-label="Test card" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-info-border bg-status-info-muted px-4 py-3">
+      <p className="text-sm">
+        <Badge variant="outline" className="mr-2">Test</Badge>
+        This Card is trying the {page.test_workflow} workflow. Nothing it does is delivered: no pull request, no merge, nothing sent. It is left out of Activity.
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          const ok = await actions.removeTestCard(page.card.id);
+          setBusy(false);
+          if (ok) closeCard();
+        }}
+      >
+        <Trash2 /> Remove test Card
+      </Button>
+    </section>
+  );
 }
 
 function WorkflowUpdateBanner({ page }: { page: Page }) {
@@ -457,6 +484,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {isRecovered(page) && <RecoveryBanner page={page} />}
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
+        <TestCardBanner page={page} />
         <WorkflowUpdateBanner page={page} />
         <TaskPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}

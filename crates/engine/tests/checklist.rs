@@ -87,10 +87,10 @@ fn score(engine: &mut Engine) {
 }
 
 #[test]
-fn a_checklist_is_runnable_and_commands_still_are_not() {
+fn a_checklist_and_commands_are_both_runnable() {
     assert!(not_runnable(&parse(WORKFLOW).unwrap()).is_empty());
     let with_commands = WORKFLOW.replace("on_fail =", "commands = [\"wc -w draft.md\"]\non_fail =");
-    assert!(not_runnable(&parse(&with_commands).unwrap()).join("\n").contains("own commands"));
+    assert!(not_runnable(&parse(&with_commands).unwrap()).is_empty());
 }
 
 #[test]

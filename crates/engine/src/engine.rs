@@ -137,44 +137,66 @@ impl Engine {
     pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
         let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
         let on_disk = own.is_some();
-        let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
-        let (workflows, problems) = match workflow::parse(text) {
-            Err(problems) => (vec![], problems),
-            Ok(file) => {
-                let list = file
-                    .workflows
-                    .iter()
-                    .map(|(name, w)| WorkflowSummary {
-                        name: name.clone(),
-                        is_default: *name == file.default,
-                        labels: w.labels.clone(),
-                        base: w.base.clone(),
-                        phases: w
-                            .phases
-                            .iter()
-                            .map(|p| PhaseSummary {
-                                name: p.name.clone(),
-                                step: p.step,
-                                waits: p.waits(),
-                                on_fail: p
-                                    .on_fail
-                                    .as_ref()
-                                    .map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
-                                changed: w
-                                    .base
-                                    .as_ref()
-                                    .and_then(|b| file.workflows.get(b))
-                                    .and_then(|b| b.phase(&p.name))
-                                    .map(|b| p.differences(b))
-                                    .unwrap_or_default(),
-                            })
-                            .collect(),
-                    })
-                    .collect();
-                (list, workflow::not_runnable(&file))
+        let mut out = self.workflow_outline_of(own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
+        out.on_disk = on_disk;
+        out
+    }
+
+    /// The same list for text the editor holds, saved or not. Problems sit on the phase they are
+    /// about (`PhaseSummary::problems`); the rest are `file_problems`.
+    pub fn workflow_outline_of(&self, text: &str) -> WorkflowOutline {
+        let (file, problems) = match workflow::read(text) {
+            Err(problems) => {
+                return WorkflowOutline { on_disk: true, workflows: vec![], file_problems: problems.clone(), problems }
             }
+            Ok(read) => read,
         };
-        WorkflowOutline { on_disk, workflows, problems }
+        let mut rest = problems.clone();
+        let workflows = file
+            .workflows
+            .iter()
+            .map(|(name, w)| WorkflowSummary {
+                name: name.clone(),
+                is_default: *name == file.default,
+                labels: w.labels.clone(),
+                base: w.base.clone(),
+                phases: w
+                    .phases
+                    .iter()
+                    .map(|p| {
+                        let prefix = format!("workflow \"{name}\", phase \"{}\": ", p.name);
+                        let mine: Vec<String> =
+                            problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
+                        rest.retain(|x| !x.starts_with(&prefix));
+                        PhaseSummary {
+                            name: p.name.clone(),
+                            step: p.step,
+                            waits: p.waits(),
+                            on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
+                            skill: p.skill.clone(),
+                            prompt: p.prompt.clone(),
+                            editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
+                            changed: w
+                                .base
+                                .as_ref()
+                                .and_then(|b| file.workflows.get(b))
+                                .and_then(|b| b.phase(&p.name))
+                                .map(|b| p.differences(b))
+                                .unwrap_or_default(),
+                            problems: mine,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        WorkflowOutline { on_disk: true, workflows, problems, file_problems: rest }
+    }
+
+    /// The text with one change to one phase, everything else in the file kept as it was
+    /// (comments included). An error says why the change cannot be made. The result may still have
+    /// problems (see `workflow_outline_of`); saving it is what refuses them.
+    pub fn edit_workflow_text(&self, text: &str, edit: &crate::PhaseEdit) -> Result<String, String> {
+        crate::workflow_edit::edit(text, edit)
     }
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
@@ -312,6 +334,7 @@ impl Engine {
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
             task: self.person_task(c),
+            test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
         })
     }
 
@@ -325,7 +348,7 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn no_card(card: CardId) -> EngineError {
+    pub(crate) fn no_card(card: CardId) -> EngineError {
         EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board."))
     }
 
@@ -554,10 +577,18 @@ impl Engine {
                 // Moving a waiting card to its own phase starts it.
                 let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
                 let hold = self.hold_between(next, &c, &dest);
+                // A person delivering runs the delivery phase's approved commands first, by the board.
+                let delivery = if by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
+                    self.run_delivery_commands(next, card)
+                } else {
+                    None
+                };
                 let refusal = if by == Mover::Agent {
                     self.agent_refusal(next, &c, &dest)
                 } else if hold == Some(Hold::Delivery) && has_pr {
                     Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
+                } else if delivery.is_some() {
+                    delivery
                 } else if hold == Some(Hold::PlanApproval) && !plan_approved {
                     Some(format!(
                         "{} to {} is the plan approval gate: approve the plan on the card (or plan it first)",
@@ -726,6 +757,7 @@ impl Engine {
             }
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
+            Command::ApproveCommands { repo, phase, commands } => self.approve_commands(next, &repo, &phase, &commands),
             Command::StartRun { .. }
             | Command::ResumeRun { .. }
             | Command::PlanCard { .. }
@@ -741,6 +773,13 @@ impl Engine {
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
+            Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
+            Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
+            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. }
+                if next.test_cards.contains_key(&card) =>
+            {
+                self.skip_delivery(next, card)
+            }
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
             Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),
@@ -983,6 +1022,9 @@ impl Engine {
     }
 
     pub(crate) fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
+        if next.test_cards.contains_key(&card) {
+            return Err(EngineError::Invalid("a test Card has no GitHub issue: nothing it does is sent to GitHub".into()));
+        }
         next.github
             .issues
             .get_mut(&card)

@@ -455,7 +455,7 @@ impl Engine {
         for card in &state.cards {
             let kept = state.placements.get(&card.id).map(|p| p.workflow.clone());
             let workflow = match kept {
-                Some(w) if !card.phase.is_inbox() => w,
+                Some(w) if !card.phase.is_inbox() || state.test_cards.contains_key(&card.id) => w,
                 _ => {
                     let labels = state.github.issues.get(&card.id).map(|m| m.labels.as_slice()).unwrap_or_default();
                     file.as_ref()

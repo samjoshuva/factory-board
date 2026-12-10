@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { WorkflowPhases } from "@/components/WorkflowPhases";
+import { PhaseEditor } from "@/components/PhaseEditor";
 import { engine } from "@/lib/engine";
 import { repoForRun, repoName } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
@@ -40,7 +40,10 @@ const FILES = {
   },
 };
 
-/** Edit the connected repo's two files. The engine validates them; an invalid file is never written. */
+/**
+ * Edit the connected repo's two files. The engine validates them; an invalid file is never written.
+ * workflow.toml opens as fields per phase; both views edit the same text and save the same file.
+ */
 export function ProjectFileDialog() {
   const { configOpen, setConfigOpen, setConnectOpen, configKind, setConfigKind } = useUi();
   const file = FILES[configKind];
@@ -149,7 +152,16 @@ export function ProjectFileDialog() {
             />
           )}
           {listing && folder ? (
-            <WorkflowPhases folder={folder} version={saved} />
+            loaded ? (
+              <div className="flex flex-col gap-2">
+                <PhaseEditor text={text} onChange={setText} />
+                <div aria-live="polite" className="text-sm">
+                  {error && <p className="text-status-danger-fg">{error}</p>}
+                </div>
+              </div>
+            ) : (
+              !error && <Skeleton className="h-[50vh] w-full" />
+            )
           ) : !folder ? (
             <Button
               className="w-fit"

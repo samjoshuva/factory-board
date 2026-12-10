@@ -30,6 +30,8 @@ export interface Rec {
   retro: RetroRecord | null;
   /** Set when the Workflow file changed under a started card. */
   workflowUpdate?: WorkflowUpdate | null;
+  /** Set on a test Card: the Workflow it tries. */
+  testWorkflow?: string | null;
   carries: number[];
   parent: number | null;
 }
@@ -539,5 +541,6 @@ export function pageOf(r: Rec): CardPage {
     retro: r.retro,
     workflow_update: r.workflowUpdate ?? null,
     task: null,
+    test_workflow: r.testWorkflow ?? null,
   };
 }

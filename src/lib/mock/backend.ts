@@ -17,7 +17,10 @@ import type {
   MorningReview,
   NeedsYou,
   PhaseSummary,
+  PhaseCommands,
   WorkflowOutline,
+  PhaseChange,
+  PhaseField,
   WorkflowSummary,
   Phase,
   RepoLabel,
@@ -68,7 +71,6 @@ export function createMock() {
   let projectFile =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
 
-  const defaultWorkflow = 'version = 1\ndefault = "software"\n\n[workflows.software]\n\n[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n';
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
 
@@ -160,7 +162,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, prompt: null, editable: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -171,6 +173,8 @@ export function createMock() {
           phase.waits ||= phase.step === "approval" || phase.step === "deliver" || phase.step === "task";
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
+        if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "on_fail") {
           const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
@@ -219,7 +223,118 @@ export function createMock() {
       : !found.has(dflt)
         ? [`default workflow "${dflt}" is not defined. Fix: name one of the workflows.`]
         : problemsFound;
-    return { on_disk: workflowFile !== null, workflows: problems.length ? [] : list, problems };
+    for (const w of list) {
+      w.phases.forEach((ph, i) => {
+        ph.editable = w.base ? [] : EDITABLE[ph.step];
+        if (!ph.name.trim()) ph.problems!.push("the name is empty.");
+        if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
+        if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
+        if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
+      });
+    }
+    const onPhases = list.flatMap((w) => w.phases.flatMap((ph) => ph.problems!.map((x) => `workflow "${w.name}", phase "${ph.name}": ${x}`)));
+    return {
+      on_disk: workflowFile !== null,
+      workflows: problems.length ? [] : list,
+      problems: [...problems, ...(problems.length ? [] : onPhases)],
+      file_problems: problems,
+    };
+  };
+  const EDITABLE: Record<StepType, PhaseField[]> = {
+    agent: ["name", "skill", "prompt", "wait"],
+    checks: ["name", "return_to", "retries"],
+    approval: ["name"],
+    task: ["name", "prompt"],
+    deliver: ["name"],
+  };
+  /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
+  const editText = (text: string, workflow: string, index: number, change: PhaseChange): string => {
+    const out = outlineOf(text).workflows.find((w) => w.name === workflow)?.phases[index];
+    if (!out) throw new Error("there is no such phase in this file.");
+    const field = change.field;
+    if (!out.editable?.includes(field)) throw new Error(`phase "${out.name}" does not use that setting: its step type does not.`);
+    if (field === "retries" && !out.on_fail) throw new Error("a retry limit needs a phase to go back to. Fix: pick the return phase first.");
+    const lines = text.split("\n");
+    let seen = -1;
+    let start = -1;
+    let end = lines.length;
+    lines.forEach((l, i) => {
+      const t = l.trim();
+      if (start >= 0 && i > start && end === lines.length && t.startsWith("[")) end = i;
+      if (start < 0 && t === `[[workflows.${workflow}.phases]]` && ++seen === index) start = i;
+    });
+    const set = (key: string, line: string | null) => {
+      let at = -1;
+      for (let i = start + 1; i < end; i++) if (new RegExp(`^${key}\\s*=`).test(lines[i].trim())) at = i;
+      if (at >= 0) lines.splice(at, 1, ...(line ? [line] : []));
+      else if (line) {
+        let ins = end;
+        while (ins > start + 1 && !lines[ins - 1].trim()) ins--;
+        lines.splice(ins, 0, line);
+      }
+    };
+    const q = (s: string) => JSON.stringify(s);
+    const route = (back: string, retries: number | null) => `on_fail = { back_to = ${q(back)}${retries != null ? `, retries = ${retries}` : ""} }`;
+    switch (change.field) {
+      case "name": {
+        const name = change.value.trim();
+        set("name", `name = ${q(name)}`);
+        const here = outlineOf(text).workflows.find((w) => w.name === workflow)!.phases;
+        if (here.some((ph) => ph.on_fail?.back_to === out.name)) {
+          for (let i = start; i < lines.length; i++) {
+            if (/^on_fail\s*=/.test(lines[i].trim()) && lines[i].includes(q(out.name))) lines[i] = lines[i].replace(q(out.name), q(name));
+          }
+        }
+        break;
+      }
+      case "skill":
+      case "prompt":
+        set(change.field, change.value?.trim() ? `${change.field} = ${q(change.value.trim())}` : null);
+        break;
+      case "wait":
+        set("wait", change.value ? "wait = true" : null);
+        break;
+      case "return_to":
+        set("on_fail", change.value ? route(change.value, out.on_fail?.retries ?? null) : null);
+        break;
+      case "retries":
+        set("on_fail", route(out.on_fail!.back_to, change.value));
+        break;
+    }
+    return lines.join("\n");
+  };
+  /** Commands a person approved, by phase and exact text: a changed command is a new one. */
+  const approvedCommands = new Set<string>();
+  /** The commands of each checks or deliver phase in a workflow file, read the way the engine does. */
+  const commandsOf = (text: string): PhaseCommands[] => {
+    const out: PhaseCommands[] = [];
+    let workflow = "";
+    let phase: { name: string; step: StepType; commands: string[] } | null = null;
+    const flush = () => {
+      if (phase && phase.commands.length)
+        out.push({
+          workflow,
+          phase: phase.name,
+          step: phase.step,
+          commands: phase.commands.map((command) => ({ command, approved: approvedCommands.has(`${phase!.name}\n${command}`) })),
+        });
+    };
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+      if (head) {
+        flush();
+        workflow = head[1];
+        phase = { name: "", step: "agent", commands: [] };
+      } else if (phase) {
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (kv?.[1] === "name") phase.name = kv[2].replace(/"/g, "");
+        if (kv?.[1] === "step") phase.step = kv[2].replace(/"/g, "") as StepType;
+        if (kv?.[1] === "commands") phase.commands = [...kv[2].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+      }
+    }
+    flush();
+    return out;
   };
   const PLACE_OF_STEP: Place[] = ["planning", "building", "proving", "review", "shipped"];
   const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => [
@@ -527,13 +642,16 @@ export function createMock() {
     const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
     const today0 = dayStart(now);
     const sum = (list: LedgerEntry[]) => Math.round(list.reduce((n, e) => n + e.cost, 0) * 100) / 100;
-    const week = ledger.filter((e) => e.at >= today0 - 6 * DAY);
-    const all = [...recs.values()];
+    // A test Card is left out of every figure.
+    const all = [...recs.values()].filter((r) => !r.testWorkflow);
+    const mine = new Set(all.map((r) => r.card.id));
+    const led = ledger.filter((e) => mine.has(e.card));
+    const week = led.filter((e) => e.at >= today0 - 6 * DAY);
     type Moved = Extract<TimelineKind, { type: "moved" }>;
 
     const cardsAct = all
       .map((r) => {
-        const mine = ledger.filter((e) => e.card === r.card.id);
+        const mine = led.filter((e) => e.card === r.card.id);
         const moves = r.timeline.filter((e) => e.kind.type === "moved");
         const trail: { phase: string; from: number }[] = [];
         if (moves.length === 0) trail.push({ phase: r.card.phase, from: r.card.created_at });
@@ -561,7 +679,7 @@ export function createMock() {
       const inDay = (t: number) => t >= start && t < start + DAY;
       return {
         day: new Date(start * 1000).toISOString().slice(0, 10),
-        agent_runs: ledger.filter((e) => inDay(e.at)).length,
+        agent_runs: led.filter((e) => inDay(e.at)).length,
         proving_runs: all.reduce((n, r) => n + (r.proving?.runs.filter((x) => inDay(x.at)).length ?? 0), 0),
       };
     });
@@ -583,7 +701,7 @@ export function createMock() {
           started_at: [...r.timeline].reverse().find((e) => e.kind.type === "run_started" || e.kind.type === "proving_started")?.at ?? null,
           progress: r.timeline.filter((e) => e.kind.type === "run_progress").slice(-3).map((e) => e.text),
         })),
-      spend: { today: sum(ledger.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(ledger) },
+      spend: { today: sum(led.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(led) },
       cards: cardsAct,
       runs_per_day,
       check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
@@ -789,8 +907,28 @@ export function createMock() {
       log(r, { type: "moved", from: nm("proving"), to: nm("review"), by: "founder" }, `Sent to ${nm("review")} by you.`);
       return delay(undefined);
     },
+    startTestCard: async (_repo, workflow) => {
+      const r = create({ title: `Test: ${workflow}`, kind: "ticket", phase: "inbox", status: "idle" }, {
+        testWorkflow: workflow,
+        criteria: [{ number: 1, text: "The Card moves through every phase of the Workflow", state: "pending", evidence: null }],
+      });
+      log(r, { type: "captured" }, `Test Card for the ${workflow} Workflow. Nothing it does is delivered.`);
+      return delay(undefined, 150);
+    },
+    removeTestCard: async (card) => {
+      const r = get(card);
+      if (!r.testWorkflow) throw new Error("That card is not a test Card, so it cannot be removed this way");
+      recs.delete(card);
+      readyOrder = readyOrder.filter((id) => id !== card);
+      return delay(undefined);
+    },
     openPullRequest: async (card) => {
       const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay(undefined);
+      }
       const id = nextId++;
       const review = create(
         { title: `Pull request #${id}: ${r.card.title}`, kind: "review", phase: "review", status: "idle" },
@@ -828,6 +966,11 @@ export function createMock() {
     },
     mergePullRequest: async (card) => {
       const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay([{ type: "delivery_skipped" }]);
+      }
       if (!r.pr) throw new Error("This card has no pull request");
       if (r.gated.length > 0 && !r.gateApproved) {
         log(r, { type: "merge_refused" }, "GitHub refused the merge: required status check has not passed.");
@@ -906,19 +1049,36 @@ export function createMock() {
     checkWorkflow: async () =>
       delay(
         new URLSearchParams(window.location.search).get("demo") === "badworkflow"
-          ? 'workflow "bug": the board cannot run a workflow\'s own commands or checklist yet.'
+          ? 'workflow "bug": the board cannot show named proof files yet.'
           : null,
         30,
       ),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
-    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflow, on_disk: workflowFile !== null }, 80),
+    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null }, 80),
+    workflowOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),
+    editWorkflowText: async (text, workflow, phase, change) => {
+      try {
+        return await delay(editText(text, workflow, phase, change), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
     workflowOutline: async () => {
       const bad = new URLSearchParams(window.location.search).get("demo") === "badworkflow";
       const out = outlineOf(workflowFile ?? defaultWorkflowFull());
       return delay(
-        bad ? { ...out, problems: ['workflow "bug": the board cannot run a workflow\'s own commands or checklist yet.'] } : out,
+        bad ? { ...out, problems: ['workflow "bug": the board cannot show named proof files yet.'] } : out,
         80,
       );
+    },
+    commandApprovals: async () => delay(commandsOf(workflowFile ?? ""), 60),
+    approveCommands: async (_repo, phase, commands) => {
+      const shown = commandsOf(workflowFile ?? "").find((p) => p.phase === phase);
+      if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
+        throw new Error(`the commands of phase "${phase}" are not what you were shown: workflow.toml changed. Fix: reload and read them again.`);
+      }
+      for (const c of commands) approvedCommands.add(`${phase}\n${c}`);
+      return delay([{ type: "commands_approved", phase, commands }], 60);
     },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {

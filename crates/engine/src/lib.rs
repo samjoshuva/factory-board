@@ -13,6 +13,7 @@ pub mod config;
 mod connect;
 mod engine;
 mod merge;
+mod phase_commands;
 mod placement;
 mod plans;
 pub mod pr;
@@ -26,11 +27,13 @@ mod repos;
 pub mod retro;
 mod runs;
 pub mod sync;
+pub mod test_card;
 pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
 mod types;
+mod workflow_edit;
 
 pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
@@ -49,12 +52,14 @@ pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
+pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
+pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, PersonTask, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary,
+    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseChange, PhaseEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
     ChecklistOverride, ChecklistResult, ItemScore,
 };

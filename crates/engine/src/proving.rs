@@ -88,6 +88,8 @@ pub struct PreparedProving {
     project_checks: bool,
     /// The phase's written checklist, scored by a second agent.
     checklist: Option<ChecklistJob>,
+    /// The phase's own commands, every one already approved by a person. Run after the project's Checks.
+    commands: Vec<String>,
 }
 
 /// What [`PreparedProving::execute`] found, to be recorded by [`Engine::finish_proving`].
@@ -162,12 +164,18 @@ impl PreparedProving {
         };
         why = why.or(unfinished);
 
-        let checks: &[_] = if self.project_checks { &self.config.checks } else { &[] };
-        for (i, check) in checks.iter().enumerate() {
-            let command = expand(&check.command, self.card, &self.database);
+        let project: Vec<(&str, &str)> = if self.project_checks {
+            self.config.checks.iter().map(|c| (c.name.as_str(), c.command.as_str())).collect()
+        } else {
+            vec![]
+        };
+        let own = self.commands.iter().map(|c| (c.as_str(), c.as_str()));
+        let checks: Vec<(&str, &str)> = project.into_iter().chain(own).collect();
+        for (i, &(check_name, check_command)) in checks.iter().enumerate() {
+            let command = expand(check_command, self.card, &self.database);
             if why.is_some() {
                 run.checks.push(CheckResult {
-                    name: check.name.clone(),
+                    name: check_name.to_string(),
                     command,
                     status: ResultStatus::Skipped,
                     log: String::new(),
@@ -179,27 +187,27 @@ impl PreparedProving {
                 Ok(o) => (o.success, o.output),
                 Err(e) => (false, format!("The command could not be started: {e}")),
             };
-            let name = format!("checks/{:02}-{}.log", i + 1, slug(&check.name));
+            let name = format!("checks/{:02}-{}.log", i + 1, slug(&check_name));
             let text = format!("$ {command}\n{output}\n[{}]\n", if success { "passed" } else { "failed" });
             let (log, stored) = match self.folder.write(&name, text.as_bytes()) {
                 Ok(link) => (link, true),
                 Err(e) => (String::new(), {
-                    why = Some(format!("The log of Check \"{}\" could not be stored: {e}.", check.name));
+                    why = Some(format!("The log of Check \"{}\" could not be stored: {e}.", check_name));
                     false
                 }),
             };
             let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
             if !success && why.is_none() {
-                if self.also_fails_on_base(i, &check.name, &command, &env) {
-                    fails_on_base = Some(check.name.clone());
+                if self.also_fails_on_base(i, &check_name, &command, &env) {
+                    fails_on_base = Some(check_name.to_string());
                 }
                 why = Some(format!(
                     "Check \"{}\" (`{command}`) failed. Last output: {}",
-                    check.name,
+                    check_name,
                     last_lines(&output, 5)
                 ));
             }
-            run.checks.push(CheckResult { name: check.name.clone(), command, status, log, log_tail: tail(&text, LOG_TAIL_CHARS) });
+            run.checks.push(CheckResult { name: check_name.to_string(), command, status, log, log_tail: tail(&text, LOG_TAIL_CHARS) });
         }
 
         if why.is_none() && self.project_checks {
@@ -398,6 +406,7 @@ impl Engine {
             })?;
         let config = self.card_config(card, repo)?;
         let (project_checks, checklist) = self.checklist_job(card, repo, &config, &worktree)?;
+        let commands = self.approved_phase_commands(card, repo)?;
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
         let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
         let criteria = plan.map(|p| p.criteria.clone()).unwrap_or_default();
@@ -435,6 +444,7 @@ impl Engine {
             store: self.ports.proof.clone(),
             project_checks,
             checklist,
+            commands,
         })
     }
 
