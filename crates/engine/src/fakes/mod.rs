@@ -1016,6 +1016,7 @@ struct FakeFolderState {
     content: BTreeMap<String, String>,
     /// Kept versions per folder, oldest first: (version, content).
     versions: BTreeMap<String, Vec<(crate::FolderVersion, String)>>,
+    saved: usize,
 }
 
 impl FakeCardFolders {
@@ -1040,6 +1041,16 @@ impl FakeCardFolders {
     /// Make `file` appear in `folder`.
     pub fn add_file(&self, folder: &str, file: &str) {
         self.inner.lock().unwrap().files.insert((folder.into(), file.into()), Vec::new());
+    }
+
+    /// A file's text, when it is there.
+    pub fn file(&self, folder: &str, name: &str) -> Option<String> {
+        let s = self.inner.lock().unwrap();
+        s.files.get(&(folder.to_string(), name.to_string())).map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+    /// How many files were copied between folders.
+    pub fn saved_count(&self) -> usize {
+        self.inner.lock().unwrap().saved
     }
     /// Card folders made, in order.
     pub fn created(&self) -> Vec<String> {
@@ -1095,8 +1106,19 @@ impl crate::ports::CardFolders for FakeCardFolders {
         Ok(())
     }
 
+    fn list_files(&self, folder: &str) -> Result<Vec<String>, EngineError> {
+        let s = self.inner.lock().unwrap();
+        Ok(s.files.keys().filter(|(f, _)| f == folder).map(|(_, n)| n.clone()).collect())
+    }
     fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
-        Ok(self.inner.lock().unwrap().files.contains_key(&(folder.to_string(), file.to_string())))
+        Ok(self.file(folder, file).is_some())
+    }
+    fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let content = s.files.get(&(from.to_string(), file.to_string())).cloned().unwrap_or_default();
+        s.files.insert((to.to_string(), file.to_string()), content);
+        s.saved += 1;
+        Ok(())
     }
 }
 

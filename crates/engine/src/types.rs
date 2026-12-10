@@ -217,6 +217,10 @@ pub struct BoardState {
     /// Cards a schedule created, with the Workflow that made them. See `schedule.rs`.
     #[serde(default)]
     pub scheduled_cards: std::collections::BTreeMap<CardId, String>,
+    /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
+    /// here, not in `workflow.toml`, so a file an agent can edit never picks where work goes.
+    #[serde(default)]
+    pub delivery_folders: std::collections::BTreeMap<String, String>,
 }
 
 /// A folder connected as a Project. Without Git each Card works in a folder of its own.
@@ -596,6 +600,10 @@ pub enum TimelineKind {
     PullRequestMerged,
     /// A test Card reached delivery; the board delivered nothing.
     DeliverySkipped,
+    /// A person delivered the Card by saving its files to a folder.
+    SavedToFolder,
+    /// A save stopped because a file was already there and no one had said yes.
+    SaveHeld,
     /// GitHub refused the merge; the card keeps its place.
     MergeRefused,
     /// The founder sent a pull request back with changes to make.
@@ -722,9 +730,20 @@ pub struct CardPage {
     /// A project without Git: the kept versions of the Card's folder, newest first. Empty otherwise.
     #[serde(default)]
     pub versions: Vec<FolderVersion>,
+    /// Set while the card waits for a person to deliver it by saving to a folder.
+    #[serde(default)]
+    pub save_delivery: Option<SaveDelivery>,
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
+}
+
+/// A delivery that saves to a folder, as shown on the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveDelivery {
+    pub phase: Phase,
+    /// The folder a person chose for this phase, if they have.
+    pub folder: Option<String>,
 }
 
 /// One file a phase named as its evidence, read from the Card's own folder.
@@ -1134,6 +1153,13 @@ pub enum Command {
     /// the card and nothing changes. After a merge the carried Tickets are Shipped and their
     /// issues closed.
     MergePullRequest { card: CardId, repo: String },
+    /// A person chooses the folder a save-to-folder delivery phase saves to. It is kept on the
+    /// board, not in the Workflow file.
+    ChooseDestination { phase: String, folder: String },
+    /// A person delivers a Card waiting at the approval phase before a save-to-folder delivery:
+    /// the board copies the Card's files into `folder` (or the phase's chosen folder). An
+    /// existing file is replaced only with `overwrite`; without it the save stops and lists them.
+    SaveToFolder { card: CardId, repo: String, folder: Option<String>, overwrite: bool },
     /// The founder asks for changes on a pull request: the board gathers its new review
     /// comments and `note`, and sends the Ticket whose branch it is back to Building with them.
     /// `card` is the Review card or a carried Ticket.
@@ -1244,6 +1270,12 @@ pub enum Event {
     TestCardRemoved { card: CardId },
     /// A test Card reached a delivery and nothing was delivered.
     DeliverySkipped { card: CardId },
+    /// The Card's files were saved to a folder and the Card is Done.
+    SavedToFolder { card: CardId, folder: String, files: Vec<String> },
+    /// Files already in the folder would be replaced. Nothing was saved; saying yes saves them.
+    SaveNeedsYes { card: CardId, existing: Vec<String> },
+    /// A person chose where a delivery phase saves.
+    DestinationChosen { phase: String, folder: String },
     /// The same pull request was edited after a rework.
     PullRequestUpdated { review: CardId, url: String },
     /// GitHub refused something (an image upload); the pull request itself went through.
@@ -1316,6 +1348,7 @@ impl Command {
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }
+            | Command::SaveToFolder { repo, .. }
             | Command::StartTestCard { repo, .. }
             | Command::RunSchedules { repo }
             | Command::SetSchedulePaused { repo, .. }

@@ -14,6 +14,7 @@ mod connect;
 mod engine;
 mod merge;
 mod phase_commands;
+mod save_delivery;
 mod phase_proof;
 mod secrets;
 mod placement;

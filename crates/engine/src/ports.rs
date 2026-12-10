@@ -166,6 +166,14 @@ pub trait CardFolders: Send + Sync {
     fn is_git_repo(&self, project: &str) -> Result<bool, EngineError>;
     /// Make the Card's folder (nothing happens when it exists). Never deletes anything.
     fn create(&self, folder: &str) -> Result<(), EngineError>;
+    /// Every file under `folder`, as paths relative to it with `/` separators, sorted. A missing
+    /// folder has none. `.git` is left out.
+    fn list_files(&self, folder: &str) -> Result<Vec<String>, EngineError>;
+    /// Whether `file` (relative) exists in `folder`.
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError>;
+    /// Copy one file from a folder to another, making the folders it needs. Replaces a file that
+    /// is there: the engine decides first whether that is allowed.
+    fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError>;
     /// Read one file inside a Card's folder; `None` when it is not there. `name` is relative to
     /// the folder and the adapter refuses anything that resolves outside it.
     fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError>;
@@ -176,8 +184,6 @@ pub trait CardFolders: Send + Sync {
     fn versions(&self, folder: &str) -> Result<Vec<crate::FolderVersion>, EngineError>;
     /// Make the folder hold what version `id` held. Deletes no version.
     fn restore(&self, folder: &str, id: &str) -> Result<(), EngineError>;
-    /// Whether `file` (a name inside the folder) is there. A missing folder has no files.
-    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError>;
 }
 
 /// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.

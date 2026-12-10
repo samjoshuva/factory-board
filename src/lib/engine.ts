@@ -242,6 +242,8 @@ export type TimelineKind =
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
   | { type: "delivery_skipped" }
+  | { type: "saved_to_folder" }
+  | { type: "save_held" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
   | { type: "caps_changed" }
@@ -476,6 +478,8 @@ export interface CardPage {
   proof_files: PhaseProofFile[];
   /** What the card waits for in a wait phase. */
   waiting_for: WaitingFor | null;
+  /** Set while the card waits for a person to deliver it by saving to a folder. */
+  save_delivery: SaveDelivery | null;
 }
 
 /** One kept version of a Card's folder (a project without Git). */
@@ -484,6 +488,13 @@ export interface FolderVersion {
   /** Unix seconds. */
   at: number;
   label: string;
+}
+
+/** A delivery that saves the card's files to a folder a person chooses. */
+export interface SaveDelivery {
+  phase: string;
+  /** The folder chosen for this phase, once there is one. */
+  folder: string | null;
 }
 
 /** One file a phase named as its evidence. */
@@ -588,6 +599,15 @@ const tauriEngine = {
    */
   mergePullRequest: (card: number, repo: string) =>
     invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
+  /**
+   * Deliver by saving the card's files to a folder (a person's click only). `folder` null uses the
+   * one chosen before. A `save_needs_yes` event lists files that would be replaced: nothing was
+   * saved; call again with `overwrite` true to replace them.
+   */
+  saveToFolder: (card: number, repo: string, folder: string | null, overwrite: boolean) =>
+    invoke<{ type: string; existing?: string[]; files?: string[] }[]>("dispatch", {
+      command: { type: "save_to_folder", card, repo, folder, overwrite },
+    }),
   /** The full text of a stored proof file, such as a check log. */
   proofBytes: (card: number, run: number, name: string) => invoke<number[] | null>("proof_bytes", { card, run, name }),
   proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),

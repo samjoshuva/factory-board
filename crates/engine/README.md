@@ -203,6 +203,21 @@ says whether the folder is a Git repository and makes folders. When it is not, `
 
 Tests: `tests/card_folders.rs`.
 
+### Delivery by saving to a folder (`save_delivery.rs`)
+
+A deliver phase with `save_to_folder = true` is a delivery kind, not a Step type: exactly one of `pull_request`, `commands`
+or `save_to_folder` per deliver phase (validation), and it still must be last and follow an approval phase. A person picks
+the destination (`ChooseDestination { phase, folder }`, kept in `BoardState.delivery_folders`, never in `workflow.toml`, so
+an agent-editable file cannot pick where work goes). `SaveToFolder { card, repo, folder: Option, overwrite }` is a person's
+command, valid only while the Card waits at the approval phase: the board copies every file of the Card's folder
+(`CardFolders::list_files` / `has_file` / `copy_file`, `.git` left out) into the destination and moves the Card to Done. If a
+file would be replaced and `overwrite` is false, nothing is saved and `SaveNeedsYes { existing }` lists them; the same
+command with `overwrite = true` replaces them. A relative path, `..`, or a Card folder under `<project>-cards` is refused.
+`TimelineKind::SavedToFolder` records what was saved and where. `MoveCard` to Done on such a phase is refused ("use Save to
+folder"), and by an agent as for any delivery. On a test Card `SaveToFolder` is skipped like the pull-request commands
+(`DeliverySkipped`, nothing copied). `CardPage.save_delivery { phase, folder }` is set while the Card waits for it.
+Fake: `fakes.folders.put_file / file / saved_count`. Tests: `tests/save_delivery.rs`.
+
 A phase's `proof = ["draft.md", "notes/sources.md"]` names files that are its evidence. `CardPage.proof_files` lists them
 (`PhaseProofFile`: phase, name, `missing`, `text` cut at 64 KB, `truncated`) for a Card that waits for a person: at an
 approval step, or waiting at a phase with `wait`. It covers every phase since the previous approval or delivery up to the
