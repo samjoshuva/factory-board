@@ -143,6 +143,13 @@ reason goes into that phase's next run) and how often before the card stops as N
 project's `[limits] retries`; a `back_to` that is later or unknown is refused when the file is read. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
 `Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
 
+One Workflow is shown at a time: `engine.kanban_of(name)` (`kanban()` is the default's) returns that Workflow's columns
+and only the cards placed in it, plus `workflow`, `workflows` (default first) and `conflicts`. An unknown name shows the
+default. A card in the Inbox whose labels match two Workflows has no placement it can leave the Inbox with: `MoveCard` and
+`PromoteToTicket` refuse it naming both, and it shows in every Workflow's Inbox and in `Kanban.conflicts`. Morning review
+and `need_you` span every Workflow. The UI keeps the chosen Workflow in a preference (`kanban.workflow`); the switcher shows
+only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo=workflows`.
+
 `Engine::workflow_outline(repo) -> WorkflowOutline` is the read accessor for showing Workflows as a list of phases
 (name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
 `project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
