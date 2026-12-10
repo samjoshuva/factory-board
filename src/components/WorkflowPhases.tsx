@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpLeft, Check, FlaskConical, Hand, TriangleAlert } from "lucide-react";
+import { ArrowUpLeft, CalendarClock, Check, FlaskConical, Hand, Pause, Play, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useActions } from "@/lib/actions";
 import { Badge } from "@/components/ui/badge";
@@ -93,6 +93,26 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
           )}
           {shown.labels.length > 0 && (
             <p className="text-sm text-muted-foreground">Cards labelled {shown.labels.join(", ")} take this Workflow.</p>
+          )}
+          {shown.schedule && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2">
+              <CalendarClock className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">Creates a Card {shown.schedule.every}: {shown.schedule.title}</p>
+                <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">
+                  {shown.schedule.paused
+                    ? "Paused"
+                    : `Next ${new Date(shown.schedule.next_due * 1000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" })}`}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void actions.setSchedulePaused(folder, shown.name, !shown.schedule!.paused).then(() => engine.workflowOutline(folder).then(setOutline))}
+              >
+                {shown.schedule.paused ? <Play /> : <Pause />} {shown.schedule.paused ? "Resume" : "Pause"}
+              </Button>
+            </div>
           )}
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" disabled={outline.problems.length > 0} onClick={() => void actions.startTestCard(folder, shown.name)}>

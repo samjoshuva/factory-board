@@ -692,3 +692,7 @@ Checks named by their command, and a failure sends the card back like any failed
 when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
 reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
 with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
+
+## Schedules (`schedule.rs`)
+
+A Workflow may carry `[workflows.<name>.schedule]` (`every` = daily, weekly or monthly; `title`; `brief`; optional `starts` = YYYY-MM-DD, UTC; not inherited from a base). `Command::RunSchedules { repo }` reads the clock port: for each Workflow whose next date has passed it creates one Idea in the Inbox (id from `SCHEDULED_ID_BASE`, text = the brief, `BoardState.scheduled_cards` names its Workflow) and moves the next date to the first one still to come, so a schedule missed while the app was closed makes one Card, not one per missed date. `Command::SetSchedulePaused` pauses or resumes; a paused schedule makes nothing and resuming does not make up what was skipped. State is `BoardState.schedules`; `WorkflowSummary.schedule` shows every, title, paused and next date. The shell ticks every 60 seconds (`src-tauri/src/schedules.rs`, no behaviour). A scheduled Card has no special path: same phases, same gates, an agent still cannot approve or deliver. Tests: `tests/schedules.rs`.

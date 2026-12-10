@@ -121,7 +121,17 @@ export interface WorkflowSummary {
   labels: string[];
   /** The Workflow this one is based on; `phases` is the combined result. */
   base: string | null;
+  /** Creates a Card by itself now and then; null when it does not. */
+  schedule?: ScheduleSummary | null;
   phases: PhaseSummary[];
+}
+
+/** A Workflow's schedule: how often, and the next date a Card is made (unix seconds, UTC). */
+export interface ScheduleSummary {
+  every: "daily" | "weekly" | "monthly";
+  title: string;
+  paused: boolean;
+  next_due: number;
 }
 
 /** A Project's Workflows as a list of phases. `workflows` is empty when the file cannot be read; `problems` says why. */
@@ -544,6 +554,9 @@ const tauriEngine = {
   /** Try a Workflow end to end with a test Card that delivers nothing. */
   startTestCard: (repo: string, workflow: string) =>
     invoke("dispatch", { command: { type: "start_test_card", repo, workflow } }),
+  /** Pause or resume a Workflow's schedule. Resuming does not make up the dates skipped. */
+  setSchedulePaused: (repo: string, workflow: string, paused: boolean) =>
+    invoke("dispatch", { command: { type: "set_schedule_paused", repo, workflow, paused } }),
   /** Remove a test Card and what it created. */
   removeTestCard: (card: number, repo: string) =>
     invoke("dispatch", { command: { type: "remove_test_card", card, repo } }),
