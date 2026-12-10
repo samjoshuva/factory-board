@@ -120,6 +120,7 @@ pub fn reshape(text: &str, e: &ShapeEdit) -> Result<String, String> {
                 StepType::Checks => "New checks phase",
                 StepType::Approval => "New approval phase",
                 StepType::Task => "New task phase",
+                StepType::Wait => "New wait phase",
                 StepType::Deliver => "New delivery phase",
             };
             let name = (1..).map(|n| if n == 1 { label.to_string() } else { format!("{label} {n}") }).find(|n| !taken.contains(&n.as_str())).unwrap();

@@ -354,7 +354,7 @@ export function createMock() {
     if (change.change === "add") {
       const at = change.at ?? (w.phases[count - 1]?.step === "deliver" ? count - 1 : count);
       if (at > count) throw new Error(`workflow "${workflow}" has no position ${at + 1}.`);
-      const label = { agent: "New agent phase", checks: "New checks phase", approval: "New approval phase", task: "New task phase", deliver: "New delivery phase" }[change.step];
+      const label = { agent: "New agent phase", checks: "New checks phase", approval: "New approval phase", task: "New task phase", wait: "New wait phase", deliver: "New delivery phase" }[change.step];
       let name = label;
       for (let n = 2; w.phases.some((p) => p.name === name); n++) name = `${label} ${n}`;
       const extra = change.step === "checks" ? ["project_checks = true"] : change.step === "deliver" ? ["pull_request = true"] : [];
