@@ -17,6 +17,7 @@ mod local_repos;
 mod oauth_http;
 mod proof_folder;
 mod repo_files;
+mod schedules;
 mod sync;
 
 use std::sync::Arc;
@@ -105,6 +106,13 @@ pub fn run() {
                     autopilot::run_pass(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
+            });
+            // Schedule clock: once a minute, make the Cards that are due. The behaviour is the
+            // engine's; a schedule missed while the app was closed is caught on the first tick.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                schedules::tick(&handle);
+                std::thread::sleep(std::time::Duration::from_secs(60));
             });
             Ok(())
         })

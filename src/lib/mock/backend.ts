@@ -111,6 +111,7 @@ export function createMock() {
   };
   // `?demo=workflows` adds a second Workflow ("docs") with its own columns and cards, and one card
   // whose labels match both Workflows (refused, but visible in every Inbox).
+  const pausedSchedules = new Set<string>();
   const demoWorkflows = new URLSearchParams(location.search).get("demo") === "workflows";
   const docsCards = new Set<number>();
   const conflictCards = new Set<number>();
@@ -168,6 +169,8 @@ export function createMock() {
     type Over = { workflow: string; phase: string; keys: Record<string, string> };
     let over = null as Over | null;
     const overrides: Over[] = [];
+    const schedLines = new Map<string, Record<string, string>>();
+    let sched = null as Record<string, string> | null;
     for (const raw of text.split("\n")) {
       const line = raw.trim();
       const phaseHead = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
@@ -178,8 +181,15 @@ export function createMock() {
         overrides.push(over);
         phase = null;
         owner = null;
+      } else if (/^\[workflows\.([^.\]]+)\.schedule\]$/.test(line)) {
+        owner = found.get(/^\[workflows\.([^.\]]+)/.exec(line)![1]) ?? null;
+        if (owner) schedLines.set(owner.name, {});
+        sched = owner ? schedLines.get(owner.name)! : null;
+        phase = null;
+        over = null;
       } else if (head) {
-        owner = { name: head[1], is_default: false, labels: [], base: null, phases: [] };
+        sched = null;
+        owner = { name: head[1], is_default: false, labels: [], base: null, schedule: null, phases: [] };
         found.set(head[1], owner);
         phase = null;
         over = null;
@@ -203,6 +213,9 @@ export function createMock() {
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
           if (back) phase.on_fail = { back_to: back[1], retries: retries ? Number(retries[1]) : null };
         }
+      } else if (sched) {
+        const kv = /^(\w+)\s*=\s*"?([^"]*)"?$/.exec(line);
+        if (kv) sched[kv[1]] = kv[2];
       } else if (over) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
         if (kv) over.keys[kv[1]] = kv[2];
@@ -239,6 +252,15 @@ export function createMock() {
       }
     };
     for (const w of found.values()) resolve(w, []);
+    // A schedule shows its next date: the first date, or one period after now.
+    const PERIOD_DAYS = { daily: 1, weekly: 7, monthly: 30 } as const;
+    for (const [name, s] of schedLines) {
+      const every = (s.every ?? "weekly") as keyof typeof PERIOD_DAYS;
+      const first = s.starts ? Date.parse(s.starts) / 1000 : Math.floor(Date.now() / 1000) + PERIOD_DAYS[every] * 86400;
+      let next = first;
+      while (next * 1000 <= Date.now()) next += PERIOD_DAYS[every] * 86400;
+      found.get(name)!.schedule = { every, title: s.title ?? "", paused: pausedSchedules.has(name), next_due: next };
+    }
     const list = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
     for (const w of list) w.is_default = w.name === dflt;
     const problems = !/^\s*version\s*=\s*1\s*$/m.test(text)
@@ -975,6 +997,11 @@ export function createMock() {
       if (unproved.length > 0) log(r, { type: "unproved_approved" }, `You approved criteria ${unproved.map((c) => c.number).join(", ")} without proof.`);
       place(r, "review", "idle");
       log(r, { type: "moved", from: nm("proving"), to: nm("review"), by: "founder" }, `Sent to ${nm("review")} by you.`);
+      return delay(undefined);
+    },
+    setSchedulePaused: async (_repo, workflow, paused) => {
+      if (paused) pausedSchedules.add(workflow);
+      else pausedSchedules.delete(workflow);
       return delay(undefined);
     },
     startTestCard: async (_repo, workflow) => {

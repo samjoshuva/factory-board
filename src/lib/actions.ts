@@ -52,6 +52,15 @@ export function useActions() {
         attempt(() => engine.completeTask(card), { title: `Task done for #${card}`, description: "The card moved on." }, `Could not mark the task done for #${card}`, "Nothing changed; try again."),
       startTestCard: (repo: string, workflow: string) =>
         attempt(() => engine.startTestCard(repo, workflow), { title: `Test Card started for ${workflow}`, description: "It is in the Inbox. Nothing it does is delivered." }, "Could not start a test Card", "Nothing changed; try again."),
+      setSchedulePaused: (repo: string, workflow: string, paused: boolean) =>
+        attempt(
+          () => engine.setSchedulePaused(repo, workflow, paused),
+          paused
+            ? { title: `Paused the ${workflow} schedule`, description: "It creates no Cards until you resume it." }
+            : { title: `Resumed the ${workflow} schedule`, description: "Dates skipped while paused are not made up." },
+          `Could not change the ${workflow} schedule`,
+          "Nothing changed; try again.",
+        ),
       removeTestCard: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;

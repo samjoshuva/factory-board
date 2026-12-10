@@ -211,6 +211,12 @@ pub struct BoardState {
     /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
     #[serde(default)]
     pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
+    /// Each scheduled Workflow's next date and whether it is paused, by Workflow name.
+    #[serde(default)]
+    pub schedules: std::collections::BTreeMap<String, crate::schedule::ScheduleState>,
+    /// Cards a schedule created, with the Workflow that made them. See `schedule.rs`.
+    #[serde(default)]
+    pub scheduled_cards: std::collections::BTreeMap<CardId, String>,
 }
 
 /// A folder connected as a Project. Without Git each Card works in a folder of its own.
@@ -887,6 +893,9 @@ pub struct WorkflowSummary {
     /// The Workflow this one is based on, when it has one. `phases` is the combined result.
     #[serde(default)]
     pub base: Option<String>,
+    /// When it creates Cards by itself: how often, and the next date. Absent when it does not.
+    #[serde(default)]
+    pub schedule: Option<crate::schedule::ScheduleSummary>,
     pub phases: Vec<PhaseSummary>,
 }
 
@@ -1101,6 +1110,11 @@ pub enum Command {
     /// every phase. Nothing is delivered (no pull request, no merge, no GitHub write), and it stays
     /// out of Activity. `repo` is the project folder.
     StartTestCard { repo: String, workflow: String },
+    /// The schedule clock: create a Card for each Workflow whose schedule is due (one, however many
+    /// dates passed while the app was closed). The shell sends it on its own tick. `repo` is the project folder.
+    RunSchedules { repo: String },
+    /// Pause or resume a Workflow's schedule. Resuming does not make up the dates skipped.
+    SetSchedulePaused { repo: String, workflow: String, paused: bool },
     /// Remove a test Card and what it created (its worktree, its records). Refused for any other Card.
     RemoveTestCard { card: CardId, repo: String },
     /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
@@ -1183,6 +1197,10 @@ pub enum Event {
     PullRequestOpened { review: CardId, url: String, tickets: Vec<CardId> },
     /// A test Card was made to try a Workflow.
     TestCardStarted { card: Card, workflow: String },
+    /// A schedule created a Card.
+    ScheduledCardCreated { card: Card, workflow: String },
+    /// A schedule was paused or resumed.
+    SchedulePaused { workflow: String, paused: bool },
     /// A test Card and what it created were removed.
     TestCardRemoved { card: CardId },
     /// A test Card reached a delivery and nothing was delivered.
@@ -1258,6 +1276,8 @@ impl Command {
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }
             | Command::StartTestCard { repo, .. }
+            | Command::RunSchedules { repo }
+            | Command::SetSchedulePaused { repo, .. }
             | Command::RemoveTestCard { repo, .. }
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }

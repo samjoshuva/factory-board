@@ -43,6 +43,8 @@ pub struct Workflow {
     /// inherited) and changes only what `override` names. Kept after the file is read, so the app
     /// can say what differs.
     pub base: Option<String>,
+    /// Creates a Card now and then. Not inherited from a base.
+    pub schedule: Option<crate::schedule::Schedule>,
     /// Per phase of the base, the settings that differ. Only read from the file; once read, the
     /// phases below already hold the result and this is empty.
     #[serde(default, rename = "override", skip_serializing_if = "BTreeMap::is_empty")]
@@ -326,6 +328,9 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
             if let Some(other) = claimed.insert(label.to_ascii_lowercase(), name) {
                 out.push(format!("workflows \"{other}\" and \"{name}\" both claim the label \"{label}\". Fix: give it to one."));
             }
+        }
+        if let Some(why) = workflow.schedule.as_ref().and_then(|s| s.problem()) {
+            out.push(format!("workflow \"{name}\", schedule: {why}"));
         }
         if workflow.phases.is_empty() {
             out.push(format!("workflow \"{name}\" has no phases."));

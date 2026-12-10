@@ -173,6 +173,7 @@ impl Engine {
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
                 base: w.base.clone(),
+                schedule: w.schedule.as_ref().map(|s| self.schedule_summary(name, s)),
                 phases: w
                     .phases
                     .iter()
@@ -819,6 +820,8 @@ impl Engine {
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
             Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
+            Command::RunSchedules { repo } => self.run_schedules(next, &repo),
+            Command::SetSchedulePaused { repo, workflow, paused } => self.set_schedule_paused(next, &repo, &workflow, paused),
             Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
             Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. }
                 if next.test_cards.contains_key(&card) =>

@@ -25,6 +25,7 @@ mod proving;
 pub mod checklist;
 mod recovery;
 mod repos;
+pub mod schedule;
 pub mod retro;
 mod runs;
 pub mod sync;

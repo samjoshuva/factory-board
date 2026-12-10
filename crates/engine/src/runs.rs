@@ -752,6 +752,11 @@ impl Engine {
                 EngineError::Invalid(format!("the Workflow {} is no longer in this project. Fix: remove the test Card.", t.workflow))
             });
         }
+        if let Some(name) = self.state.scheduled_cards.get(&card) {
+            if let Some(w) = file.workflows.get(name) {
+                return Ok(w.clone());
+            }
+        }
         let (_, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
         Ok(workflow.clone())
     }

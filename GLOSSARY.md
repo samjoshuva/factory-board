@@ -52,6 +52,10 @@ _Avoid_: Integration, tracker
 Work leaving the board after a person approves it: a merged pull request, a sent report, a published page. Never done by an agent.
 _Avoid_: Ship (a delivered Card ends in Done), deploy
 
+**Schedule**:
+A Workflow's rule for creating a Card by itself on a date, such as a weekly article. A date missed while the app was closed creates one Card, not one for each. The Card goes through the same approvals as any other.
+_Avoid_: Cron, recurring task
+
 **Later**:
 The status of a Card its owner has decided not to work on yet. Nothing starts it, and what it blocks waits.
 _Avoid_: Backlog, snoozed
