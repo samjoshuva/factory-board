@@ -813,6 +813,9 @@ pub struct WorkflowSummary {
     pub is_default: bool,
     /// A Card with one of these labels takes this Workflow.
     pub labels: Vec<String>,
+    /// The Workflow this one is based on, when it has one. `phases` is the combined result.
+    #[serde(default)]
+    pub base: Option<String>,
     pub phases: Vec<PhaseSummary>,
 }
 
@@ -824,6 +827,10 @@ pub struct PhaseSummary {
     pub waits: bool,
     /// Where a failure goes; none means it stops and asks.
     pub on_fail: Option<FailRoute>,
+    /// Settings in which this phase differs from the base (their names in the file); empty when
+    /// the Workflow has no base or the phase is the base's.
+    #[serde(default)]
+    pub changed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

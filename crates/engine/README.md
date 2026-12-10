@@ -97,6 +97,10 @@ Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.
 `workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use step
 types (`agent`, `checks`, `approval`, `deliver`; the person's task and the wait are not built yet). `default_workflow.toml` is the software workflow the board
 ships with. `workflow::parse` returns every problem found.
+A workflow may set `base = "software"` instead of `phases`, plus `[workflows.bugs.override.<Phase>]` tables that
+change single settings of a base phase. `parse` resolves bases before checking (a missing base, a loop or an
+override for an unknown phase is refused), so every other reader sees full phases and the safety floor covers the
+result. `workflow_outline` reports `base` and each phase's `changed` settings.
 
 A run reads the repo's `workflow.toml` (the default when there is none; `engine.project_workflows(repo)`), picks the
 workflow by the card's labels, and takes from it the plan and build skill and prompt and the checks retry limit; what
