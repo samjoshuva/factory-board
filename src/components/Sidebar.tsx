@@ -1,7 +1,6 @@
 import {
   ChartColumnBig,
   Columns3,
-  Factory,
   Inbox,
   Layers,
   Monitor,
@@ -16,6 +15,7 @@ import {
   Sun,
   type LucideIcon,
 } from "lucide-react";
+import { LogoMark } from "@/components/LogoMark";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
@@ -87,7 +87,7 @@ export function Sidebar() {
     >
       <div className={cn("flex items-center gap-2", collapsed ? "flex-col" : "px-1")}>
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-          <Factory className="size-4" aria-hidden />
+          <LogoMark />
         </span>
         {!collapsed && <span className="flex-1 truncate text-sm font-semibold">Factory Board</span>}
         <IconButton dense label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar}>

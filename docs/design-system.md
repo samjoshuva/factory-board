@@ -190,7 +190,7 @@ Defined in `lib/nav-items.ts` (`NAV_GROUPS`): **Today** (carries the unread badg
 1. Tailwind + shadcn/ui only. **No inline `style={{}}`** except genuinely dynamic values (and OG / icon images and email templates, which cannot use Tailwind).
 2. **Never rebuild a shadcn component.** Check `apps/web/src/components/ui/` first; add with `bunx shadcn@latest add <component>`.
 3. **No raw colours** (`text-green-600`, `bg-amber-50`, hex in TSX). Semantic tokens and the status family only. User-assigned label colours (Task labels in `TaskBoard.tsx`) are no exception: five of the eight map to status tokens, and the overflow uses the `label-purple | pink | teal` tokens. A new label hue gets a new `label-*` token, never a raw palette class or a `dark:` pair.
-4. **Stamp colour is for Stamps** (`components/Stamp.tsx`). It is never used elsewhere. The logo's fold flap is `status-success` green, not the stamp.
+4. **Stamp colour is for Stamps** (`components/Stamp.tsx`). It is never used elsewhere. The logo's lit window is `status-success` green, not the stamp. The mark is `components/LogoMark.tsx`; its static copies are `public/favicon.svg` and `src-tauri/icons/icon.svg`.
 5. **No emoji icons.** `lucide-react` only.
 6. **Form controls:** `DatePicker` for dates, `Select` for fixed lists, `Combobox` for searchable / person pickers. No native `type="date"` or `<select>`.
 7. **Record details are pages, not Sheets** (ADR-0006). Creation is a `Dialog`; `Sheet` is for settings panels. Exception: a Task opens in a large `Dialog` from boards, keeping its place (see *Delivery*); its page route still exists for links.
