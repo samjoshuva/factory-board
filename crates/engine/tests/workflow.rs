@@ -121,6 +121,37 @@ fn a_planning_run_cannot_edit_or_run_commands() {
 }
 
 #[test]
+fn a_planning_run_may_look_things_up_on_github_and_nothing_more() {
+    let refused = |command: &str| {
+        let (fakes, mut engine) = ticket_in_planning();
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("plan", vec![Attempt::bash(command)]));
+        let events = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap();
+        !events.iter().any(|e| matches!(e, Event::RunProgress { .. }))
+    };
+    for command in [
+        "gh issue view 12",
+        "gh pr list --state all --search \"rate limit\" 2>/dev/null",
+        "gh search issues export --repo me/app",
+    ] {
+        assert!(!refused(command), "{command}");
+    }
+    for command in [
+        "gh issue comment 1 --body hi",
+        "gh api repos/me/app",
+        "gh pr view 1 --web",
+        "gh issue list > issues.txt",
+        "gh issue list | sh",
+        "gh issue list; rm -rf src",
+        "gh issue list && git commit -am x",
+        "gh issue view $(cat secret)",
+        "gh issue list\nrm -rf src",
+        "ls",
+    ] {
+        assert!(refused(command), "{command}");
+    }
+}
+
+#[test]
 fn a_new_plan_is_told_the_old_one_the_notes_and_the_comments() {
     let (fakes, mut engine) = ticket_in_planning();
     engine.dispatch(Command::AddComment { card: 1, text: "Use CSV, not JSON".into() }).unwrap();

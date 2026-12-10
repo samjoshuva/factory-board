@@ -280,8 +280,9 @@ semantics here come from the Claude Code documentation, not from a run.
 `plans.rs`; tests in `tests/plans.rs` with scripted `ScriptedRun::planning`.
 
 - `PlanCard { card, repo }` runs the planning agent for a card in Planning, in a throwaway checkout of
-  `origin/<base_branch>` (`Worktrees::checkout_base`), with a `read_only` gate policy: only reading tools are
-  allowed, and edits, commands and network calls are refused with nothing to approve. Retro runs are read-only too.
+  `origin/<base_branch>` (`Worktrees::checkout_base`), with a `read_only` gate policy: only reading tools and
+  a single read-only `gh` lookup (`gh issue view`, `gh pr list`, `gh search`; no pipes or redirects) are allowed.
+  Edits, other commands and network calls are refused with nothing to approve. Retro runs are read-only too.
   The prompt carries the criteria by number, the screenshot recipe names, the other open Tickets, the card's
   comments and, after a denial, the plan that was sent back with the notes. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
   `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`

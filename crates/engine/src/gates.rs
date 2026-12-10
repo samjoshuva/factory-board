@@ -54,7 +54,8 @@ pub struct DeniedAction {
 /// and the founder's decisions, then handed to the runner.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GatePolicy {
-    /// Planning and Retro runs: only the tools that read are allowed, nothing can be approved.
+    /// Planning and Retro runs: only the tools that read, and a single read-only `gh` command, are
+    /// allowed; nothing can be approved.
     #[serde(default)]
     pub read_only: bool,
     pub card: u64,
@@ -121,12 +122,12 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     let input = value.get("tool_input").cloned().unwrap_or(serde_json::Value::Null);
     let text = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
 
-    if policy.read_only && !SAFE_TOOLS.contains(&tool) {
+    if policy.read_only && !SAFE_TOOLS.contains(&tool) && !(tool == "Bash" && is_gh_lookup(&text("command"))) {
         let detail = ["command", "file_path", "notebook_path", "url"].map(|k| text(k)).concat();
         return Verdict::Deny {
             gate: None,
             action: format!("{tool} {detail}").trim_end().to_string(),
-            reason: "this run only reads the repo: use Read, Glob and Grep".into(),
+            reason: "this run only reads: use Read, Glob, Grep, or one read-only gh command such as `gh issue view 12`".into(),
         };
     }
 
@@ -186,6 +187,28 @@ const SAFE_TOOLS: [&str; 14] = [
 ];
 
 /// Run the founder's earlier decisions over an `Ask`.
+/// `gh issue list`, `gh pr view` and the like: looking things up on GitHub changes nothing there.
+fn is_gh_read(words: &[&str]) -> bool {
+    let word = |i: usize| words.get(i).copied().unwrap_or("");
+    matches!(word(1), "issue" | "pr" | "repo" | "run" | "search")
+        && (word(1) == "search" || matches!(word(2), "list" | "view" | "status" | "diff" | "checks"))
+        && !words.iter().any(|w| w.starts_with("--web") || *w == "-w")
+}
+
+/// Whether the whole command is one `gh` lookup and nothing else, for read-only runs. Strict on
+/// purpose: no second command, pipe, substitution or redirect (dropping stderr is the exception).
+fn is_gh_lookup(command: &str) -> bool {
+    let command = command.replace("2>/dev/null", " ").replace("2>&1", " ");
+    if command.contains(['$', '`', '<', '>', '(', ')', '\\', '\n', '\r']) {
+        return false;
+    }
+    let (segments, balanced) = split_commands(&command, true);
+    let segments: Vec<&str> = segments.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    let [only] = segments[..] else { return false };
+    let words: Vec<&str> = only.split_whitespace().collect();
+    balanced && words.first() == Some(&"gh") && is_gh_read(&words)
+}
+
 fn apply_decisions(policy: &GatePolicy, verdict: Verdict) -> Verdict {
     let Verdict::Ask { gate, action } = verdict else { return verdict };
     if let Some(d) = policy.denied.iter().find(|d| d.action == action) {
@@ -548,11 +571,7 @@ fn classify_segment(policy: &GatePolicy, segment: &str, depth: u8) -> Verdict {
 
     // Looking things up on GitHub changes nothing there: `gh issue list`, `gh pr view` and the like.
     // Anything that writes, and the raw `gh api`, still asks.
-    if program == "gh"
-        && matches!(word(1), "issue" | "pr" | "repo" | "run" | "search")
-        && (word(1) == "search" || matches!(word(2), "list" | "view" | "status" | "diff" | "checks"))
-        && !lower.contains("--web")
-    {
+    if program == "gh" && is_gh_read(&["gh", word(1), word(2)]) && !lower.contains("--web") {
         return Verdict::Allow;
     }
 

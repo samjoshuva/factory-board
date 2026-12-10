@@ -359,7 +359,7 @@ impl Engine {
         let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
         let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
         let mut prompt = format!(
-            "Plan issue #{card}: {title}\n\n{body}\n\nYou can only read: use Read, Glob and Grep. Edits, commands and the network are refused, \
+            "Plan issue #{card}: {title}\n\n{body}\n\nYou can only read: use Read, Glob and Grep, and one read-only gh command at a time (such as `gh pr list`) to look up GitHub. Edits and other commands are refused, \
 and the issue is above. Read the repo and write a plan: the steps, which Proof kinds it needs (ui, performance, \
 behaviour_or_data, none), and for each acceptance criterion which one Proof kind shows it. Use none for a \
 criterion no automatic proof can show. Put the whole plan, steps included, in the summary below: it is the only \
