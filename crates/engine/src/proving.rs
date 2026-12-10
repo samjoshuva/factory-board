@@ -17,8 +17,9 @@
 
 use std::sync::Arc;
 
+use crate::checklist::ChecklistJob;
 use crate::config::ProjectConfig;
-use crate::ports::{ProofFolder, RunFolder, Worktrees};
+use crate::ports::{ProofFolder, RunFolder, RunRequest, Worktrees};
 use crate::runs::{card_env, database_name, expand};
 use crate::placement::Stage;
 use crate::{
@@ -83,6 +84,10 @@ pub struct PreparedProving {
     worktrees: Arc<dyn Worktrees>,
     folder: RunFolder,
     store: Arc<dyn ProofFolder>,
+    /// Run the project's `[[checks]]` and the plan's Proof (the phase says so).
+    project_checks: bool,
+    /// The phase's written checklist, scored by a second agent.
+    checklist: Option<ChecklistJob>,
 }
 
 /// What [`PreparedProving::execute`] found, to be recorded by [`Engine::finish_proving`].
@@ -93,6 +98,8 @@ pub struct ProvingReport {
     proved: Vec<(u32, String)>,
     /// The Check that failed also fails on the base branch, so a rebuild would not help.
     fails_on_base: Option<String>,
+    /// What the guard refused the scoring agent.
+    scorer_notes: Vec<String>,
 }
 
 const LOG_TAIL_CHARS: usize = 4000;
@@ -140,6 +147,7 @@ impl PreparedProving {
             at: 0,
             checks: vec![],
             proofs: vec![],
+            checklist: vec![],
             passed: true,
             explanation: None,
         };
@@ -154,7 +162,8 @@ impl PreparedProving {
         };
         why = why.or(unfinished);
 
-        for (i, check) in self.config.checks.iter().enumerate() {
+        let checks: &[_] = if self.project_checks { &self.config.checks } else { &[] };
+        for (i, check) in checks.iter().enumerate() {
             let command = expand(&check.command, self.card, &self.database);
             if why.is_some() {
                 run.checks.push(CheckResult {
@@ -193,18 +202,29 @@ impl PreparedProving {
             run.checks.push(CheckResult { name: check.name.clone(), command, status, log, log_tail: tail(&text, LOG_TAIL_CHARS) });
         }
 
-        if why.is_none() {
+        if why.is_none() && self.project_checks {
             let (items, claimed, failure) = self.prove_all(&env);
             run.proofs = items;
             proved = claimed;
             why = failure;
+        }
+        let mut scorer_notes = vec![];
+        if let Some(job) = &self.checklist {
+            if why.is_some() {
+                run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
+            } else {
+                let scored = job.run();
+                scorer_notes = scored.notes;
+                why = scored.failure.or_else(|| crate::checklist::failure_text(&scored.results));
+                run.checklist = scored.results;
+            }
         }
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base }
+        ProvingReport { run, proved, fails_on_base, scorer_notes }
     }
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
@@ -377,6 +397,7 @@ impl Engine {
                 invalid(format!("card #{card} has no worktree to prove in. Fix: run the build first; teardown happens after review."))
             })?;
         let config = self.card_config(card, repo)?;
+        let (project_checks, checklist) = self.checklist_job(card, repo, &config, &worktree)?;
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
         let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
         let criteria = plan.map(|p| p.criteria.clone()).unwrap_or_default();
@@ -412,7 +433,51 @@ impl Engine {
             worktrees: self.ports.worktrees.clone(),
             folder: RunFolder::new(self.ports.proof.clone(), card, number),
             store: self.ports.proof.clone(),
+            project_checks,
+            checklist,
         })
+    }
+
+    /// What the card's checks phase asks for beyond a pass: whether to run the project's checks
+    /// and the scoring job for its written checklist, if it has one.
+    fn checklist_job(
+        &self,
+        card: CardId,
+        repo: &str,
+        config: &ProjectConfig,
+        worktree: &str,
+    ) -> Result<(bool, Option<ChecklistJob>), EngineError> {
+        let workflow = self.card_workflow(card, repo)?;
+        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
+        let Some(phase) = here.filter(|p| p.step == crate::workflow::StepType::Checks) else {
+            return Ok((true, None));
+        };
+        let Some(source) = phase.checklist.as_deref() else {
+            return Ok((true, None));
+        };
+        // A single line may name a file in the project; anything else is the checklist itself.
+        let named = if source.trim().lines().count() == 1 { self.ports.repo.read(repo, source.trim())? } else { None };
+        let items = crate::checklist::parse_items(named.as_deref().unwrap_or(source));
+        if items.is_empty() {
+            return Ok((phase.project_checks, None));
+        }
+        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
+        let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+        let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
+        let request = RunRequest {
+            card,
+            prompt: crate::checklist::prompt(card, title, body, &items),
+            cwd: worktree.to_string(),
+            resume_session: None,
+            model: config.agent.model.clone(),
+            max_turns: config.limits.max_turns_per_card,
+            max_budget_usd: config.limits.cost_usd_per_card,
+            use_api_key: config.agent.api_key_switch,
+            allowed_env: config.agent.allowed_env.clone(),
+            env: card_env(card, &database_name(card)),
+            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+        };
+        Ok((phase.project_checks, Some(ChecklistJob { items, request, agent: self.ports.agent.clone() })))
     }
 
     /// Record a Proving run. A pass leaves the card in Proving for the founder; a failure sends
@@ -441,6 +506,17 @@ impl Engine {
         }
         for p in &run.proofs {
             self.record(&mut next, card, TimelineKind::ProofRecorded, format!("{}: {}", p.name, p.summary));
+        }
+        for c in &run.checklist {
+            let text = match c.status {
+                ResultStatus::Passed => format!("Checklist item {} \"{}\" passed: {}", c.number, c.item, c.reason),
+                ResultStatus::Failed => format!("Checklist item {} \"{}\" failed: {}", c.number, c.item, c.reason),
+                ResultStatus::Skipped => format!("Checklist item {} \"{}\" was not scored", c.number, c.item),
+            };
+            self.record(&mut next, card, TimelineKind::CheckFinished, text);
+        }
+        for note in &report.scorer_notes {
+            self.record(&mut next, card, TimelineKind::ProofRecorded, note.clone());
         }
         let mut proof_note = None;
         if run.passed {

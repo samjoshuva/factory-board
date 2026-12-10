@@ -71,6 +71,7 @@ fn seeded(fakes: &Fakes) {
             runs: vec![ProvingRun {
                 number: 1,
                 at: 4 * DAY,
+                checklist: vec![],
                 checks: vec![CheckResult {
                     name: "engine".into(),
                     command: "cargo test".into(),

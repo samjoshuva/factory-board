@@ -237,6 +237,33 @@ pub struct ProofItem {
     pub files: Vec<String>,
 }
 
+/// A person's override of a failed checklist item. The score stays as the agent gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecklistOverride {
+    pub note: String,
+    pub at: u64,
+}
+
+/// One checklist item's score in one Proving run, with the scorer's reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecklistResult {
+    /// Position in the checklist, from 1.
+    pub number: u32,
+    pub item: String,
+    pub status: ResultStatus,
+    pub reason: String,
+    #[serde(default)]
+    pub overridden: Option<ChecklistOverride>,
+}
+
+/// What the scoring agent says about one checklist item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemScore {
+    pub number: u32,
+    pub pass: bool,
+    pub reason: String,
+}
+
 /// One Proving attempt: its ordered Check results and its Proof. Runs are numbered from 1 per card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvingRun {
@@ -244,6 +271,9 @@ pub struct ProvingRun {
     pub at: u64,
     pub checks: Vec<CheckResult>,
     pub proofs: Vec<ProofItem>,
+    /// The phase's written checklist, scored by a second agent. Empty when it has none.
+    #[serde(default)]
+    pub checklist: Vec<ChecklistResult>,
     /// True only when every Check passed and no Proof failed.
     pub passed: bool,
     /// Plain words on what failed. Set when `passed` is false.
@@ -816,6 +846,9 @@ pub enum Command {
     /// three-step form. A failure sends the card back to Building up to `[limits] retries`,
     /// then stops it as Needs you.
     RunProving { card: CardId, repo: String },
+    /// A person overrides a failed checklist item of a Proving run, with a note (required). The
+    /// score is kept and the override recorded; a run whose only failures are overridden passes.
+    OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.

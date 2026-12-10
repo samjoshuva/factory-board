@@ -20,6 +20,7 @@ mod proof_behaviour;
 mod proof_performance;
 mod proof_ui;
 mod proving;
+pub mod checklist;
 mod recovery;
 mod repos;
 pub mod retro;
@@ -54,5 +55,5 @@ pub use types::{
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, ResultStatus,
+    ProofItem, ProvingRecord, ProvingRun, ResultStatus, ChecklistOverride, ChecklistResult, ItemScore,
 };

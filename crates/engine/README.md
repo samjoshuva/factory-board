@@ -127,8 +127,8 @@ Holds (`approval.rs`) are by step type: delivery (approval to Done), send to rev
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
 
-`not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands or checklists, checks
-without project checks, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
+`not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands, checks
+with neither project checks nor a checklist, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
 not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
 Inbox to Done. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
 `Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
@@ -394,6 +394,18 @@ semantics here come from the Claude Code documentation, not from a run.
   test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
+
+### Checklist (`checklist.rs`)
+
+A checks phase may hold `checklist`: the items in plain words (one per line; bullets and numbers are dropped), or the
+name of a file in the project that holds them. With a checklist and `project_checks = false` the phase scores only
+the checklist. In `RunProving`, after the Checks and Proof pass, a second agent runs in the card's worktree with
+`GatePolicy { read_only: true }` (it can look, not change; anything it tries is on the timeline) and answers with a
+fenced `factory-scores` JSON list (`AgentMessage::Scores`, `parse_scores`). Each item becomes a `ChecklistResult` on
+`ProvingRun.checklist` (pass or fail with a reason; an item left unanswered fails). Any failed item fails the run, so the
+phase's `on_fail` sends the card back, and the reasons reach the next build prompt. `OverrideChecklist { card, run,
+item, note }` (a person; note required) keeps the score, records the override, and passes a run whose only failures
+are overridden, releasing a card the retry limit stopped. Tests: `tests/checklist.rs`.
 
 ## Pull request and generated body
 
