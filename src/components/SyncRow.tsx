@@ -59,7 +59,7 @@ export function ImportHint() {
   );
 }
 
-/** The sync row under the repo chip: status as text, details in a popover, Sync now. */
+/** The sync half of the repo card: status as text, details in a popover, Sync now. */
 export function SyncRow({ collapsed }: { collapsed: boolean }) {
   const snap = useSyncSnapshot();
   const now = useNow();
@@ -132,17 +132,19 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
             </IconButton>
           </PopoverTrigger>
         ) : (
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 p-1">
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
                 className={cn(
-                  "h-8 min-w-0 flex-1 justify-start gap-2 px-2 text-xs",
+                  "h-7 min-w-0 flex-1 justify-start gap-2 px-1.5 text-xs",
                   view.tone === "failed" ? "text-status-danger-fg hover:text-status-danger-fg" : "font-normal text-muted-foreground",
                 )}
               >
-                <Mark tone={view.tone} />
-                <span className="truncate">{view.label}</span>
+                <span className="flex w-4 shrink-0 justify-center">
+                  <Mark tone={view.tone} />
+                </span>
+                <span className="truncate tabular-nums">{view.label}</span>
               </Button>
             </PopoverTrigger>
             <IconButton dense label={busy ? "Syncing" : "Sync now"} disabled={busy || !connected} onClick={() => void syncNow()} tooltipSide="right">
