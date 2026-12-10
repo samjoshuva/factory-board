@@ -16,12 +16,20 @@ pub struct Template {
 }
 
 /// Every Template, in the order the app lists them.
-pub const ALL: &[Template] = &[Template {
-    id: "software",
-    name: "Software",
-    summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.",
-    text: workflow::DEFAULT_WORKFLOW,
-}];
+pub const ALL: &[Template] = &[
+    Template {
+        id: "software",
+        name: "Software",
+        summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.",
+        text: workflow::DEFAULT_WORKFLOW,
+    },
+    Template {
+        id: "seo-article",
+        name: "SEO article",
+        summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.",
+        text: include_str!("seo_article.toml"),
+    },
+];
 
 /// A Template as the app lists it: its phases, shown before anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

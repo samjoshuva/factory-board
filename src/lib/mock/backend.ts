@@ -135,8 +135,15 @@ export function createMock() {
     '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
     '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
     '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+  const SEO_ARTICLE_TEMPLATE =
+    'version = 1\ndefault = "seo-article"\n\n[workflows.seo-article]\nagent = "claude"\nlabels = ["article", "seo"]\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Drafting"\nstep = "agent"\nprompt = "The card is the brief: topic, audience, target keyword and length. Write the article in article.md in your folder: one H1 title, a short intro, H2 sections, a closing call to action, and a meta description of at most 155 characters on the last line. Use plain words and name your sources. If a note from the writer is attached, change the draft to answer it."\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Checking"\nstep = "checks"\nproject_checks = false\nchecklist = """\n- The title names the target keyword\n- The meta description is at most 155 characters\n- Every section answers the brief for its audience\n- Every claim or figure names a source\n- The length is within what the brief asked for\n"""\non_fail = { back_to = "Drafting", retries = 2 }\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Approval"\nstep = "approval"\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Save"\nstep = "deliver"\nsave_to_folder = true\n';
   const TEMPLATES = [
     { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: SOFTWARE_TEMPLATE },
+    { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: SEO_ARTICLE_TEMPLATE },
   ];
   /** Add a Template to the text the way the engine does: a free name, nothing else touched, no taken label. */
   const addTemplate = (text: string, id: string) => {
