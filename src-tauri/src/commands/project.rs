@@ -56,6 +56,11 @@ pub fn read_workflow(engine: State<AppEngine>, folder: String) -> Result<ConfigF
 }
 
 #[tauri::command(async)]
+pub fn workflow_outline(engine: State<AppEngine>, folder: String) -> factory_board_engine::WorkflowOutline {
+    engine.lock().workflow_outline(folder.trim())
+}
+
+#[tauri::command(async)]
 pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
     engine.lock().workflow_text_problems(&text)
 }
