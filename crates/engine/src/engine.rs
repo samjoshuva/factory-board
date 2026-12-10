@@ -199,6 +199,13 @@ impl Engine {
         crate::workflow_edit::edit(text, edit)
     }
 
+    /// The text with a phase added, removed or moved. Return phases (`back_to`) are by name, so a
+    /// change that leaves one pointing at a phase that is gone or no longer earlier is not
+    /// repaired: it shows as a problem on that phase (see `workflow_outline_of`) and saving refuses it.
+    pub fn edit_workflow_shape(&self, text: &str, edit: &crate::ShapeEdit) -> Result<String, String> {
+        crate::workflow_edit::reshape(text, edit)
+    }
+
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
     pub fn workflow_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
         Ok(match self.ports.repo.read(repo, workflow::WORKFLOW_FILE)? {

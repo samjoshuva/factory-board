@@ -71,6 +71,11 @@ pub fn edit_workflow_text(engine: State<AppEngine>, text: String, edit: factory_
 }
 
 #[tauri::command(async)]
+pub fn edit_workflow_shape(engine: State<AppEngine>, text: String, edit: factory_board_engine::ShapeEdit) -> Result<String, String> {
+    engine.lock().edit_workflow_shape(&text, &edit)
+}
+
+#[tauri::command(async)]
 pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
     engine.lock().workflow_text_problems(&text)
 }

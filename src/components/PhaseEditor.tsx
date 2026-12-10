@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -8,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
-import { engine, type PhaseChange, type PhaseSummary, type WorkflowOutline } from "@/lib/engine";
+import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 const NONE = "__none";
 
@@ -43,6 +44,9 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
   const [outline, setOutline] = useState<WorkflowOutline | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [said, setSaid] = useState("");
 
   useEffect(() => {
     let stale = false;
@@ -64,6 +68,22 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
       setRefusal(e instanceof Error ? e.message : String(e));
     }
   };
+
+  const reshape = async (c: ShapeChange, announce: string) => {
+    if (!shown) return;
+    setRefusal(null);
+    try {
+      onChange(await engine.editWorkflowShape(text, shown.name, c));
+      setSaid(announce);
+    } catch (e) {
+      setRefusal(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const move = (from: number, to: number) => {
+    if (!shown || from === to || to < 0 || to >= shown.phases.length) return;
+    void reshape({ change: "move", from, to }, `${shown.phases[from].name} is now phase ${to + 1} of ${shown.phases.length}.`);
+  };
+  const count = shown?.phases.length ?? 0;
 
   return (
     <div className="flex h-[50vh] flex-col gap-3 overflow-y-auto">
@@ -90,25 +110,129 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
           options={outline.workflows.map((w) => ({ value: w.name, label: w.is_default ? `${w.name} (default)` : w.name }))}
         />
       )}
-      {shown && (
-        <ol className="flex flex-col gap-2">
-          {shown.phases.map((p, i) => (
-            <PhaseRow key={i} index={i} phase={p} earlier={shown.phases.slice(0, i)} onChange={(c) => void change(i, c)} />
-          ))}
-        </ol>
+      {shown && !shown.base && (
+        <>
+          <ol className="flex flex-col gap-2">
+            {shown.phases.map((p, i) => (
+              <PhaseRow
+                key={i}
+                index={i}
+                count={count}
+                phase={p}
+                earlier={shown.phases.slice(0, i)}
+                onChange={(c) => void change(i, c)}
+                onMove={(to) => move(i, to)}
+                onRemove={() => void reshape({ change: "remove", phase: i }, `${p.name} removed.`)}
+                dragging={dragging === i}
+                dropHere={over === i && dragging !== null && dragging !== i}
+                onDragStart={() => setDragging(i)}
+                onDragOver={() => setOver(i)}
+                onDrop={() => {
+                  if (dragging !== null) move(dragging, i);
+                  setDragging(null);
+                  setOver(null);
+                }}
+                onDragEnd={() => {
+                  setDragging(null);
+                  setOver(null);
+                }}
+              />
+            ))}
+          </ol>
+          <div className="flex items-center gap-2">
+            <Plus className="size-4 text-muted-foreground" aria-hidden />
+            <Select value="" onValueChange={(v) => void reshape({ change: "add", step: v as StepType, at: null }, `Added a ${STEP_LABEL[v as StepType]} phase.`)}>
+              <SelectTrigger aria-label="Add a phase" className="h-9 w-56">
+                <SelectValue placeholder="Add a phase" />
+              </SelectTrigger>
+              <SelectContent>
+                {(Object.keys(STEP_LABEL) as StepType[]).map((s) => (
+                  <SelectItem key={s} value={s}>{STEP_LABEL[s]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </>
       )}
+      {shown?.base && (
+        <p className="text-sm text-muted-foreground">
+          This Workflow takes its phases from {shown.base}. Edit {shown.base}, or change this one with an override in the text view.
+        </p>
+      )}
+      <p aria-live="polite" className="sr-only">{said}</p>
     </div>
   );
 }
 
-function PhaseRow({ index, phase: p, earlier, onChange }: { index: number; phase: PhaseSummary; earlier: PhaseSummary[]; onChange: (c: PhaseChange) => void }) {
+function PhaseRow({
+  index,
+  count,
+  phase: p,
+  earlier,
+  onChange,
+  onMove,
+  onRemove,
+  dragging,
+  dropHere,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: {
+  index: number;
+  count: number;
+  phase: PhaseSummary;
+  earlier: PhaseSummary[];
+  onChange: (c: PhaseChange) => void;
+  onMove: (to: number) => void;
+  onRemove: () => void;
+  dragging: boolean;
+  dropHere: boolean;
+  onDragStart: () => void;
+  onDragOver: () => void;
+  onDrop: () => void;
+  onDragEnd: () => void;
+}) {
   const offers = (f: NonNullable<PhaseSummary["editable"]>[number]) => p.editable?.includes(f) ?? false;
   const problems = p.problems ?? [];
   return (
-    <li className={`flex flex-col gap-3 rounded-md border bg-card px-3 py-3 ${problems.length ? "border-status-danger-border" : ""}`}>
-      <div className="flex items-baseline gap-3">
+    <li
+      onDragOver={(e) => {
+        e.preventDefault();
+        onDragOver();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDrop();
+      }}
+      className={`flex flex-col gap-3 rounded-md border bg-card px-3 py-3 ${problems.length ? "border-status-danger-border" : ""} ${dragging ? "opacity-50" : ""} ${dropHere ? "border-primary" : ""}`}
+    >
+      <div className="flex items-center gap-2">
+        <span
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.effectAllowed = "move";
+            onDragStart();
+          }}
+          onDragEnd={onDragEnd}
+          className="cursor-grab text-muted-foreground active:cursor-grabbing"
+          aria-hidden
+        >
+          <GripVertical className="size-4" />
+        </span>
         <span className="w-5 shrink-0 font-mono text-xs text-muted-foreground">{index + 1}</span>
         <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</span>
+        <span className="ml-auto flex items-center">
+          <IconButton dense label="Move up" accessibleName={`Move ${p.name} up`} disabled={index === 0} onClick={() => onMove(index - 1)}>
+            <ArrowUp className="size-4" />
+          </IconButton>
+          <IconButton dense label="Move down" accessibleName={`Move ${p.name} down`} disabled={index === count - 1} onClick={() => onMove(index + 1)}>
+            <ArrowDown className="size-4" />
+          </IconButton>
+          <IconButton dense label="Remove" accessibleName={`Remove ${p.name}`} onClick={onRemove}>
+            <Trash2 className="size-4" />
+          </IconButton>
+        </span>
       </div>
       {offers("name") && (
         <Field label="Name">
