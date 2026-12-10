@@ -226,28 +226,42 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     }
 }
 
-/// The phases the board can run today, in order.
-const RUNNABLE: [(&str, StepType); 5] = [
-    ("Planning", StepType::Agent),
-    ("Building", StepType::Agent),
-    ("Proving", StepType::Checks),
-    ("Review", StepType::Approval),
-    ("Merge", StepType::Deliver),
-];
+/// The step types of the phases the board can run today, in order.
+const RUNNABLE: [StepType; 5] =
+    [StepType::Agent, StepType::Agent, StepType::Checks, StepType::Approval, StepType::Deliver];
+
+impl Workflow {
+    /// The agent phase that drafts the plan: the first phase, when the shape is the runnable one.
+    pub fn plan_phase(&self) -> Option<&WorkflowPhase> {
+        self.phases.first().filter(|p| p.step == StepType::Agent)
+    }
+
+    /// The agent phase that builds: the second phase, when the shape is the runnable one.
+    pub fn build_phase(&self) -> Option<&WorkflowPhase> {
+        self.phases.get(1).filter(|p| p.step == StepType::Agent)
+    }
+
+    /// The checks phase that proves the build.
+    pub fn checks_phase(&self) -> Option<&WorkflowPhase> {
+        self.phases.iter().find(|p| p.step == StepType::Checks)
+    }
+}
 
 /// What in a valid file the board cannot do yet; empty when it can run all of it. Skills, prompts
-/// and the retry limit are the team's; the shape is still the board's own.
+/// and the retry limit are the team's; the shape is still the board's own. Phases are told apart
+/// by their step type, never their name.
 pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
     let mut out = vec![];
     for (name, workflow) in &file.workflows {
-        let shape: Vec<(&str, StepType)> = workflow.phases.iter().map(|p| (p.name.as_str(), p.step)).collect();
+        let shape: Vec<StepType> = workflow.phases.iter().map(|p| p.step).collect();
         if shape != RUNNABLE {
             out.push(format!(
-                "workflow \"{name}\": the board can only run the phases Planning (agent), Building (agent), Proving (checks), Review (approval) and Merge (deliver), in that order."
+                "workflow \"{name}\": the board can only run the phases agent (plan), agent (build), checks, approval and deliver, in that order."
             ));
             continue;
         }
-        for phase in &workflow.phases {
+        let build = workflow.phases[1].name.as_str();
+        for (i, phase) in workflow.phases.iter().enumerate() {
             let mut no = |what: &str| {
                 out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
             };
@@ -260,14 +274,14 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             if !phase.commands.is_empty() || phase.checklist.is_some() {
                 no("run a workflow's own commands or checklist");
             }
-            match phase.name.as_str() {
-                "Planning" if phase.wait == Some(false) => no("skip plan approval"),
-                "Building" | "Proving" if phase.wait == Some(true) => no("wait for a person here"),
-                "Proving" if !phase.project_checks => no("skip the project's checks"),
+            match i {
+                0 if phase.wait == Some(false) => no("skip plan approval"),
+                1 | 2 if phase.wait == Some(true) => no("wait for a person here"),
+                2 if !phase.project_checks => no("skip the project's checks"),
                 _ => {}
             }
-            if phase.on_fail.is_some() && (phase.name != "Proving" || phase.on_fail.as_ref().is_some_and(|f| f.back_to != "Building")) {
-                no("go back anywhere but from Proving to Building");
+            if phase.on_fail.is_some() && (i != 2 || phase.on_fail.as_ref().is_some_and(|f| f.back_to != build)) {
+                no("go back anywhere but from the checks phase to the build phase");
             }
         }
     }
