@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use crate::workflow::Workflow;
 use crate::config::ProjectConfig;
 use crate::gates::{self, Gate, GatePolicy};
 use crate::ports::{
@@ -345,6 +346,11 @@ impl Engine {
             Some(skill) if !resume => format!("/{skill} {}", self.default_prompt(card, &config)),
             _ => self.default_prompt(card, &config),
         });
+        if !resume {
+            if let Some(extra) = self.card_workflow(card, repo)?.phase("Building").and_then(|p| p.prompt.clone()) {
+                prompt.push_str(&format!("\n\n{extra}\n"));
+            }
+        }
         if !gates.notes.is_empty() {
             prompt.push_str("\n\nThe founder decided on actions you were blocked on:\n");
             for note in &gates.notes {
@@ -609,7 +615,22 @@ impl Engine {
             config.limits.cost_usd_per_card = caps.cost_usd.or(config.limits.cost_usd_per_card);
             config.limits.max_turns_per_card = caps.max_turns.or(config.limits.max_turns_per_card);
         }
+        // The card's workflow wins over the project file for what it states.
+        let workflow = self.card_workflow(card, repo)?;
+        if let Some(skill) = workflow.phase("Building").and_then(|p| p.skill.clone()) {
+            config.agent.build_skill = Some(skill);
+        }
+        if let Some(retries) = workflow.phase("Proving").and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
+            config.limits.retries = retries;
+        }
         Ok(config)
+    }
+
+    /// The workflow this card's labels pick.
+    pub(crate) fn card_workflow(&self, card: CardId, repo: &str) -> Result<Workflow, EngineError> {
+        let file = self.project_workflows(repo)?;
+        let labels = self.state.github.issues.get(&card).map(|m| m.labels.as_slice()).unwrap_or_default();
+        Ok(file.for_labels(labels).1.clone())
     }
 
     fn default_prompt(&self, card: CardId, config: &ProjectConfig) -> String {

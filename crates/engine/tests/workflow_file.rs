@@ -1,6 +1,6 @@
 //! The workflow file: what a team may write, and what is refused.
 
-use factory_board_engine::workflow::{parse, StepType, DEFAULT_WORKFLOW};
+use factory_board_engine::workflow::{not_runnable, parse, StepType, DEFAULT_WORKFLOW};
 
 /// A workflow for work with no repo: an article, from brief to published.
 const ARTICLE: &str = r#"
@@ -40,18 +40,19 @@ fn refused(from: &str, to: &str) -> String {
 }
 
 #[test]
-fn the_default_workflow_is_valid_and_a_label_picks_the_spec_one() {
+fn the_default_workflow_is_one_the_board_can_run() {
     let file = parse(DEFAULT_WORKFLOW).unwrap();
+    assert!(not_runnable(&file).is_empty());
     assert_eq!(file.for_labels(&[]).0, "software");
-    assert_eq!(file.for_labels(&["Spec".into()]).0, "spec");
     let merge = file.workflows["software"].phases.last().unwrap();
     assert!(merge.step == StepType::Deliver && merge.waits());
 }
 
 #[test]
-fn work_without_a_repo_can_be_described() {
+fn work_without_a_repo_can_be_described_but_not_run_yet() {
     let file = parse(ARTICLE).unwrap();
     assert!(file.workflows["article"].phases[3].waits());
+    assert!(not_runnable(&file)[0].contains("can only run"));
 }
 
 #[test]

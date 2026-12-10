@@ -96,8 +96,12 @@ Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.
 
 `workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use four step
 types (`agent`, `checks`, `approval`, `deliver`). `default_workflow.toml` is the software workflow the board
-ships with. `workflow::parse` returns every problem found. The engine does not run the file yet: its phases are
-still fixed. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+ships with. `workflow::parse` returns every problem found.
+
+A run reads the repo's `workflow.toml` (the default when there is none; `engine.project_workflows(repo)`), picks the
+workflow by the card's labels, and takes from it the Planning and Building skill and prompt and the Proving retry
+limit; what it leaves out comes from `factory.toml`. The board's phases are still fixed, so `workflow::not_runnable`
+refuses a file asking for other phases or settings, and the run does not start. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
 ## Testing rule
 

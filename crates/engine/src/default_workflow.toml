@@ -1,5 +1,6 @@
 # The software workflow Factory Board ships with. A team copies this and makes it their own.
-# Project commands (checks, proof) stay in each repo's factory.toml.
+# Project commands (checks, proof) stay in each repo's factory.toml. A repo with a workflow.toml
+# uses that instead; skills, prompts and the retry limit it leaves out come from factory.toml.
 
 version = 1
 default = "software"
@@ -15,44 +16,18 @@ wait = true
 [[workflows.software.phases]]
 name = "Building"
 step = "agent"
-skill = "mattpocock-skills:implement"
 
 [[workflows.software.phases]]
 name = "Proving"
 step = "checks"
 project_checks = true
-on_fail = { back_to = "Building", retries = 2 }
+on_fail = { back_to = "Building" }
 
 [[workflows.software.phases]]
 name = "Review"
 step = "approval"
 
 [[workflows.software.phases]]
-name = "Merge"
-step = "deliver"
-pull_request = true
-
-# A whole spec: one agent run builds every ticket under it.
-[workflows.spec]
-agent = "claude"
-labels = ["spec"]
-
-[[workflows.spec.phases]]
-name = "Building"
-step = "agent"
-skill = "mattpocock-skills:implement-spec"
-
-[[workflows.spec.phases]]
-name = "Proving"
-step = "checks"
-project_checks = true
-on_fail = { back_to = "Building", retries = 2 }
-
-[[workflows.spec.phases]]
-name = "Review"
-step = "approval"
-
-[[workflows.spec.phases]]
 name = "Merge"
 step = "deliver"
 pull_request = true

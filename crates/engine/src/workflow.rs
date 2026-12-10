@@ -2,7 +2,8 @@
 //! step types. See `docs/adr/0002-workflow-is-a-data-file.md`.
 //!
 //! A card waits before the first phase and is finished after the last, so neither is declared.
-//! This module reads and checks the file. The engine does not run it yet: phases are still fixed.
+//! A file may describe any phases; the board runs only those [`not_runnable`] accepts, and says so
+//! rather than ignoring the rest.
 //!
 //! The safety floor has no settings: unknown keys are refused, so a file cannot name a way to turn
 //! off the guard, and a delivery that does not wait for a person is refused.
@@ -90,6 +91,12 @@ pub struct WorkflowPhase {
     pub on_fail: Option<OnFail>,
 }
 
+impl Workflow {
+    pub fn phase(&self, name: &str) -> Option<&WorkflowPhase> {
+        self.phases.iter().find(|p| p.name == name)
+    }
+}
+
 impl WorkflowPhase {
     pub fn waits(&self) -> bool {
         matches!(self.step, StepType::Approval | StepType::Deliver) || self.wait.unwrap_or(false)
@@ -101,8 +108,8 @@ impl WorkflowPhase {
 pub struct OnFail {
     /// An earlier phase the card goes back to.
     pub back_to: String,
-    /// How often, before it stops and asks.
-    pub retries: u32,
+    /// How often, before it stops and asks. Absent: the project's `[limits] retries`.
+    pub retries: Option<u32>,
 }
 
 impl WorkflowFile {
@@ -196,8 +203,56 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
         if !earlier.contains(on_fail.back_to.as_str()) {
             no("on_fail.back_to must name an earlier phase.");
         }
-        if !(1..=MAX_RETRIES).contains(&on_fail.retries) {
+        if on_fail.retries.is_some_and(|r| !(1..=MAX_RETRIES).contains(&r)) {
             no("on_fail.retries must be between 1 and 10.");
         }
     }
+}
+
+/// The phases the board can run today, in order.
+const RUNNABLE: [(&str, StepType); 5] = [
+    ("Planning", StepType::Agent),
+    ("Building", StepType::Agent),
+    ("Proving", StepType::Checks),
+    ("Review", StepType::Approval),
+    ("Merge", StepType::Deliver),
+];
+
+/// What in a valid file the board cannot do yet; empty when it can run all of it. Skills, prompts
+/// and the retry limit are the team's; the shape is still the board's own.
+pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
+    let mut out = vec![];
+    for (name, workflow) in &file.workflows {
+        let shape: Vec<(&str, StepType)> = workflow.phases.iter().map(|p| (p.name.as_str(), p.step)).collect();
+        if shape != RUNNABLE {
+            out.push(format!(
+                "workflow \"{name}\": the board can only run the phases Planning (agent), Building (agent), Proving (checks), Review (approval) and Merge (deliver), in that order."
+            ));
+            continue;
+        }
+        for phase in &workflow.phases {
+            let mut no = |what: &str| {
+                out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
+            };
+            if !phase.tools.is_empty() {
+                no("limit connected tools");
+            }
+            if !phase.proof.is_empty() {
+                no("show named proof files");
+            }
+            if !phase.commands.is_empty() || phase.checklist.is_some() {
+                no("run a workflow's own commands or checklist");
+            }
+            match phase.name.as_str() {
+                "Planning" if phase.wait == Some(false) => no("skip plan approval"),
+                "Building" | "Proving" if phase.wait == Some(true) => no("wait for a person here"),
+                "Proving" if !phase.project_checks => no("skip the project's checks"),
+                _ => {}
+            }
+            if phase.on_fail.is_some() && (phase.name != "Proving" || phase.on_fail.as_ref().is_some_and(|f| f.back_to != "Building")) {
+                no("go back anywhere but from Proving to Building");
+            }
+        }
+    }
+    out
 }

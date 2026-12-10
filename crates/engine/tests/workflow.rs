@@ -1,6 +1,7 @@
 //! The hand-offs between phases: what planning reads, what the build must leave behind, which
 //! criteria a proof settles, splitting, reworking a pull request, and building a ticket as written.
 
+use factory_board_engine::workflow::DEFAULT_WORKFLOW;
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardId, CardKind, ChildDraft, Command, CriterionPlan, CriterionState, Engine, Event, Phase, Plan,
@@ -161,6 +162,32 @@ fn complete_tickets_are_listed_for_approval_as_written_until_approved() {
     engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).unwrap();
 
     assert!(engine.as_written_candidates().is_empty());
+}
+
+#[test]
+fn a_repos_workflow_sets_the_skills_and_instructions_a_label_picks() {
+    let (fakes, mut engine) = ticket_in_planning();
+    let own = DEFAULT_WORKFLOW
+        .replacen("name = \"Planning\"\n", "name = \"Planning\"\nskill = \"team:plan\"\n", 1)
+        .replacen("name = \"Building\"\n", "name = \"Building\"\nskill = \"team:build\"\nprompt = \"Ship small.\"\n", 1);
+    fakes.repo.put("workflow.toml", &own);
+
+    built(&mut engine, &fakes);
+
+    let prompts: Vec<String> = fakes.agent.requests.lock().unwrap().iter().map(|r| r.prompt.clone()).collect();
+    assert!(prompts[0].starts_with("/team:plan "), "{}", prompts[0]);
+    assert!(prompts[1].starts_with("/team:build ") && prompts[1].contains("Ship small."), "{}", prompts[1]);
+}
+
+#[test]
+fn a_workflow_the_board_cannot_run_stops_the_run_and_says_why() {
+    let (fakes, mut engine) = ticket_in_planning();
+    fakes.repo.put("workflow.toml", &DEFAULT_WORKFLOW.replacen("wait = true", "wait = false", 1));
+
+    let refused = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap_err();
+
+    assert!(refused.to_string().contains("cannot skip plan approval"), "{refused}");
+    assert!(fakes.agent.requests.lock().unwrap().is_empty());
 }
 
 #[test]

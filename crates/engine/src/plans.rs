@@ -256,7 +256,7 @@ impl Engine {
             return Err(invalid(format!("card #{card} is already running")));
         }
         let config = self.card_config(card, repo)?;
-        let prompt = self.plan_prompt(card, &config);
+        let prompt = self.with_planning_step(card, repo, self.plan_prompt(card, &config))?;
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
         let request = RunRequest {
             card,
@@ -353,6 +353,20 @@ impl Engine {
             events.push(e);
         }
         Ok(events)
+    }
+
+    /// The planning prompt with the workflow's skill and instructions for this step.
+    fn with_planning_step(&self, card: CardId, repo: &str, prompt: String) -> Result<String, EngineError> {
+        let workflow = self.card_workflow(card, repo)?;
+        let Some(phase) = workflow.phase("Planning") else { return Ok(prompt) };
+        let mut out = match phase.skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty()) {
+            Some(skill) => format!("/{skill} {prompt}"),
+            None => prompt,
+        };
+        if let Some(extra) = &phase.prompt {
+            out.push_str(&format!("\n{extra}\n"));
+        }
+        Ok(out)
     }
 
     fn plan_prompt(&self, card: CardId, config: &ProjectConfig) -> String {

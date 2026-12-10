@@ -375,7 +375,7 @@ impl Engine {
             .ok_or_else(|| {
                 invalid(format!("card #{card} has no worktree to prove in. Fix: run the build first; teardown happens after review."))
             })?;
-        let config = self.project_config(repo)?;
+        let config = self.card_config(card, repo)?;
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
         let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
         let criteria = plan.map(|p| p.criteria.clone()).unwrap_or_default();

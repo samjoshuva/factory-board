@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
 use crate::connect;
+use crate::workflow::{self, WorkflowFile};
 use crate::ConfigFile;
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
@@ -125,6 +126,20 @@ impl Engine {
             ))
         })?;
         config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))
+    }
+
+    /// The repo's `workflow.toml`, or the built-in default when it has none. An invalid file, or
+    /// one asking for what the board cannot do yet, is an error that says what to change.
+    pub fn project_workflows(&self, repo: &str) -> Result<WorkflowFile, EngineError> {
+        let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
+        let file = workflow::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
+        let problems = workflow::not_runnable(&file);
+        if problems.is_empty() {
+            Ok(file)
+        } else {
+            Err(EngineError::Invalid(problems.join("\n")))
+        }
     }
 
     /// The project file as it is on disk (`on_disk`), or a draft for a repo that has none.
