@@ -99,9 +99,11 @@ types (`agent`, `checks`, `approval`, `deliver`). `default_workflow.toml` is the
 ships with. `workflow::parse` returns every problem found.
 
 A run reads the repo's `workflow.toml` (the default when there is none; `engine.project_workflows(repo)`), picks the
-workflow by the card's labels, and takes from it the Planning and Building skill and prompt and the Proving retry
-limit; what it leaves out comes from `factory.toml`. The board's phases are still fixed, so `workflow::not_runnable`
-refuses a file asking for other phases or settings, and the run does not start. A card whose labels two workflows
+workflow by the card's labels, and takes from it the plan and build skill and prompt and the checks retry limit; what
+it leaves out comes from `factory.toml`. Phases are found by Step type, never by name (`Workflow::plan_phase`,
+`build_phase`, `checks_phase`), so a Workflow may name them as it likes. The board's shape is still fixed (agent, agent,
+checks, approval, deliver), so `workflow::not_runnable` refuses a file asking for other shapes or settings, and the run
+does not start. A card whose labels two workflows
 claim is refused too, never decided by name order.
 
 The app shows `workflow_problem(repo)` before a run needs the file, and edits it through `workflow_source`,

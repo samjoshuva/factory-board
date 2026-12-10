@@ -347,7 +347,7 @@ impl Engine {
             _ => self.default_prompt(card, &config),
         });
         if !resume {
-            if let Some(extra) = self.card_workflow(card, repo)?.phase("Building").and_then(|p| p.prompt.clone()) {
+            if let Some(extra) = self.card_workflow(card, repo)?.build_phase().and_then(|p| p.prompt.clone()) {
                 prompt.push_str(&format!("\n\n{extra}\n"));
             }
         }
@@ -625,10 +625,10 @@ impl Engine {
         }
         // The card's workflow wins over the project file for what it states.
         let workflow = self.card_workflow(card, repo)?;
-        if let Some(skill) = workflow.phase("Building").and_then(|p| p.skill.clone()) {
+        if let Some(skill) = workflow.build_phase().and_then(|p| p.skill.clone()) {
             config.agent.build_skill = Some(skill);
         }
-        if let Some(retries) = workflow.phase("Proving").and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
+        if let Some(retries) = workflow.checks_phase().and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
             config.limits.retries = retries;
         }
         Ok(config)

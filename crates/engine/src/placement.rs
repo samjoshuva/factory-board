@@ -37,6 +37,17 @@ pub(crate) fn software_phase(phase: Phase) -> (&'static str, Option<StepType>, b
     }
 }
 
+/// The Workflow's own name for the agent or checks phase a card is in, found by step type.
+fn agent_or_checks_name(workflow: &workflow::Workflow, step: Option<StepType>, phase: Phase) -> Option<String> {
+    let found = match (step?, phase) {
+        (StepType::Agent, Phase::Planning) => workflow.plan_phase(),
+        (StepType::Agent, _) => workflow.build_phase(),
+        (StepType::Checks, _) => workflow.checks_phase(),
+        _ => None,
+    };
+    found.map(|p| p.name.clone())
+}
+
 impl Engine {
     /// Where a card stands in its Workflow, once the board has seen it.
     pub fn placement(&self, card: crate::CardId) -> Option<Placement> {
@@ -63,7 +74,12 @@ impl Engine {
                         .unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string())
                 }
             };
-            state.placements.insert(card.id, Placement { workflow, phase: phase.into(), step, waiting });
+            let phase = file
+                .as_ref()
+                .and_then(|f| f.workflows.get(&workflow))
+                .and_then(|w| agent_or_checks_name(w, step, card.phase))
+                .unwrap_or_else(|| phase.to_string());
+            state.placements.insert(card.id, Placement { workflow, phase, step, waiting });
         }
     }
 }

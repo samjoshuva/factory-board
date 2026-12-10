@@ -358,7 +358,7 @@ impl Engine {
     /// The planning prompt with the workflow's skill and instructions for this step.
     fn with_planning_step(&self, card: CardId, repo: &str, prompt: String) -> Result<String, EngineError> {
         let workflow = self.card_workflow(card, repo)?;
-        let Some(phase) = workflow.phase("Planning") else { return Ok(prompt) };
+        let Some(phase) = workflow.plan_phase() else { return Ok(prompt) };
         let mut out = match phase.skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty()) {
             Some(skill) => format!("/{skill} {prompt}"),
             None => prompt,
