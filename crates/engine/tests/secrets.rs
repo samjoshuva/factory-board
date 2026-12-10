@@ -48,12 +48,12 @@ fn card_at_sign_off() -> (Fakes, Engine) {
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Check"), by: Mover::Agent }).unwrap();
     engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), phase: "Check".into(), commands: vec!["wc -w draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Check".into(), commands: vec!["wc -w draft.md".into()] })
         .unwrap();
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
     engine.dispatch(Command::SetCriterion { card: 1, number: 1, state: CriterionState::NotApplicable, evidence: None }).unwrap();
     engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
         .unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Founder }).unwrap();
     (fakes, engine)

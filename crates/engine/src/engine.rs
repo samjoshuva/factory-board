@@ -366,11 +366,10 @@ impl Engine {
                 Some(pr) => crate::merge::gated_paths_of(&self.state, &pr.tickets),
                 None => self.state.runs.get(&card).map(|r| r.gated_paths.clone()).unwrap_or_default(),
             },
-            merge_gate_approved: self
-                .state
-                .pull_requests
-                .get(&card)
-                .is_some_and(|pr| crate::merge::gate_approved(&self.state, card, &pr.tickets)),
+            merge_gate_approved: match self.state.pull_requests.get(&card) {
+                Some(pr) => crate::merge::gate_approved(&self.state, card, &pr.tickets),
+                None => crate::merge::gate_approved(&self.state, card, &[card]),
+            },
             plan: self.state.plans.get(&card).cloned(),
             proving: self.state.proving.get(&card).cloned(),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
@@ -646,6 +645,10 @@ impl Engine {
                 // Moving a waiting card to its own phase starts it.
                 let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
                 let hold = self.hold_between(next, &c, &dest);
+                // A test Card delivers nothing: no command runs and no secret is read.
+                if by == Mover::Founder && hold == Some(Hold::Delivery) && next.test_cards.contains_key(&card) {
+                    return self.skip_delivery(next, card);
+                }
                 // A person delivering runs the delivery phase's approved commands first, by the board.
                 let delivery = if by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
                     self.run_delivery_commands(next, card)
@@ -738,7 +741,7 @@ impl Engine {
                 next.pending_configs.retain(|d| d.repo != repo);
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
-            Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(&repo, &text, name, without_labels),
+            Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
                 if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {
                     return Err(EngineError::Invalid(format!(
@@ -830,7 +833,7 @@ impl Engine {
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
             Command::RestoreVersion { card, repo, version } => self.restore_version(next, card, &repo, &version),
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
-            Command::ApproveCommands { repo, phase, commands } => self.approve_commands(next, &repo, &phase, &commands),
+            Command::ApproveCommands { repo, workflow, phase, commands } => self.approve_commands(next, &repo, &workflow, &phase, &commands),
             Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
             Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),
             Command::StartRun { .. }

@@ -36,7 +36,7 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
   const readSecrets = () => engine.secrets(folder).then(setSecrets, () => setSecrets([]));
   const approve = (p: PhaseCommands) =>
     engine
-      .approveCommands(folder, p.phase, p.commands.map((c) => c.command))
+      .approveCommands(folder, p.workflow, p.phase, p.commands.map((c) => c.command))
       .then(() => setApproveError(null), (e) => setApproveError(e instanceof Error ? e.message : String(e)))
       .then(readCommands);
 

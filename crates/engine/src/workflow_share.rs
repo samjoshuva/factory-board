@@ -101,6 +101,7 @@ impl Engine {
 
     pub(crate) fn import_workflow(
         &self,
+        next: &mut crate::BoardState,
         repo: &str,
         text: &str,
         name: Option<String>,
@@ -148,6 +149,8 @@ impl Engine {
             return Err(EngineError::Invalid(problems.join("\n")));
         }
         self.ports.repo.write(repo, workflow::WORKFLOW_FILE, &merged)?;
+        // An import never inherits approvals, not even those left by a Workflow once called this.
+        next.command_approvals.retain(|a| a.workflow != name);
         Ok(vec![Event::WorkflowImported { repo: repo.to_string(), workflow: name }])
     }
 }

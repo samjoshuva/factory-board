@@ -745,20 +745,25 @@ impl Engine {
 
     /// The workflow this card's labels pick.
     pub(crate) fn card_workflow(&self, card: CardId, repo: &str) -> Result<Workflow, EngineError> {
+        self.card_workflow_named(card, repo).map(|(_, w)| w)
+    }
+
+    /// The card's Workflow with its name in the file.
+    pub(crate) fn card_workflow_named(&self, card: CardId, repo: &str) -> Result<(String, Workflow), EngineError> {
         let file = self.project_workflows(repo)?;
         let labels = self.state.github.issues.get(&card).map(|m| m.labels.as_slice()).unwrap_or_default();
         if let Some(t) = self.state.test_cards.get(&card) {
-            return file.workflows.get(&t.workflow).cloned().ok_or_else(|| {
+            return file.workflows.get(&t.workflow).cloned().map(|w| (t.workflow.clone(), w)).ok_or_else(|| {
                 EngineError::Invalid(format!("the Workflow {} is no longer in this project. Fix: remove the test Card.", t.workflow))
             });
         }
         if let Some(name) = self.state.scheduled_cards.get(&card) {
             if let Some(w) = file.workflows.get(name) {
-                return Ok(w.clone());
+                return Ok((name.clone(), w.clone()));
             }
         }
-        let (_, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
-        Ok(workflow.clone())
+        let (name, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
+        Ok((name.to_string(), workflow.clone()))
     }
 
     fn default_prompt(&self, card: CardId, config: &ProjectConfig) -> String {

@@ -169,3 +169,23 @@ fn a_file_with_several_workflows_is_refused() {
     let why = import(&mut receiver, &two, None, false).unwrap_err();
     assert!(why.contains("one Workflow"), "{why}");
 }
+
+#[test]
+fn an_import_never_inherits_an_approval_from_another_workflow() {
+    let (_fakes, mut engine) = engine_with(Some(WORKFLOW));
+    engine
+        .dispatch(Command::ApproveCommands {
+            repo: REPO.into(),
+            workflow: "writing".into(),
+            phase: "Publish".into(),
+            commands: vec!["./publish.sh draft.md".into()],
+        })
+        .unwrap();
+    // The same phase name and command, arriving as another Workflow.
+    import(&mut engine, &shared(), Some("copy"), true).unwrap();
+
+    let shown = engine.command_approvals(REPO);
+    let publish = |w: &str| shown.iter().find(|p| p.workflow == w && p.phase == "Publish").unwrap().commands[0].approved;
+    assert!(publish("writing"), "the original keeps its approval");
+    assert!(!publish("copy"), "the import shows unapproved");
+}

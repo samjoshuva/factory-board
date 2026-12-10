@@ -1127,7 +1127,7 @@ pub enum Command {
     /// A person approves the commands of one phase as they stand in `workflow.toml`. Refused when
     /// the file no longer lists exactly these, so what is approved is what was shown. Until then
     /// the board runs none of them.
-    ApproveCommands { repo: String, phase: String, commands: Vec<String> },
+    ApproveCommands { repo: String, workflow: String, phase: String, commands: Vec<String> },
     /// A person enters or replaces a secret a Workflow's delivery names. It goes to the keychain
     /// and nowhere else; see `secrets.rs`.
     SetSecret { repo: String, name: String, value: crate::Secret },
@@ -1231,7 +1231,7 @@ pub enum Event {
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
-    CommandsApproved { phase: String, commands: Vec<String> },
+    CommandsApproved { workflow: String, phase: String, commands: Vec<String> },
     /// A secret was stored or replaced. Never carries the value.
     SecretStored { name: String },
     SecretRemoved { name: String },
