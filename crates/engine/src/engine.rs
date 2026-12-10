@@ -651,12 +651,14 @@ impl Engine {
                     return self.skip_delivery(next, card);
                 }
                 // A person delivering runs the delivery phase's approved commands first, by the board.
-                let delivery = if by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
+                let delivery = if c.status != Status::Running && by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
                     self.run_delivery_commands(next, card)
                 } else {
                     None
                 };
-                let refusal = if by == Mover::Agent {
+                let refusal = if c.status == Status::Running {
+                    Some(running_refusal(card))
+                } else if by == Mover::Agent {
                     self.agent_refusal(next, &c, &dest)
                 } else if hold == Some(Hold::Delivery) && self.saves_to_folder(next, &c) {
                     Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string())
@@ -689,7 +691,17 @@ impl Engine {
                     return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
                 }
                 let left_checks = next.stage_of(&c) == Stage::Prove;
+                let was_at = next.index_of(&c).unwrap_or(usize::MAX);
                 next.put_card(card, &dest);
+                // Sent back by the founder: the finished run no longer stands for the work.
+                let back = next.cards.iter().find(|c| c.id == card).is_some_and(|now| {
+                    next.stage_of(now) == Stage::Build && (from.is_done() || next.index_of(now).is_some_and(|at| at < was_at))
+                });
+                if back && by == Mover::Founder && !from.is_inbox() {
+                    if let Some(r) = next.runs.get_mut(&card) {
+                        r.rework = true;
+                    }
+                }
                 if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                     c.status = Status::Idle;
                 }
@@ -1213,4 +1225,9 @@ pub(crate) fn parse_criteria(body: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Why a card cannot be moved while something runs on it.
+fn running_refusal(card: CardId) -> String {
+    format!("card #{card} has a run going. Fix: stop it or wait for it to end, then move it.")
 }

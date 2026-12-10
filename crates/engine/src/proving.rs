@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use crate::checklist::ChecklistJob;
 use crate::config::ProjectConfig;
-use crate::ports::{ProofFolder, RunFolder, RunRequest, Worktrees};
-use crate::runs::{card_env, database_name, expand};
+use crate::ports::{CommandEnv, ProofFolder, RunFolder, RunRequest, Worktrees};
+use crate::runs::{card_env, command_env, database_name, expand};
 use crate::placement::Stage;
 use crate::{
     BoardState, CardId, CheckResult, CriterionPlan, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
@@ -36,7 +36,7 @@ pub struct ProofContext<'a> {
     pub worktree: &'a str,
     pub config: &'a ProjectConfig,
     /// The card's variables, such as its private database name.
-    pub env: &'a [(String, String)],
+    pub env: &'a CommandEnv,
     /// The card's private test database.
     pub database: &'a str,
     /// Files changed on the card's branch since it left the base branch.
@@ -102,6 +102,7 @@ pub struct ProvingReport {
     fails_on_base: Option<String>,
     /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
     could_not_start: Option<String>,
+    nothing_to_run: bool,
     /// What the guard refused the scoring agent.
     scorer_notes: Vec<String>,
 }
@@ -145,7 +146,7 @@ impl PreparedProving {
     /// all passed, each Proof kind of the plan. Never fails: problems are in the report.
     pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> ProvingReport {
         let _ = emit;
-        let env = card_env(self.card, &self.database);
+        let env = command_env(&self.config, self.card, &self.database);
         let mut run = ProvingRun {
             number: self.run,
             at: 0,
@@ -236,12 +237,18 @@ impl PreparedProving {
                 run.checklist = scored.results;
             }
         }
+        // A pass has to rest on something: a Check, a Proof or a checklist item that passed.
+        let verified = run.checks.iter().map(|c| c.status).chain(run.proofs.iter().map(|p| p.status)).chain(run.checklist.iter().map(|c| c.status));
+        let nothing_to_run = why.is_none() && !verified.into_iter().any(|s| s == ResultStatus::Passed);
+        if nothing_to_run {
+            why = Some("Nothing verified this card: there is no Check, Proof or checklist item to run.".into());
+        }
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, scorer_notes }
+        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes }
     }
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
@@ -271,7 +278,7 @@ impl PreparedProving {
     /// Run the project's setup and then the failed Check on a clean checkout of the base
     /// branch. Only a Check that ran there and failed counts: if setup or the checkout fails,
     /// nothing is known and the card is retried as usual.
-    fn also_fails_on_base(&self, index: usize, name: &str, command: &str, env: &[(String, String)]) -> bool {
+    fn also_fails_on_base(&self, index: usize, name: &str, command: &str, env: &CommandEnv) -> bool {
         let mut script: Vec<String> = self
             .config
             .worktree
@@ -290,7 +297,7 @@ impl PreparedProving {
         !out.success && out.output.contains(BASE_SETUP_OK)
     }
 
-    fn prove_all(&self, env: &[(String, String)]) -> (Vec<ProofItem>, Vec<(u32, String)>, Option<String>) {
+    fn prove_all(&self, env: &CommandEnv) -> (Vec<ProofItem>, Vec<(u32, String)>, Option<String>) {
         let changed = self
             .worktrees
             .changed_files(&self.worktree, &self.config.repo.base_branch)
@@ -577,7 +584,15 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
-                if let Some(check) = &report.could_not_start {
+                if report.nothing_to_run {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to factory.toml, then run proving again."
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if let Some(check) = &report.could_not_start {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
                         "Stopped without a retry: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run proving again. Last failure: {why}"

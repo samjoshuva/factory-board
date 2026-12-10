@@ -86,13 +86,42 @@ pub struct RunResult {
     pub turns: u32,
 }
 
+/// The environment of one project command. The adapter starts from an empty environment, copies
+/// the `inherit` names from the board's own, then sets `vars`. Nothing else reaches the command.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandEnv {
+    pub inherit: Vec<String>,
+    pub vars: Vec<(String, String)>,
+    /// What the command may touch; `None` runs it unsandboxed. Ask [`CommandEnv::sandbox_for`].
+    pub sandbox: Option<Sandbox>,
+}
+
+impl CommandEnv {
+    /// The sandbox `command` runs in, unless the project file names it as one that cannot.
+    pub fn sandbox_for(&self, command: &str) -> Option<&Sandbox> {
+        self.sandbox.as_ref().filter(|s| !s.unsandboxed.iter().any(|c| c == command))
+    }
+}
+
+/// The limits of one sandboxed command. It may write its own folder, a temporary folder of its
+/// own and `write`; it reaches localhost and `domains`; it reads anything but `deny_read`. A
+/// leading `~` is the user's home. If the adapter cannot enforce this, the command does not run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sandbox {
+    pub domains: Vec<String>,
+    pub write: Vec<String>,
+    pub unix_sockets: Vec<String>,
+    pub deny_read: Vec<String>,
+    pub unsandboxed: Vec<String>,
+}
+
 /// A card's own git worktree, with setup and teardown commands run inside it. Real
 /// implementation shells out to `git` and `sh`; the fake simulates both.
 pub trait Worktrees: Send + Sync {
     /// Create a worktree on a new branch off `base_branch` for the card.
     fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
     /// Run a shell command inside the worktree. Fails with a plain message naming the output.
-    fn run_command(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<(), EngineError>;
+    fn run_command(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<(), EngineError>;
     /// Remove the worktree folder (not the branch).
     fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError>;
     /// Files changed on the card's branch since it left `base_branch` (committed or not),
@@ -101,7 +130,7 @@ pub trait Worktrees: Send + Sync {
     /// Run a Check or proof command inside the worktree and capture what it printed. Unlike
     /// [`Worktrees::run_command`], a non-zero exit is an answer, not an error: `Err` means the
     /// command could not be started at all.
-    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError>;
+    fn run_check(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError>;
     /// Run a command against the base branch's code with `overlay` (files of the card's
     /// worktree, relative paths) copied on top. This is how a failing-first test is proved: the
     /// card's new test, run without the card's change. Never changes the card's worktree.
@@ -113,7 +142,7 @@ pub trait Worktrees: Send + Sync {
         worktree: &str,
         base_branch: &str,
         command: &str,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<CommandOutput, EngineError>;
     fn run_on_base(
         &self,
@@ -121,7 +150,7 @@ pub trait Worktrees: Send + Sync {
         base_branch: &str,
         overlay: &[String],
         command: &str,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<CommandOutput, EngineError>;
     /// In one throwaway checkout of the base branch: run `build`, then `measure` `count` times.
     /// Used by performance proof for the "before" numbers. Never changes the card's worktree.
@@ -132,7 +161,7 @@ pub trait Worktrees: Send + Sync {
         build: &str,
         measure: &str,
         count: u32,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<SeriesOutput, EngineError>;
     /// What the card's branch holds: files not committed, and commits since the base branch.
     fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError>;
@@ -154,7 +183,7 @@ pub trait Worktrees: Send + Sync {
         worktree: &str,
         base_branch: Option<&str>,
         shot: &ScreenshotRequest,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<Vec<u8>, EngineError>;
 }
 

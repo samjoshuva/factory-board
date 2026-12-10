@@ -4,9 +4,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use factory_board_engine::ports::{
-    BranchState, CommandOutput, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
+    BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
 };
 use factory_board_engine::{CardId, EngineError};
 
@@ -120,19 +121,97 @@ impl Drop for BaseCheckout<'_> {
 }
 
 /// One project command. It runs as the founder, but never sees an API key meant for the agent.
-fn shell(dir: &str, command: &str, env: &[(String, String)]) -> Result<std::process::Output, EngineError> {
-    Command::new("sh")
-        .arg("-c")
-        .arg(command)
+/// The `sandbox-runtime` program. `FACTORY_BOARD_SRT` points at a copy that is not on the PATH.
+fn srt_program() -> std::ffi::OsString {
+    std::env::var_os("FACTORY_BOARD_SRT").unwrap_or_else(|| "srt".into())
+}
+
+/// A process with only the environment `env` allows.
+fn in_env(program: impl AsRef<std::ffi::OsStr>, dir: &str, env: &CommandEnv) -> Command {
+    let mut process = Command::new(program);
+    process
         .current_dir(dir)
-        .envs(env.iter().map(|(k, v)| (k, v)))
-        .env_remove("ANTHROPIC_API_KEY")
-        .output()
-        .map_err(|e| err(format!("could not run `{command}`: {e}")))
+        .env_clear()
+        .envs(env.inherit.iter().filter_map(|name| std::env::var_os(name).map(|v| (name, v))))
+        .envs(env.vars.iter().map(|(k, v)| (k, v)));
+    process
+}
+
+/// What one sandboxed command needs on disk: its settings, where it cannot change them, and a
+/// temporary folder of its own. Removed when dropped.
+struct SandboxFiles {
+    settings: PathBuf,
+    tmp: PathBuf,
+}
+
+impl SandboxFiles {
+    fn new(dir: &str, sandbox: &Sandbox) -> Result<Self, EngineError> {
+        let failed = |e: std::io::Error| err(format!("could not prepare the sandbox: {e}"));
+        // Short: tools put Unix sockets in a temp folder, and those paths have a small limit.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!("fbs-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        // The system's temp folder is a link on macOS, and the sandbox matches real paths.
+        let base = std::env::temp_dir().canonicalize().map_err(failed)?;
+        let files = Self { settings: base.join(format!("{name}.json")), tmp: base.join(name) };
+        std::fs::create_dir_all(&files.tmp).map_err(failed)?;
+        let own = Path::new(dir).canonicalize().map_err(failed)?;
+        let mut write = vec![own.to_string_lossy().into_owned(), files.tmp.to_string_lossy().into_owned()];
+        write.extend(sandbox.write.iter().cloned());
+        let settings = serde_json::json!({
+            "network": {
+                "allowedDomains": sandbox.domains,
+                "deniedDomains": [],
+                "allowLocalBinding": true,
+                "allowUnixSockets": sandbox.unix_sockets,
+            },
+            "filesystem": {
+                "denyRead": sandbox.deny_read,
+                "allowWrite": write,
+                // The board runs git here unsandboxed, so a command may not repoint it.
+                "denyWrite": [own.join(".git")],
+            },
+        });
+        std::fs::write(&files.settings, settings.to_string()).map_err(failed)?;
+        Ok(files)
+    }
+
+    fn command(&self, dir: &str, command: &str, env: &CommandEnv) -> Command {
+        let mut process = in_env(srt_program(), dir, env);
+        // Set inside the sandbox: `srt` itself keeps the usual folder for its own sockets.
+        let tmp = self.tmp.to_string_lossy().replace('\'', "'\\''");
+        process.arg("--settings").arg(&self.settings).arg("-c").arg(format!("export TMPDIR='{tmp}'\n{command}"));
+        process
+    }
+}
+
+impl Drop for SandboxFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.settings);
+        let _ = std::fs::remove_dir_all(&self.tmp);
+    }
+}
+
+fn shell(dir: &str, command: &str, env: &CommandEnv) -> Result<std::process::Output, EngineError> {
+    let failed = |e: std::io::Error| err(format!("could not run `{command}`: {e}"));
+    let Some(sandbox) = env.sandbox_for(command) else {
+        return in_env("sh", dir, env).arg("-c").arg(command).output().map_err(failed);
+    };
+    let files = SandboxFiles::new(dir, sandbox)?;
+    // Told apart from the command's own failure: a sandbox that cannot start runs nothing.
+    let cannot = |why: String| {
+        err(format!(
+            "the sandbox could not start, so `{command}` was not run: {why}. Fix: npm install -g @anthropic-ai/sandbox-runtime@0.0.83"
+        ))
+    };
+    let probe = files.command(dir, "true", env).output().map_err(|e| cannot(e.to_string()))?;
+    if !probe.status.success() {
+        return Err(cannot(stderr(&probe)));
+    }
+    files.command(dir, command, env).output().map_err(failed)
 }
 
 /// Run `sh -c` in a folder and return what it printed, whether it passed or not.
-fn sh_output(dir: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
     let out = shell(dir, command, env)?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -163,7 +242,7 @@ impl Worktrees for GitWorktrees {
         Ok(WorktreeInfo { path: path_s, branch })
     }
 
-    fn run_command(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<(), EngineError> {
+    fn run_command(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<(), EngineError> {
         let out = shell(worktree, command, env)?;
         if out.status.success() {
             return Ok(());
@@ -194,7 +273,7 @@ impl Worktrees for GitWorktrees {
         Ok(files)
     }
 
-    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+    fn run_check(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
         sh_output(worktree, command, env)
     }
 
@@ -203,7 +282,7 @@ impl Worktrees for GitWorktrees {
         worktree: &str,
         base_branch: &str,
         command: &str,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<CommandOutput, EngineError> {
         let base = BaseCheckout::new(worktree, base_branch, "clean")?;
         sh_output(&base.dir(), command, env)
@@ -215,7 +294,7 @@ impl Worktrees for GitWorktrees {
         base_branch: &str,
         overlay: &[String],
         command: &str,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<CommandOutput, EngineError> {
         let base = BaseCheckout::new(worktree, base_branch, "base")?;
         for file in overlay {
@@ -239,7 +318,7 @@ impl Worktrees for GitWorktrees {
         build: &str,
         measure: &str,
         count: u32,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<SeriesOutput, EngineError> {
         let base = BaseCheckout::new(worktree, base_branch, "perf")?;
         base.borrow_modules();
@@ -316,20 +395,27 @@ impl Worktrees for GitWorktrees {
         worktree: &str,
         base_branch: Option<&str>,
         shot: &ScreenshotRequest,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<Vec<u8>, EngineError> {
-        let out_file = std::env::temp_dir().join(format!("factory-board-shot-{}-{}.png", std::process::id(), nanos()));
-        let mut vars: Vec<(String, String)> = env.to_vec();
-        vars.push(("FACTORY_SHOT_OUT".into(), out_file.to_string_lossy().into()));
-        vars.push(("FACTORY_SHOT_URL".into(), shot.url.clone()));
-        vars.push(("FACTORY_SHOT_VIEWPORT".into(), shot.viewport.clone()));
-        vars.push(("FACTORY_SHOT_THEME".into(), shot.theme.clone()));
-        vars.push(("FACTORY_SHOT_ROLE".into(), shot.role.clone()));
+        let out_dir = std::env::temp_dir().join(format!("factory-board-shot-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&out_dir).map_err(|e| err(format!("could not make a folder for the capture: {e}")))?;
+        let out_dir = out_dir.canonicalize().map_err(|e| err(format!("could not make a folder for the capture: {e}")))?;
+        let out_file = out_dir.join("shot.png");
+        let mut vars = env.clone();
+        if let Some(sandbox) = &mut vars.sandbox {
+            // The capture writes its picture here, so give it a folder of its own to write.
+            sandbox.write.push(out_dir.to_string_lossy().into_owned());
+        }
+        vars.vars.push(("FACTORY_SHOT_OUT".into(), out_file.to_string_lossy().into()));
+        vars.vars.push(("FACTORY_SHOT_URL".into(), shot.url.clone()));
+        vars.vars.push(("FACTORY_SHOT_VIEWPORT".into(), shot.viewport.clone()));
+        vars.vars.push(("FACTORY_SHOT_THEME".into(), shot.theme.clone()));
+        vars.vars.push(("FACTORY_SHOT_ROLE".into(), shot.role.clone()));
         if let Some(v) = &shot.serve {
-            vars.push(("FACTORY_SHOT_SERVE".into(), v.clone()));
+            vars.vars.push(("FACTORY_SHOT_SERVE".into(), v.clone()));
         }
         if let Some(v) = &shot.seed {
-            vars.push(("FACTORY_SHOT_SEED".into(), v.clone()));
+            vars.vars.push(("FACTORY_SHOT_SEED".into(), v.clone()));
         }
         let run = |dir: &str| -> Result<Vec<u8>, EngineError> {
             let out = sh_output(dir, &shot.command, &vars)?;
@@ -349,7 +435,7 @@ impl Worktrees for GitWorktrees {
                 run(&base.dir())
             }
         };
-        let _ = std::fs::remove_file(&out_file);
+        let _ = std::fs::remove_dir_all(&out_dir);
         result
     }
 
@@ -367,6 +453,60 @@ impl Worktrees for GitWorktrees {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_env() -> CommandEnv {
+        CommandEnv { inherit: vec!["PATH".into(), "HOME".into()], ..Default::default() }
+    }
+
+    /// Needs the real `sandbox-runtime`: `FACTORY_BOARD_SRT=<path to srt> cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_sandboxed_command_stays_in_its_folder() {
+        let home = std::env::var("HOME").unwrap();
+        let root = Path::new(&home).join(format!(".factory-board-test-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(root.join("card")).unwrap();
+        let dir = root.join("card").to_string_lossy().into_owned();
+        let mut env = test_env();
+        env.sandbox = Some(Sandbox { deny_read: vec!["~/.ssh".into()], ..Default::default() });
+
+        let out = GitWorktrees
+            .run_check(
+                &dir,
+                "echo ok > in && cat in; echo x > ../out || echo no-write; ls ~/.ssh >/dev/null || echo no-ssh; \
+                 curl -sm5 https://example.com >/dev/null || echo no-net; echo t > \"$TMPDIR/t\" && echo tmp; exit 3",
+                &env,
+            )
+            .unwrap();
+        for word in ["ok", "no-write", "no-ssh", "no-net", "tmp"] {
+            assert!(out.output.lines().any(|l| l == word), "{word} missing: {}", out.output);
+        }
+        assert!(!out.success, "the command's exit code is kept");
+        assert!(!root.join("out").exists());
+
+        env.sandbox.as_mut().unwrap().unsandboxed = vec!["echo x > ../out".into()];
+        assert!(GitWorktrees.run_check(&dir, "echo x > ../out", &env).unwrap().success);
+        assert!(root.join("out").exists());
+
+        env.sandbox.as_mut().unwrap().domains = vec!["not a domain".into()];
+        let e = GitWorktrees.run_check(&dir, "echo hi", &env).unwrap_err();
+        assert!(e.to_string().contains("sandbox could not start"), "{e}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_command_sees_only_the_variables_it_is_given() {
+        // Cargo sets this for the test process, so the board's environment has it.
+        let name = "CARGO_MANIFEST_DIR";
+        let dir = std::env::temp_dir();
+        let dir = dir.to_str().unwrap();
+        let ask = format!("echo \"[${name}]\"");
+        let without = GitWorktrees.run_check(dir, &ask, &test_env()).unwrap();
+        assert_eq!(without.output.trim(), "[]");
+        let mut env = test_env();
+        env.inherit.push(name.into());
+        let with = GitWorktrees.run_check(dir, &ask, &env).unwrap();
+        assert_ne!(with.output.trim(), "[]");
+    }
 
     #[test]
     fn worktrees_live_beside_the_repo_not_inside_it() {
@@ -407,7 +547,7 @@ mod tests {
     fn a_failing_command_reports_its_status_and_output() {
         let dir = std::env::temp_dir();
         let e = GitWorktrees
-            .run_command(dir.to_str().unwrap(), "echo nope >&2; exit 3", &[])
+            .run_command(dir.to_str().unwrap(), "echo nope >&2; exit 3", &test_env())
             .unwrap_err();
         assert!(e.to_string().contains("nope"), "{e}");
     }
@@ -415,7 +555,7 @@ mod tests {
     #[test]
     fn a_check_reports_its_output_and_failure_as_an_answer() {
         let dir = std::env::temp_dir();
-        let out = GitWorktrees.run_check(dir.to_str().unwrap(), "echo hello; echo bad >&2; exit 2", &[]).unwrap();
+        let out = GitWorktrees.run_check(dir.to_str().unwrap(), "echo hello; echo bad >&2; exit 2", &test_env()).unwrap();
         assert!(!out.success);
         assert!(out.output.contains("hello") && out.output.contains("bad"), "{}", out.output);
     }
@@ -434,10 +574,10 @@ mod tests {
             theme: "dark".into(),
             role: "member".into(),
         };
-        let e = GitWorktrees.capture_screenshot(d, None, &shot("echo playwright missing >&2; exit 1"), &[]).unwrap_err();
+        let e = GitWorktrees.capture_screenshot(d, None, &shot("echo playwright missing >&2; exit 1"), &test_env()).unwrap_err();
         assert!(e.to_string().contains("playwright missing"), "{e}");
         let bytes = GitWorktrees
-            .capture_screenshot(d, None, &shot("printf \"$FACTORY_SHOT_THEME\" > \"$FACTORY_SHOT_OUT\""), &[])
+            .capture_screenshot(d, None, &shot("printf \"$FACTORY_SHOT_THEME\" > \"$FACTORY_SHOT_OUT\""), &test_env())
             .unwrap();
         assert_eq!(bytes, b"dark");
     }
@@ -447,7 +587,7 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("fb-state-{}-{}", std::process::id(), nanos()));
         std::fs::create_dir_all(&tmp).unwrap();
         let dir = tmp.to_string_lossy().into_owned();
-        let run = |c: &str| assert!(shell(&dir, c, &[]).unwrap().status.success(), "{c}");
+        let run = |c: &str| assert!(shell(&dir, c, &test_env()).unwrap().status.success(), "{c}");
         run("git init -q -b main && git config user.email t@t.test && git config user.name t");
         run("echo a > a && git add a && git commit -qm a && git checkout -qb work");
         run("echo b > b && git add b && git commit -qm b && echo c > c");
@@ -463,7 +603,7 @@ mod tests {
             .run_command(
                 dir.to_str().unwrap(),
                 "test \"$FACTORY_DB_NAME\" = factory_card_3",
-                &[("FACTORY_DB_NAME".into(), "factory_card_3".into())],
+                &CommandEnv { vars: vec![("FACTORY_DB_NAME".into(), "factory_card_3".into())], ..test_env() },
             )
             .unwrap();
     }

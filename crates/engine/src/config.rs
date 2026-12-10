@@ -27,6 +27,26 @@ pub struct ProjectConfig {
     pub limits: LimitsSection,
     #[serde(default)]
     pub instructions: InstructionsSection,
+    #[serde(default)]
+    pub sandbox: SandboxSection,
+}
+
+/// What the project's commands may reach beyond the sandbox's defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxSection {
+    /// Hosts they may reach, besides localhost.
+    #[serde(default)]
+    pub domains: Vec<String>,
+    /// Folders they may write besides the Card's own, such as package caches.
+    #[serde(default)]
+    pub write: Vec<String>,
+    /// Unix sockets they may connect to, such as a database's.
+    #[serde(default)]
+    pub unix_sockets: Vec<String>,
+    /// Commands, written exactly as above, that run with no sandbox because they cannot work in one.
+    #[serde(default)]
+    pub unsandboxed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,7 +107,7 @@ pub struct AgentSection {
     /// Fall back to an API key instead of the local login. The key itself is never in the file.
     #[serde(default)]
     pub api_key_switch: bool,
-    /// Names (not values) of the environment variables the agent may see.
+    /// Names (not values) of the environment variables the agent and the project's commands may see.
     #[serde(default)]
     pub allowed_env: Vec<String>,
 }

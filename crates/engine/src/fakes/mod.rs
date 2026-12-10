@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
+    CommandEnv,
     BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
     filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
@@ -214,7 +215,7 @@ struct FakeWorktreeState {
     worktrees: Vec<String>,
     databases: Vec<String>,
     commands: Vec<String>,
-    envs: Vec<(String, Vec<(String, String)>)>,
+    envs: Vec<(String, CommandEnv)>,
     fail_on: Option<String>,
     changed: Vec<String>,
     /// Scripted answers for `run_check` and `run_on_base`: the latest matching one wins.
@@ -268,7 +269,15 @@ impl FakeWorktrees {
     /// Commands run, in order, as `<worktree>: <command>`.
     /// The environment each `run_check` command was given, by command text.
     pub fn command_envs(&self) -> Vec<(String, Vec<(String, String)>)> {
-        self.inner.lock().unwrap().envs.clone()
+        self.inner.lock().unwrap().envs.iter().map(|(c, e)| (c.clone(), e.vars.clone())).collect()
+    }
+    /// The sandbox each `run_check` command ran in, by command text.
+    pub fn command_sandboxes(&self) -> Vec<(String, Option<crate::ports::Sandbox>)> {
+        self.inner.lock().unwrap().envs.iter().map(|(c, e)| (c.clone(), e.sandbox_for(c).cloned())).collect()
+    }
+    /// The board's variable names each `run_check` command could inherit, by command text.
+    pub fn command_inherits(&self) -> Vec<(String, Vec<String>)> {
+        self.inner.lock().unwrap().envs.iter().map(|(c, e)| (c.clone(), e.inherit.clone())).collect()
     }
     pub fn commands(&self) -> Vec<String> {
         self.inner.lock().unwrap().commands.clone()
@@ -363,7 +372,7 @@ impl Worktrees for FakeWorktrees {
         self.inner.lock().unwrap().worktrees.push(path.clone());
         Ok(WorktreeInfo { path, branch: format!("factory/card-{card}") })
     }
-    fn run_command(&self, worktree: &str, command: &str, _env: &[(String, String)]) -> Result<(), EngineError> {
+    fn run_command(&self, worktree: &str, command: &str, _env: &CommandEnv) -> Result<(), EngineError> {
         let mut s = self.inner.lock().unwrap();
         if !s.worktrees.iter().any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
@@ -383,13 +392,13 @@ impl Worktrees for FakeWorktrees {
     fn changed_files(&self, _worktree: &str, _base: &str) -> Result<Vec<String>, EngineError> {
         Ok(self.inner.lock().unwrap().changed.clone())
     }
-    fn run_check(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+    fn run_check(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
         if !s.worktrees.iter().any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
-        s.envs.push((command.to_string(), env.to_vec()));
+        s.envs.push((command.to_string(), env.clone()));
         if let Some(out) = Self::measured(&mut s, command, false) {
             return Ok(out);
         }
@@ -407,7 +416,7 @@ impl Worktrees for FakeWorktrees {
         worktree: &str,
         base: &str,
         command: &str,
-        env: &[(String, String)],
+        env: &CommandEnv,
     ) -> Result<CommandOutput, EngineError> {
         self.run_on_base(worktree, base, &[], command, env)
     }
@@ -417,7 +426,7 @@ impl Worktrees for FakeWorktrees {
         base: &str,
         overlay: &[String],
         command: &str,
-        _env: &[(String, String)],
+        _env: &CommandEnv,
     ) -> Result<CommandOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
         s.commands.push(format!("{worktree} on {base} + [{}]: {command}", overlay.join(", ")));
@@ -434,7 +443,7 @@ impl Worktrees for FakeWorktrees {
         build: &str,
         measure: &str,
         count: u32,
-        _env: &[(String, String)],
+        _env: &CommandEnv,
     ) -> Result<SeriesOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
         s.commands.push(format!("{worktree} on {base}: {build}"));
@@ -479,7 +488,7 @@ impl Worktrees for FakeWorktrees {
         worktree: &str,
         base: Option<&str>,
         shot: &crate::ports::ScreenshotRequest,
-        _env: &[(String, String)],
+        _env: &CommandEnv,
     ) -> Result<Vec<u8>, EngineError> {
         let mut s = self.inner.lock().unwrap();
         let place = base.map(|b| format!(" on {b}")).unwrap_or_default();

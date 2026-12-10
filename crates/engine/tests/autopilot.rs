@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
-    Card, CardKind, Command, Engine, Event, Mover, Phase, Plan, PlanDraft, PlanState, ProofKind, RunState, Status,
+    Card, CardKind, Command, Engine, Event, IssueState, Mover, Phase, Plan, PlanDraft, PlanState, ProofKind, RunState, Status,
     TimelineKind,
 };
 
@@ -456,4 +456,123 @@ fn a_step_that_keeps_failing_is_given_up_after_three_tries_and_left_for_the_foun
     assert_eq!(at(&engine, 5), (Phase::new("Review"), Status::NeedsYou));
     assert!(autopilot_lines(&engine, 5).iter().any(|l| l.contains("gave up on open_pr after 3 tries")));
     assert!(fakes.github.pull_requests().is_empty());
+}
+
+#[test]
+fn a_card_the_founder_moves_back_is_worked_on_again_before_it_moves_on() {
+    let fakes = Fakes::new();
+    board(&fakes, &toml(1, 2, ""), vec![]);
+    ready_card(&fakes, 1, CRITERIA);
+    for _ in 0..2 {
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("sess-1", vec![]));
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+    tick(&mut engine);
+    assert_eq!(at(&engine, 1).0, Phase::new("Proving"));
+
+    engine.dispatch(Command::AddComment { card: 1, text: "redo the header".into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
+    tick(&mut engine);
+
+    let requests = fakes.agent.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].resume_session.as_deref(), Some("sess-1"));
+    assert!(requests[1].prompt.contains("redo the header"));
+    assert!(engine.pending_comments(1).is_empty());
+}
+
+#[test]
+fn a_running_card_cannot_be_moved() {
+    let fakes = Fakes::new();
+    board(&fakes, &toml(1, 2, ""), vec![]);
+    ready_card(&fakes, 1, CRITERIA);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    let _run = engine.prepare_run(1, "/repo", None, false).unwrap();
+
+    let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+
+    assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { .. })), "{events:?}");
+    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Running));
+}
+
+#[test]
+fn a_card_whose_issue_is_closed_is_not_worked_on() {
+    let fakes = Fakes::new();
+    board(&fakes, &toml(1, 2, ""), vec![(card(2, Phase::inbox(), Status::Idle, CardKind::Ticket), CRITERIA)]);
+    ready_card(&fakes, 1, CRITERIA);
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        for id in [1, 2] {
+            state.github.issue_states.insert(id, IssueState::Closed);
+        }
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+    tick(&mut engine);
+
+    assert!(fakes.agent.requests.lock().unwrap().is_empty());
+    assert_eq!(at(&engine, 2).0, Phase::inbox());
+}
+
+#[test]
+fn with_nothing_to_check_a_card_waits_for_the_founder() {
+    let fakes = Fakes::new();
+    let no_checks = toml(1, 2, "").replace("[[checks]]\nname = \"build\"\ncommand = \"cargo build\"\n", "");
+    board(&fakes, &no_checks, vec![]);
+    ready_card(&fakes, 1, CRITERIA);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("sess-1", vec![]));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+    tick(&mut engine);
+
+    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
+    let stopped = engine.state().proving[&1].stopped.clone().unwrap();
+    assert!(stopped.contains("add a [[checks]] entry"), "{stopped}");
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 1, "no retry");
+}
+
+#[test]
+fn checks_inherit_only_listed_variables_and_no_login() {
+    let fakes = Fakes::new();
+    let listed = toml(1, 2, "") + "[agent]\nagent = \"claude\"\nallowed_env = [\"DATABASE_URL\", \"GH_TOKEN\", \"ANTHROPIC_API_KEY\"]\n";
+    board(&fakes, &listed, vec![]);
+    ready_card(&fakes, 1, CRITERIA);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("sess-1", vec![]));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+    tick(&mut engine);
+    tick(&mut engine);
+
+    let inherits = fakes.worktrees.command_inherits();
+    let (_, names) = inherits.iter().find(|(command, _)| command == "cargo build").expect("the check ran");
+    for name in ["PATH", "HOME", "DATABASE_URL"] {
+        assert!(names.iter().any(|n| n == name), "{name} missing from {names:?}");
+    }
+    for name in ["GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY"] {
+        assert!(!names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+    let envs = fakes.worktrees.command_envs();
+    assert!(envs[0].1.iter().any(|(n, _)| n == "GH_CONFIG_DIR"), "{envs:?}");
+}
+
+#[test]
+fn checks_run_sandboxed_unless_the_project_file_names_them() {
+    let fakes = Fakes::new();
+    let listed = toml(1, 2, "")
+        + "[[checks]]\nname = \"image\"\ncommand = \"docker build .\"\n\n[sandbox]\ndomains = [\"index.crates.io\"]\nunsandboxed = [\"docker build .\"]\n";
+    board(&fakes, &listed, vec![]);
+    ready_card(&fakes, 1, CRITERIA);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("sess-1", vec![]));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+    tick(&mut engine);
+    tick(&mut engine);
+
+    let ran = fakes.worktrees.command_sandboxes();
+    let of = |command: &str| ran.iter().find(|(c, _)| c == command).expect(command).1.clone();
+    let sandbox = of("cargo build").expect("sandboxed");
+    assert_eq!(sandbox.domains, ["index.crates.io"]);
+    assert!(sandbox.deny_read.iter().any(|p| p == "~/Library/Keychains"), "{sandbox:?}");
+    assert!(of("docker build .").is_none());
 }

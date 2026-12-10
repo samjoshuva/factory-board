@@ -1447,6 +1447,7 @@ export function createMock() {
         return delay(undefined, 60);
       }
       if (from === to) return delay(undefined, 30);
+      if (r.card.status === "running") refuse(`card #${card} has a run going. Fix: stop it or wait for it to end, then move it.`);
       if (r.card.kind === "idea" && ORDER.indexOf(target.place) > ORDER.indexOf("planning")) {
         refuse(`#${card} is an idea. Promote it to a ticket with criteria before it moves past ${nm("planning")}.`);
       }

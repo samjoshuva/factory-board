@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::placement::Stage;
-use crate::plans::{has_open_blocker, ordered_waiting};
+use crate::plans::{has_open_blocker, issue_closed, ordered_waiting};
 use crate::recovery::needs_you_reason;
 use crate::{
     BoardState, Card, CardId, CardKind, Command, Engine, EngineError, Event, Mover, Phase, PlanReport, PlanState,
@@ -376,6 +376,9 @@ impl Engine {
         };
         let slots = concurrency.saturating_sub(running(&[Stage::Build, Stage::Prove]));
         let plan_slots = concurrency.saturating_sub(running(&[Stage::Plan]));
+        // Closed on GitHub: no step is taken on it, though a run already going still holds its slot.
+        let cards: Vec<Card> = cards.into_iter().filter(|c| !issue_closed(&self.state, c.id)).collect();
+        let stage = |c: &Card| self.state.stage_of(c);
 
         // 1. After the founder's send to review: open the draft pull request.
         for c in cards.iter().filter(|c| stage(c) == Stage::Review && matches!(c.kind, CardKind::Idea | CardKind::Ticket)) {
@@ -433,7 +436,8 @@ impl Engine {
         for c in cards.iter().filter(|c| stage(c) == Stage::Build) {
             let run = self.state.runs.get(&c.id);
             let feedback = self.state.proving.get(&c.id).is_some_and(|p| p.feedback.is_some());
-            if feedback && self.todo(pass, c, "rebuild") {
+            let rework = run.is_some_and(|r| r.rework);
+            if (feedback || rework) && self.todo(pass, c, "rebuild") {
                 if slots == 0 || !run.is_some_and(|r| r.worktree.is_some() && r.session_id.is_some()) {
                     continue;
                 }
@@ -441,6 +445,7 @@ impl Engine {
                 return self.start_build(pass, c.id, true);
             }
             if !feedback
+                && !rework
                 && self.todo(pass, c, "move_to_proving")
                 && slots > 0
                 && run.is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some())
@@ -463,7 +468,7 @@ impl Engine {
         // 4. Ready cards, in the founder's order: the builder's rules.
         if slots > 0 {
             for c in ordered_waiting(&self.state).iter().filter(|c| c.kind != CardKind::Spec) {
-                if self.todo(pass, c, "build") && !has_open_blocker(&self.state, c.id) {
+                if self.todo(pass, c, "build") && !has_open_blocker(&self.state, c.id) && !issue_closed(&self.state, c.id) {
                     pass.done.insert((c.id, "build"));
                     return self.start_build(pass, c.id, false);
                 }
@@ -694,10 +699,13 @@ impl Engine {
 
     fn start_build(&mut self, pass: &mut AutopilotPass, card: CardId, resume: bool) -> Result<Pick, EngineError> {
         let step = if resume { "rebuild" } else { "build" };
+        let moved_back = self.state.runs.get(&card).is_some_and(|r| r.rework);
         match self.prepare_run(card, &pass.repo.clone(), None, resume) {
             Ok(prepared) => {
                 self.clear_tries(card, step);
-                let (action, text) = if resume {
+                let (action, text) = if resume && moved_back {
+                    ("rebuilding", "Autopilot resumed the agent: you moved this card back, so it works on it again with your comments.")
+                } else if resume {
                     ("rebuilding", "Autopilot resumed the agent: Proving failed and sent this back, so it gets the failure text (retries are limited by the project file).")
                 } else {
                     ("building", "Autopilot started the build: this card is approved and next in Ready, and there is a free slot.")
@@ -748,6 +756,9 @@ impl Engine {
                 .unwrap_or_default();
             return Some(format!("blocked until {} closes", if open.is_empty() { "its dependency".into() } else { open.join(", ") }));
         }
+        if issue_closed(state, c.id) {
+            return Some("its issue is closed on GitHub: reopen it to have it worked on".into());
+        }
         let tries = |step: &str| state.autopilot.tries.get(&step_key(c.id, step)).copied().unwrap_or(0);
         match state.stage_of(c) {
             Stage::Inbox if c.kind == CardKind::Idea => {
@@ -776,6 +787,10 @@ impl Engine {
                 let run = state.runs.get(&c.id);
                 let sent_back = state.proving.get(&c.id).is_some_and(|p| p.feedback.is_some());
                 match run.map(|r| r.state) {
+                    Some(_) if run.is_some_and(|r| r.rework && r.session_id.is_none()) => {
+                        Some("you moved this back, but the run has no stored session to resume: start a new run from the card".into())
+                    }
+                    Some(_) if run.is_some_and(|r| r.rework) => Some(format!("you moved this back; {slot_words} to resume it")),
                     Some(_) if sent_back && run.is_some_and(|r| r.session_id.is_none()) => {
                         Some("sent back from Proving, but the run has no stored session to resume: start a new run from the card".into())
                     }
