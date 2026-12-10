@@ -19,6 +19,7 @@ import type {
   PhaseSummary,
   PhaseCommands,
   WorkflowOutline,
+  WorkflowTemplate,
   PhaseChange,
   ShapeChange,
   PhaseField,
@@ -122,6 +123,27 @@ export function createMock() {
   ];
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
+  const SOFTWARE_TEMPLATE =
+    'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
+    '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n\n' +
+    '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\n\n' +
+    '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
+    '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
+    '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+  const TEMPLATES = [
+    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: SOFTWARE_TEMPLATE },
+  ];
+  /** Add a Template to the text the way the engine does: a free name, nothing else touched, no taken label. */
+  const addTemplate = (text: string, id: string) => {
+    const t = TEMPLATES.find((x) => x.id === id);
+    if (!t) throw new Error(`there is no template "${id}".`);
+    if (!text.trim()) return { text: t.text, workflow: id, dropped_labels: [] as string[] };
+    const names = new Set(outlineOf(text).workflows.map((w) => w.name));
+    let name = id;
+    for (let n = 2; names.has(name); n++) name = `${id}-${n}`;
+    const body = t.text.slice(t.text.indexOf("[workflows.")).replaceAll(`workflows.${id}`, `workflows.${name}`);
+    return { text: `${text.trimEnd()}\n\n# From the ${id} template.\n${body}`, workflow: name, dropped_labels: [] as string[] };
+  };
   /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
   const defaultWorkflowFull = (): string => {
     const software =
@@ -1108,6 +1130,15 @@ export function createMock() {
     editWorkflowShape: async (text, workflow, change) => {
       try {
         return await delay(reshapeText(text, workflow, change), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
+    workflowTemplates: async () =>
+      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases })), 30),
+    addWorkflowFromTemplate: async (text, template) => {
+      try {
+        return await delay(addTemplate(text, template), 30);
       } catch (e) {
         throw e instanceof Error ? e : new Error(String(e));
       }

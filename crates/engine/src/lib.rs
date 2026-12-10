@@ -32,11 +32,13 @@ pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
+mod templates;
 mod types;
 mod workflow_edit;
 
 pub use engine::{Engine, Ports};
 pub use gates::{Gate, GatePolicy};
+pub use templates::{TemplateAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,

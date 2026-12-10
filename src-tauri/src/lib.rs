@@ -131,6 +131,8 @@ pub fn run() {
             commands::project::workflow_outline_of,
             commands::project::edit_workflow_text,
             commands::project::edit_workflow_shape,
+            commands::project::workflow_templates,
+            commands::project::add_workflow_from_template,
             commands::project::command_approvals,
             commands::project::default_clone_parent,
             commands::project::choose_folder,
