@@ -99,6 +99,8 @@ export interface PhaseSummary {
   editable?: PhaseField[];
   /** What is wrong with this phase, in plain words. */
   problems?: string[];
+  /** Settings that differ from the Workflow's base (names as in the file); empty without a base. */
+  changed: string[];
 }
 
 export type PhaseField = "name" | "skill" | "prompt" | "wait" | "return_to" | "retries";
@@ -117,6 +119,8 @@ export interface WorkflowSummary {
   /** The Workflow a card takes when no label picks another. */
   is_default: boolean;
   labels: string[];
+  /** The Workflow this one is based on; `phases` is the combined result. */
+  base: string | null;
   phases: PhaseSummary[];
 }
 

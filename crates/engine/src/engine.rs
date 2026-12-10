@@ -159,6 +159,7 @@ impl Engine {
                 name: name.clone(),
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
+                base: w.base.clone(),
                 phases: w
                     .phases
                     .iter()
@@ -174,7 +175,14 @@ impl Engine {
                             on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
                             skill: p.skill.clone(),
                             prompt: p.prompt.clone(),
-                            editable: crate::workflow_edit::fields_for(p.step).to_vec(),
+                            editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
+                            changed: w
+                                .base
+                                .as_ref()
+                                .and_then(|b| file.workflows.get(b))
+                                .and_then(|b| b.phase(&p.name))
+                                .map(|b| p.differences(b))
+                                .unwrap_or_default(),
                             problems: mine,
                         }
                     })

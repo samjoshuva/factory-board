@@ -238,3 +238,26 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
     assert_eq!(activity.spend.today, 0.1);
     assert_eq!(activity.cards[0].agent_runs, 1);
 }
+
+#[test]
+fn activity_follows_a_teams_own_phase_names() {
+    let fakes = Fakes::new();
+    fakes.repo.put(
+        "workflow.toml",
+        "version = 1\ndefault = \"studio\"\n\n[workflows.studio]\n\n\
+         [[workflows.studio.phases]]\nname = \"Sketching\"\nstep = \"agent\"\n\n\
+         [[workflows.studio.phases]]\nname = \"Sign-off\"\nstep = \"approval\"\n",
+    );
+    let step = |now: u64, command: Command| {
+        let mut engine = Engine::new(fakes.ports(now)).unwrap();
+        engine.dispatch(command).unwrap();
+    };
+    step(900, Command::ConnectRepo { repo: "me/app".into() });
+    step(1_000, Command::CaptureIdea { title: "poster".into() });
+    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Sketching"), by: Mover::Founder });
+    step(2_600, Command::MoveCard { card: 1, to: Phase::new("Sign-off"), by: Mover::Founder });
+    step(4_600, Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder });
+    let engine = Engine::new(fakes.ports(5_000)).unwrap();
+
+    assert_eq!(engine.activity().avg_inbox_to_shipped_secs, Some(3_600));
+}

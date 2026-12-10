@@ -816,6 +816,9 @@ pub struct WorkflowSummary {
     pub is_default: bool,
     /// A Card with one of these labels takes this Workflow.
     pub labels: Vec<String>,
+    /// The Workflow this one is based on, when it has one. `phases` is the combined result.
+    #[serde(default)]
+    pub base: Option<String>,
     pub phases: Vec<PhaseSummary>,
 }
 
@@ -839,6 +842,10 @@ pub struct PhaseSummary {
     /// What is wrong with this phase, in plain words.
     #[serde(default)]
     pub problems: Vec<String>,
+    /// Settings in which this phase differs from the base (their names in the file); empty when
+    /// the Workflow has no base or the phase is the base's.
+    #[serde(default)]
+    pub changed: Vec<String>,
 }
 
 /// A setting of a phase the editor can change.

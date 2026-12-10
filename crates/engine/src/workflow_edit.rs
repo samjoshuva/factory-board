@@ -31,6 +31,12 @@ pub fn edit(text: &str, e: &PhaseEdit) -> Result<String, String> {
     let file: WorkflowFile = toml::from_str(text)
         .map_err(|_| "the file is not valid TOML, so fields cannot change it. Fix: correct it in the text view first.".to_string())?;
     let wf = file.workflows.get(&e.workflow).ok_or_else(|| format!("there is no workflow \"{}\" in this file.", e.workflow))?;
+    if let Some(base) = &wf.base {
+        return Err(format!(
+            "workflow \"{}\" takes its phases from \"{base}\". Fix: edit \"{base}\", or change this one with an override in the text view.",
+            e.workflow
+        ));
+    }
     let phase = wf.phases.get(e.phase).ok_or_else(|| format!("workflow \"{}\" has no phase {}.", e.workflow, e.phase + 1))?;
     if !fields_for(phase.step).contains(&field_of(&e.change)) {
         return Err(format!("phase \"{}\" does not use that setting: its step type does not.", phase.name));
