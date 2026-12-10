@@ -38,8 +38,8 @@ pub fn as_written_candidates(engine: State<AppEngine>) -> Vec<AsWrittenCandidate
 }
 
 #[tauri::command(async)]
-pub fn kanban(engine: State<AppEngine>) -> Kanban {
-    engine.lock().kanban()
+pub fn kanban(engine: State<AppEngine>, workflow: Option<String>) -> Kanban {
+    engine.lock().kanban_of(workflow.as_deref().unwrap_or(""))
 }
 
 #[tauri::command(async)]

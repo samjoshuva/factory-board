@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useRawPref, writePref } from "@/lib/prefs";
 import { engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
 /**
@@ -33,6 +34,8 @@ export function phaseLabel(card: Pick<Card, "phase" | "waiting">): string {
 interface BoardState {
   review: MorningReview | null;
   kanban: Kanban | null;
+  /** Show another Workflow's board. The choice is remembered. */
+  chooseWorkflow: (name: string) => void;
   specs: SpecProgress[] | null;
   /** Set only while nothing has loaded yet. */
   error: string | null;
@@ -52,6 +55,9 @@ interface BoardState {
   /** Optimistic reorder among the cards waiting to build, from an index to an index. */
   reorderReady: (id: number, toIndex: number) => Promise<boolean>;
 }
+
+/** The Workflow the Kanban shows, remembered between visits. */
+const WORKFLOW_PREF = "kanban.workflow";
 
 /** The most often a stream of engine events reloads the board. */
 const EVENT_REFRESH_MS = 250;
@@ -73,12 +79,15 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const last = useRef("");
+  const chosen = useRawPref(WORKFLOW_PREF);
+  const chosenRef = useRef(chosen);
+  chosenRef.current = chosen;
   // While an optimistic change is waiting for the engine, a poll must not overwrite it.
   const pending = useRef(0);
 
   const refresh = useCallback(async (force = false) => {
     try {
-      const [r, k, s] = await Promise.all([engine.morningReview(), engine.kanban(), engine.specs()]);
+      const [r, k, s] = await Promise.all([engine.morningReview(), engine.kanban(chosenRef.current || undefined), engine.specs()]);
       if (pending.current > 0) return;
       const sig = JSON.stringify([r, k, s]);
       if (force && sig === last.current) setVersion((v) => v + 1);
@@ -95,8 +104,14 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Another Workflow's board is another set of cards: look again at once.
   useEffect(() => {
-    void refresh();
+    void refresh(true);
+  }, [chosen, refresh]);
+
+  const chooseWorkflow = useCallback((name: string) => writePref(WORKFLOW_PREF, name), []);
+
+  useEffect(() => {
     const timer = setInterval(() => void refresh(), 5000);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
@@ -117,7 +132,13 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
 
-  const cards = useMemo(() => kanban?.columns.flatMap((c) => c.cards) ?? [], [kanban]);
+  // Cards of every Workflow the board has shown or the review lists, not only the open board's.
+  const cards = useMemo(() => {
+    const seen = new Map<number, Card>();
+    const lists = review ? [review.needs_you, review.failed, review.running, review.inbox_ideas, review.ready, review.in_review] : [];
+    for (const card of [...lists.flat(), ...(kanban?.columns.flatMap((c) => c.cards) ?? [])]) seen.set(card.id, card);
+    return [...seen.values()];
+  }, [kanban, review]);
   const cardById = useCallback((id: number) => cards.find((c) => c.id === id), [cards]);
   const stage = useCallback((card: Card) => stageIn(kanban?.columns, card), [kanban]);
 
@@ -300,8 +321,8 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<BoardState>(
-    () => ({ review, kanban, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady }),
-    [review, kanban, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady],
+    () => ({ review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady }),
+    [review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
