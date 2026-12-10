@@ -53,7 +53,7 @@ fn work_without_a_repo_can_be_described_but_not_run_yet() {
     let file = parse(ARTICLE).unwrap();
     assert!(file.workflows["article"].phases[3].waits());
     let why = not_runnable(&file).join("\n");
-    assert!(why.contains("limit connected tools") && why.contains("skip a person"), "{why}");
+    assert!(why.contains("show named proof files") && why.contains("skip a person"), "{why}");
 }
 
 #[test]

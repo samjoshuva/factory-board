@@ -185,12 +185,12 @@ fn a_workflow_the_board_cannot_run_stops_the_run_and_says_why() {
     let (fakes, mut engine) = ticket_in_planning();
     fakes.repo.put(
         "workflow.toml",
-        &DEFAULT_WORKFLOW.replacen("name = \"Building\"\n", "name = \"Building\"\ntools = [\"analytics\"]\n", 1),
+        &DEFAULT_WORKFLOW.replacen("name = \"Building\"\n", "name = \"Building\"\nproof = [\"report.md\"]\n", 1),
     );
 
     let refused = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap_err();
 
-    assert!(refused.to_string().contains("cannot limit connected tools"), "{refused}");
+    assert!(refused.to_string().contains("cannot show named proof files"), "{refused}");
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
 }
 
