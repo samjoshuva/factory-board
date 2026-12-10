@@ -19,7 +19,9 @@ import type {
   PhaseSummary,
   PhaseCommands,
   WorkflowOutline,
+  WorkflowTemplate,
   PhaseChange,
+  ShapeChange,
   PhaseField,
   WorkflowSummary,
   Phase,
@@ -123,6 +125,27 @@ export function createMock() {
   ];
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
+  const SOFTWARE_TEMPLATE =
+    'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
+    '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n\n' +
+    '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\n\n' +
+    '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
+    '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
+    '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+  const TEMPLATES = [
+    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: SOFTWARE_TEMPLATE },
+  ];
+  /** Add a Template to the text the way the engine does: a free name, nothing else touched, no taken label. */
+  const addTemplate = (text: string, id: string) => {
+    const t = TEMPLATES.find((x) => x.id === id);
+    if (!t) throw new Error(`there is no template "${id}".`);
+    if (!text.trim()) return { text: t.text, workflow: id, dropped_labels: [] as string[] };
+    const names = new Set(outlineOf(text).workflows.map((w) => w.name));
+    let name = id;
+    for (let n = 2; names.has(name); n++) name = `${id}-${n}`;
+    const body = t.text.slice(t.text.indexOf("[workflows.")).replaceAll(`workflows.${id}`, `workflows.${name}`);
+    return { text: `${text.trimEnd()}\n\n# From the ${id} template.\n${body}`, workflow: name, dropped_labels: [] as string[] };
+  };
   /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
   const defaultWorkflowFull = (): string => {
     const software =
@@ -308,6 +331,47 @@ export function createMock() {
         break;
     }
     return lines.join("\n");
+  };
+  /** Add, remove or move whole phases in the text: a small line editor, as the engine's is. */
+  const reshapeText = (text: string, workflow: string, change: ShapeChange): string => {
+    const w = outlineOf(text).workflows.find((x) => x.name === workflow);
+    if (!w) throw new Error(`there is no workflow "${workflow}" in this file.`);
+    if (w.base) throw new Error(`workflow "${workflow}" takes its phases from "${w.base}". Fix: edit "${w.base}", or change this one with an override in the text view.`);
+    const lines = text.split("\n");
+    const head = `[[workflows.${workflow}.phases]]`;
+    const starts = lines.flatMap((l, i) => (l.trim() === head ? [i] : []));
+    if (starts.length !== w.phases.length) throw new Error("cannot find every phase in the text. Fix: edit it in the text view.");
+    const isHeader = (l: string) => l.trim().startsWith("[") && !/^\[workflows\.[^\]]*\.phases\./.test(l.trim());
+    const blocks = starts.map((a, n) => {
+      let b = n + 1 < starts.length ? starts[n + 1] : lines.length;
+      for (let i = a + 1; i < b; i++) if (isHeader(lines[i]) && lines[i].trim() !== head) b = i;
+      while (b > a + 1 && !lines[b - 1].trim()) b--;
+      return { a, b, lines: lines.slice(a, b) };
+    });
+    const list = blocks.map((b) => b.lines);
+    const count = list.length;
+    const bad = (n: number) => new Error(`workflow "${workflow}" has no phase ${n + 1}.`);
+    if (change.change === "add") {
+      const at = change.at ?? (w.phases[count - 1]?.step === "deliver" ? count - 1 : count);
+      if (at > count) throw new Error(`workflow "${workflow}" has no position ${at + 1}.`);
+      const label = { agent: "New agent phase", checks: "New checks phase", approval: "New approval phase", task: "New task phase", deliver: "New delivery phase" }[change.step];
+      let name = label;
+      for (let n = 2; w.phases.some((p) => p.name === name); n++) name = `${label} ${n}`;
+      const extra = change.step === "checks" ? ["project_checks = true"] : change.step === "deliver" ? ["pull_request = true"] : [];
+      list.splice(at, 0, [head, `name = ${JSON.stringify(name)}`, `step = ${JSON.stringify(change.step)}`, ...extra]);
+    } else if (change.change === "remove") {
+      if (change.phase >= count) throw bad(change.phase);
+      list.splice(change.phase, 1);
+    } else {
+      if (change.from >= count) throw bad(change.from);
+      if (change.to >= count) throw bad(change.to);
+      list.splice(change.to, 0, ...list.splice(change.from, 1));
+    }
+    const out: string[] = [...lines.slice(0, blocks[0].a)];
+    list.forEach((b, i) => out.push(...(i ? [""] : []), ...b));
+    const rest = lines.slice(blocks[count - 1].b);
+    if (rest.length && rest[0].trim()) out.push("");
+    return [...out, ...rest].join("\n");
   };
   /** Commands a person approved, by phase and exact text: a changed command is a new one. */
   const approvedCommands = new Set<string>();
@@ -1080,6 +1144,22 @@ export function createMock() {
     editWorkflowText: async (text, workflow, phase, change) => {
       try {
         return await delay(editText(text, workflow, phase, change), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
+    editWorkflowShape: async (text, workflow, change) => {
+      try {
+        return await delay(reshapeText(text, workflow, change), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
+    workflowTemplates: async () =>
+      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases })), 30),
+    addWorkflowFromTemplate: async (text, template) => {
+      try {
+        return await delay(addTemplate(text, template), 30);
       } catch (e) {
         throw e instanceof Error ? e : new Error(String(e));
       }

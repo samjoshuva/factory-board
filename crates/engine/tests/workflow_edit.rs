@@ -171,6 +171,86 @@ fn a_file_changed_on_disk_since_it_was_opened_is_not_overwritten() {
 }
 
 #[test]
+fn a_phase_is_added_by_choosing_its_step_type_and_starts_runnable() {
+    use factory_board_engine::ShapeChange::Add;
+    let e = engine(&Fakes::new());
+    for step in [StepType::Agent, StepType::Checks, StepType::Approval] {
+        let t = shape(&e, FILE, Add { step, at: Some(1) }).unwrap();
+        let out = e.workflow_outline_of(&t);
+        assert!(out.problems.is_empty(), "{step:?}: {:?}", out.problems);
+        assert_eq!(out.workflows[0].phases[1].step, step);
+        assert_eq!(out.workflows[0].phases.len(), 6);
+    }
+    // At the end it goes before the closing delivery.
+    let t = shape(&e, FILE, Add { step: StepType::Agent, at: None }).unwrap();
+    let phases = e.workflow_outline_of(&t).workflows[0].phases.clone();
+    assert_eq!((phases[4].step, phases[5].step), (StepType::Agent, StepType::Deliver));
+    // Two additions get two names.
+    let t = shape(&e, &t, Add { step: StepType::Agent, at: None }).unwrap();
+    let mut n = names_of(&e, &t);
+    n.sort();
+    n.dedup();
+    assert_eq!(n.len(), 7);
+    assert!(t.starts_with("# Our workflow\n"));
+    assert!(t.contains("name = \"Proving\"  # the checks"));
+}
+
+#[test]
+fn a_phase_is_removed_with_its_lines_and_a_dangling_return_shows_beside_the_phase() {
+    use factory_board_engine::ShapeChange::Remove;
+    let e = engine(&Fakes::new());
+    let t = shape(&e, FILE, Remove { phase: 3 }).unwrap();
+    assert_eq!(names_of(&e, &t), ["Planning", "Building", "Proving", "Merge"]);
+    assert!(!t.contains("Review"));
+    // Removing what Proving returns to leaves a problem on Proving, and saving is refused.
+    let t = shape(&e, FILE, Remove { phase: 1 }).unwrap();
+    let out = e.workflow_outline_of(&t);
+    assert_eq!(out.workflows[0].phases[1].problems.len(), 1);
+    assert!(out.workflows[0].phases[1].problems[0].contains("earlier phase"));
+    assert!(!e.workflow_text_problems(&t).is_empty());
+    assert!(shape(&e, FILE, Remove { phase: 9 }).is_err());
+}
+
+#[test]
+fn phases_are_reordered_and_the_kanban_follows_the_saved_file() {
+    use factory_board_engine::ShapeChange::Move;
+    let fakes = Fakes::new();
+    fakes.repo.put("workflow.toml", FILE);
+    let mut e = engine(&fakes);
+    // Planning and Building swap; the multi-line prompt travels with Planning.
+    let t = shape(&e, FILE, Move { from: 0, to: 1 }).unwrap();
+    assert_eq!(names_of(&e, &t), ["Building", "Planning", "Proving", "Review", "Merge"]);
+    assert_eq!(phase_of(&e, &t, 1).prompt.as_deref(), Some("Plan it.\n[not a header]\n"));
+    // Moving Proving before Building breaks its return: shown, not saved.
+    let bad = shape(&e, FILE, Move { from: 2, to: 1 }).unwrap();
+    assert!(!phase_of(&e, &bad, 1).problems.is_empty());
+    assert!(e.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: bad, previous: Some(FILE.into()) }).is_err());
+    // A good order saves, and the Kanban has the same columns in the same order.
+    e.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: t.clone(), previous: Some(FILE.into()) }).unwrap();
+    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(t.as_str()));
+    let e = engine(&fakes);
+    let cols: Vec<_> = e.kanban().columns.into_iter().map(|c| c.name).collect();
+    assert_eq!(cols, ["Inbox", "Building", "Planning", "Proving", "Review", "Merge", "Done"]);
+}
+
+#[test]
+fn a_workflow_that_takes_its_phases_from_another_cannot_be_reshaped_here() {
+    use factory_board_engine::ShapeChange::Remove;
+    let e = engine(&Fakes::new());
+    let text = format!("{FILE}\n[workflows.fast]\nbase = \"software\"\n");
+    let r = e.edit_workflow_shape(&text, &factory_board_engine::ShapeEdit { workflow: "fast".into(), change: Remove { phase: 0 } });
+    assert!(r.unwrap_err().contains("software"));
+}
+
+fn shape(e: &Engine, text: &str, change: factory_board_engine::ShapeChange) -> Result<String, String> {
+    e.edit_workflow_shape(text, &factory_board_engine::ShapeEdit { workflow: "software".into(), change })
+}
+
+fn names_of(e: &Engine, text: &str) -> Vec<String> {
+    e.workflow_outline_of(text).workflows[0].phases.iter().map(|p| p.name.clone()).collect()
+}
+
+#[test]
 fn text_that_is_not_toml_cannot_be_edited_by_field() {
     let e = engine(&Fakes::new());
     assert!(edit(&e, "version = [", 0, PhaseChange::Name("x".into())).is_err());

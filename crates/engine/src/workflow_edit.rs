@@ -2,7 +2,7 @@
 //! share one file. Only the lines concerned are rewritten: comments and the rest stay.
 
 use crate::workflow::{self, StepType, WorkflowFile};
-use crate::{PhaseChange, PhaseEdit, PhaseField};
+use crate::{PhaseChange, PhaseEdit, PhaseField, ShapeChange, ShapeEdit};
 
 /// What a phase of this Step type uses.
 pub fn fields_for(step: StepType) -> &'static [PhaseField] {
@@ -85,6 +85,104 @@ pub fn edit(text: &str, e: &PhaseEdit) -> Result<String, String> {
     workflow::read(&out).map(|_| out).map_err(|_| "that change would leave the file unreadable, so it was not made.".to_string())
 }
 
+/// Add, remove or move whole phases. Each phase is the lines from its header (and the comment
+/// lines right above it) to the next header, sub-tables included, so it travels as one piece.
+pub fn reshape(text: &str, e: &ShapeEdit) -> Result<String, String> {
+    let file: WorkflowFile = toml::from_str(text)
+        .map_err(|_| "the file is not valid TOML, so phases cannot change. Fix: correct it in the text view first.".to_string())?;
+    let wf = file.workflows.get(&e.workflow).ok_or_else(|| format!("there is no workflow \"{}\" in this file.", e.workflow))?;
+    if let Some(base) = &wf.base {
+        return Err(format!(
+            "workflow \"{}\" takes its phases from \"{base}\". Fix: edit \"{base}\", or change this one with an override in the text view.",
+            e.workflow
+        ));
+    }
+    let count = wf.phases.len();
+    let mut doc = Doc::new(text);
+    let extents = doc.extents(&e.workflow);
+    if extents.len() != count {
+        return Err(format!("cannot find every phase in the text. {AS_TEXT}"));
+    }
+    if extents.windows(2).any(|w| doc.lines[w[0].1..w[1].0].iter().any(|l| !l.trim().is_empty())) {
+        return Err(format!("the phases of this workflow are not together in the file. {AS_TEXT}"));
+    }
+    let mut blocks: Vec<Vec<String>> = extents.iter().map(|&(a, b)| doc.lines[a..b].to_vec()).collect();
+    let out_of_range = |n: usize| format!("workflow \"{}\" has no phase {}.", e.workflow, n + 1);
+    match &e.change {
+        ShapeChange::Add { step, at } => {
+            let at = at.unwrap_or_else(|| if wf.phases.last().is_some_and(|p| p.step == StepType::Deliver) { count - 1 } else { count });
+            if at > count {
+                return Err(format!("workflow \"{}\" has no position {}.", e.workflow, at + 1));
+            }
+            let taken: Vec<&str> = wf.phases.iter().map(|p| p.name.as_str()).collect();
+            let label = match step {
+                StepType::Agent => "New agent phase",
+                StepType::Checks => "New checks phase",
+                StepType::Approval => "New approval phase",
+                StepType::Task => "New task phase",
+                StepType::Deliver => "New delivery phase",
+            };
+            let name = (1..).map(|n| if n == 1 { label.to_string() } else { format!("{label} {n}") }).find(|n| !taken.contains(&n.as_str())).unwrap();
+            let step_name = toml::Value::try_from(step).map(|v| v.as_str().unwrap_or("agent").to_string()).unwrap_or_default();
+            let mut block = vec![format!("[[workflows.{}.phases]]", key(&e.workflow)), format!("name = {}", quote(&name)), format!("step = {}", quote(&step_name))];
+            match step {
+                StepType::Checks => block.push("project_checks = true".into()),
+                StepType::Deliver => block.push("pull_request = true".into()),
+                _ => {}
+            }
+            if count == 0 {
+                let mut lines = doc.lines.clone();
+                if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                    lines.push(String::new());
+                }
+                lines.extend(block);
+                doc.lines = lines;
+                return check(doc.text());
+            }
+            blocks.insert(at, block);
+        }
+        ShapeChange::Remove { phase } => {
+            if *phase >= count {
+                return Err(out_of_range(*phase));
+            }
+            blocks.remove(*phase);
+        }
+        ShapeChange::Move { from, to } => {
+            if *from >= count {
+                return Err(out_of_range(*from));
+            }
+            if *to >= count {
+                return Err(out_of_range(*to));
+            }
+            let b = blocks.remove(*from);
+            blocks.insert(*to, b);
+        }
+    }
+    let (first, last) = (extents[0].0, extents[count - 1].1);
+    let mut lines: Vec<String> = doc.lines[..first].to_vec();
+    for (i, b) in blocks.into_iter().enumerate() {
+        if i > 0 {
+            lines.push(String::new());
+        }
+        lines.extend(b);
+    }
+    let rest = &doc.lines[last..];
+    if !rest.is_empty() && !rest[0].trim().is_empty() {
+        lines.push(String::new());
+    }
+    lines.extend(rest.iter().cloned());
+    doc.lines = lines;
+    check(doc.text())
+}
+
+fn check(out: String) -> Result<String, String> {
+    workflow::read(&out).map(|_| out).map_err(|_| "that change would leave the file unreadable, so it was not made.".to_string())
+}
+
+fn key(workflow: &str) -> String {
+    if workflow.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { workflow.to_string() } else { quote(workflow) }
+}
+
 fn text_line(key: &str, v: &Option<String>) -> Option<String> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("{key} = {}", quote(s)))
 }
@@ -129,6 +227,38 @@ impl Doc {
                 starts
             })
             .collect()
+    }
+
+    /// The line range of every phase of a workflow: from its header (and the comment lines right
+    /// above) to the next header that is not a sub-table of it, trailing blank lines left out.
+    fn extents(&self, workflow: &str) -> Vec<(usize, usize)> {
+        let starts = self.starts();
+        let is_sub = |t: &str| t.starts_with("[workflows.") && t.contains(".phases.") && !t.starts_with("[[");
+        // Every header that ends the phase before it, with where its own comments begin.
+        let mut cuts: Vec<(usize, usize, bool)> = vec![];
+        for i in 0..self.lines.len() {
+            let t = self.lines[i].trim();
+            if !starts[i] || !t.starts_with('[') || is_sub(t) {
+                continue;
+            }
+            let mut a = i;
+            while a > 0 && self.lines[a - 1].trim_start().starts_with('#') {
+                a -= 1;
+            }
+            cuts.push((i, a, is_phase_header(t, workflow)));
+        }
+        let mut out = vec![];
+        for (n, &(header, from, mine)) in cuts.iter().enumerate() {
+            if !mine {
+                continue;
+            }
+            let mut end = cuts.get(n + 1).map_or(self.lines.len(), |c| c.1.max(header + 1));
+            while end > header + 1 && self.lines[end - 1].trim().is_empty() {
+                end -= 1;
+            }
+            out.push((from.max(out.last().map_or(0, |&(_, e): &(usize, usize)| e)), end));
+        }
+        out
     }
 
     /// The line range (header included, end excluded) of the `index`th phase of a workflow.
