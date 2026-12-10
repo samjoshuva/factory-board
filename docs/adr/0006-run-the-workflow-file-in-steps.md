@@ -6,7 +6,7 @@ A team writes its own Workflow (ADR 0002), but the board's phases are still fixe
 
 Today it honours, per issue label: the Planning and Building skill and instructions, and the Proving retry limit. What the file leaves out comes from `factory.toml`.
 
-The order after this:
+The order after this (superseded by ADR 0008):
 
 1. Let cards follow a Workflow's own phases, including on the Kanban.
 2. Add cards with no GitHub and no repository, each with its own folder.

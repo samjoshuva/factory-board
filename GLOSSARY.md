@@ -32,8 +32,16 @@ _Avoid_: Batch, sprint
 The shareable description of how a Card gets from captured to shipped: which phases it passes through, what runs in each and where the founder is asked.
 _Avoid_: Pipeline, process, flow
 
+**Project**:
+A folder the board works in, with its Workflows. It may or may not be a Git repository.
+_Avoid_: Workspace, repo (when Git is not meant)
+
+**Template**:
+A ready-made Workflow someone starts from and changes.
+_Avoid_: Preset, boilerplate
+
 **Step type**:
-One of the kinds of work a Workflow's phases are built from: agent run, checks and proof, approval or deliver.
+One of the kinds of work a Workflow's phases are built from: agent run, checks and proof, approval, deliver, a person's task or a wait.
 _Avoid_: Node, action
 
 **Source**:
@@ -49,7 +57,7 @@ The status of a Card its owner has decided not to work on yet. Nothing starts it
 _Avoid_: Backlog, snoozed
 
 **Phase**:
-The column a card is in. Resting (only the founder moves it), working (an agent runs a skill) or terminal (finished).
+One step of a Workflow, and the column a card in it sits in. Its Step type decides who moves the card on.
 _Avoid_: Stage, lane
 
 **Status**:
