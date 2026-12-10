@@ -67,7 +67,8 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
         let Some(text) = files.read(repo, &format!(".github/workflows/{wf}"))? else { continue };
         for line in text.lines() {
             let Some(cmd) = line.trim_start().trim_start_matches("- ").strip_prefix("run:") else { continue };
-            let cmd = cmd.trim().trim_matches(|c| c == '"' || c == '\'');
+            // Unwrap a YAML-quoted value only; a quote that closes an argument stays.
+            let cmd = unwrap_quotes(cmd.trim());
             if cmd.is_empty() || cmd.starts_with('|') || cmd.starts_with('>') {
                 continue;
             }
@@ -146,4 +147,20 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
 
     config::parse(&t).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
     Ok(ConfigDraft { repo: repo.to_string(), text: t, notes })
+}
+
+fn unwrap_quotes(s: &str) -> &str {
+    ['"', '\'']
+        .iter()
+        .find_map(|&q| s.strip_prefix(q).and_then(|r| r.strip_suffix(q)))
+        .unwrap_or(s)
+}
+
+#[cfg(test)]
+mod unwrap_tests {
+    #[test]
+    fn only_a_pair_around_the_whole_command_is_removed() {
+        assert_eq!(super::unwrap_quotes("\"npm test\""), "npm test");
+        assert_eq!(super::unwrap_quotes("turbo run lint --filter='!@a/b'"), "turbo run lint --filter='!@a/b'");
+    }
 }
