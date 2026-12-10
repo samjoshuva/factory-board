@@ -61,6 +61,16 @@ pub fn workflow_outline(engine: State<AppEngine>, folder: String) -> factory_boa
 }
 
 #[tauri::command(async)]
+pub fn workflow_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::WorkflowOutline {
+    engine.lock().workflow_outline_of(&text)
+}
+
+#[tauri::command(async)]
+pub fn edit_workflow_text(engine: State<AppEngine>, text: String, edit: factory_board_engine::PhaseEdit) -> Result<String, String> {
+    engine.lock().edit_workflow_text(&text, &edit)
+}
+
+#[tauri::command(async)]
 pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
     engine.lock().workflow_text_problems(&text)
 }

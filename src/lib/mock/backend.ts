@@ -18,6 +18,8 @@ import type {
   NeedsYou,
   PhaseSummary,
   WorkflowOutline,
+  PhaseChange,
+  PhaseField,
   WorkflowSummary,
   Phase,
   RepoLabel,
@@ -68,7 +70,6 @@ export function createMock() {
   let projectFile =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
 
-  const defaultWorkflow = 'version = 1\ndefault = "software"\n\n[workflows.software]\n\n[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n';
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
 
@@ -158,7 +159,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, prompt: null, editable: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -169,6 +170,8 @@ export function createMock() {
           phase.waits ||= phase.step === "approval" || phase.step === "deliver";
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
+        if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "on_fail") {
           const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
@@ -217,7 +220,84 @@ export function createMock() {
       : !found.has(dflt)
         ? [`default workflow "${dflt}" is not defined. Fix: name one of the workflows.`]
         : problemsFound;
-    return { on_disk: workflowFile !== null, workflows: problems.length ? [] : list, problems };
+    for (const w of list) {
+      w.phases.forEach((ph, i) => {
+        ph.editable = w.base ? [] : EDITABLE[ph.step];
+        if (!ph.name.trim()) ph.problems!.push("the name is empty.");
+        if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
+        if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
+        if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
+      });
+    }
+    const onPhases = list.flatMap((w) => w.phases.flatMap((ph) => ph.problems!.map((x) => `workflow "${w.name}", phase "${ph.name}": ${x}`)));
+    return {
+      on_disk: workflowFile !== null,
+      workflows: problems.length ? [] : list,
+      problems: [...problems, ...(problems.length ? [] : onPhases)],
+      file_problems: problems,
+    };
+  };
+  const EDITABLE: Record<StepType, PhaseField[]> = {
+    agent: ["name", "skill", "prompt", "wait"],
+    checks: ["name", "return_to", "retries"],
+    approval: ["name"],
+    deliver: ["name"],
+  };
+  /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
+  const editText = (text: string, workflow: string, index: number, change: PhaseChange): string => {
+    const out = outlineOf(text).workflows.find((w) => w.name === workflow)?.phases[index];
+    if (!out) throw new Error("there is no such phase in this file.");
+    const field = change.field;
+    if (!out.editable?.includes(field)) throw new Error(`phase "${out.name}" does not use that setting: its step type does not.`);
+    if (field === "retries" && !out.on_fail) throw new Error("a retry limit needs a phase to go back to. Fix: pick the return phase first.");
+    const lines = text.split("\n");
+    let seen = -1;
+    let start = -1;
+    let end = lines.length;
+    lines.forEach((l, i) => {
+      const t = l.trim();
+      if (start >= 0 && i > start && end === lines.length && t.startsWith("[")) end = i;
+      if (start < 0 && t === `[[workflows.${workflow}.phases]]` && ++seen === index) start = i;
+    });
+    const set = (key: string, line: string | null) => {
+      let at = -1;
+      for (let i = start + 1; i < end; i++) if (new RegExp(`^${key}\\s*=`).test(lines[i].trim())) at = i;
+      if (at >= 0) lines.splice(at, 1, ...(line ? [line] : []));
+      else if (line) {
+        let ins = end;
+        while (ins > start + 1 && !lines[ins - 1].trim()) ins--;
+        lines.splice(ins, 0, line);
+      }
+    };
+    const q = (s: string) => JSON.stringify(s);
+    const route = (back: string, retries: number | null) => `on_fail = { back_to = ${q(back)}${retries != null ? `, retries = ${retries}` : ""} }`;
+    switch (change.field) {
+      case "name": {
+        const name = change.value.trim();
+        set("name", `name = ${q(name)}`);
+        const here = outlineOf(text).workflows.find((w) => w.name === workflow)!.phases;
+        if (here.some((ph) => ph.on_fail?.back_to === out.name)) {
+          for (let i = start; i < lines.length; i++) {
+            if (/^on_fail\s*=/.test(lines[i].trim()) && lines[i].includes(q(out.name))) lines[i] = lines[i].replace(q(out.name), q(name));
+          }
+        }
+        break;
+      }
+      case "skill":
+      case "prompt":
+        set(change.field, change.value?.trim() ? `${change.field} = ${q(change.value.trim())}` : null);
+        break;
+      case "wait":
+        set("wait", change.value ? "wait = true" : null);
+        break;
+      case "return_to":
+        set("on_fail", change.value ? route(change.value, out.on_fail?.retries ?? null) : null);
+        break;
+      case "retries":
+        set("on_fail", route(out.on_fail!.back_to, change.value));
+        break;
+    }
+    return lines.join("\n");
   };
   const PLACE_OF_STEP: Place[] = ["planning", "building", "proving", "review", "shipped"];
   const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => [
@@ -894,7 +974,15 @@ export function createMock() {
         30,
       ),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
-    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflow, on_disk: workflowFile !== null }, 80),
+    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null }, 80),
+    workflowOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),
+    editWorkflowText: async (text, workflow, phase, change) => {
+      try {
+        return await delay(editText(text, workflow, phase, change), 30);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
     workflowOutline: async () => {
       const bad = new URLSearchParams(window.location.search).get("demo") === "badworkflow";
       const out = outlineOf(workflowFile ?? defaultWorkflowFull());

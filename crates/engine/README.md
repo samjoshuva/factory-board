@@ -162,7 +162,7 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 (name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
 `project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
-Tests: `tests/workflow_outline.rs`.
+`workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates `back_to` of phases that point at it); the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
 
 ## Testing rule
 

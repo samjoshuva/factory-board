@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { engine, type StepType, type WorkflowOutline } from "@/lib/engine";
 
-const STEP_LABEL: Record<StepType, string> = {
+export const STEP_LABEL: Record<StepType, string> = {
   agent: "Agent run",
   checks: "Checks and proof",
   approval: "Approval",
