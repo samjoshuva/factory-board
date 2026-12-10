@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { SecretFields } from "@/components/SecretFields";
+import { ImportWorkflowButton, ShareWorkflowButton } from "@/components/WorkflowShare";
 import { engine, type PhaseCommands, type SecretStatus, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 export const STEP_LABEL: Record<StepType, string> = {
@@ -39,6 +40,9 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
       .then(() => setApproveError(null), (e) => setApproveError(e instanceof Error ? e.message : String(e)))
       .then(readCommands);
 
+  const [reads, setReads] = useState(0);
+  const reload = () => setReads((n) => n + 1);
+
   useEffect(() => {
     let stale = false;
     setError(null);
@@ -52,7 +56,7 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
     return () => {
       stale = true;
     };
-  }, [folder, version]);
+  }, [folder, version, reads]);
 
   if (error) return <p className="text-sm text-status-danger-fg">{error}</p>;
   if (!outline) return <Skeleton className="h-[50vh] w-full" />;
@@ -125,6 +129,10 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
               <FlaskConical /> Try this Workflow
             </Button>
             <p className="text-sm text-muted-foreground">Makes a test Card that walks every phase and delivers nothing.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ShareWorkflowButton folder={folder} workflow={shown.name} />
+            <ImportWorkflowButton folder={folder} onImported={reload} />
           </div>
           <ol className="flex flex-col gap-2">
             {shown.phases.map((p, i) => (

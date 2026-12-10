@@ -738,6 +738,7 @@ impl Engine {
                 next.pending_configs.retain(|d| d.repo != repo);
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
+            Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(&repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
                 if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {
                     return Err(EngineError::Invalid(format!(

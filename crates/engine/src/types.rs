@@ -1133,6 +1133,10 @@ pub enum Command {
     SetSecret { repo: String, name: String, value: crate::Secret },
     /// A person removes a stored secret. A delivery that needs it asks again.
     RemoveSecret { repo: String, name: String },
+    /// Add a shared Workflow file to the project's `workflow.toml`, under `name` when given. Refused
+    /// when it does not parse or the board cannot run it, when the name is taken, or when a label
+    /// is in use (unless `without_labels`). Its commands stay unapproved: nothing runs on import.
+    ImportWorkflow { repo: String, text: String, name: Option<String>, without_labels: bool },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -1231,6 +1235,8 @@ pub enum Event {
     /// A secret was stored or replaced. Never carries the value.
     SecretStored { name: String },
     SecretRemoved { name: String },
+    /// A shared Workflow was added to the project's `workflow.toml`.
+    WorkflowImported { repo: String, workflow: String },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1338,6 +1344,7 @@ impl Command {
             | Command::ApproveCommands { repo, .. }
             | Command::SetSecret { repo, .. }
             | Command::RemoveSecret { repo, .. }
+            | Command::ImportWorkflow { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }

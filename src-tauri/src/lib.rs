@@ -145,6 +145,8 @@ pub fn run() {
             commands::project::add_workflow_from_template,
             commands::project::command_approvals,
             commands::project::secrets,
+            commands::project::export_workflow,
+            commands::project::preview_workflow_import,
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,
