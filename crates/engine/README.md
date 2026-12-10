@@ -120,17 +120,25 @@ use them); `Card.waiting` means queued at the start of an agent phase (it replac
 (`BoardState::stage_of`) is Inbox, Plan (first phase, agent, `wait = true`), Queued, Build, Prove (checks), Review
 (approval), Done, or Lost (the name no longer exists in the Workflow; shown in the first column of the same step type).
 `BoardState.workflows` is the Workflows as last read from `workflow.toml`, refreshed on every save and whenever a
-command names a project folder; `BoardState.placements` is a derived cache. Moving forward into an agent phase
+command names a project folder; `BoardState.placements` is a derived cache, except `Placement.pinned`: the version of
+its Workflow a Card had when it left the Inbox, which `flow_of` (so `stage_of` and every move) follows instead of
+`workflows`. A Card in the Inbox has no pin and takes the current version; a relabel never changes the Workflow of a
+started Card. `CardPage.workflow_update` says a newer version exists and the phase the Card would land in (same name,
+else same place and step type, else first of that step type); `UseCurrentWorkflow { card }` moves it (refused while a
+run is going). A pinned version that no longer passes `workflow::holds_floor` is dropped for the current one when
+cards are placed, so an old version cannot loosen the safety floor. Tests: `tests/pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 
 Holds (`approval.rs`) are by step type: delivery (approval to Done), send to review (into an approval phase), plan
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
 
-`not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands or checklists, checks
+`not_runnable` refuses what the board cannot do and names it: proof files, own commands or checklists, checks
 without project checks, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
 not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
-Inbox to Done. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
+Inbox to Done. A checks phase's `on_fail = { back_to, retries }` names the earlier phase a failure returns to (the
+reason goes into that phase's next run) and how often before the card stops as Needs you; `retries` left out is the
+project's `[limits] retries`; a `back_to` that is later or unknown is refused when the file is read. `BOARD_VERSION` is 2: boards saved with the fixed phases (lowercase words, Ready) are migrated in
 `Engine::new`, timeline entries included. Tests: `tests/phases.rs`, `tests/placement.rs`.
 
 One Workflow is shown at a time: `engine.kanban_of(name)` (`kanban()` is the default's) returns that Workflow's columns
@@ -139,6 +147,12 @@ default. A card in the Inbox whose labels match two Workflows has no placement i
 `PromoteToTicket` refuse it naming both, and it shows in every Workflow's Inbox and in `Kanban.conflicts`. Morning review
 and `need_you` span every Workflow. The UI keeps the chosen Workflow in a preference (`kanban.workflow`); the switcher shows
 only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo=workflows`.
+
+`Engine::workflow_outline(repo) -> WorkflowOutline` is the read accessor for showing Workflows as a list of phases
+(name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
+`project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
+that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
+Tests: `tests/workflow_outline.rs`.
 
 ## Testing rule
 
@@ -226,6 +240,16 @@ timeline is `BoardState.timelines` (shared with moves): moved, move refused, cap
 delivered. `AddComment` records a comment; `engine.pending_comments(card)` returns those no
 agent run has taken yet, and the runner dispatches `MarkCommentsDelivered` once it has them.
 Tests: `tests/card_page.rs`.
+
+### Connected tools per phase
+
+An agent phase's `tools` lists the connected (MCP) tools it may use, by server name (`analytics`) or full name
+(`mcp__analytics__list_events`); the run's `GatePolicy.tools` carries the list of the phase the card is in. A
+connected tool not listed is denied (not approvable). A listed one whose name starts with a read verb (`get`, `list`,
+`read`, `search`, `find`, `describe`, `query`, `view`, `show`, `fetch`) runs; any other asks under the outward-action
+gate. A phase that lists none keeps the old rule (every connected tool asks). An entry must be a plain name: anything
+shaped like a password or key is refused when the file is read, and the message does not repeat it. Credentials stay
+in the connection's own settings; the policy and prompt carry names only. Tests: `tests/gates.rs`.
 
 ## Gates and approvals
 

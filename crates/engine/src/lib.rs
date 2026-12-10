@@ -54,5 +54,5 @@ pub use types::{
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, ResultStatus,
+    ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary,
 };

@@ -198,6 +198,11 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     let agent = phase.step == StepType::Agent;
     let checks = phase.step == StepType::Checks;
     let deliver = phase.step == StepType::Deliver;
+    for tool in &phase.tools {
+        if let Some(why) = tool_entry_problem(tool) {
+            no(&why);
+        }
+    }
     if !agent && (phase.skill.is_some() || phase.prompt.is_some() || !phase.tools.is_empty()) {
         no("skill, prompt and tools belong to an agent step.");
     }
@@ -229,6 +234,21 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     }
 }
 
+/// A tool entry is a name: a connected tool's server (`analytics`) or one tool (`mcp__analytics__list_events`).
+/// Anything shaped like a credential is refused, and the message never repeats it.
+fn tool_entry_problem(entry: &str) -> Option<String> {
+    let plain = !entry.is_empty()
+        && entry.len() <= 80
+        && entry.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let lower = entry.to_ascii_lowercase();
+    let token = ["sk-", "ghp_", "gho_", "github_pat_", "xox", "akia", "bearer"].iter().any(|p| lower.starts_with(p));
+    if !plain || token {
+        Some("a tools entry must be a plain tool or server name; this one looks like it holds a password or key. Fix: keep credentials out of this file (they stay in the connection's own settings).".into())
+    } else {
+        None
+    }
+}
+
 impl Workflow {
     /// The agent phase that drafts the plan: the first phase, when it is an agent step that waits
     /// for a person. A workflow without one starts straight into its first phase.
@@ -257,6 +277,18 @@ impl Workflow {
     }
 }
 
+/// Whether one Workflow, kept from an earlier read of the file, still holds the safety floor and
+/// is something the board can run. A kept version that fails is never followed: the card takes the
+/// current one instead, so an old version cannot loosen the floor.
+pub fn holds_floor(name: &str, workflow: &Workflow) -> bool {
+    let file = WorkflowFile {
+        version: VERSION,
+        default: name.to_string(),
+        workflows: BTreeMap::from([(name.to_string(), workflow.clone())]),
+    };
+    problems(&file).is_empty() && not_runnable(&file).is_empty()
+}
+
 /// What in a valid file the board cannot do yet; empty when it can run all of it. Any list of
 /// phases runs: added, removed, renamed and reordered. What is refused is what the board has no way
 /// to do (limit tools, show named proof files, a workflow's own commands or checklist) and a
@@ -269,9 +301,6 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             let mut no = |what: &str| {
                 out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
             };
-            if !phase.tools.is_empty() {
-                no("limit connected tools");
-            }
             if !phase.proof.is_empty() {
                 no("show named proof files");
             }

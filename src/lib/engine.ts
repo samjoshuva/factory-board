@@ -85,6 +85,32 @@ export interface Kanban {
   conflicts: LabelConflict[];
 }
 
+/** One phase of a Workflow, as the list shows it. */
+export interface PhaseSummary {
+  name: string;
+  step: StepType;
+  /** A person must say so before the card leaves. */
+  waits: boolean;
+  /** Where a failure goes; null means it stops and asks. */
+  on_fail: { back_to: string; retries: number | null } | null;
+}
+
+export interface WorkflowSummary {
+  name: string;
+  /** The Workflow a card takes when no label picks another. */
+  is_default: boolean;
+  labels: string[];
+  phases: PhaseSummary[];
+}
+
+/** A Project's Workflows as a list of phases. `workflows` is empty when the file cannot be read; `problems` says why. */
+export interface WorkflowOutline {
+  /** False when the repo has no workflow.toml and these are the built-in Workflow. */
+  on_disk: boolean;
+  workflows: WorkflowSummary[];
+  problems: string[];
+}
+
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
 export interface ConfigFile {
   text: string;
@@ -334,6 +360,15 @@ export interface CardPage {
   merge_gate_approved: boolean;
   /** Retro card: the report, figures, ranked proposals and re-measures. */
   retro: RetroRecord | null;
+  /** A newer version of the card's Workflow exists than the one it started with. */
+  workflow_update: WorkflowUpdate | null;
+}
+
+/** An offer to move a started card to the current version of its Workflow. */
+export interface WorkflowUpdate {
+  workflow: string;
+  /** The phase the card would land in. */
+  lands_in: Phase;
 }
 
 export interface RepoInspection {
@@ -367,6 +402,8 @@ const tauriEngine = {
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  /** Move a started card to the current version of its Workflow. */
+  useCurrentWorkflow: (card: number) => invoke("dispatch", { command: { type: "use_current_workflow", card } }),
   /** Take a Ticket with acceptance criteria to Ready with no planning run. */
   approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
     invoke("dispatch", { command: { type: "approve_as_written", card, proof_kinds: proofKinds } }),
@@ -420,6 +457,8 @@ const tauriEngine = {
   /** What is wrong with the repo's workflow.toml, or null. */
   checkWorkflow: (folder: string) => invoke<string | null>("check_workflow", { folder }),
   readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
+  /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
+  workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),

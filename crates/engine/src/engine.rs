@@ -5,7 +5,7 @@ use crate::approval::Hold;
 use crate::placement::Stage;
 use crate::connect;
 use crate::workflow::{self, WorkflowFile};
-use crate::ConfigFile;
+use crate::{ConfigFile, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary};
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
@@ -129,6 +129,44 @@ impl Engine {
     /// What is wrong with the repo's `workflow.toml`, so it can be shown before a run needs it.
     pub fn workflow_problem(&self, repo: &str) -> Option<String> {
         self.project_workflows(repo).err().map(|e| e.to_string())
+    }
+
+    /// The Project's Workflows as a list of phases. Reads the file the board runs and writes
+    /// nothing. A file that cannot be read lists no Workflows; one the board cannot run lists them
+    /// and the problems.
+    pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
+        let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
+        let on_disk = own.is_some();
+        let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
+        let (workflows, problems) = match workflow::parse(text) {
+            Err(problems) => (vec![], problems),
+            Ok(file) => {
+                let list = file
+                    .workflows
+                    .iter()
+                    .map(|(name, w)| WorkflowSummary {
+                        name: name.clone(),
+                        is_default: *name == file.default,
+                        labels: w.labels.clone(),
+                        phases: w
+                            .phases
+                            .iter()
+                            .map(|p| PhaseSummary {
+                                name: p.name.clone(),
+                                step: p.step,
+                                waits: p.waits(),
+                                on_fail: p
+                                    .on_fail
+                                    .as_ref()
+                                    .map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
+                            })
+                            .collect(),
+                    })
+                    .collect();
+                (list, workflow::not_runnable(&file))
+            }
+        };
+        WorkflowOutline { on_disk, workflows, problems }
     }
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
@@ -264,6 +302,7 @@ impl Engine {
             proving: self.state.proving.get(&card).cloned(),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
+            workflow_update: self.workflow_update(c),
         })
     }
 
@@ -729,6 +768,7 @@ impl Engine {
                 self.apply(next, Command::MoveCard { card, to: Phase::new(def.name.clone()), by })
             }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
+            Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds),
             Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),

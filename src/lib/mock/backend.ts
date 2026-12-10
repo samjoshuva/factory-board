@@ -16,6 +16,9 @@ import type {
   LoginStart,
   MorningReview,
   NeedsYou,
+  PhaseSummary,
+  WorkflowOutline,
+  WorkflowSummary,
   Phase,
   RepoLabel,
   SpecProgress,
@@ -109,13 +112,74 @@ export function createMock() {
   const conflictCards = new Set<number>();
   const DOCS_COLUMNS: { name: string; step: StepType | null; plan: boolean; phase: string }[] = [
     { name: "Inbox", step: null, plan: false, phase: "Inbox" },
-    { name: "Drafting", step: "agent", plan: false, phase: "Drafting" },
-    { name: "Editor review", step: "approval", plan: false, phase: "Editor review" },
-    { name: "Publish", step: "deliver", plan: false, phase: "Publish" },
+    { name: "Draft", step: "agent", plan: false, phase: "Draft" },
+    { name: "Sign off", step: "approval", plan: false, phase: "Sign off" },
     { name: "Done", step: null, plan: false, phase: "Done" },
   ];
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
+  /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
+  const defaultWorkflowFull = (): string => {
+    const software =
+      'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
+      '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n\n' +
+      '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\n\n' +
+      '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
+      '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
+      '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+    const docs =
+      '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\n\n' +
+      '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
+    return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
+  };
+  /** Read a workflow file's phases the way the engine's outline does (a small reader, not a TOML parser). */
+  const outlineOf = (text: string): WorkflowOutline => {
+    const found = new Map<string, WorkflowSummary>();
+    let dflt = "";
+    let phase: PhaseSummary | null = null;
+    let owner: WorkflowSummary | null = null;
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      const phaseHead = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+      const head = /^\[workflows\.([^.\]]+)\]$/.exec(line);
+      if (head) {
+        owner = { name: head[1], is_default: false, labels: [], phases: [] };
+        found.set(head[1], owner);
+        phase = null;
+      } else if (phaseHead) {
+        owner = found.get(phaseHead[1]) ?? null;
+        phase = { name: "", step: "agent", waits: false, on_fail: null };
+        owner?.phases.push(phase);
+      } else if (phase) {
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (!kv) continue;
+        if (kv[1] === "name") phase.name = kv[2].replace(/"/g, "");
+        if (kv[1] === "step") {
+          phase.step = kv[2].replace(/"/g, "") as StepType;
+          phase.waits ||= phase.step === "approval" || phase.step === "deliver";
+        }
+        if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
+        if (kv[1] === "on_fail") {
+          const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
+          const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
+          if (back) phase.on_fail = { back_to: back[1], retries: retries ? Number(retries[1]) : null };
+        }
+      } else if (owner) {
+        if (line.startsWith("labels")) owner.labels = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+      } else {
+        const d = /^default\s*=\s*"([^"]*)"/.exec(line);
+        if (d) dflt = d[1];
+      }
+    }
+    const list = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+    for (const w of list) w.is_default = w.name === dflt;
+    const problems = !/^\s*version\s*=\s*1\s*$/m.test(text)
+      ? ["version is not known. Fix: set version = 1."]
+      : !found.has(dflt)
+        ? [`default workflow "${dflt}" is not defined. Fix: name one of the workflows.`]
+        : [];
+    return { on_disk: workflowFile !== null, workflows: problems.length ? [] : list, problems };
+  };
   const PLACE_OF_STEP: Place[] = ["planning", "building", "proving", "review", "shipped"];
   const columnDefs = (): { name: string; step: StepType | null; plan: boolean; phase: string; place: Place }[] => [
     { name: "Inbox", step: null, plan: false, phase: "Inbox", place: "inbox" },
@@ -123,12 +187,14 @@ export function createMock() {
     { name: "Done", step: null, plan: false, phase: "Done", place: "shipped" },
   ];
   /** The demo's place for a card, from its phase name and whether it waits. */
+  /** Names a started card still holds from an older version of the file, and the place they stood for. */
+  const retired = new Map<string, Place>();
   const ph = (c: Pick<Card, "id" | "phase" | "waiting">): Place => {
     if (docsCards.has(c.id) || conflictCards.has(c.id)) {
-      return c.phase === "Inbox" ? "inbox" : c.phase === "Drafting" ? "building" : c.phase === "Editor review" ? "review" : "shipped";
+      return c.phase === "Inbox" ? "inbox" : c.phase === "Draft" ? "building" : c.phase === "Sign off" ? "review" : "shipped";
     }
     if (c.waiting) return "ready";
-    return columnDefs().find((d) => d.name === c.phase)?.place ?? "inbox";
+    return columnDefs().find((d) => d.name === c.phase)?.place ?? retired.get(c.phase) ?? "inbox";
   };
   /** The Workflow's name for a place. */
   const nm = (p: Place) => columnDefs().find((d) => d.place === (p === "ready" ? "building" : p))?.name ?? p;
@@ -202,9 +268,9 @@ export function createMock() {
   if (demoWorkflows) {
     const writing = create({ title: "Write the onboarding guide", kind: "idea", status: "idle", phase: "inbox" });
     const drafting = create({ title: "Draft the release notes", kind: "idea", status: "idle", phase: "inbox" });
-    drafting.card.phase = "Drafting";
+    drafting.card.phase = "Draft";
     const review = create({ title: "Edit the pricing page copy", kind: "idea", status: "idle", phase: "inbox" });
-    review.card.phase = "Editor review";
+    review.card.phase = "Sign off";
     const both = create({ title: "Tidy the changelog", kind: "idea", status: "idle", phase: "inbox" });
     [writing, drafting, review].forEach((r) => docsCards.add(r.card.id));
     conflictCards.add(both.card.id);
@@ -563,6 +629,16 @@ export function createMock() {
       log(r, { type: "plan_approved" }, `You approved the plan. The card is waiting in ${nm("building")}.`);
       return delay(undefined);
     },
+    useCurrentWorkflow: async (card) => {
+      const r = get(card);
+      const update = r.workflowUpdate;
+      if (!update) throw new Error("This card already follows the current version");
+      const from = r.card.phase;
+      r.card.phase = update.lands_in;
+      r.workflowUpdate = null;
+      log(r, { type: "moved", from, to: update.lands_in, by: "founder" }, `You moved this card to the newer version of ${update.workflow}: ${from} to ${update.lands_in}`);
+      return delay(undefined);
+    },
     denyPlan: async (card, note) => {
       const r = get(card);
       if (!r.plan) throw new Error("This card has no plan to send back");
@@ -769,13 +845,28 @@ export function createMock() {
       ),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
     readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflow, on_disk: workflowFile !== null }, 80),
+    workflowOutline: async () => {
+      const bad = new URLSearchParams(window.location.search).get("demo") === "badworkflow";
+      const out = outlineOf(workflowFile ?? defaultWorkflowFull());
+      return delay(
+        bad ? { ...out, problems: ['workflow "bug": the board cannot run a workflow\'s own commands or checklist yet.'] } : out,
+        80,
+      );
+    },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
-      // Cards keep their place when phases are renamed: carry each one to the new name for its place.
-      const before = [...recs.values()].map((r) => ({ r, at: ph(r.card) }));
+      // A card that has started keeps the version it started with: it holds its old phase name and
+      // the card page offers to move it. A card in the Inbox or Done takes the new names.
+      const before = [...recs.values()].map((r) => ({ r, at: ph(r.card), name: r.card.phase }));
       workflowFile = text;
-      for (const { r, at } of before) {
-        r.card.phase = nm(at);
+      for (const { r, at, name } of before) {
+        const started = at !== "inbox" && at !== "shipped";
+        if (started && nm(at) !== name) {
+          retired.set(name, at);
+          r.workflowUpdate = { workflow: "software", lands_in: nm(at) };
+        } else {
+          r.card.phase = nm(at);
+        }
       }
       return delay(undefined);
     },

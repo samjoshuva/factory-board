@@ -631,6 +631,18 @@ pub struct CardPage {
     /// For a Retro card: the report, figures, proposals and re-measures.
     #[serde(default)]
     pub retro: Option<crate::retro::RetroRecord>,
+    /// A newer version of the card's Workflow exists than the one it started with.
+    #[serde(default)]
+    pub workflow_update: Option<WorkflowUpdate>,
+}
+
+/// An offer to move a started Card to the current version of its Workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowUpdate {
+    /// The Workflow's name.
+    pub workflow: String,
+    /// The phase the Card would land in.
+    pub lands_in: Phase,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -753,6 +765,43 @@ pub struct ConfigFile {
     pub on_disk: bool,
 }
 
+/// A Project's Workflows as a list of phases, for reading. Built from the file the board runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowOutline {
+    /// False when the repo has no `workflow.toml` and these are the built-in Workflow.
+    pub on_disk: bool,
+    /// By name. Empty when the file cannot be read; `problems` then says why.
+    pub workflows: Vec<WorkflowSummary>,
+    /// Everything wrong with the file, in plain words.
+    pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowSummary {
+    pub name: String,
+    /// The Workflow a Card takes when no label picks another.
+    pub is_default: bool,
+    /// A Card with one of these labels takes this Workflow.
+    pub labels: Vec<String>,
+    pub phases: Vec<PhaseSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseSummary {
+    pub name: String,
+    pub step: crate::workflow::StepType,
+    /// Whether a person must say so before the card leaves.
+    pub waits: bool,
+    /// Where a failure goes; none means it stops and asks.
+    pub on_fail: Option<FailRoute>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailRoute {
+    pub back_to: String,
+    pub retries: Option<u32>,
+}
+
 /// Everything a client can ask the engine to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -817,6 +866,8 @@ pub enum Command {
     PlanCard { card: CardId, repo: String },
     /// Approve the card's proposed plan: stores it as approved and moves the card to Ready.
     ApprovePlan { card: CardId },
+    /// Move a started card to the current version of its Workflow, landing in the phase the card page says.
+    UseCurrentWorkflow { card: CardId },
     /// The founder takes a Ticket as it is written, with no planning run: the issue is the plan.
     /// Needs acceptance criteria. Moves it from Inbox or Planning to Ready, running the Proof
     /// kinds given (none by default). No criterion is linked to a Proof, so the founder judges
