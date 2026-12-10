@@ -134,6 +134,20 @@ export interface WorkflowOutline {
   file_problems?: string[];
 }
 
+/** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
+export interface CommandToApprove {
+  command: string;
+  approved: boolean;
+}
+
+/** The commands of one checks or deliver phase. The board runs none of them until each is approved. */
+export interface PhaseCommands {
+  workflow: string;
+  phase: string;
+  step: StepType;
+  commands: CommandToApprove[];
+}
+
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
 export interface ConfigFile {
   text: string;
@@ -508,6 +522,11 @@ const tauriEngine = {
   /** The text with one phase setting changed; rejects with the reason it cannot be. */
   editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
     invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
+  /** The commands the workflow file asks to run, with what is approved. */
+  commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
+  /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
+  approveCommands: (repo: string, phase: string, commands: string[]) =>
+    invoke("dispatch", { command: { type: "approve_commands", repo, phase, commands } }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),

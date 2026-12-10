@@ -13,6 +13,7 @@ pub mod config;
 mod connect;
 mod engine;
 mod merge;
+mod phase_commands;
 mod placement;
 mod plans;
 pub mod pr;
@@ -53,6 +54,7 @@ pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport
 pub use runs::{PreparedRun, RunReport};
 pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
+pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,

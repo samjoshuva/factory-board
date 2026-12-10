@@ -445,7 +445,7 @@ pub fn holds_floor(name: &str, workflow: &Workflow) -> bool {
 
 /// What in a valid file the board cannot do yet; empty when it can run all of it. Any list of
 /// phases runs: added, removed, renamed and reordered. What is refused is what the board has no way
-/// to do (limit tools, show named proof files, a workflow's own commands) and a
+/// to do (show named proof files) and a
 /// delivery that would skip a person. Phases are told apart by their step type, never their name.
 pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
     let mut out = vec![];
@@ -458,11 +458,8 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             if !phase.proof.is_empty() {
                 no("show named proof files");
             }
-            if !phase.commands.is_empty() {
-                no("run a workflow's own commands");
-            }
             match phase.step {
-                StepType::Checks if !phase.project_checks && phase.checklist.is_none() => no("skip the project's checks"),
+                StepType::Checks if !phase.project_checks && phase.checklist.is_none() && phase.commands.is_empty() => no("skip the project's checks"),
                 StepType::Checks if phase.wait == Some(true) => no("wait for a person after the checks"),
                 _ => {}
             }

@@ -205,6 +205,9 @@ pub struct BoardState {
     /// Test Cards by id: Cards that try a Workflow end to end and deliver nothing. See `test_card.rs`.
     #[serde(default)]
     pub test_cards: std::collections::BTreeMap<CardId, crate::test_card::TestCard>,
+    /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
+    #[serde(default)]
+    pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
 }
 
 /// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
@@ -982,6 +985,10 @@ pub enum Command {
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
+    /// A person approves the commands of one phase as they stand in `workflow.toml`. Refused when
+    /// the file no longer lists exactly these, so what is approved is what was shown. Until then
+    /// the board runs none of them.
+    ApproveCommands { repo: String, phase: String, commands: Vec<String> },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -1063,6 +1070,7 @@ pub enum Event {
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
+    CommandsApproved { phase: String, commands: Vec<String> },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1151,6 +1159,7 @@ impl Command {
             | Command::ApproveConfig { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveWorkflow { repo, .. }
+            | Command::ApproveCommands { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }
