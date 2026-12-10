@@ -114,6 +114,12 @@ export type PhaseChange =
   | { field: "return_to"; value: string | null }
   | { field: "retries"; value: number | null };
 
+/** A change to which phases a Workflow has and in what order. */
+export type ShapeChange =
+  | { change: "add"; step: StepType; at: number | null }
+  | { change: "remove"; phase: number }
+  | { change: "move"; from: number; to: number };
+
 export interface WorkflowSummary {
   name: string;
   /** The Workflow a card takes when no label picks another. */
@@ -547,6 +553,9 @@ const tauriEngine = {
   /** The text with one phase setting changed; rejects with the reason it cannot be. */
   editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
     invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
+  /** The text with a phase added, removed or moved. A return phase left pointing nowhere shows as a problem on that phase; saving refuses it. */
+  editWorkflowShape: (text: string, workflow: string, change: ShapeChange) =>
+    invoke<string>("edit_workflow_shape", { text, edit: { workflow, change } }),
   /** The commands the workflow file asks to run, with what is approved. */
   commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */

@@ -921,6 +921,23 @@ pub struct PhaseEdit {
     pub change: PhaseChange,
 }
 
+/// A change to the shape of one Workflow: which phases it has and in what order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeEdit {
+    pub workflow: String,
+    pub change: ShapeChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum ShapeChange {
+    /// A new phase of this Step type at position `at` (the end, but before a closing delivery, when absent).
+    Add { step: crate::workflow::StepType, at: Option<usize> },
+    Remove { phase: usize },
+    /// Take the phase at `from` and put it at position `to` (counted after it is taken out).
+    Move { from: usize, to: usize },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "field", content = "value", rename_all = "snake_case")]
 pub enum PhaseChange {
