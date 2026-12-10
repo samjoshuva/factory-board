@@ -808,6 +808,7 @@ impl Engine {
                 }),
             }),
             Stage::Task => Some("a person's task: marking it done is yours".into()),
+            Stage::Wait => Some("waiting for something from outside: a person marks it done, or its file appears".into()),
             Stage::Done | Stage::Lost => None,
         }
     }

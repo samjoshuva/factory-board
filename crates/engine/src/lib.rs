@@ -58,7 +58,7 @@ pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, PersonTask, ProjectFolder, RunRecord, RunState, SpecProgress, Status,
+    AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
     ProofItem, ProvingRecord, ProvingRun, ResultStatus, FailRoute, PhaseChange, PhaseEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
     ChecklistOverride, ChecklistResult, ItemScore,

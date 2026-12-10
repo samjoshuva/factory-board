@@ -144,6 +144,12 @@ A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is 
 `CompleteTask { card }` (a person) moves it on, recording `TimelineKind::TaskDone`; the agent's moves out of it are refused and
 Autopilot lists it as held, never completing it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
 
+A `wait` phase (`Stage::Wait`) waits for something from outside; `prompt` says what and the optional `file` (a plain name inside the
+Card's folder, never `..` or absolute) ends it when it appears. No run starts; the agent's moves out are refused and Autopilot lists it
+as held. `CardPage.waiting_for` and `KanbanColumn.waiting_for` show what is waited for. `CompleteWait { card }` (a person) ends it;
+`CheckWaits` (the shell dispatches it after each sync pass) asks the `CardFolders` port `has_file(card_folder(project, id), file)` and
+moves on each card whose file is there. Both record `TimelineKind::WaitEnded`. Tests: `tests/wait_step.rs` (`fakes.folders.add_file`).
+
 Holds (`approval.rs`) are by step type: delivery (approval to Done), send to review (into an approval phase), plan
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.

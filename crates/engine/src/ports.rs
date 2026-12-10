@@ -166,6 +166,8 @@ pub trait CardFolders: Send + Sync {
     fn is_git_repo(&self, project: &str) -> Result<bool, EngineError>;
     /// Make the Card's folder (nothing happens when it exists). Never deletes anything.
     fn create(&self, folder: &str) -> Result<(), EngineError>;
+    /// Whether `file` (a name inside the folder) is there. A missing folder has no files.
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError>;
 }
 
 /// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.

@@ -541,6 +541,7 @@ export function pageOf(r: Rec): CardPage {
     retro: r.retro,
     workflow_update: r.workflowUpdate ?? null,
     task: null,
+    waiting_for: null,
     test_workflow: r.testWorkflow ?? null,
   };
 }

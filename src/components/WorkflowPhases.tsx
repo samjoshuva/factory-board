@@ -12,6 +12,7 @@ export const STEP_LABEL: Record<StepType, string> = {
   checks: "Checks and proof",
   approval: "Approval",
   task: "A person's task",
+  wait: "Wait",
   deliver: "Deliver",
 };
 

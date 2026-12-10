@@ -188,6 +188,7 @@ impl Engine {
                             on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
                             skill: p.skill.clone(),
                             prompt: p.prompt.clone(),
+                            file: p.file.clone(),
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w
                                 .base
@@ -292,7 +293,7 @@ impl Engine {
                 let waiting: Vec<Card> = queue.iter().filter(|c| here(&c) && queued(c) && mine(c)).cloned().collect();
                 let waiting_ids = waiting.iter().map(|c| c.id).collect();
                 cards.extend(waiting);
-                KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
+                KanbanColumn { name: def.name.clone(), step: def.step, plan: def.plan, waiting_for: def.waiting_for.clone(), phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
             })
             .collect();
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
@@ -347,6 +348,7 @@ impl Engine {
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
             task: self.person_task(c),
+            waiting_for: self.waiting_for(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
         })
     }
@@ -376,6 +378,25 @@ impl Engine {
     pub(crate) fn record(&self, next: &mut BoardState, card: CardId, kind: TimelineKind, text: impl Into<String>) {
         let at = self.ports.clock.now_unix();
         next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
+    }
+
+    /// End the wait `c` is in: it moves to the next phase. `file` is the file that appeared, none
+    /// when a person marked it done.
+    fn end_wait(&mut self, next: &mut BoardState, c: &Card, file: Option<String>) -> Result<Vec<Event>, EngineError> {
+        if next.stage_of(c) != Stage::Wait {
+            return Err(EngineError::Invalid(format!("card #{} is not in a wait. Fix: only a card waiting on something can be marked done.", c.id)));
+        }
+        let to = next.next_dest(c).phase;
+        let mut events = self.apply(next, Command::MoveCard { card: c.id, to, by: Mover::Founder })?;
+        if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
+            let text = match &file {
+                Some(f) => format!("{f} appeared; the wait in {} ended", c.phase),
+                None => format!("Wait in {} marked done", c.phase),
+            };
+            self.record(next, c.id, TimelineKind::WaitEnded { phase: c.phase.clone(), file: file.clone() }, text);
+            events.push(Event::WaitEnded { card: c.id, phase: c.phase.clone(), by_file: file.is_some() });
+        }
+        Ok(events)
     }
 
     /// Progress of every Spec: shipped (closed or in Shipped) of total child cards.
@@ -842,6 +863,28 @@ impl Engine {
                     self.record(next, card, TimelineKind::TaskDone { phase: c.phase.clone() }, format!("Task done in {}", c.phase));
                 }
                 events.push(Event::TaskDone { card, phase: c.phase });
+                Ok(events)
+            }
+            Command::CompleteWait { card } => {
+                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
+                    return Err(Self::no_card(card));
+                };
+                self.end_wait(next, &c, None)
+            }
+            Command::CheckWaits => {
+                let mut events = vec![];
+                let Some(project) = next.project.as_ref().map(|p| p.folder.clone()) else { return Ok(events) };
+                let cards: Vec<Card> = next.cards.clone();
+                for c in cards {
+                    if next.stage_of(&c) != Stage::Wait {
+                        continue;
+                    }
+                    let Some(file) = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).and_then(|p| p.file.clone()) else { continue };
+                    let folder = crate::ports::card_folder(&project, c.id);
+                    if self.ports.folders.has_file(&folder, &file).unwrap_or(false) {
+                        events.extend(self.end_wait(next, &c, Some(file))?);
+                    }
+                }
                 Ok(events)
             }
             Command::ApprovePlan { card } => self.approve_plan(next, card),

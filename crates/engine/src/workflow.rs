@@ -60,6 +60,7 @@ pub struct PhaseOverride {
     pub step: Option<StepType>,
     pub skill: Option<String>,
     pub prompt: Option<String>,
+    pub file: Option<String>,
     pub commands: Option<Vec<String>>,
     pub checklist: Option<String>,
     pub project_checks: Option<bool>,
@@ -83,7 +84,7 @@ impl PhaseOverride {
         set(&mut phase.pull_request, &self.pull_request);
         set(&mut phase.tools, &self.tools);
         set(&mut phase.proof, &self.proof);
-        for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.checklist, &self.checklist)] {
+        for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
             if from.is_some() {
                 *to = from.clone();
             }
@@ -109,6 +110,7 @@ impl WorkflowPhase {
         check("step", self.step != base.step);
         check("skill", self.skill != base.skill);
         check("prompt", self.prompt != base.prompt);
+        check("file", self.file != base.file);
         check("commands", self.commands != base.commands);
         check("checklist", self.checklist != base.checklist);
         check("project_checks", self.project_checks != base.project_checks);
@@ -139,6 +141,9 @@ pub enum StepType {
     Approval,
     /// A person does the work and marks it done. Never an agent, never Autopilot.
     Task,
+    /// Waits for something from outside: a person marks it done, or the named `file` appears in
+    /// the Card's folder. No run starts, and Autopilot never ends the wait.
+    Wait,
     /// Work leaves the board. Always the board's own act, after a person says so.
     Deliver,
 }
@@ -152,6 +157,8 @@ pub struct WorkflowPhase {
     pub skill: Option<String>,
     /// Agent: instructions added to the card's own text. Task: what the person is to do.
     pub prompt: Option<String>,
+    /// Wait: a file whose appearance in the Card's folder ends the wait. Absent: only a person ends it.
+    pub file: Option<String>,
     /// Checks or deliver: shell commands, run in order.
     #[serde(default)]
     pub commands: Vec<String>,
@@ -182,7 +189,7 @@ impl Workflow {
 
 impl WorkflowPhase {
     pub fn waits(&self) -> bool {
-        matches!(self.step, StepType::Approval | StepType::Deliver | StepType::Task) || self.wait.unwrap_or(false)
+        matches!(self.step, StepType::Approval | StepType::Deliver | StepType::Task | StepType::Wait) || self.wait.unwrap_or(false)
     }
 }
 
@@ -359,8 +366,17 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no(&why);
         }
     }
-    if !agent && (phase.skill.is_some() || !phase.tools.is_empty() || (phase.prompt.is_some() && phase.step != StepType::Task)) {
-        no("skill, prompt and tools belong to an agent step (a task step takes a prompt as its instructions).");
+    if !agent && (phase.skill.is_some() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait))) {
+        no("skill, prompt and tools belong to an agent step (a task or wait step takes a prompt as its instructions).");
+    }
+    if phase.step != StepType::Wait && phase.file.is_some() {
+        no("file belongs to a wait step.");
+    }
+    if let Some(file) = &phase.file {
+        let bad = file.trim().is_empty() || file.starts_with('/') || file.starts_with('\\') || file.split(['/', '\\']).any(|part| part == "..") || file.contains(':');
+        if bad {
+            no("file must be a name inside the Card's folder, such as statement.pdf. Fix: remove any drive, leading slash or \"..\".");
+        }
     }
     if !checks && (phase.checklist.is_some() || phase.project_checks) {
         no("checklist and project_checks belong to a checks step.");
@@ -377,7 +393,7 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     if deliver && phase.pull_request == !phase.commands.is_empty() {
         no("a delivery is either pull_request = true or commands, one of the two.");
     }
-    if phase.wait == Some(false) && matches!(phase.step, StepType::Approval | StepType::Deliver | StepType::Task) {
+    if phase.wait == Some(false) && matches!(phase.step, StepType::Approval | StepType::Deliver | StepType::Task | StepType::Wait) {
         no("this step always waits for a person. Fix: remove wait = false.");
     }
     if let Some(on_fail) = &phase.on_fail {

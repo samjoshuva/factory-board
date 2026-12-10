@@ -24,6 +24,10 @@ impl CardFolders for FsCardFolders {
         std::fs::create_dir_all(folder)
             .map_err(|e| EngineError::Invalid(format!("could not make the folder {folder}: {e}")))
     }
+
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
+        Ok(Path::new(folder).join(file).is_file())
+    }
 }
 
 #[cfg(test)]
