@@ -35,6 +35,8 @@ export interface Rec {
   testWorkflow?: string | null;
   /** Files the phases named as evidence, shown at the approval. */
   proofFiles?: PhaseProofFile[];
+  /** Kept versions of the Card folder (`?demo=folder`), oldest first. */
+  versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
 }
@@ -550,5 +552,6 @@ export function pageOf(r: Rec): CardPage {
     task: null,
     test_workflow: r.testWorkflow ?? null,
     proof_files: r.proofFiles ?? [],
+    versions: [...(r.versions ?? [])].reverse(),
   };
 }

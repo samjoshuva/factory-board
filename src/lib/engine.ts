@@ -198,6 +198,8 @@ export type TimelineKind =
   | { type: "run_progress" }
   | { type: "run_ended" }
   | { type: "run_cap_reached" }
+  | { type: "version_kept" }
+  | { type: "version_restored" }
   | { type: "gate_blocked" }
   | { type: "gate_decision" }
   | { type: "plan_drafted" }
@@ -444,6 +446,16 @@ export interface CardPage {
   task: PersonTask | null;
   /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
   test_workflow: string | null;
+  /** A project without Git: the kept versions of the Card's folder, newest first. */
+  versions: FolderVersion[];
+}
+
+/** One kept version of a Card's folder (a project without Git). */
+export interface FolderVersion {
+  id: string;
+  /** Unix seconds. */
+  at: number;
+  label: string;
   /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
   proof_files: PhaseProofFile[];
 }
@@ -544,6 +556,9 @@ const tauriEngine = {
   /** The full text of a stored proof file, such as a check log. */
   proofBytes: (card: number, run: number, name: string) => invoke<number[] | null>("proof_bytes", { card, run, name }),
   proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),
+  /** Put a Card's folder back to a kept version. The folder as it is now is kept first, so no version is lost. */
+  restoreVersion: (card: number, repo: string, version: string) =>
+    invoke("dispatch", { command: { type: "restore_version", card, repo, version } }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>

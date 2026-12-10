@@ -69,6 +69,11 @@ export function useActions() {
         const description = decision.type === "deny" ? "The agent gets your note on its next run." : "The run resumes where it stopped.";
         return attempt(() => engine.decideGate(card, repo, decision), { title, description }, `Could not record your decision on #${card}`, "The action is still waiting for you; try again.");
       },
+      restoreVersion: async (card: number, version: string) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        return attempt(() => engine.restoreVersion(card, repo, version), { title: `Restored ${version} on #${card}`, description: "The folder as it was is kept as a version too." }, `Could not restore ${version}`, "The folder was not changed; try again.");
+      },
       sendToReview: (card: number, approveUnproved: boolean) =>
         attempt(() => engine.sendToReview(card, approveUnproved), { title: `#${card} sent to Review` }, `Could not send #${card} to Review`, "The card stays in Proving."),
       approveMergeGate: (card: number) =>

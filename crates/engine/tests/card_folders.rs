@@ -139,3 +139,68 @@ fn a_git_project_still_gets_a_worktree() {
     assert_eq!(fakes.agent.requests.lock().unwrap()[0].cwd, "/fake/worktrees/card-7");
     assert!(fakes.folders.created().is_empty());
 }
+
+// ---- Earlier versions of a Card's work ----
+
+fn run_that_writes(fakes: &Fakes, text: &str) {
+    fakes.folders.set_content("/notes-cards/card-7", text);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
+}
+
+#[test]
+fn each_run_that_changes_the_folder_keeps_the_earlier_version() {
+    let fakes = no_git_project();
+    waiting_card(&fakes, 7);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    run_that_writes(&fakes, "draft one");
+    engine.dispatch(start(7)).unwrap();
+    run_that_writes(&fakes, "draft two");
+    engine.dispatch(Command::ResumeRun { card: 7, repo: NOTES.into() }).unwrap();
+    // A run that changes nothing leaves no new version.
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Looking"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: NOTES.into() }).unwrap();
+
+    let versions = engine.card_versions(7, NOTES).unwrap();
+    assert_eq!(versions.len(), 2, "{versions:?}");
+    assert!(engine.timeline(7).iter().any(|t| matches!(t.kind, factory_board_engine::TimelineKind::VersionKept)));
+}
+
+#[test]
+fn restoring_a_version_is_on_the_timeline_and_loses_no_version() {
+    let fakes = no_git_project();
+    waiting_card(&fakes, 7);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    run_that_writes(&fakes, "draft one");
+    engine.dispatch(start(7)).unwrap();
+    run_that_writes(&fakes, "bad revision");
+    engine.dispatch(Command::ResumeRun { card: 7, repo: NOTES.into() }).unwrap();
+    let first = engine.card_versions(7, NOTES).unwrap().last().unwrap().id.clone();
+    // The founder also edited the folder by hand after the run.
+    fakes.folders.set_content("/notes-cards/card-7", "hand edit");
+
+    let events = engine
+        .dispatch(Command::RestoreVersion { card: 7, repo: NOTES.into(), version: first.clone() })
+        .unwrap();
+
+    assert!(matches!(events[0], Event::VersionRestored { card: 7, .. }), "{events:?}");
+    assert_eq!(fakes.folders.content("/notes-cards/card-7"), "draft one");
+    let versions = engine.card_versions(7, NOTES).unwrap();
+    assert_eq!(versions.len(), 3, "the hand edit was kept too: {versions:?}");
+    assert!(versions.iter().any(|v| v.id == first));
+    let last = engine.timeline(7).last().unwrap();
+    assert!(matches!(last.kind, factory_board_engine::TimelineKind::VersionRestored));
+}
+
+#[test]
+fn a_version_that_does_not_exist_or_a_running_card_is_refused() {
+    let fakes = no_git_project();
+    waiting_card(&fakes, 7);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    run_that_writes(&fakes, "draft one");
+    engine.dispatch(start(7)).unwrap();
+    let err = engine
+        .dispatch(Command::RestoreVersion { card: 7, repo: NOTES.into(), version: "nope".into() })
+        .unwrap_err();
+    assert!(err.to_string().contains("Fix:"), "{err}");
+    assert_eq!(fakes.folders.content("/notes-cards/card-7"), "draft one");
+}

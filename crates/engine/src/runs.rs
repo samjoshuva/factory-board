@@ -534,6 +534,15 @@ impl Engine {
                 })
                 .collect();
         }
+        if let (Some(folder), None) = (&prepared.card_folder, &report.failure) {
+            // No Git: keep what the run left, so a bad revision can be undone.
+            let at = self.ports.clock.now_unix();
+            match self.ports.folders.snapshot(folder, at, "After a run") {
+                Ok(Some(v)) => self.record(&mut next, card, TimelineKind::VersionKept, format!("Version {} kept: the run changed the folder", v.id)),
+                Ok(None) => {}
+                Err(e) => self.record(&mut next, card, TimelineKind::VersionKept, format!("Could not keep a version of the folder: {e}")),
+            }
+        }
         if report.cap_reason.is_some() {
             self.record(&mut next, card, TimelineKind::RunCapReached, reason.clone().unwrap_or_default());
         }
@@ -671,6 +680,46 @@ impl Engine {
             r.state = RunState::TornDown;
         }
         Ok(vec![Event::RunTornDown { card }])
+    }
+
+    /// Put the Card's folder back to a kept version. The folder as it is now is kept first.
+    pub(crate) fn restore_version(
+        &mut self,
+        next: &mut BoardState,
+        card: CardId,
+        repo: &str,
+        version: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        let invalid = |m: String| EngineError::Invalid(m);
+        if !self.is_card_folder_project(repo) {
+            return Err(invalid("versions are kept for folders without Git. Fix: a Git project keeps its history in Git.".into()));
+        }
+        let run = next
+            .runs
+            .get(&card)
+            .filter(|r| r.worktree.is_some())
+            .ok_or_else(|| invalid(format!("card #{card} has no folder yet. Fix: start a run first.")))?;
+        if run.state == RunState::Running {
+            return Err(invalid(format!("card #{card} is running. Fix: stop it before restoring a version.")));
+        }
+        let folder = run.worktree.clone().unwrap_or_default();
+        let folders = self.ports.folders.clone();
+        if !folders.versions(&folder)?.iter().any(|v| v.id == version) {
+            return Err(invalid(format!("card #{card} has no version {version}. Fix: pick one from its list of versions.")));
+        }
+        let at = self.ports.clock.now_unix();
+        folders.snapshot(&folder, at, &format!("Before restoring {version}"))?;
+        folders.restore(&folder, version)?;
+        self.record(next, card, TimelineKind::VersionRestored, format!("Restored version {version}. Every version is still kept."));
+        Ok(vec![Event::VersionRestored { card, version: version.to_string() }])
+    }
+
+    /// The kept versions of a Card's folder, newest first. Empty when it has none.
+    pub fn card_versions(&self, card: CardId, repo: &str) -> Result<Vec<crate::FolderVersion>, EngineError> {
+        match self.state.runs.get(&card).and_then(|r| r.worktree.as_deref()) {
+            Some(folder) if self.is_card_folder_project(repo) => self.ports.folders.versions(folder),
+            _ => Ok(vec![]),
+        }
     }
 
     /// The project config with this card's own caps applied.

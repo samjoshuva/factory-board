@@ -169,6 +169,13 @@ pub trait CardFolders: Send + Sync {
     /// Read one file inside a Card's folder; `None` when it is not there. `name` is relative to
     /// the folder and the adapter refuses anything that resolves outside it.
     fn read_file(&self, folder: &str, name: &str) -> Result<Option<Vec<u8>>, EngineError>;
+    /// Keep the folder as it is now as a version, unless it holds the same as the newest version
+    /// (then `None`). `label` says why. Never changes the folder.
+    fn snapshot(&self, folder: &str, at: u64, label: &str) -> Result<Option<crate::FolderVersion>, EngineError>;
+    /// The kept versions of a folder, newest first. Empty when none were kept.
+    fn versions(&self, folder: &str) -> Result<Vec<crate::FolderVersion>, EngineError>;
+    /// Make the folder hold what version `id` held. Deletes no version.
+    fn restore(&self, folder: &str, id: &str) -> Result<(), EngineError>;
 }
 
 /// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.

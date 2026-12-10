@@ -375,6 +375,10 @@ impl Engine {
             task: self.person_task(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
             proof_files: self.phase_proof_files(c),
+            versions: match (&self.state.project, self.state.runs.get(&card).and_then(|r| r.worktree.as_deref())) {
+                (Some(p), Some(folder)) if !p.git => self.ports.folders.versions(folder).unwrap_or_default(),
+                _ => vec![],
+            },
         })
     }
 
@@ -796,6 +800,7 @@ impl Engine {
                 Ok(vec![])
             }
             Command::TeardownRun { card, repo } => self.teardown(next, card, &repo),
+            Command::RestoreVersion { card, repo, version } => self.restore_version(next, card, &repo, &version),
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::ApproveCommands { repo, phase, commands } => self.approve_commands(next, &repo, &phase, &commands),
             Command::StartRun { .. }

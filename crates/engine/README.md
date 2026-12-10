@@ -187,6 +187,13 @@ says whether the folder is a Git repository and makes folders. When it is not, `
   rest of the guard. Every other rule (outward actions, credentials, release, migrations) applies unchanged.
 - Everything else that needs Git (proving in a worktree, pull requests, merge) is untouched and is for later tickets to
   adapt; a typed Card is the existing local Card (`LOCAL_ID_BASE`, never matched with an issue).
+- Earlier versions: `CardFolders` also has `snapshot(folder, at, label)` (keeps the folder as a version unless it equals the
+  newest; `None` then), `versions(folder)` (newest first) and `restore(folder, id)`. `finish_run` snapshots a Card folder after every
+  run that did not fail to start (timeline `VersionKept`). `RestoreVersion { card, repo, version }` snapshots the folder as it is
+  now ("Before restoring vN"), restores, records `VersionRestored` and emits `Event::VersionRestored`; it is refused while the
+  Card runs. No version is ever deleted. Read with `card_versions(card, repo)` or `CardPage.versions`. Fake: `fakes.folders.set_content`
+  / `content` stand for what the agent left in the folder. The real adapter copies to `<cards root>/.versions/card-<n>/v<n>`
+  (outside the Card's folder, so the guard keeps the agent out of it).
 
 Tests: `tests/card_folders.rs`.
 
