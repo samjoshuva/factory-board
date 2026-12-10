@@ -16,6 +16,8 @@ pub const WORKFLOW_FILE: &str = "workflow.toml";
 
 /// The software workflow the board ships with.
 pub const DEFAULT_WORKFLOW: &str = include_str!("default_workflow.toml");
+/// The name of the built-in Workflow in [`DEFAULT_WORKFLOW`].
+pub const DEFAULT_WORKFLOW_NAME: &str = "software";
 
 const VERSION: u32 = 1;
 const MAX_RETRIES: u32 = 10;

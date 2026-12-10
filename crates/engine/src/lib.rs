@@ -12,6 +12,7 @@ pub mod config;
 mod connect;
 mod engine;
 mod merge;
+mod placement;
 mod plans;
 pub mod pr;
 mod proof_behaviour;
@@ -38,6 +39,7 @@ pub use activity::{
 pub use autopilot::{
     AutopilotAction, AutopilotHeld, AutopilotPass, AutopilotReport, AutopilotState, AutopilotStatus, AutopilotWork,
 };
+pub use placement::{Placement, BOARD_VERSION};
 pub use pr::PullRequest;
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
