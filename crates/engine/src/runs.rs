@@ -482,8 +482,16 @@ impl Engine {
             r.gated_paths = report
                 .changed_files
                 .iter()
-                .filter(|f| cfg.migration_paths.iter().chain(&cfg.auth_paths).any(|p| gates::glob_match(p, f)))
-                .map(|f| GatedPath { gate: Gate::MigrationOrAuth, path: f.clone() })
+                .filter_map(|f| {
+                    let gate = if gates::RULE_FILES.contains(&f.as_str()) {
+                        Gate::RuleChange
+                    } else if cfg.migration_paths.iter().chain(&cfg.auth_paths).any(|p| gates::glob_match(p, f)) {
+                        Gate::MigrationOrAuth
+                    } else {
+                        return None;
+                    };
+                    Some(GatedPath { gate, path: f.clone() })
+                })
                 .collect();
         }
         if report.cap_reason.is_some() {
@@ -630,7 +638,8 @@ impl Engine {
     pub(crate) fn card_workflow(&self, card: CardId, repo: &str) -> Result<Workflow, EngineError> {
         let file = self.project_workflows(repo)?;
         let labels = self.state.github.issues.get(&card).map(|m| m.labels.as_slice()).unwrap_or_default();
-        Ok(file.for_labels(labels).1.clone())
+        let (_, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
+        Ok(workflow.clone())
     }
 
     fn default_prompt(&self, card: CardId, config: &ProjectConfig) -> String {

@@ -390,6 +390,20 @@ fn a_card_whose_diff_touches_gated_paths_gets_a_gate_badge() {
 }
 
 #[test]
+fn a_change_to_the_boards_rule_files_is_always_gated() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    fakes.worktrees.set_changed_files(&["factory.toml", "workflow.toml", "docs/workflow.toml"]);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+
+    engine.dispatch(start()).unwrap();
+
+    let badge = engine.card_page(7).unwrap().gated_paths;
+    let paths: Vec<_> = badge.iter().map(|g| (g.gate, g.path.as_str())).collect();
+    assert_eq!(paths, vec![(Gate::RuleChange, "factory.toml"), (Gate::RuleChange, "workflow.toml")]);
+}
+
+#[test]
 fn a_card_that_touches_nothing_gated_has_no_badge() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);

@@ -24,6 +24,7 @@ test_paths = ["tests/**"]
 cost_usd_per_card = 5.0
 "#;
 
+const REPO: &str = "/repo";
 const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n2. The button looks right\n";
 
 fn board() -> (Fakes, Engine) {
@@ -375,4 +376,49 @@ fn one_cards_cap_can_be_raised_without_touching_the_project_file() {
 
     assert_eq!(fakes.agent.requests.lock().unwrap().last().unwrap().max_budget_usd, Some(12.5));
     assert!(engine.timeline(1).iter().any(|e| e.kind == TimelineKind::CapsChanged));
+}
+
+#[test]
+fn a_card_labelled_for_two_workflows_is_refused_not_guessed() {
+    let file = factory_board_engine::workflow::parse(&format!(
+        "{}\n{}\n{}",
+        DEFAULT_WORKFLOW,
+        labelled("bug"),
+        labelled("urgent")
+    ))
+    .unwrap();
+    let labels = ["bug".to_string(), "urgent".to_string()];
+    let refused = file.for_labels(&labels).unwrap_err();
+    assert!(refused.contains("\"bug\" and \"urgent\""), "{refused}");
+    assert_eq!(file.for_labels(&labels[..1]).unwrap().0, "bug");
+}
+
+/// A copy of the software workflow's phases, claimed by one label.
+fn labelled(name: &str) -> String {
+    let phases = &DEFAULT_WORKFLOW[DEFAULT_WORKFLOW.find("[[workflows.software.phases]]").unwrap()..];
+    format!("[workflows.{name}]\nlabels = [\"{name}\"]\n{}", phases.replace("workflows.software.", &format!("workflows.{name}.")))
+}
+
+#[test]
+fn a_broken_workflow_file_is_reported_before_any_run() {
+    let (fakes, engine) = board();
+    assert_eq!(engine.workflow_problem(REPO), None);
+    fakes.repo.put("workflow.toml", "version = 9");
+    assert!(engine.workflow_problem(REPO).is_some());
+}
+
+#[test]
+fn only_a_workflow_the_board_can_run_is_saved() {
+    let (fakes, mut engine) = board();
+    let shown = engine.workflow_source(REPO).unwrap();
+    assert!(!shown.on_disk);
+    let save = |text: String, previous| Command::SaveWorkflow { repo: REPO.into(), text, previous };
+
+    assert!(engine.dispatch(save("version = 9".into(), None)).is_err());
+    assert_eq!(fakes.repo.get("workflow.toml"), None);
+
+    engine.dispatch(save(shown.text.clone(), None)).unwrap();
+    assert!(engine.workflow_source(REPO).unwrap().on_disk);
+    // The file changed since the editor opened it, so an older copy cannot overwrite it.
+    assert!(engine.dispatch(save(shown.text, None)).is_err());
 }
