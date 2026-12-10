@@ -38,6 +38,7 @@ _Avoid_: Workspace, repo (when Git is not meant)
 
 **Template**:
 A ready-made Workflow someone starts from and changes.
+Shipped: Software, and SEO article (a brief to a saved article).
 _Avoid_: Preset, boilerplate
 
 **Step type**:
