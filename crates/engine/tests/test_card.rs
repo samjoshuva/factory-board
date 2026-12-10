@@ -113,3 +113,56 @@ fn an_unknown_workflow_is_refused_with_a_fix() {
     let err = engine.dispatch(Command::StartTestCard { repo: REPO.into(), workflow: "nope".into() }).unwrap_err();
     assert!(err.to_string().contains("Fix"));
 }
+
+const DELIVERING: &str = r#"
+version = 1
+default = "writing"
+
+[workflows.writing]
+
+[[workflows.writing.phases]]
+name = "Draft"
+step = "agent"
+
+[[workflows.writing.phases]]
+name = "Sign off"
+step = "approval"
+
+[[workflows.writing.phases]]
+name = "Publish"
+step = "deliver"
+commands = ["./publish.sh draft.md"]
+secrets = ["PUBLISH_TOKEN"]
+"#;
+
+#[test]
+fn a_test_card_moved_to_done_runs_no_delivery_command_and_reads_no_secret() {
+    let fakes = Fakes::new();
+    fakes.repo.put("factory.toml", FACTORY_TOML);
+    fakes.repo.put("workflow.toml", DELIVERING);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    engine
+        .dispatch(Command::ApproveCommands {
+            repo: REPO.into(),
+            workflow: "writing".into(),
+            phase: "Publish".into(),
+            commands: vec!["./publish.sh draft.md".into()],
+        })
+        .unwrap();
+    engine
+        .dispatch(Command::SetSecret { repo: REPO.into(), name: "PUBLISH_TOKEN".into(), value: factory_board_engine::Secret("hunter2".into()) })
+        .unwrap();
+    let events = engine.dispatch(Command::StartTestCard { repo: REPO.into(), workflow: "writing".into() }).unwrap();
+    let Event::TestCardStarted { card, .. } = &events[0] else { panic!("{events:?}") };
+    let card = card.id;
+    mv(&mut engine, card, "Draft");
+    mv(&mut engine, card, "Sign off");
+
+    let events = engine.dispatch(Command::MoveCard { card, to: Phase::done(), by: Mover::Founder }).unwrap();
+
+    assert!(events.iter().any(|e| matches!(e, Event::DeliverySkipped { .. })), "{events:?}");
+    assert!(engine.state().cards.iter().find(|c| c.id == card).unwrap().phase.is_done());
+    assert!(!fakes.worktrees.commands().iter().any(|c| c.contains("publish.sh")), "no delivery command ran");
+    assert!(fakes.worktrees.command_envs().iter().all(|(_, e)| e.iter().all(|(k, v)| k != "PUBLISH_TOKEN" && v != "hunter2")));
+}

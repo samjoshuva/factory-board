@@ -665,8 +665,8 @@ const tauriEngine = {
   /** The commands the workflow file asks to run, with what is approved. */
   commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
-  approveCommands: (repo: string, phase: string, commands: string[]) =>
-    invoke("dispatch", { command: { type: "approve_commands", repo, phase, commands } }),
+  approveCommands: (repo: string, workflow: string, phase: string, commands: string[]) =>
+    invoke("dispatch", { command: { type: "approve_commands", repo, workflow, phase, commands } }),
   /** The secrets the Workflows name, and which are stored in the keychain. */
   secrets: (folder: string) => invoke<SecretStatus[]>("secrets", { folder }),
   /** Enter or replace a secret. It goes to the keychain and is never shown again. */

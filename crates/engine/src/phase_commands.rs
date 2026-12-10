@@ -1,7 +1,7 @@
 //! A phase's own commands (`commands = [...]` on a checks or deliver phase). The board runs them
 //! in the card's worktree, and only once a person has approved the exact text: a new or changed
-//! command is not approved, whatever the file says. Approval is by step type and phase name plus
-//! the command, never by anything an agent can write, and an agent never delivers.
+//! command is not approved, whatever the file says. Approval is by Workflow name, phase name and
+//! the command (an imported or renamed Workflow starts unapproved), never by anything an agent can write, and an agent never delivers.
 //!
 //! A checks phase's commands run with the project's checks (see `proving.rs`) and a failure stops
 //! the card like any failed check. A deliver phase's commands run when the person delivers (the
@@ -18,6 +18,11 @@ use crate::{BoardState, CardId, Engine, EngineError, Event, TimelineKind};
 /// A person's approval of one command in one phase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandApproval {
+    /// The Workflow the phase belongs to. A board saved before approvals named their Workflow
+    /// loads these as empty, which matches no Workflow: they apply to none until a person approves
+    /// again (the safer of the two ways to read an old approval).
+    #[serde(default)]
+    pub workflow: String,
     pub phase: String,
     pub command: String,
     pub at: u64,
@@ -40,12 +45,12 @@ pub struct PhaseCommands {
 }
 
 impl BoardState {
-    fn command_approved(&self, phase: &str, command: &str) -> bool {
-        self.command_approvals.iter().any(|a| a.phase == phase && a.command == command)
+    fn command_approved(&self, workflow: &str, phase: &str, command: &str) -> bool {
+        !workflow.is_empty() && self.command_approvals.iter().any(|a| a.workflow == workflow && a.phase == phase && a.command == command)
     }
 
-    fn unapproved_commands(&self, phase: &WorkflowPhase) -> Vec<String> {
-        phase.commands.iter().filter(|c| !self.command_approved(&phase.name, c)).cloned().collect()
+    fn unapproved_commands(&self, workflow: &str, phase: &WorkflowPhase) -> Vec<String> {
+        phase.commands.iter().filter(|c| !self.command_approved(workflow, &phase.name, c)).cloned().collect()
     }
 }
 
@@ -72,7 +77,7 @@ impl Engine {
                     commands: phase
                         .commands
                         .iter()
-                        .map(|c| CommandToApprove { command: c.clone(), approved: self.state().command_approved(&phase.name, c) })
+                        .map(|c| CommandToApprove { command: c.clone(), approved: self.state().command_approved(name, &phase.name, c) })
                         .collect(),
                 });
             }
@@ -84,31 +89,37 @@ impl Engine {
         &self,
         next: &mut BoardState,
         repo: &str,
+        workflow: &str,
         phase: &str,
         commands: &[String],
     ) -> Result<Vec<Event>, EngineError> {
         let file = self.project_workflows(repo)?;
-        let current = file.workflows.values().flat_map(|w| w.phases.iter()).any(|p| p.name == phase && p.commands == commands);
+        let current = file.workflows.get(workflow).is_some_and(|w| w.phases.iter().any(|p| p.name == phase && p.commands == commands));
         if commands.is_empty() || !current {
             return Err(EngineError::Invalid(format!(
-                "the commands of phase \"{phase}\" are not what you were shown: workflow.toml changed. Fix: reload and read them again."
+                "the commands of phase \"{phase}\" in Workflow \"{workflow}\" are not what you were shown: workflow.toml changed. Fix: reload and read them again."
             )));
         }
         let at = self.ports.clock.now_unix();
         for command in commands {
-            if !next.command_approved(phase, command) {
-                next.command_approvals.push(CommandApproval { phase: phase.to_string(), command: command.clone(), at });
+            if !next.command_approved(workflow, phase, command) {
+                next.command_approvals.push(CommandApproval {
+                    workflow: workflow.to_string(),
+                    phase: phase.to_string(),
+                    command: command.clone(),
+                    at,
+                });
             }
         }
-        Ok(vec![Event::CommandsApproved { phase: phase.to_string(), commands: commands.to_vec() }])
+        Ok(vec![Event::CommandsApproved { workflow: workflow.to_string(), phase: phase.to_string(), commands: commands.to_vec() }])
     }
 
     /// The commands of the card's checks phase, refused unless every one is approved.
     pub(crate) fn approved_phase_commands(&self, card: CardId, repo: &str) -> Result<Vec<String>, EngineError> {
-        let workflow = self.card_workflow(card, repo)?;
+        let (name, workflow) = self.card_workflow_named(card, repo)?;
         let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
         let Some(phase) = here.filter(|p| p.step == StepType::Checks) else { return Ok(vec![]) };
-        let unapproved = self.state.unapproved_commands(phase);
+        let unapproved = self.state.unapproved_commands(&name, phase);
         if unapproved.is_empty() {
             Ok(phase.commands.clone())
         } else {
@@ -124,7 +135,12 @@ impl Engine {
             return None;
         }
         let phase = next.flow_of(c)?.phases.iter().rev().find(|p| p.step == StepType::Deliver && !p.commands.is_empty())?.clone();
-        let unapproved = next.unapproved_commands(&phase);
+        let unapproved_gates = crate::merge::unapproved_gated_paths(next, card);
+        if !unapproved_gates.is_empty() {
+            return Some(crate::merge::gated_delivery_refusal(&unapproved_gates));
+        }
+        let flow_name = next.placements.get(&card).map(|p| p.workflow.clone()).unwrap_or_default();
+        let unapproved = next.unapproved_commands(&flow_name, &phase);
         if !unapproved.is_empty() {
             return Some(not_approved(&phase.name, &unapproved));
         }

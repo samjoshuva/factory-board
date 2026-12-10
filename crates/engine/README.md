@@ -113,7 +113,7 @@ The app shows `workflow_problem(repo)` before a run needs the file, and edits it
 `workflow_text_problems` and `SaveWorkflow`, which writes only a file the board can run.
 
 A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a gated path (`Gate::RuleChange`),
-so the founder approves it before the merge; no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
 ## Phases and placements (`placement.rs`)
 
@@ -721,8 +721,8 @@ of it; it refuses any other Card. The safety floor is unchanged: guard, canary a
 ## A phase's own commands (`phase_commands.rs`)
 
 A checks or deliver phase may list `commands`. The board runs them in the card's worktree and only after a person
-approved the exact text: `Command::ApproveCommands { repo, phase, commands }` records it in
-`BoardState.command_approvals` (by phase name and command), and is refused when `workflow.toml` no longer lists
+approved the exact text: `Command::ApproveCommands { repo, workflow, phase, commands }` records it in
+`BoardState.command_approvals` (by Workflow name, phase name and command; an approval saved before Workflows were named has none and applies to nothing until approved again), and is refused when `workflow.toml` no longer lists
 exactly those commands. A new or changed command is unapproved again. `Engine::command_approvals(repo)` lists every
 phase's commands with `approved`, so the app shows the exact text. A checks phase's commands run after the project's
 checks (`prepare_proving` refuses the run, naming the unapproved ones; autopilot leaves the card as Needs you), show up as
@@ -758,6 +758,6 @@ board cannot run it: the same `parse` and `not_runnable` floor as saving; or the
 `Command::ImportWorkflow { repo, text, name, without_labels }` appends the Workflow to `workflow.toml` (starting from the
 built-in file when the repo has none) and emits `WorkflowImported`. It never overwrites: a taken name (after `name`
 renames it) or a label in use (unless `without_labels`) is refused with nothing written. Commands arrive unapproved
-(`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by phase
-name and exact command, so a command a person already approved under the same phase name shows as approved. Tests:
+(`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by Workflow,
+phase and exact command, so an import never inherits an approval, not even one left by a Workflow once called the same. Tests:
 `tests/workflow_share.rs`.

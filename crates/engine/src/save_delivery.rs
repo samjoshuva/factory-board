@@ -64,6 +64,10 @@ impl Engine {
                 "card #{card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Workflow that saves to a folder."
             )));
         };
+        let unapproved = crate::merge::unapproved_gated_paths(next, card);
+        if !unapproved.is_empty() {
+            return Err(EngineError::Invalid(crate::merge::gated_delivery_refusal(&unapproved)));
+        }
         let chosen = match folder.filter(|f| !f.trim().is_empty()).or_else(|| next.delivery_folders.get(phase.as_str()).cloned()) {
             Some(f) => f,
             None => {

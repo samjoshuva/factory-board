@@ -404,7 +404,7 @@ export function createMock() {
     if (rest.length && rest[0].trim()) out.push("");
     return [...out, ...rest].join("\n");
   };
-  /** Commands a person approved, by phase and exact text: a changed command is a new one. */
+  /** Commands a person approved, by Workflow, phase and exact text: a changed command is a new one. */
   const approvedCommands = new Set<string>();
   /** Names of secrets a person stored; the mock keeps no values at all. */
   const storedSecrets = new Set<string>();
@@ -419,7 +419,7 @@ export function createMock() {
           workflow,
           phase: phase.name,
           step: phase.step,
-          commands: phase.commands.map((command) => ({ command, approved: approvedCommands.has(`${phase!.name}\n${command}`) })),
+          commands: phase.commands.map((command) => ({ command, approved: approvedCommands.has(`${workflow}\n${phase!.name}\n${command}`) })),
         });
     };
     for (const raw of text.split("\n")) {
@@ -1254,13 +1254,13 @@ export function createMock() {
       );
     },
     commandApprovals: async () => delay(commandsOf(workflowFile ?? ""), 60),
-    approveCommands: async (_repo, phase, commands) => {
-      const shown = commandsOf(workflowFile ?? "").find((p) => p.phase === phase);
+    approveCommands: async (_repo, workflow, phase, commands) => {
+      const shown = commandsOf(workflowFile ?? "").find((p) => p.workflow === workflow && p.phase === phase);
       if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
         throw new Error(`the commands of phase "${phase}" are not what you were shown: workflow.toml changed. Fix: reload and read them again.`);
       }
-      for (const c of commands) approvedCommands.add(`${phase}\n${c}`);
-      return delay([{ type: "commands_approved", phase, commands }], 60);
+      for (const c of commands) approvedCommands.add(`${workflow}\n${phase}\n${c}`);
+      return delay([{ type: "commands_approved", workflow, phase, commands }], 60);
     },
     secrets: async () => {
       const found = new Map<string, SecretStatus>();

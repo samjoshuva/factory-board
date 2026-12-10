@@ -3,6 +3,7 @@ import { Copy, Download, FileUp, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -118,11 +119,11 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2">
-            <input
+            <Input
               ref={file}
               type="file"
               accept=".toml,text/plain"
-              className="sr-only"
+              className="hidden"
               aria-label="Workflow file"
               onChange={(e) => e.target.files?.[0]?.text().then(read)}
             />
@@ -179,7 +180,7 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
               )}
               {preview.label_conflicts.length > 0 && (
                 <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" className="mt-1" checked={withoutLabels} onChange={(e) => setWithoutLabels(e.target.checked)} />
+                  <Checkbox className="mt-1" checked={withoutLabels} onCheckedChange={(v) => setWithoutLabels(v === true)} aria-label="Import without its labels" />
                   <span className={labelsClash ? "text-status-danger-fg" : ""}>
                     {preview.label_conflicts.map((c) => `Label ${c.label} is already used by ${c.workflow}`).join(". ")}. Import without its labels.
                   </span>

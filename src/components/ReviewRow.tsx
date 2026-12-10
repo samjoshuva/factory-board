@@ -152,6 +152,14 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </>
     );
   }
+  if (stage === "review" && !page.pull_request && page.gated_paths.length > 0 && !page.merge_gate_approved) {
+    // A folder save or a delivery's commands wait for the same approval as a merge.
+    return (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+        Approve gated paths
+      </Button>
+    );
+  }
   if (stage === "review" && page.save_delivery) {
     return (
       <>
