@@ -67,6 +67,9 @@ pub struct Engine {
     /// Cards already announced as needing the founder (see `recovery.rs`).
     pub(crate) notified: std::collections::BTreeSet<CardId>,
     auth: Arc<crate::auth::GithubAuthService>,
+    /// The project folder the last command named, for reading the workflow file when no command
+    /// is at hand (a sync). Not saved.
+    pub(crate) project_folder: Option<String>,
 }
 
 impl Engine {
@@ -84,7 +87,12 @@ impl Engine {
             state.github.client_id.clone(),
         ));
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None };
+        // A board saved before cards recorded their Workflow is brought up to date here; it is
+        // written back with the next change.
+        let mut migrated = engine.state.clone();
+        engine.place_cards(&mut migrated);
+        engine.state = migrated;
         engine.recover()?;
         Ok(engine)
     }
@@ -279,7 +287,8 @@ impl Engine {
     }
 
     /// Save `next`, then make it the board. A failed save leaves the board as it was.
-    pub(crate) fn commit(&mut self, next: BoardState) -> Result<(), EngineError> {
+    pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
+        self.place_cards(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
         Ok(())
@@ -354,6 +363,9 @@ impl Engine {
         command: Command,
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
+        if let Some(folder) = command.project_folder() {
+            self.project_folder = Some(folder.to_string());
+        }
         let mut events = self.dispatch_inner(command, emit)?;
         for e in self.notices() {
             emit(&e);

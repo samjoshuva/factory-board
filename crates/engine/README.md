@@ -110,6 +110,16 @@ The app shows `workflow_problem(repo)` before a run needs the file, and edits it
 A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a gated path (`Gate::RuleChange`),
 so the founder approves it before the merge; no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
+## Placements (`placement.rs`)
+
+`BoardState.placements` records, per card, its Workflow, its phase by name and step type, and `waiting` (today's
+Ready: queued at the start of Building). Read it with `Engine::placement(card)`. It sits beside the fixed `Phase`,
+which still drives behaviour, and is recomputed from it on every save (`commit`) and on load. Inbox cards take their
+Workflow from their labels (re-picked until they leave Inbox, then pinned); a repo with no `workflow.toml` uses the
+built-in "software". Names: Inbox, Planning, Building (Ready = waiting), Proving, Review, Done (Shipped).
+`BoardState.version` is 0 for a board saved before this existed; `Engine::new` fills the placements, and the next
+change saves them. Tests: `tests/placement.rs`.
+
 ## Testing rule
 
 Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `project_config`, `timeline`, `kanban`, `morning_review`, `specs`, `pending_comments`, `proof_file`) with the fakes (see `tests/scenarios.rs`). Do not

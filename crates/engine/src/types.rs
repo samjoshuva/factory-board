@@ -81,7 +81,14 @@ pub struct Card {
 /// The whole board as the UI sees it. Serialisable so the shell can pass it through unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BoardState {
+    /// Format of the saved board; absent (0) in a board saved before cards recorded a Workflow.
+    /// `Engine::new` migrates it, see `placement.rs`.
+    #[serde(default)]
+    pub version: u32,
     pub cards: Vec<Card>,
+    /// Each card's Workflow and its phase in it, by name and step type, beside the fixed phase.
+    #[serde(default)]
+    pub placements: std::collections::BTreeMap<CardId, crate::placement::Placement>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
@@ -883,4 +890,31 @@ pub enum EngineError {
     Agent(String),
     #[error("proof folder: {0}")]
     Proof(String),
+}
+
+impl Command {
+    /// The project folder this command names, if any (not the `owner/name` of `ConnectRepo`).
+    pub(crate) fn project_folder(&self) -> Option<&str> {
+        match self {
+            Command::ProposeConfig { repo }
+            | Command::ApproveConfig { repo }
+            | Command::SaveConfig { repo, .. }
+            | Command::SaveWorkflow { repo, .. }
+            | Command::StartRun { repo, .. }
+            | Command::ResumeRun { repo, .. }
+            | Command::TeardownRun { repo, .. }
+            | Command::PlanCard { repo, .. }
+            | Command::RunBuilder { repo }
+            | Command::RunProving { repo, .. }
+            | Command::OpenPullRequest { repo, .. }
+            | Command::UpdatePullRequest { repo, .. }
+            | Command::MergePullRequest { repo, .. }
+            | Command::RunRetroNow { repo }
+            | Command::Tick { repo }
+            | Command::ShipApprovedProposals { repo, .. }
+            | Command::SetAutopilot { repo, .. }
+            | Command::AutopilotTick { repo } => Some(repo),
+            _ => None,
+        }
+    }
 }
