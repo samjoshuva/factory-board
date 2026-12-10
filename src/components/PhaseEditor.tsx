@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
+import { TemplatePicker } from "@/components/TemplatePicker";
 import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 const NONE = "__none";
@@ -154,6 +155,15 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
           </div>
         </>
       )}
+      <TemplatePicker
+        text={text}
+        onAdded={(added) => {
+          onChange(added.text);
+          setPicked(added.workflow);
+          setRefusal(null);
+          setSaid(`Added the ${added.workflow} workflow.`);
+        }}
+      />
       {shown?.base && (
         <p className="text-sm text-muted-foreground">
           This Workflow takes its phases from {shown.base}. Edit {shown.base}, or change this one with an override in the text view.
