@@ -94,6 +94,22 @@ export function useActions() {
           return false;
         }
       },
+      /** Resolves with what happened: saved, files that need a yes first, or a failure. */
+      saveToFolder: async (card: number, folder: string | null, overwrite: boolean): Promise<{ saved: true } | { existing: string[] } | null> => {
+        const repo = needRepo();
+        if (!repo) return null;
+        try {
+          const events = await engine.saveToFolder(card, repo, folder, overwrite);
+          const held = events.find((e) => e.type === "save_needs_yes");
+          if (held) return { existing: held.existing ?? [] };
+          toast.success(`Saved #${card} to its folder`, { description: "What was saved, and where, is on the card." });
+          await refresh(true);
+          return { saved: true };
+        } catch (e) {
+          toast.error(`Could not save #${card}`, { description: `${message(e)} Nothing was saved; try again.` });
+          return null;
+        }
+      },
       openPullRequest: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;

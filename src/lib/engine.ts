@@ -193,6 +193,8 @@ export type TimelineKind =
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
   | { type: "delivery_skipped" }
+  | { type: "saved_to_folder" }
+  | { type: "save_held" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
   | { type: "caps_changed" }
@@ -421,6 +423,15 @@ export interface CardPage {
   task: PersonTask | null;
   /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
   test_workflow: string | null;
+  /** Set while the card waits for a person to deliver it by saving to a folder. */
+  save_delivery: SaveDelivery | null;
+}
+
+/** A delivery that saves the card's files to a folder a person chooses. */
+export interface SaveDelivery {
+  phase: string;
+  /** The folder chosen for this phase, once there is one. */
+  folder: string | null;
 }
 
 /** A phase only a person can do. Marking it done is a person's action; the agent and Autopilot never do it. */
@@ -504,6 +515,15 @@ const tauriEngine = {
    */
   mergePullRequest: (card: number, repo: string) =>
     invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
+  /**
+   * Deliver by saving the card's files to a folder (a person's click only). `folder` null uses the
+   * one chosen before. A `save_needs_yes` event lists files that would be replaced: nothing was
+   * saved; call again with `overwrite` true to replace them.
+   */
+  saveToFolder: (card: number, repo: string, folder: string | null, overwrite: boolean) =>
+    invoke<{ type: string; existing?: string[]; files?: string[] }[]>("dispatch", {
+      command: { type: "save_to_folder", card, repo, folder, overwrite },
+    }),
   /** The full text of a stored proof file, such as a check log. */
   proofBytes: (card: number, run: number, name: string) => invoke<number[] | null>("proof_bytes", { card, run, name }),
   proofText: (card: number, run: number, name: string) => invoke<string | null>("proof_text", { card, run, name }),

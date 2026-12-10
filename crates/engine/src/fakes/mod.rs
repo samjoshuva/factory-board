@@ -1005,12 +1005,27 @@ struct FakeFolderState {
     /// Folders that exist and whether each is a Git repository. Empty: any folder is a Git repo.
     projects: BTreeMap<String, bool>,
     created: Vec<String>,
+    /// Files by folder, then relative path.
+    files: BTreeMap<String, BTreeMap<String, String>>,
+    saved: usize,
 }
 
 impl FakeCardFolders {
     /// Make `project` exist, as a Git repository or not. Once any is set, unnamed folders do not exist.
     pub fn set_folder(&self, project: &str, git: bool) {
         self.inner.lock().unwrap().projects.insert(project.into(), git);
+    }
+    /// Put a file in a folder.
+    pub fn put_file(&self, folder: &str, file: &str, content: &str) {
+        self.inner.lock().unwrap().files.entry(folder.into()).or_default().insert(file.into(), content.into());
+    }
+    /// A file's content, when it is there.
+    pub fn file(&self, folder: &str, file: &str) -> Option<String> {
+        self.inner.lock().unwrap().files.get(folder).and_then(|f| f.get(file)).cloned()
+    }
+    /// How many files were copied between folders.
+    pub fn saved_count(&self) -> usize {
+        self.inner.lock().unwrap().saved
     }
     /// Card folders made, in order.
     pub fn created(&self) -> Vec<String> {
@@ -1033,6 +1048,19 @@ impl crate::ports::CardFolders for FakeCardFolders {
         if !s.created.iter().any(|f| f == folder) {
             s.created.push(folder.into());
         }
+        Ok(())
+    }
+    fn list_files(&self, folder: &str) -> Result<Vec<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().files.get(folder).map(|f| f.keys().cloned().collect()).unwrap_or_default())
+    }
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
+        Ok(self.file(folder, file).is_some())
+    }
+    fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        let content = s.files.get(from).and_then(|f| f.get(file)).cloned().unwrap_or_default();
+        s.files.entry(to.into()).or_default().insert(file.into(), content);
+        s.saved += 1;
         Ok(())
     }
 }

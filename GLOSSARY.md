@@ -49,7 +49,7 @@ A system Cards come from and report back to, such as GitHub or dpaperwork.
 _Avoid_: Integration, tracker
 
 **Deliver**:
-Work leaving the board after a person approves it: a merged pull request, a sent report, a published page. Never done by an agent.
+Work leaving the board after a person approves it: a merged pull request, files saved to a folder, a sent report, a published page. Never done by an agent.
 _Avoid_: Ship (a delivered Card ends in Done), deploy
 
 **Later**:

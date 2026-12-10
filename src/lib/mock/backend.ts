@@ -383,6 +383,8 @@ export function createMock() {
   const statusListeners = new Set<(s: AutopilotStatus) => void>();
   const needsListeners = new Set<(n: NeedsYou) => void>();
 
+  /** Files the demo "saved", by destination folder, so a second save to the same place asks first. */
+  const savedFiles = new Map<string, string[]>();
   const get = (id: number): Rec => {
     const r = recs.get(id);
     if (!r) throw new Error(`Card #${id} does not exist on this board`);
@@ -986,6 +988,32 @@ export function createMock() {
         }
       }
       return delay([{ type: "pull_request_merged" }]);
+    },
+    saveToFolder: async (card, _repo, folder, overwrite) => {
+      const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay([{ type: "delivery_skipped" }]);
+      }
+      if (!r.savesToFolder || r.card.phase !== nm("review")) {
+        throw new Error(`Card #${card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Workflow that saves to a folder.`);
+      }
+      const where = (folder ?? r.saveFolder ?? "").trim();
+      if (!where) throw new Error("No folder is chosen to save to. Fix: choose the folder you want the work saved in.");
+      if (!where.startsWith("/") || where.includes("..")) throw new Error(`${where} cannot be the destination: it is not a full folder path. Fix: choose another folder.`);
+      const files = ["post.md", "images/cover.png"];
+      const taken = savedFiles.get(where) ?? [];
+      const existing = files.filter((f) => taken.includes(f));
+      if (existing.length > 0 && !overwrite) {
+        log(r, { type: "save_held" }, `Nothing was saved to ${where}: ${existing.join(", ")} would be replaced. Say yes to replace them.`);
+        return delay([{ type: "save_needs_yes", existing }]);
+      }
+      savedFiles.set(where, files);
+      r.saveFolder = where;
+      log(r, { type: "saved_to_folder" }, `Saved ${files.length} file(s) to ${where}: ${files.join(", ")}`);
+      place(r, "shipped", "idle");
+      return delay([{ type: "saved_to_folder", files }]);
     },
     proofBytes: async () => delay(null, 10),
     proofText: async (_card, _run, name) => delay(`$ ${name}\n(demo data: the full log is not stored)`, 10),

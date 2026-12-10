@@ -61,6 +61,8 @@ const KIND_LABEL: Record<string, string> = {
   pull_request_warning: "PR warning",
   merge_gate_approved: "Gate approved",
   pull_request_merged: "Merged",
+  saved_to_folder: "Saved to folder",
+  save_held: "Save held",
   merge_refused: "Merge refused",
   changes_requested: "Changes asked",
   caps_changed: "Cap changed",

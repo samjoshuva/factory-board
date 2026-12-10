@@ -24,6 +24,49 @@ impl CardFolders for FsCardFolders {
         std::fs::create_dir_all(folder)
             .map_err(|e| EngineError::Invalid(format!("could not make the folder {folder}: {e}")))
     }
+
+    fn list_files(&self, folder: &str) -> Result<Vec<String>, EngineError> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+            for entry in std::fs::read_dir(dir)? {
+                let entry = entry?;
+                if entry.file_name() == ".git" {
+                    continue;
+                }
+                let path = entry.path();
+                // A link is not followed: the board copies the Card's own files only.
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    walk(root, &path, out)?;
+                } else if kind.is_file() {
+                    let rel = path.strip_prefix(root).unwrap_or(&path);
+                    out.push(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
+                }
+            }
+            Ok(())
+        }
+        let root = Path::new(folder);
+        let mut out = vec![];
+        if root.is_dir() {
+            walk(root, root, &mut out).map_err(|e| EngineError::Invalid(format!("could not read the folder {folder}: {e}")))?;
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
+        Ok(Path::new(folder).join(file).symlink_metadata().is_ok())
+    }
+
+    fn copy_file(&self, from: &str, to: &str, file: &str) -> Result<(), EngineError> {
+        let target = Path::new(to).join(file);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| EngineError::Invalid(format!("could not make the folder {}: {e}", parent.display())))?;
+        }
+        std::fs::copy(Path::new(from).join(file), &target)
+            .map_err(|e| EngineError::Invalid(format!("could not save {file} to {to}: {e}")))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -45,5 +88,23 @@ mod tests {
         assert!(Path::new(&card).is_dir());
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(format!("{p}-cards")).unwrap();
+    }
+
+    #[test]
+    fn files_are_listed_relative_and_copied_with_their_folders() {
+        let dir = std::env::temp_dir().join(format!("fb-save-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir_all(from.join("img")).unwrap();
+        std::fs::create_dir_all(from.join(".git")).unwrap();
+        std::fs::write(from.join("post.md"), "hi").unwrap();
+        std::fs::write(from.join("img/a.png"), "png").unwrap();
+        std::fs::write(from.join(".git/HEAD"), "x").unwrap();
+        let (f, t) = (from.to_str().unwrap(), to.to_str().unwrap());
+        assert_eq!(FsCardFolders.list_files(f).unwrap(), ["img/a.png", "post.md"]);
+        assert_eq!(FsCardFolders.list_files(t).unwrap(), Vec::<String>::new());
+        FsCardFolders.copy_file(f, t, "img/a.png").unwrap();
+        assert!(FsCardFolders.has_file(t, "img/a.png").unwrap());
+        assert!(!FsCardFolders.has_file(t, "post.md").unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

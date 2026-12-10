@@ -64,6 +64,7 @@ pub struct PhaseOverride {
     pub checklist: Option<String>,
     pub project_checks: Option<bool>,
     pub pull_request: Option<bool>,
+    pub save_to_folder: Option<bool>,
     pub tools: Option<Vec<String>>,
     pub proof: Option<Vec<String>>,
     pub wait: Option<bool>,
@@ -81,6 +82,7 @@ impl PhaseOverride {
         set(&mut phase.commands, &self.commands);
         set(&mut phase.project_checks, &self.project_checks);
         set(&mut phase.pull_request, &self.pull_request);
+        set(&mut phase.save_to_folder, &self.save_to_folder);
         set(&mut phase.tools, &self.tools);
         set(&mut phase.proof, &self.proof);
         for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.checklist, &self.checklist)] {
@@ -113,6 +115,7 @@ impl WorkflowPhase {
         check("checklist", self.checklist != base.checklist);
         check("project_checks", self.project_checks != base.project_checks);
         check("pull_request", self.pull_request != base.pull_request);
+        check("save_to_folder", self.save_to_folder != base.save_to_folder);
         check("tools", self.tools != base.tools);
         check("proof", self.proof != base.proof);
         check("wait", self.wait != base.wait);
@@ -163,6 +166,9 @@ pub struct WorkflowPhase {
     /// Deliver: open and merge a pull request.
     #[serde(default)]
     pub pull_request: bool,
+    /// Deliver: save the Card's files to a folder a person chooses. No account, no password.
+    #[serde(default)]
+    pub save_to_folder: bool,
     /// Agent: connected tools it may use. Reading is allowed; a write still asks.
     #[serde(default)]
     pub tools: Vec<String>,
@@ -374,8 +380,11 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     if checks && phase.commands.is_empty() && phase.checklist.is_none() && !phase.project_checks {
         no("there is nothing to check. Fix: add commands, a checklist or project_checks = true.");
     }
-    if deliver && phase.pull_request == !phase.commands.is_empty() {
-        no("a delivery is either pull_request = true or commands, one of the two.");
+    if !deliver && phase.save_to_folder {
+        no("save_to_folder belongs to a deliver step.");
+    }
+    if deliver && [phase.pull_request, !phase.commands.is_empty(), phase.save_to_folder].iter().filter(|x| **x).count() != 1 {
+        no("a delivery is one of pull_request = true, commands or save_to_folder = true.");
     }
     if phase.wait == Some(false) && matches!(phase.step, StepType::Approval | StepType::Deliver | StepType::Task) {
         no("this step always waits for a person. Fix: remove wait = false.");

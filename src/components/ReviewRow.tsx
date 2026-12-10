@@ -1,11 +1,11 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useState } from "react";
-import { ArrowDown, ArrowUp, GitMerge, GripVertical, Hand } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderDown, GitMerge, GripVertical, Hand } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
-import { GateNotice, MergeConfirm, NoteDecision, SendAnywayConfirm } from "@/components/Decisions";
+import { GateNotice, MergeConfirm, NoteDecision, SaveToFolderConfirm, SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { useBoard, type Stage } from "@/lib/board";
 import { openCard } from "@/lib/route";
@@ -69,6 +69,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   const stage = useBoard().stage(card);
   const [busy, setBusy] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
@@ -148,6 +149,17 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
           Merge #{page.pull_request.number}
         </Button>
         <MergeConfirm open={mergeOpen} onOpenChange={setMergeOpen} page={page} />
+      </>
+    );
+  }
+  if (stage === "review" && page.save_delivery) {
+    return (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => setSaveOpen(true)}>
+          <FolderDown aria-hidden />
+          Save to folder
+        </Button>
+        <SaveToFolderConfirm open={saveOpen} onOpenChange={setSaveOpen} page={page} />
       </>
     );
   }

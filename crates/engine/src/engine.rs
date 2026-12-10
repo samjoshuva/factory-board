@@ -348,6 +348,7 @@ impl Engine {
             workflow_update: self.workflow_update(c),
             task: self.person_task(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
+            save_delivery: self.save_delivery_of(c),
         })
     }
 
@@ -598,6 +599,8 @@ impl Engine {
                 };
                 let refusal = if by == Mover::Agent {
                     self.agent_refusal(next, &c, &dest)
+                } else if hold == Some(Hold::Delivery) && self.saves_to_folder(next, &c) {
+                    Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string())
                 } else if hold == Some(Hold::Delivery) && has_pr {
                     Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
                 } else if delivery.is_some() {
@@ -788,11 +791,13 @@ impl Engine {
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
             Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
             Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
-            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. }
+            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. } | Command::SaveToFolder { card, .. }
                 if next.test_cards.contains_key(&card) =>
             {
                 self.skip_delivery(next, card)
             }
+            Command::ChooseDestination { phase, folder } => self.choose_destination(next, &phase, &folder),
+            Command::SaveToFolder { card, repo, folder, overwrite } => self.save_to_folder(next, card, &repo, folder, overwrite),
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
             Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),

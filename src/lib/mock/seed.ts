@@ -32,6 +32,9 @@ export interface Rec {
   workflowUpdate?: WorkflowUpdate | null;
   /** Set on a test Card: the Workflow it tries. */
   testWorkflow?: string | null;
+  /** Its delivery saves to a folder; `saveFolder` is the one a person chose, if any. */
+  savesToFolder?: boolean;
+  saveFolder?: string | null;
   carries: number[];
   parent: number | null;
 }
@@ -327,6 +330,13 @@ export function seedBoard(now: number): Seed {
     }),
   );
   recs.push(
+    rec(card(21, "ticket", "review", "idle", "Launch post for the newsletter", ago(1, 2)), {
+      savesToFolder: true,
+      criteria: [crit(1, "The post is under 600 words", "proved", "https://example.com/proof/21/count.txt")],
+      timeline: [entry(ago(1, 2), { type: "captured" }, "Captured: Launch post for the newsletter")],
+    }),
+  );
+  recs.push(
     rec(card(14, "review", "review", "idle", "Pull request #14: Onboarding polish", ago(0, 9)), {
       carries: [13],
       pr: {
@@ -521,7 +531,7 @@ export function seedBoard(now: number): Seed {
     }),
   );
 
-  return { recs, readyOrder: [6, 10], nextId: 21 };
+  return { recs, readyOrder: [6, 10], nextId: 22 };
 }
 
 /** The shape a card page needs, built from one record. */
@@ -542,5 +552,6 @@ export function pageOf(r: Rec): CardPage {
     workflow_update: r.workflowUpdate ?? null,
     task: null,
     test_workflow: r.testWorkflow ?? null,
+    save_delivery: r.savesToFolder && r.card.phase === "Review" ? { phase: "Save", folder: r.saveFolder ?? null } : null,
   };
 }
