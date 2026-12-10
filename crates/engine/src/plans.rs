@@ -493,6 +493,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         next: &mut BoardState,
         card: CardId,
         proof_kinds: Vec<ProofKind>,
+        by: Mover,
     ) -> Result<Vec<Event>, EngineError> {
         let invalid = EngineError::Invalid;
         let found = next
@@ -544,14 +545,18 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             c.kind = CardKind::Ticket;
             c.status = Status::Idle;
         }
-        self.record(next, card, TimelineKind::PlanApproved, "You approved the ticket as written, with no plan");
+        let approved = match by {
+            Mover::Founder => "You approved the ticket as written, with no plan",
+            Mover::Agent => "Taken as written, with no plan: the issue is labelled ready-for-agent",
+        };
+        self.record(next, card, TimelineKind::PlanApproved, approved);
         self.record(
             next,
             card,
-            TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by: Mover::Founder },
+            TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by },
             format!("Moved from {from} to {}", to.phase),
         );
-        Ok(vec![Event::PlanApproved { card }, Event::CardMoved { card, from, to: to.phase, by: Mover::Founder }])
+        Ok(vec![Event::PlanApproved { card }, Event::CardMoved { card, from, to: to.phase, by }])
     }
 
     /// Make the Tickets an approved split proposes, as sub-issues of the card.

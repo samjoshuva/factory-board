@@ -225,6 +225,14 @@ impl Worktrees for GitWorktrees {
         std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
             .map_err(|e| err(format!("could not create the worktrees folder: {e}")))?;
         let path_s = path.to_string_lossy().to_string();
+        // A run the app lost may have left its worktree behind, unrecorded: use it again.
+        let _ = git(repo, &["worktree", "prune"]);
+        if Path::new(&path_s).join(".git").exists() {
+            let head = git(&path_s, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+            if head.status.success() && String::from_utf8_lossy(&head.stdout).trim() == branch {
+                return Ok(WorktreeInfo { path: path_s, branch });
+            }
+        }
         // A branch left from an earlier run is reused instead of failing.
         let exists = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])?
             .status
@@ -540,6 +548,27 @@ mod tests {
         run(&repo, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
         let info = GitWorktrees.create(&repo, 2, "develop").unwrap();
         assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "unpushed");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_worktree_left_by_a_lost_run_is_used_again_and_a_deleted_one_is_remade() {
+        let root = std::env::temp_dir().join(format!("fb-reuse-{}-{}", std::process::id(), nanos()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let repo = repo.to_string_lossy().into_owned();
+        let run = |c: &str| assert!(shell(&repo, c, &test_env()).unwrap().status.success(), "{c}");
+        run("git init -q -b main && git config user.email t@t.test && git config user.name t && git commit -q --allow-empty -m a");
+
+        let first = GitWorktrees.create(&repo, 5, "main").unwrap();
+        std::fs::write(Path::new(&first.path).join("wip"), "half done").unwrap();
+        // The app closed before recording it: the folder and its work are still there.
+        assert_eq!(GitWorktrees.create(&repo, 5, "main").unwrap().path, first.path);
+        assert!(Path::new(&first.path).join("wip").exists());
+
+        // Someone deleted the folder by hand: git still lists it, which must not block.
+        std::fs::remove_dir_all(&first.path).unwrap();
+        assert!(Path::new(&GitWorktrees.create(&repo, 5, "main").unwrap().path).join(".git").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -576,3 +576,88 @@ fn checks_run_sandboxed_unless_the_project_file_names_them() {
     assert!(sandbox.deny_read.iter().any(|p| p == "~/Library/Keychains"), "{sandbox:?}");
     assert!(of("docker build .").is_none());
 }
+
+const OPEN_PR: &str = "\n[autopilot]\nopen_pull_request = true\n";
+const BUILD_READY: &str = "\n[autopilot]\nbuild_ready_issues = true\nopen_pull_request = true\n";
+
+fn ready_issue(fakes: &Fakes, id: u64, body: &str) {
+    let mut state = fakes.store.saved.lock().unwrap();
+    state.cards.push(card(id, Phase::inbox(), Status::Idle, CardKind::Idea));
+    state.github.issues.entry(id).or_default().body = body.into();
+    state.github.issue_labels.insert(id, vec!["ready-for-agent".into()]);
+}
+
+#[test]
+fn told_to_open_the_pull_request_it_goes_on_from_a_passed_proving_and_leaves_the_merge() {
+    let fakes = Fakes::new();
+    board(&fakes, &format!("{}{OPEN_PR}", toml(1, 2, "")), vec![]);
+    ready_card(&fakes, 7, CRITERIA);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+
+    tick(&mut engine);
+
+    assert_eq!(fakes.github.pull_requests().len(), 1);
+    assert_eq!(at(&engine, 7), (Phase::new("Review"), Status::Idle));
+    // Nothing was approved for the founder: the criterion stays unproved and is named.
+    assert!(engine.timeline(7).iter().all(|e| e.kind != TimelineKind::UnprovedApproved));
+    assert!(autopilot_lines(&engine, 7).iter().any(|l| l.contains("Criteria 1 are not proved")));
+    tick(&mut engine);
+    assert_eq!(fakes.github.pull_requests().len(), 1);
+}
+
+#[test]
+fn a_ready_for_agent_issue_goes_all_the_way_to_a_draft_pull_request() {
+    let fakes = Fakes::new();
+    board(&fakes, &format!("{}{BUILD_READY}", toml(1, 2, "")), vec![]);
+    ready_issue(&fakes, 3, CRITERIA);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    on(&mut engine);
+
+    tick(&mut engine);
+
+    assert_eq!(fakes.github.pull_requests().len(), 1);
+    assert_eq!(at(&engine, 3), (Phase::new("Review"), Status::Idle));
+    assert!(autopilot_lines(&engine, 3).iter().any(|l| l.contains("ready-for-agent")));
+}
+
+#[test]
+fn a_ready_issue_is_left_alone_unless_the_project_file_says_so_or_without_criteria() {
+    for (extra, body) in [("", CRITERIA), (BUILD_READY, NO_CRITERIA)] {
+        let fakes = Fakes::new();
+        board(&fakes, &format!("{}{extra}", toml(1, 2, "")), vec![]);
+        ready_issue(&fakes, 3, body);
+        let mut engine = Engine::new(fakes.ports(100)).unwrap();
+        on(&mut engine);
+
+        tick(&mut engine);
+
+        assert_eq!(at(&engine, 3), (Phase::inbox(), Status::Idle));
+        assert!(fakes.agent.requests.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_run_the_app_lost_by_closing_is_picked_up_again() {
+    let fakes = Fakes::new();
+    board(&fakes, &toml(1, 2, ""), vec![]);
+    ready_card(&fakes, 1, NO_CRITERIA);
+    {
+        // As saved when the app quits mid-run.
+        let mut state = fakes.store.saved.lock().unwrap();
+        let c = state.cards.iter_mut().find(|c| c.id == 1).unwrap();
+        c.waiting = false;
+        c.status = Status::Running;
+        state.waiting_order.clear();
+        state.runs.entry(1).or_default().state = RunState::Running;
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Failed));
+    on(&mut engine);
+
+    tick(&mut engine);
+
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 1);
+    assert!(autopilot_lines(&engine, 1).iter().any(|l| l.contains("picked this up again")));
+    assert_eq!(at(&engine, 1).0, Phase::new("Proving"));
+}

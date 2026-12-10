@@ -16,6 +16,12 @@ export function writeConnection(slug: string, folder: string) {
   writePref(REPO_KEY, folder.trim());
 }
 
+/** Take the folder the board already works in, when this window has none saved (a new build, a
+ *  cleared web view), so it does not ask to connect a repo the board is running. */
+export function adoptRepoFolder(folder: string | null | undefined) {
+  if (folder?.trim() && !readRepoFolder()) writePref(REPO_KEY, folder.trim());
+}
+
 /** The last connected repo as `owner/name`; empty when none is saved. */
 export function readRepoSlug(): string {
   return (readPref(SLUG_KEY) ?? "").trim();

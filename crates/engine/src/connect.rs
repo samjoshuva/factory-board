@@ -167,6 +167,9 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
         list(&auth)
     ));
     t.push_str("[limits]\nconcurrency = 1\nretries = 2\n\n");
+    t.push_str("# How far autopilot goes on its own. Merging always stays yours.\n");
+    t.push_str("[autopilot]\n# Build an issue labelled ready-for-agent with acceptance criteria, with no plan to approve.\nbuild_ready_issues = false\n");
+    t.push_str("# When Proving passes, open the draft pull request without waiting for you.\nopen_pull_request = false\n\n");
     t.push_str(&format!("[instructions]\nfiles = {}\n", list(&rules)));
 
     config::parse(&t).map_err(|p| EngineError::Invalid(config::describe(&p)))?;

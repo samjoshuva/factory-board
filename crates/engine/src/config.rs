@@ -29,6 +29,22 @@ pub struct ProjectConfig {
     pub instructions: InstructionsSection,
     #[serde(default)]
     pub sandbox: SandboxSection,
+    #[serde(default)]
+    pub autopilot: AutopilotSection,
+}
+
+/// How far autopilot goes on its own in this project. Everything is off unless the file says so,
+/// and merging always stays the founder's.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutopilotSection {
+    /// An issue labelled `ready-for-agent` with acceptance criteria is built as written, with no
+    /// plan to approve. Labelling it is the founder's planning.
+    #[serde(default)]
+    pub build_ready_issues: bool,
+    /// When Proving passes, send the card to review and open the draft pull request.
+    #[serde(default)]
+    pub open_pull_request: bool,
 }
 
 /// What the project's commands may reach beyond the sandbox's defaults.

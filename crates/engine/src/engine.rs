@@ -951,7 +951,7 @@ impl Engine {
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
-            Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds),
+            Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds, Mover::Founder),
             Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();

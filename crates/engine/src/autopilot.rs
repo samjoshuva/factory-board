@@ -7,10 +7,16 @@
 //! - resume a card sent back from Proving, so the failure text reaches the agent (retries are
 //!   already bounded by `[limits] retries`),
 //! - move a cleanly built card Building to Proving (an agent edge) and run Proving,
-//! - open the draft pull request after the founder's `SendToReview`.
+//! - open the draft pull request after the founder's `SendToReview`,
+//! - pick up a card whose run the app lost by closing, up to the same number of tries.
 //!
-//! What it never does: approve a plan, send to review, merge, approve a gate or an outward
-//! action, move a card back, or retry a failed run. When Proving passes it stops and marks the
+//! Two things it does only when `[autopilot]` in the project file says so: take an issue labelled
+//! `ready-for-agent` with acceptance criteria as written (`build_ready_issues`), and send a card
+//! whose Proving passed to review so the draft pull request opens (`open_pull_request`).
+//!
+//! What it never does: approve a plan, merge, approve a gate or an outward action, move a card
+//! back, or retry a run that failed on its own. Unless told to open the pull request, when
+//! Proving passes it stops and marks the
 //! card Needs you ("ready to send to review"). Every step is a timeline entry naming who did it and
 //! why, and an `AutopilotActed` event.
 //!
@@ -24,12 +30,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::placement::Stage;
+use crate::workflow::StepType;
 use crate::plans::{has_open_blocker, issue_closed, ordered_waiting};
-use crate::recovery::needs_you_reason;
+use crate::recovery::{needs_you_reason, RECOVERED_TEXT};
 use crate::{
     BoardState, Card, CardId, CardKind, Command, Engine, EngineError, Event, Mover, Phase, PlanReport, PlanState,
     PreparedPlan, PreparedProving, PreparedRun, ProvingReport, RunReport, RunState, Status, TimelineKind,
 };
+
+/// The issue label that says the founder has done the planning.
+const READY_LABEL: &str = "ready-for-agent";
 
 /// How many times a step may fail before autopilot gives up on it and asks the founder.
 const MAX_TRIES: u32 = 3;
@@ -380,6 +390,16 @@ impl Engine {
         let cards: Vec<Card> = cards.into_iter().filter(|c| !issue_closed(&self.state, c.id)).collect();
         let stage = |c: &Card| self.state.stage_of(c);
 
+        // 0. Runs the app lost by closing: put the card back to work.
+        for c in cards.iter().filter(|c| c.status == Status::Failed && self.lost_by_closing(c.id)) {
+            if self.tries_spent(c.id, "recover") || pass.done.contains(&(c.id, "recover")) {
+                continue;
+            }
+            pass.done.insert((c.id, "recover"));
+            self.recover_card(pass, c.id)?;
+            return Ok(Pick::Again);
+        }
+
         // 1. After the founder's send to review: open the draft pull request.
         for c in cards.iter().filter(|c| stage(c) == Stage::Review && matches!(c.kind, CardKind::Idea | CardKind::Ticket)) {
             if !self.todo(pass, c, "open_pr") || crate::pr::pull_request_of(&self.state, c.id).is_some() {
@@ -416,6 +436,8 @@ impl Engine {
                     if self.agent_refusal(&self.state, c, &next).is_none() {
                         let what = format!("moved this to {} because Proving passed", next.phase);
                         self.move_card(pass, c.id, next.phase, "advanced", &what)?;
+                    } else if config.autopilot.open_pull_request && self.review_ends_in_pull_request(c, &next) {
+                        self.send_passed_to_review(pass, c.id)?;
                     } else {
                         self.mark_ready(pass, c.id)?;
                     }
@@ -435,6 +457,15 @@ impl Engine {
         // 3. Building cards that are idle: resume after a failed proving, or move a finished build on.
         for c in cards.iter().filter(|c| stage(c) == Stage::Build) {
             let run = self.state.runs.get(&c.id);
+            let lost = run.is_some_and(|r| r.state == RunState::Failed && r.reason.as_deref() == Some(RECOVERED_TEXT));
+            if lost && !c.waiting && self.todo(pass, c, "restart") {
+                if slots == 0 {
+                    continue;
+                }
+                pass.done.insert((c.id, "restart"));
+                let resume = run.is_some_and(|r| r.worktree.is_some() && r.session_id.is_some());
+                return self.start_build(pass, c.id, resume);
+            }
             let feedback = self.state.proving.get(&c.id).is_some_and(|p| p.feedback.is_some());
             let rework = run.is_some_and(|r| r.rework);
             if (feedback || rework) && self.todo(pass, c, "rebuild") {
@@ -461,6 +492,18 @@ impl Engine {
                     );
                     self.stop_for_founder(pass, c.id, "build_done", text)?;
                 }
+                return Ok(Pick::Again);
+            }
+        }
+
+        // 3b. Issues the founder marked ready: take them as written, so they queue for the builder.
+        if config.autopilot.build_ready_issues {
+            for c in cards.iter().filter(|c| self.marked_ready(c) && stage(c) == Stage::Inbox) {
+                if !self.todo(pass, c, "take") {
+                    continue;
+                }
+                pass.done.insert((c.id, "take"));
+                self.take_as_written(pass, c.id)?;
                 return Ok(Pick::Again);
             }
         }
@@ -499,6 +542,99 @@ impl Engine {
             }
         }
         Ok(Pick::Nothing)
+    }
+
+    /// Whether the card's last run, planning or proving was cut off by the app closing.
+    fn lost_by_closing(&self, card: CardId) -> bool {
+        self.state
+            .timelines
+            .get(&card)
+            .and_then(|t| t.iter().rev().find(|e| e.kind != TimelineKind::Autopilot))
+            .is_some_and(|e| e.kind == TimelineKind::Recovered)
+    }
+
+    fn recover_card(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        *next.autopilot.tries.entry(step_key(card, "recover")).or_default() += 1;
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Idle;
+        }
+        self.note_in(&mut next, pass, card, "recovered", "Autopilot picked this up again: the app closed while it ran.".into());
+        self.commit(next)?;
+        pass.events.extend(self.notices());
+        Ok(())
+    }
+
+    /// An open, unplanned issue labelled ready-for-agent that has acceptance criteria and nothing
+    /// in its way.
+    fn marked_ready(&self, c: &Card) -> bool {
+        matches!(c.kind, CardKind::Idea | CardKind::Ticket)
+            && !self.state.plans.contains_key(&c.id)
+            && !has_open_blocker(&self.state, c.id)
+            && self.label_conflict(c.id).is_none()
+            && self.state.github.issue_labels.get(&c.id).is_some_and(|l| l.iter().any(|l| l.eq_ignore_ascii_case(READY_LABEL)))
+            && self.state.github.issues.get(&c.id).is_some_and(|m| !crate::engine::parse_criteria(&m.body).is_empty())
+    }
+
+    fn take_as_written(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        let events = self.approve_as_written(&mut next, card, vec![], Mover::Agent)?;
+        pass.events.extend(events);
+        self.note_in(
+            &mut next,
+            pass,
+            card,
+            "taken",
+            "Autopilot queued this for the builder: the issue is labelled ready-for-agent and has acceptance criteria.".into(),
+        );
+        self.commit(next)?;
+        Ok(())
+    }
+
+    /// Whether `next` is an approval phase whose delivery is a pull request.
+    fn review_ends_in_pull_request(&self, c: &Card, next: &crate::placement::Dest) -> bool {
+        let Some(flow) = self.state.flow_of(c) else { return false };
+        let Some(at) = flow.phases.iter().position(|p| p.name == next.phase.as_str()) else { return false };
+        flow.phases[at].step == StepType::Approval && flow.phases.get(at + 1).is_some_and(|p| p.pull_request)
+    }
+
+    /// Send a card whose Proving passed to review. Nothing is approved on the founder's behalf:
+    /// unproved criteria stay unproved and the pull request lists them as such.
+    fn send_passed_to_review(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<(), EngineError> {
+        let mut next = self.state.clone();
+        let Some(found) = next.cards.iter().find(|c| c.id == card).cloned() else { return Ok(()) };
+        let to = next.next_dest(&found);
+        let from = found.phase.clone();
+        next.put_card(card, &to);
+        if let Some(record) = next.proving.get_mut(&card) {
+            record.retries_used = 0;
+            record.stopped = None;
+        }
+        let open = crate::proving::unproved_criteria(&next, card);
+        let unproved = if open.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Criteria {} are not proved; check them before you merge.",
+                open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+            )
+        };
+        self.record(
+            &mut next,
+            card,
+            TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by: Mover::Agent },
+            format!("Moved from {from} to {}", to.phase),
+        );
+        self.note_in(
+            &mut next,
+            pass,
+            card,
+            "sent_to_review",
+            format!("Autopilot sent this to review because Proving passed and the project file says to open the pull request.{unproved}"),
+        );
+        pass.events.push(Event::CardMoved { card, from, to: to.phase, by: Mover::Agent });
+        self.commit(next)?;
+        Ok(())
     }
 
     /// Whether autopilot may still do `step` for an idle card in this pass.
@@ -613,7 +749,7 @@ impl Engine {
                 });
                 if let Some((review, tickets)) = review {
                     let text = format!(
-                        "Autopilot opened the draft pull request #{review} because you sent this to review. The board opens it (never the agent) as a draft; merging stays yours."
+                        "Autopilot opened the draft pull request #{review} for the card in review. The board opens it (never the agent) as a draft; merging stays yours."
                     );
                     for t in &tickets {
                         self.note_in(&mut next, pass, *t, "opened_pull_request", text.clone());

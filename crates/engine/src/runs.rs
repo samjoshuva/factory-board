@@ -397,6 +397,10 @@ impl Engine {
                 Some(run) if found.waiting => {
                     resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
                 }
+                // The app closed before the agent had a session: carry on in the same worktree.
+                Some(run) if run.session_id.is_none() && run.reason.as_deref() == Some(crate::recovery::RECOVERED_TEXT) => {
+                    resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
+                }
                 Some(_) => {
                     return Err(invalid(format!(
                         "card #{card} already has a worktree. Fix: resume the run, or tear it down first."

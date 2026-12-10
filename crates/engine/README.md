@@ -642,8 +642,25 @@ One pass does, in this order, only what agents and the board may already do:
 - Tickets in Planning with no plan (or a denied one) get a plan drafted (`PlanCard`); an Inbox Ticket goes to Planning
   first (agent edge). Ideas are never touched (the founder promotes them).
 
-It never approves a plan, sends to review, merges, approves a gate or outward action, moves a card back, or retries a
-failed run. Slots: `[limits] concurrency` minus Running cards in Building and Proving (planning has its own, the same
+Before all of that, a card whose run, planning or Proving the app lost by closing (`TimelineKind::Recovered`) is put
+back to work, at most three times per card. A build resumes its session, or starts again in the same worktree when it
+closed before the agent had one.
+
+Two settings in the project file, both off by default, let it go further:
+
+```toml
+[autopilot]
+build_ready_issues = true  # an issue labelled ready-for-agent with acceptance criteria is built as written
+open_pull_request = true   # when Proving passes, send to review and open the draft pull request
+```
+
+`build_ready_issues` takes an Inbox card as `ApproveAsWritten` would, with the move and the timeline saying the board
+did it. `open_pull_request` applies only where the approval phase is followed by a delivery with `pull_request = true`;
+unproved criteria are not approved for the founder and the pull request lists them. The approval phase itself and the
+merge stay the founder's.
+
+It never approves a plan, merges, approves a gate or outward action, moves a card back, or retries a run that failed
+on its own. Without `open_pull_request` it never sends to review. Slots: `[limits] concurrency` minus Running cards in Building and Proving (planning has its own, the same
 size). Retries are the existing `[limits] retries`; they are what stops a failing card, and the pass never repeats a
 step for a card (a card gets each step at most once per pass), so it cannot loop. A step that errors is counted per card
 and step; after three tries autopilot gives up, writes why on the timeline and leaves the card Needs you.

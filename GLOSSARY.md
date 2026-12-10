@@ -102,5 +102,5 @@ One change a Retro suggests. It names exactly one target (a rules-file entry, a 
 _Avoid_: Suggestion, recommendation
 
 **Autopilot**:
-A project-level switch, off by default. While on, the board does the steps agents and the board may already do (plan, build, prove, open the draft pull request) and stops at every Gate. Each step is on the card's timeline with who did it and why.
+A project-level switch, off by default. While on, the board does the steps agents and the board may already do (plan, build, prove, open the draft pull request) and stops at every Gate. The project file may let it do two more: take an issue labelled ready-for-agent as written, and open the draft pull request when Proving passes without waiting to be told. Merging is never its. Each step is on the card's timeline with who did it and why.
 _Avoid_: Auto mode, automation

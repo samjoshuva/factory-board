@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useBoard } from "@/lib/board";
+import { adoptRepoFolder } from "@/lib/repoFolder";
 import { autopilot, isDemo, onAutopilotStatus, onNeedsYou, type AutopilotStatus } from "@/lib/engine";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { openCard } from "@/lib/route";
@@ -48,6 +49,7 @@ export function AutopilotProvider({ children }: { children: React.ReactNode }) {
     last.current = sig;
     setStatus(next);
     setError(null);
+    adoptRepoFolder(next.repo);
   }, []);
 
   const reload = useCallback(async () => {
