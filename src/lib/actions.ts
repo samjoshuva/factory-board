@@ -133,6 +133,22 @@ export function useActions() {
       },
       approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
         attempt(() => engine.approveAsWritten(card, proofKinds), { title: `#${card} is Ready`, description: "It is built from the ticket as written." }, `Could not approve #${card}`, "Try again, or plan it."),
+      /** One after the other, so Ready keeps the order given. A refusal does not stop the rest. */
+      approveManyAsWritten: async (cards: number[]) => {
+        const failed: string[] = [];
+        for (const card of cards) {
+          try {
+            await engine.approveAsWritten(card, []);
+          } catch (e) {
+            failed.push(`#${card}: ${message(e)}`);
+          }
+        }
+        const done = cards.length - failed.length;
+        if (done > 0) toast.success(`${done} ${done === 1 ? "ticket is" : "tickets are"} Ready`, { description: "Each is built from the ticket as written." });
+        if (failed.length > 0) toast.error(`Could not approve ${failed.length}`, { description: failed.join(" ") });
+        await refresh(true);
+        return failed.length === 0;
+      },
       requestChanges: (card: number, note: string) =>
         attempt(() => engine.requestChanges(card, note), { title: "Sent back to Building", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
       setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>

@@ -111,6 +111,7 @@ pub fn run() {
             commands::board::board_state,
             commands::board::morning_review,
             commands::board::specs,
+            commands::board::as_written_candidates,
             commands::board::kanban,
             commands::board::timeline,
             commands::board::card_page,

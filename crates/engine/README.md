@@ -298,6 +298,7 @@ semantics here come from the Claude Code documentation, not from a run.
 - As written: `ApproveAsWritten { card, proof_kinds }` takes a Ticket (or an Idea) with acceptance criteria from
   Inbox or Planning to Ready with no planning run. The issue is the build's whole prompt; no criterion is linked to
   a Proof, so the founder judges each one at review.
+  `engine.as_written_candidates()` lists every card it would accept now, for approving several at once.
 - `ApprovePlan` stores it as approved and moves the card to Ready (bottom of the order). `DenyPlan { note }`
   keeps it in Planning, idle; the next `PlanCard` prompt carries every note. Planning to Ready by `MoveCard`
   is refused for the founder too unless the plan is approved (the plan approval gate).

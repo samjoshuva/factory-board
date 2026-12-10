@@ -723,6 +723,14 @@ export function createMock() {
         });
       return delay(clone(out), 100);
     },
+    asWrittenCandidates: async () => {
+      const out = [...recs.values()]
+        .filter((r) => (r.card.phase === "inbox" || r.card.phase === "planning") && (r.card.kind === "idea" || r.card.kind === "ticket"))
+        .filter((r) => r.card.status !== "running" && r.criteria.length > 0)
+        .map((r) => ({ id: r.card.id, title: r.card.title, criteria: r.criteria.length, has_plan: r.plan?.state === "proposed" }))
+        .sort((a, b) => a.id - b.id);
+      return delay(out, 40);
+    },
     promoteToTicket: async (card, criteria) => {
       const r = get(card);
       r.card.kind = "ticket";

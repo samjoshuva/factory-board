@@ -6,7 +6,7 @@ use crate::ConfigFile;
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
-    BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress, CriterionState,
+    AsWrittenCandidate, BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress, CriterionState,
     EngineError, Event, GateDecision, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
     PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
@@ -256,6 +256,25 @@ impl Engine {
 
     /// Progress of every Spec: shipped (closed or in Shipped) of total child cards.
     /// Specs are not cards in a column; this is how a client shows them.
+    /// Every card `ApproveAsWritten` would accept now, lowest number first.
+    pub fn as_written_candidates(&self) -> Vec<AsWrittenCandidate> {
+        let mut out: Vec<AsWrittenCandidate> = self
+            .state
+            .cards
+            .iter()
+            .filter(|c| matches!(c.phase, Phase::Inbox | Phase::Planning))
+            .filter(|c| matches!(c.kind, CardKind::Idea | CardKind::Ticket) && c.status != Status::Running)
+            .filter_map(|c| {
+                let body = self.state.github.issues.get(&c.id).map(|m| m.body.as_str()).unwrap_or("");
+                let criteria = parse_criteria(body).len();
+                let has_plan = self.state.plans.get(&c.id).is_some_and(|p| p.state == PlanState::Proposed);
+                (criteria > 0).then(|| AsWrittenCandidate { id: c.id, title: c.title.clone(), criteria, has_plan })
+            })
+            .collect();
+        out.sort_by_key(|c| c.id);
+        out
+    }
+
     pub fn specs(&self) -> Vec<SpecProgress> {
         let issues = &self.state.github.issues;
         self.state

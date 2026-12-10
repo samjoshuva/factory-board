@@ -46,6 +46,16 @@ pub enum CardKind {
     Retro,
 }
 
+/// A card that could be approved as written: it has acceptance criteria and waits for a plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsWrittenCandidate {
+    pub id: CardId,
+    pub title: String,
+    pub criteria: usize,
+    /// A drafted plan is waiting for the founder; approving as written would drop it.
+    pub has_plan: bool,
+}
+
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecProgress {

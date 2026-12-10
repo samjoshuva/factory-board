@@ -1,7 +1,7 @@
 //! `dispatch` and the engine's read accessors.
 
 use factory_board_engine::{
-    Activity, BoardState, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
+    Activity, AsWrittenCandidate, BoardState, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
 };
 use tauri::{AppHandle, State};
 
@@ -30,6 +30,11 @@ pub fn morning_review(engine: State<AppEngine>) -> MorningReview {
 #[tauri::command(async)]
 pub fn specs(engine: State<AppEngine>) -> Vec<SpecProgress> {
     engine.lock().specs()
+}
+
+#[tauri::command(async)]
+pub fn as_written_candidates(engine: State<AppEngine>) -> Vec<AsWrittenCandidate> {
+    engine.lock().as_written_candidates()
 }
 
 #[tauri::command(async)]

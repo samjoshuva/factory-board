@@ -137,6 +137,15 @@ export interface ProvingRecord {
 }
 
 export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
+/** A card with acceptance criteria still waiting for a plan. */
+export interface AsWrittenCandidate {
+  id: number;
+  title: string;
+  criteria: number;
+  /** A drafted plan is waiting; approving as written drops it. */
+  has_plan: boolean;
+}
+
 export type PlanState = "proposed" | "approved" | "denied";
 
 /** Which Proof settles one acceptance criterion; `none` means no automatic proof can. */
@@ -379,6 +388,8 @@ const tauriEngine = {
   moveCard: (card: number, to: Phase) =>
     invoke("dispatch", { command: { type: "move_card", card, to, by: "founder" } }),
   specs: () => invoke<SpecProgress[]>("specs"),
+  /** Cards that `approveAsWritten` would accept now. */
+  asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
   captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),

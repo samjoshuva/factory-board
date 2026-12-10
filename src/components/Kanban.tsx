@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { Button } from "@/components/ui/button";
 import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
 import { PHASE_LABEL, useBoard } from "@/lib/board";
@@ -180,6 +181,7 @@ export function Kanban() {
           </IconButton>
         )}
         <span className="flex-1" />
+        <BuildAsWritten />
         <span
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs tabular-nums",

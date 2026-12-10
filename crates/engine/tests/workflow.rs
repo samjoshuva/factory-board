@@ -152,6 +152,18 @@ fn a_planning_run_may_look_things_up_on_github_and_nothing_more() {
 }
 
 #[test]
+fn complete_tickets_are_listed_for_approval_as_written_until_approved() {
+    let (_fakes, mut engine) = ticket_in_planning();
+    let listed = engine.as_written_candidates();
+    assert_eq!(listed.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1]);
+    assert!(listed[0].criteria > 0 && !listed[0].has_plan);
+
+    engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).unwrap();
+
+    assert!(engine.as_written_candidates().is_empty());
+}
+
+#[test]
 fn a_new_plan_is_told_the_old_one_the_notes_and_the_comments() {
     let (fakes, mut engine) = ticket_in_planning();
     engine.dispatch(Command::AddComment { card: 1, text: "Use CSV, not JSON".into() }).unwrap();

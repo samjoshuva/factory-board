@@ -1,3 +1,4 @@
+import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { Fragment, useMemo, useState } from "react";
 import { Hammer, Plug, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -111,6 +112,7 @@ export function MorningReview() {
             ))
           )}
         </div>
+        <BuildAsWritten />
         <AutopilotSwitch />
         <CaptureBox className="w-full sm:w-72" />
         <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
