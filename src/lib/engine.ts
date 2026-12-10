@@ -93,6 +93,8 @@ export interface PhaseSummary {
   waits: boolean;
   /** Where a failure goes; null means it stops and asks. */
   on_fail: { back_to: string; retries: number | null } | null;
+  /** Settings that differ from the Workflow's base (names as in the file); empty without a base. */
+  changed: string[];
 }
 
 export interface WorkflowSummary {
@@ -100,6 +102,8 @@ export interface WorkflowSummary {
   /** The Workflow a card takes when no label picks another. */
   is_default: boolean;
   labels: string[];
+  /** The Workflow this one is based on; `phases` is the combined result. */
+  base: string | null;
   phases: PhaseSummary[];
 }
 

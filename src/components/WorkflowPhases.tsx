@@ -70,6 +70,11 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
       )}
       {shown && (
         <>
+          {shown.base && (
+            <p className="text-sm text-muted-foreground">
+              Based on {shown.base}. Phases marked Differs change a setting of the base.
+            </p>
+          )}
           {shown.labels.length > 0 && (
             <p className="text-sm text-muted-foreground">Cards labelled {shown.labels.join(", ")} take this Workflow.</p>
           )}
@@ -84,7 +89,14 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
               <li key={p.name} className="flex items-start gap-3 rounded-md border bg-card px-3 py-2">
                 <span className="mt-0.5 w-5 shrink-0 font-mono text-xs text-muted-foreground">{i + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{p.name}</p>
+                  <p className="text-sm font-medium">
+                    {p.name}
+                    {p.changed.length > 0 && (
+                      <span className="ml-2 font-mono text-xs uppercase tracking-wide text-status-info-fg">
+                        Differs: {p.changed.join(", ")}
+                      </span>
+                    )}
+                  </p>
                   <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</p>
                 </div>
                 <div className="flex flex-col items-end gap-1 text-xs text-muted-foreground">
