@@ -51,7 +51,7 @@ function refusal(events: EngineEvent[]): void {
 }
 
 /** What a Workflow phase does; Inbox and Done have none. */
-export type StepType = "agent" | "checks" | "approval" | "deliver";
+export type StepType = "agent" | "checks" | "approval" | "task" | "deliver";
 
 export interface KanbanColumn {
   /** The Workflow's name for the phase; "Inbox" first and "Done" last. */
@@ -163,6 +163,7 @@ export interface ConfigDraft {
 export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable";
 export type TimelineKind =
   | { type: "moved"; from: Phase; to: Phase; by: Mover }
+  | { type: "task_done"; phase: Phase }
   | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string }
   | { type: "captured" }
   | { type: "imported" }
@@ -416,8 +417,16 @@ export interface CardPage {
   retro: RetroRecord | null;
   /** A newer version of the card's Workflow exists than the one it started with. */
   workflow_update: WorkflowUpdate | null;
+  /** The person's task the card waits on, with the phase's instructions. */
+  task: PersonTask | null;
   /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
   test_workflow: string | null;
+}
+
+/** A phase only a person can do. Marking it done is a person's action; the agent and Autopilot never do it. */
+export interface PersonTask {
+  phase: Phase;
+  instructions: string;
 }
 
 /** An offer to move a started card to the current version of its Workflow. */
@@ -458,6 +467,8 @@ const tauriEngine = {
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  /** Mark the person's task a card waits on as done; the card moves on. */
+  completeTask: (card: number) => invoke("dispatch", { command: { type: "complete_task", card } }),
   /** Move a started card to the current version of its Workflow. */
   useCurrentWorkflow: (card: number) => invoke("dispatch", { command: { type: "use_current_workflow", card } }),
   /** Take a Ticket with acceptance criteria to Ready with no planning run. */

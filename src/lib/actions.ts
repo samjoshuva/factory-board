@@ -48,6 +48,8 @@ export function useActions() {
       needRepo,
       approvePlan: (card: number) =>
         attempt(() => engine.approvePlan(card), { title: `Plan approved for #${card}`, description: "The card is Ready to build." }, `Could not approve the plan for #${card}`, "Nothing changed; try again."),
+      completeTask: (card: number) =>
+        attempt(() => engine.completeTask(card), { title: `Task done for #${card}`, description: "The card moved on." }, `Could not mark the task done for #${card}`, "Nothing changed; try again."),
       startTestCard: (repo: string, workflow: string) =>
         attempt(() => engine.startTestCard(repo, workflow), { title: `Test Card started for ${workflow}`, description: "It is in the Inbox. Nothing it does is delivered." }, "Could not start a test Card", "Nothing changed; try again."),
       removeTestCard: async (card: number) => {

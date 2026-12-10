@@ -47,6 +47,7 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
     return `Approval pending. ${gate}${page.pending_approval.action}`;
   }
   if (page.plan?.state === "proposed" && stage === "planning") return "Plan waiting for your approval.";
+  if (page.task) return page.task.instructions || `A task for you in ${page.task.phase}.`;
   if (page.retro) {
     const open = page.retro.proposals.filter((p) => p.state === "proposed").length;
     return open > 0 ? `${open} ${open === 1 ? "proposal" : "proposals"} waiting for your decision.` : "Report ready.";
@@ -100,6 +101,13 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
           Deny with a note
         </Button>
       </>
+    );
+  }
+  if (page.task) {
+    return (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.completeTask(card.id))}>
+        Mark done
+      </Button>
     );
   }
   if (card.kind === "retro" && card.status === "needs_you") {

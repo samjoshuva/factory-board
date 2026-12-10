@@ -115,6 +115,7 @@ export function createMock() {
   const DOCS_COLUMNS: { name: string; step: StepType | null; plan: boolean; phase: string }[] = [
     { name: "Inbox", step: null, plan: false, phase: "Inbox" },
     { name: "Draft", step: "agent", plan: false, phase: "Draft" },
+    { name: "Legal check", step: "task", plan: false, phase: "Legal check" },
     { name: "Sign off", step: "approval", plan: false, phase: "Sign off" },
     { name: "Done", step: null, plan: false, phase: "Done" },
   ];
@@ -131,6 +132,7 @@ export function createMock() {
       '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
     const docs =
       '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\n\n' +
+      '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
       '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
     return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
   };
@@ -168,7 +170,7 @@ export function createMock() {
         if (kv[1] === "name") phase.name = kv[2].replace(/"/g, "");
         if (kv[1] === "step") {
           phase.step = kv[2].replace(/"/g, "") as StepType;
-          phase.waits ||= phase.step === "approval" || phase.step === "deliver";
+          phase.waits ||= phase.step === "approval" || phase.step === "deliver" || phase.step === "task";
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
         if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
@@ -210,7 +212,7 @@ export function createMock() {
         p.changed = Object.keys(o.keys);
         if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
         if (o.keys.wait) p.waits = o.keys.wait === "true";
-        if (p.step === "approval" || p.step === "deliver") p.waits = true;
+        if (p.step === "approval" || p.step === "deliver" || p.step === "task") p.waits = true;
       }
     };
     for (const w of found.values()) resolve(w, []);
@@ -242,6 +244,7 @@ export function createMock() {
     agent: ["name", "skill", "prompt", "wait"],
     checks: ["name", "return_to", "retries"],
     approval: ["name"],
+    task: ["name", "prompt"],
     deliver: ["name"],
   };
   /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
@@ -424,6 +427,9 @@ export function createMock() {
     drafting.card.phase = "Draft";
     const review = create({ title: "Edit the pricing page copy", kind: "idea", status: "idle", phase: "inbox" });
     review.card.phase = "Sign off";
+    const legal = create({ title: "Review the pricing terms", kind: "idea", status: "idle", phase: "inbox" });
+    legal.card.phase = "Legal check";
+    docsCards.add(legal.card.id);
     const both = create({ title: "Tidy the changelog", kind: "idea", status: "idle", phase: "inbox" });
     [writing, drafting, review].forEach((r) => docsCards.add(r.card.id));
     conflictCards.add(both.card.id);
@@ -448,6 +454,8 @@ export function createMock() {
     tick += 1;
   }, 7000);
 
+  /** A docs card sitting in the person's task phase: the agent and Autopilot never move it on. */
+  const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
   const review = (): MorningReview => {
     const all = cards();
     const taken = new Set<number>();
@@ -456,7 +464,7 @@ export function createMock() {
       list.forEach((c) => taken.add(c.id));
       return list;
     };
-    const needs_you = pick((c) => c.status === "needs_you");
+    const needs_you = pick((c) => c.status === "needs_you" || taskOf(c) !== null);
     const failed = pick((c) => c.status === "failed");
     const inbox_ideas = pick((c) => ph(c) === "inbox" && c.kind === "idea" && c.status === "idle");
     const ready = readyOrder.map((id) => recs.get(id)!.card).filter((c) => !taken.has(c.id) && ph(c) === "ready");
@@ -786,6 +794,15 @@ export function createMock() {
       log(r, { type: "plan_approved" }, `You approved the plan. The card is waiting in ${nm("building")}.`);
       return delay(undefined);
     },
+    completeTask: async (card) => {
+      const r = get(card);
+      const task = taskOf(r.card);
+      if (!task) throw new Error(`Card #${card} is not in a person's task. Fix: only a card waiting on a task can be marked done.`);
+      const to = "Sign off";
+      r.card.phase = to;
+      log(r, { type: "task_done", phase: task.phase }, `You marked the task in ${task.phase} done. Moved to ${to}.`);
+      return delay(undefined, 60);
+    },
     useCurrentWorkflow: async (card) => {
       const r = get(card);
       const update = r.workflowUpdate;
@@ -975,6 +992,7 @@ export function createMock() {
     cardPage: async (card) => {
       const r = get(card);
       const page: CardPage = pageOf(r);
+      page.task = taskOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       return delay(clone(page), 110);
     },
@@ -1100,7 +1118,7 @@ export function createMock() {
               cards: mine.filter((c) => (c.phase === "Done" ? i === DOCS_COLUMNS.length - 1 : c.phase === def.phase)),
               waiting: [],
             })),
-            need_you: all.filter((c) => c.status === "needs_you").length,
+            need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
             conflicts,
           } satisfies Kanban),
           120,

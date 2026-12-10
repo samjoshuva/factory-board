@@ -139,6 +139,11 @@ run is going). A pinned version that no longer passes `workflow::holds_floor` is
 cards are placed, so an old version cannot loosen the safety floor. Tests: `tests/pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 
+A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is the instructions. A card in it is Idle, listed in
+`morning_review().needs_you` and counted in `Kanban.need_you`, and `CardPage.task` carries the phase and instructions. Only
+`CompleteTask { card }` (a person) moves it on, recording `TimelineKind::TaskDone`; the agent's moves out of it are refused and
+Autopilot lists it as held, never completing it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
+
 Holds (`approval.rs`) are by step type: delivery (approval to Done), send to review (into an approval phase), plan
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.

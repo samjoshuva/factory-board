@@ -11,6 +11,7 @@ export const STEP_LABEL: Record<StepType, string> = {
   agent: "Agent run",
   checks: "Checks and proof",
   approval: "Approval",
+  task: "A person's task",
   deliver: "Deliver",
 };
 

@@ -46,6 +46,8 @@ pub(crate) enum Stage {
     Prove,
     /// In an approval phase.
     Review,
+    /// In a person's task phase.
+    Task,
     /// After the last phase.
     Done,
     /// In a phase its Workflow no longer has.
@@ -115,6 +117,7 @@ impl BoardState {
             StepType::Agent => Stage::Build,
             StepType::Checks => Stage::Prove,
             StepType::Approval => Stage::Review,
+            StepType::Task => Stage::Task,
             StepType::Deliver => Stage::Done,
         }
     }
@@ -339,6 +342,15 @@ impl Engine {
     /// A phase as a person reads it: its name.
     pub(crate) fn phase_label(&self, phase: &Phase) -> String {
         phase.to_string()
+    }
+
+    /// The person's task the card waits on, with the phase's instructions; None outside a task phase.
+    pub(crate) fn person_task(&self, card: &Card) -> Option<crate::types::PersonTask> {
+        if self.state.stage_of(card) != Stage::Task {
+            return None;
+        }
+        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
+        Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: phase.prompt.clone().unwrap_or_default() })
     }
 
     /// The newer version of a started card's Workflow, with the phase the card would land in.

@@ -28,6 +28,7 @@ const STEP_LABEL: Record<StepType, string> = {
   agent: "Agent",
   checks: "Checks",
   approval: "Approval",
+  task: "Task",
   deliver: "Deliver",
 };
 
