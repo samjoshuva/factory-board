@@ -52,7 +52,7 @@ impl Engine {
         let next = state.next_dest(card);
         let back = state.back_dest(card);
         let along = (to.phase == next.phase && !to.phase.is_done()) || back.as_ref().is_some_and(|b| b.phase == to.phase);
-        let waits = matches!(from, Stage::Review | Stage::Task) || state.leaves_waiting(card) || from == Stage::Plan;
+        let waits = matches!(from, Stage::Review | Stage::Task | Stage::Wait) || state.leaves_waiting(card) || from == Stage::Plan;
         let allowed = starts || (along && !card.waiting && !waits && to_step != Some(StepType::Approval));
         if allowed {
             return None;

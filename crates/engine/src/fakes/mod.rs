@@ -1036,6 +1036,11 @@ impl FakeCardFolders {
     pub fn content(&self, folder: &str) -> String {
         self.inner.lock().unwrap().content.get(folder).cloned().unwrap_or_default()
     }
+
+    /// Make `file` appear in `folder`.
+    pub fn add_file(&self, folder: &str, file: &str) {
+        self.inner.lock().unwrap().files.insert((folder.into(), file.into()), Vec::new());
+    }
     /// Card folders made, in order.
     pub fn created(&self) -> Vec<String> {
         self.inner.lock().unwrap().created.clone()
@@ -1088,6 +1093,10 @@ impl crate::ports::CardFolders for FakeCardFolders {
             .ok_or_else(|| EngineError::Invalid(format!("there is no version {id}")))?;
         s.content.insert(folder.into(), text);
         Ok(())
+    }
+
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
+        Ok(self.inner.lock().unwrap().files.contains_key(&(folder.to_string(), file.to_string())))
     }
 }
 

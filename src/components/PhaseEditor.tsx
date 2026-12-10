@@ -259,6 +259,11 @@ function PhaseRow({
           <TextField multiline label={`Instructions of ${p.name}`} value={p.prompt ?? ""} onCommit={(v) => onChange({ field: "prompt", value: v || null })} />
         </Field>
       )}
+      {offers("file") && (
+        <Field label="File that ends the wait">
+          <TextField label={`File that ends ${p.name}`} value={p.file ?? ""} onCommit={(v) => onChange({ field: "file", value: v || null })} />
+        </Field>
+      )}
       {offers("wait") && (
         <div className="flex items-center gap-2">
           <Switch id={`wait-${index}`} checked={p.waits} onCheckedChange={(v) => onChange({ field: "wait", value: v })} aria-label={`${p.name} waits for a person`} />

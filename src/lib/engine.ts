@@ -51,7 +51,7 @@ function refusal(events: EngineEvent[]): void {
 }
 
 /** What a Workflow phase does; Inbox and Done have none. */
-export type StepType = "agent" | "checks" | "approval" | "task" | "deliver";
+export type StepType = "agent" | "checks" | "approval" | "task" | "wait" | "deliver";
 
 export interface KanbanColumn {
   /** The Workflow's name for the phase; "Inbox" first and "Done" last. */
@@ -59,6 +59,8 @@ export interface KanbanColumn {
   step: StepType | null;
   /** The phase drafts a plan that a person approves before the card moves on. */
   plan: boolean;
+  /** A wait phase: what it waits for, in words. */
+  waiting_for?: string | null;
   phase: Phase;
   /** Cards in the column; the waiting ones come last, in start order. */
   cards: Card[];
@@ -95,6 +97,8 @@ export interface PhaseSummary {
   on_fail: { back_to: string; retries: number | null } | null;
   skill?: string | null;
   prompt?: string | null;
+  /** The file a wait phase ends on. */
+  file?: string | null;
   /** The settings the editor offers: only what this Step type uses. */
   editable?: PhaseField[];
   /** What is wrong with this phase, in plain words. */
@@ -103,13 +107,14 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "prompt" | "wait" | "return_to" | "retries";
+export type PhaseField = "name" | "skill" | "prompt" | "file" | "wait" | "return_to" | "retries";
 
 /** One change to one phase, applied to the file's text by the engine. */
 export type PhaseChange =
   | { field: "name"; value: string }
   | { field: "skill"; value: string | null }
   | { field: "prompt"; value: string | null }
+  | { field: "file"; value: string | null }
   | { field: "wait"; value: boolean }
   | { field: "return_to"; value: string | null }
   | { field: "retries"; value: number | null };
@@ -205,6 +210,7 @@ export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable
 export type TimelineKind =
   | { type: "moved"; from: Phase; to: Phase; by: Mover }
   | { type: "task_done"; phase: Phase }
+  | { type: "wait_ended"; phase: Phase; file: string | null }
   | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string }
   | { type: "captured" }
   | { type: "imported" }
@@ -468,6 +474,8 @@ export interface CardPage {
   versions: FolderVersion[];
   /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
   proof_files: PhaseProofFile[];
+  /** What the card waits for in a wait phase. */
+  waiting_for: WaitingFor | null;
 }
 
 /** One kept version of a Card's folder (a project without Git). */
@@ -488,6 +496,13 @@ export interface PhaseProofFile {
   /** What the file says (cut at 64 KB); null when missing. */
   text: string | null;
   truncated: boolean;
+}
+
+/** What a card in a wait phase waits for. A person can end the wait; a file in the card's folder ends it too. */
+export interface WaitingFor {
+  phase: Phase;
+  description: string;
+  file: string | null;
 }
 
 /** A phase only a person can do. Marking it done is a person's action; the agent and Autopilot never do it. */
@@ -536,6 +551,8 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
   /** Mark the person's task a card waits on as done; the card moves on. */
   completeTask: (card: number) => invoke("dispatch", { command: { type: "complete_task", card } }),
+  /** End the wait a card is in; the card moves on. */
+  completeWait: (card: number) => invoke("dispatch", { command: { type: "complete_wait", card } }),
   /** Move a started card to the current version of its Workflow. */
   useCurrentWorkflow: (card: number) => invoke("dispatch", { command: { type: "use_current_workflow", card } }),
   /** Take a Ticket with acceptance criteria to Ready with no planning run. */

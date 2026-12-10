@@ -548,6 +548,8 @@ pub enum TimelineKind {
     Moved { from: Phase, to: Phase, by: Mover },
     /// A person marked their task in `phase` done; the card moved on.
     TaskDone { phase: Phase },
+    /// A wait in `phase` ended; `file` is the file that appeared, none when a person marked it done.
+    WaitEnded { phase: Phase, file: Option<String> },
     /// A move that was asked for and not allowed. The card stayed in `from`.
     MoveRefused { from: Phase, to: Phase, by: Mover, reason: String },
     Captured,
@@ -640,6 +642,9 @@ pub struct KanbanColumn {
     /// The phase drafts a plan that a person approves before the card moves on.
     #[serde(default)]
     pub plan: bool,
+    /// A wait phase: what it waits for, in words.
+    #[serde(default)]
+    pub waiting_for: Option<String>,
     /// The phase this column stands for: its name.
     pub phase: Phase,
     /// Cards in the column. Those waiting to start come last, in the order they will start.
@@ -708,6 +713,9 @@ pub struct CardPage {
     /// The person's task the card waits on, with the phase's instructions.
     #[serde(default)]
     pub task: Option<PersonTask>,
+    /// What the card waits for in a wait phase.
+    #[serde(default)]
+    pub waiting_for: Option<WaitingFor>,
     /// Set on a test Card: the Workflow it was made to try. It delivers nothing.
     #[serde(default)]
     pub test_workflow: Option<String>,
@@ -731,6 +739,16 @@ pub struct PhaseProofFile {
     pub text: Option<String>,
     #[serde(default)]
     pub truncated: bool,
+}
+
+/// What a card in a wait phase is waiting for, as shown on the board and the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingFor {
+    pub phase: Phase,
+    /// What is being waited for, in the phase's own words.
+    pub description: String,
+    /// The file whose appearance in the Card's folder ends the wait, if the phase names one.
+    pub file: Option<String>,
 }
 
 /// A phase only a person can do, as shown on the card.
@@ -913,6 +931,9 @@ pub struct PhaseSummary {
     /// The instructions an agent phase adds to the card's text.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// The file a wait phase ends on.
+    #[serde(default)]
+    pub file: Option<String>,
     /// The settings the editor offers for this phase: only what its Step type uses.
     #[serde(default)]
     pub editable: Vec<PhaseField>,
@@ -932,6 +953,8 @@ pub enum PhaseField {
     Name,
     Skill,
     Prompt,
+    /// The file a wait phase ends on.
+    File,
     /// Whether a person must say so before the card leaves.
     Wait,
     /// The earlier phase a failure goes back to.
@@ -971,6 +994,7 @@ pub enum PhaseChange {
     Name(String),
     Skill(Option<String>),
     Prompt(Option<String>),
+    File(Option<String>),
     Wait(bool),
     ReturnTo(Option<String>),
     Retries(Option<u32>),
@@ -1048,6 +1072,11 @@ pub enum Command {
     DecideGate { card: CardId, decision: GateDecision },
     /// A person marks the task the card waits on done; the card moves on. Only a person does this.
     CompleteTask { card: CardId },
+    /// A person ends the wait the card is in; the card moves on. Autopilot and the agent never do.
+    CompleteWait { card: CardId },
+    /// Look in each waiting card's folder for the file its wait names; a card whose file is there
+    /// moves on. Dispatched by the shell's clock; reads folders, starts no run.
+    CheckWaits,
     /// Run the planning agent on a card in Planning (in the repo checkout, no worktree). It
     /// drafts a plan with proposed Proof kinds and PR grouping, stored on the card. A
     /// denied plan is re-planned with the founder's notes.
@@ -1189,6 +1218,8 @@ pub enum Event {
     GateBlocked { card: CardId, gate: Option<Gate>, action: String, explanation: String, approvable: bool },
     GateDecided { card: CardId, decision: GateDecision },
     TaskDone { card: CardId, phase: Phase },
+    /// A wait ended, by a person or because its file appeared.
+    WaitEnded { card: CardId, phase: Phase, by_file: bool },
     CardMoved { card: CardId, from: Phase, to: Phase, by: Mover },
     /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
     MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },

@@ -84,7 +84,11 @@ fn pull(app: &AppHandle) -> SyncSnapshot {
             publish_all(app, &events);
         }
     }
-    let engine = engine.lock();
+    let mut engine = engine.lock();
+    // Cards waiting for a file move on once it is in their folder: a quick look, no network.
+    if let Ok(events) = engine.dispatch(factory_board_engine::Command::CheckWaits) {
+        publish_all(app, &events);
+    }
     snapshot_of(&engine, false)
 }
 

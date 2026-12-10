@@ -11,6 +11,7 @@ pub fn fields_for(step: StepType) -> &'static [PhaseField] {
         StepType::Agent => &[Name, Skill, Prompt, Wait],
         StepType::Checks => &[Name, ReturnTo, Retries],
         StepType::Task => &[Name, Prompt],
+        StepType::Wait => &[Name, Prompt, File],
         StepType::Approval | StepType::Deliver => &[Name],
     }
 }
@@ -20,6 +21,7 @@ fn field_of(change: &PhaseChange) -> PhaseField {
         PhaseChange::Name(_) => PhaseField::Name,
         PhaseChange::Skill(_) => PhaseField::Skill,
         PhaseChange::Prompt(_) => PhaseField::Prompt,
+        PhaseChange::File(_) => PhaseField::File,
         PhaseChange::Wait(_) => PhaseField::Wait,
         PhaseChange::ReturnTo(_) => PhaseField::ReturnTo,
         PhaseChange::Retries(_) => PhaseField::Retries,
@@ -63,6 +65,7 @@ pub fn edit(text: &str, e: &PhaseEdit) -> Result<String, String> {
         }
         PhaseChange::Skill(v) => doc.set(&e.workflow, e.phase, "skill", text_line("skill", v))?,
         PhaseChange::Prompt(v) => doc.set(&e.workflow, e.phase, "prompt", text_line("prompt", v))?,
+        PhaseChange::File(v) => doc.set(&e.workflow, e.phase, "file", text_line("file", v))?,
         PhaseChange::Wait(on) => doc.set(&e.workflow, e.phase, "wait", on.then(|| "wait = true".to_string()))?,
         PhaseChange::ReturnTo(back) => {
             let line = back
@@ -117,6 +120,7 @@ pub fn reshape(text: &str, e: &ShapeEdit) -> Result<String, String> {
                 StepType::Checks => "New checks phase",
                 StepType::Approval => "New approval phase",
                 StepType::Task => "New task phase",
+                StepType::Wait => "New wait phase",
                 StepType::Deliver => "New delivery phase",
             };
             let name = (1..).map(|n| if n == 1 { label.to_string() } else { format!("{label} {n}") }).find(|n| !taken.contains(&n.as_str())).unwrap();

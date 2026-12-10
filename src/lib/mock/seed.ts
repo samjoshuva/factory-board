@@ -550,6 +550,7 @@ export function pageOf(r: Rec): CardPage {
     retro: r.retro,
     workflow_update: r.workflowUpdate ?? null,
     task: null,
+    waiting_for: null,
     test_workflow: r.testWorkflow ?? null,
     proof_files: r.proofFiles ?? [],
     versions: [...(r.versions ?? [])].reverse(),

@@ -66,6 +66,8 @@ export function useActions() {
         if (!repo) return false;
         return attempt(() => engine.removeTestCard(card, repo), { title: `Removed test Card #${card}`, description: "Its worktree and records are gone." }, `Could not remove test Card #${card}`, "Nothing changed; try again.");
       },
+      completeWait: (card: number) =>
+        attempt(() => engine.completeWait(card), { title: `Wait ended for #${card}`, description: "The card moved on." }, `Could not end the wait for #${card}`, "Nothing changed; try again."),
       useCurrentWorkflow: (card: number) =>
         attempt(() => engine.useCurrentWorkflow(card), { title: `Moved #${card} to the newer version`, description: "It follows the current workflow from here." }, `Could not move #${card} to the newer version`, "Nothing changed; try again."),
       denyPlan: (card: number, note: string) =>

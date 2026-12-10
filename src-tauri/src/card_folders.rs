@@ -145,6 +145,10 @@ impl CardFolders for FsCardFolders {
         }
         copy_tree(&from, dest)
     }
+
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError> {
+        Ok(Path::new(folder).join(file).is_file())
+    }
 }
 
 #[cfg(test)]

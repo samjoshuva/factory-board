@@ -35,6 +35,7 @@ const STATES: { value: CriterionState; label: string; tone: string }[] = [
 
 const KIND_LABEL: Record<string, string> = {
   moved: "Moved",
+  wait_ended: "Wait ended",
   move_refused: "Refused",
   captured: "Captured",
   imported: "Imported",
@@ -313,6 +314,38 @@ function TaskPanel({ page }: { page: Page }) {
   );
 }
 
+/** A card waiting on something from outside: what, and the button that ends the wait. */
+function WaitPanel({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const wait = page.waiting_for;
+  if (!wait) return null;
+  return (
+    <section aria-label="Waiting" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
+      <h3 className={heading}>Waiting: {wait.phase}</h3>
+      <p className="whitespace-pre-wrap text-sm">{wait.description || "Nothing was said about what this waits for."}</p>
+      {wait.file && (
+        <p className="text-xs text-muted-foreground">
+          It also ends when <span className="font-mono">{wait.file}</span> appears in this card's folder.
+        </p>
+      )}
+      <div>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await actions.completeWait(page.card.id);
+            setBusy(false);
+          }}
+        >
+          <Check /> Mark done
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 function ReworkBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
@@ -492,6 +525,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <WorkflowUpdateBanner page={page} />
         <TaskPanel page={page} />
         <PhaseProofPanel page={page} />
+        <WaitPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

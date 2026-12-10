@@ -29,6 +29,7 @@ const STEP_LABEL: Record<StepType, string> = {
   checks: "Checks",
   approval: "Approval",
   task: "Task",
+  wait: "Wait",
   deliver: "Deliver",
 };
 
@@ -307,6 +308,12 @@ export function Kanban() {
                       <span className="tabular-nums">{col.cards.length}</span>
                     </h2>
                     <p className={cn("-mt-1 mb-2 px-1 text-xs", kindMeta.head)}>{step ? `${kindMeta.label}, ${step.toLowerCase()}` : kindMeta.label}</p>
+                    {col.waiting_for && (
+                      <p className="-mt-1 mb-2 flex items-start gap-1 px-1 text-xs text-muted-foreground">
+                        <Hourglass className="mt-0.5 size-3 shrink-0" aria-hidden />
+                        <span>Waiting for: {col.waiting_for}</span>
+                      </p>
+                    )}
                     {empty ? (
                       <p className="rounded-md border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">
                         Drop here to move to {col.name}

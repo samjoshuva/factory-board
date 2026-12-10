@@ -48,6 +48,8 @@ pub(crate) enum Stage {
     Review,
     /// In a person's task phase.
     Task,
+    /// In a wait phase: for a person to mark it done, or a file to appear.
+    Wait,
     /// After the last phase.
     Done,
     /// In a phase its Workflow no longer has.
@@ -118,6 +120,7 @@ impl BoardState {
             StepType::Checks => Stage::Prove,
             StepType::Approval => Stage::Review,
             StepType::Task => Stage::Task,
+            StepType::Wait => Stage::Wait,
             StepType::Deliver => Stage::Done,
         }
     }
@@ -256,6 +259,8 @@ pub(crate) struct ColumnDef {
     pub name: String,
     pub step: Option<StepType>,
     pub plan: bool,
+    /// A wait phase: what it waits for.
+    pub waiting_for: Option<String>,
 }
 
 impl Engine {
@@ -291,13 +296,14 @@ impl Engine {
             .or_else(|| self.default_flow());
         let phases = flow.map(|w| w.phases.clone()).unwrap_or_default();
         let plan = file_plan(flow);
-        let mut out = vec![ColumnDef { name: Phase::INBOX.into(), step: None, plan: false }];
+        let mut out = vec![ColumnDef { name: Phase::INBOX.into(), step: None, plan: false, waiting_for: None }];
         out.extend(phases.iter().enumerate().map(|(i, p)| ColumnDef {
             name: p.name.clone(),
             step: Some(p.step),
             plan: plan && i == 0,
+            waiting_for: (p.step == StepType::Wait).then(|| wait_words(p)),
         }));
-        out.push(ColumnDef { name: Phase::DONE.into(), step: None, plan: false });
+        out.push(ColumnDef { name: Phase::DONE.into(), step: None, plan: false, waiting_for: None });
         out
     }
 
@@ -351,6 +357,19 @@ impl Engine {
         }
         let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
         Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: phase.prompt.clone().unwrap_or_default() })
+    }
+
+    /// What the card in a wait phase waits for; None outside one.
+    pub(crate) fn waiting_for(&self, card: &Card) -> Option<crate::types::WaitingFor> {
+        if self.state.stage_of(card) != Stage::Wait {
+            return None;
+        }
+        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
+        Some(crate::types::WaitingFor {
+            phase: card.phase.clone(),
+            description: wait_words(phase),
+            file: phase.file.clone(),
+        })
     }
 
     /// The newer version of a started card's Workflow, with the phase the card would land in.
@@ -538,5 +557,14 @@ impl Engine {
             }
         }
         state.version = BOARD_VERSION;
+    }
+}
+
+/// What a wait phase waits for, in words: its own description, else the file it names.
+pub(crate) fn wait_words(phase: &crate::workflow::WorkflowPhase) -> String {
+    match (phase.prompt.as_deref().filter(|p| !p.trim().is_empty()), phase.file.as_deref()) {
+        (Some(p), _) => p.to_string(),
+        (None, Some(f)) => format!("The file {f} to appear."),
+        (None, None) => String::new(),
     }
 }

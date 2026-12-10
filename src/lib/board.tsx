@@ -8,7 +8,7 @@ import { engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type Mor
  * What a card is doing, by its phase's step type: the Workflow names the phases, the board decides
  * what each kind of phase lets a person do. Mirrors the engine's `Stage`.
  */
-export type Stage = "inbox" | "planning" | "waiting" | "building" | "proving" | "review" | "task" | "done";
+export type Stage = "inbox" | "planning" | "waiting" | "building" | "proving" | "review" | "task" | "wait" | "done";
 
 /** The stage of a card, from the board's columns (the engine says which column is which step). */
 export function stageIn(columns: KanbanColumn[] | undefined, card: Card): Stage {
@@ -24,6 +24,8 @@ export function stageIn(columns: KanbanColumn[] | undefined, card: Card): Stage 
       return "review";
     case "task":
       return "task";
+    case "wait":
+      return "wait";
     default:
       return "inbox";
   }

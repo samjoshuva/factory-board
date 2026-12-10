@@ -116,10 +116,12 @@ export function createMock() {
   const demoWorkflows = new URLSearchParams(location.search).get("demo") === "workflows";
   const docsCards = new Set<number>();
   const conflictCards = new Set<number>();
-  const DOCS_COLUMNS: { name: string; step: StepType | null; plan: boolean; phase: string }[] = [
+  const WAIT_WORDS = "The March bank statement.";
+  const DOCS_COLUMNS: { name: string; step: StepType | null; plan: boolean; phase: string; waiting_for?: string }[] = [
     { name: "Inbox", step: null, plan: false, phase: "Inbox" },
     { name: "Draft", step: "agent", plan: false, phase: "Draft" },
     { name: "Legal check", step: "task", plan: false, phase: "Legal check" },
+    { name: "Bank statement", step: "wait", plan: false, phase: "Bank statement", waiting_for: WAIT_WORDS },
     { name: "Sign off", step: "approval", plan: false, phase: "Sign off" },
     { name: "Done", step: null, plan: false, phase: "Done" },
   ];
@@ -158,6 +160,7 @@ export function createMock() {
     const docs =
       '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\n\n' +
       '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
+      '[[workflows.docs.phases]]\nname = "Bank statement"\nstep = "wait"\nprompt = "The March bank statement."\nfile = "statement.pdf"\n\n' +
       '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
     return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
   };
@@ -204,11 +207,12 @@ export function createMock() {
         if (kv[1] === "name") phase.name = kv[2].replace(/"/g, "");
         if (kv[1] === "step") {
           phase.step = kv[2].replace(/"/g, "") as StepType;
-          phase.waits ||= phase.step === "approval" || phase.step === "deliver" || phase.step === "task";
+          phase.waits ||= phase.step === "approval" || phase.step === "deliver" || phase.step === "task" || phase.step === "wait";
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
         if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "file") phase.file = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "on_fail") {
           const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
@@ -249,7 +253,7 @@ export function createMock() {
         p.changed = Object.keys(o.keys);
         if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
         if (o.keys.wait) p.waits = o.keys.wait === "true";
-        if (p.step === "approval" || p.step === "deliver" || p.step === "task") p.waits = true;
+        if (p.step === "approval" || p.step === "deliver" || p.step === "task" || p.step === "wait") p.waits = true;
       }
     };
     for (const w of found.values()) resolve(w, []);
@@ -291,6 +295,7 @@ export function createMock() {
     checks: ["name", "return_to", "retries"],
     approval: ["name"],
     task: ["name", "prompt"],
+    wait: ["name", "prompt", "file"],
     deliver: ["name"],
   };
   /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
@@ -334,6 +339,7 @@ export function createMock() {
         break;
       }
       case "skill":
+      case "file":
       case "prompt":
         set(change.field, change.value?.trim() ? `${change.field} = ${q(change.value.trim())}` : null);
         break;
@@ -371,7 +377,7 @@ export function createMock() {
     if (change.change === "add") {
       const at = change.at ?? (w.phases[count - 1]?.step === "deliver" ? count - 1 : count);
       if (at > count) throw new Error(`workflow "${workflow}" has no position ${at + 1}.`);
-      const label = { agent: "New agent phase", checks: "New checks phase", approval: "New approval phase", task: "New task phase", deliver: "New delivery phase" }[change.step];
+      const label = { agent: "New agent phase", checks: "New checks phase", approval: "New approval phase", task: "New task phase", wait: "New wait phase", deliver: "New delivery phase" }[change.step];
       let name = label;
       for (let n = 2; w.phases.some((p) => p.name === name); n++) name = `${label} ${n}`;
       const extra = change.step === "checks" ? ["project_checks = true"] : change.step === "deliver" ? ["pull_request = true"] : [];
@@ -520,6 +526,9 @@ export function createMock() {
     const legal = create({ title: "Review the pricing terms", kind: "idea", status: "idle", phase: "inbox" });
     legal.card.phase = "Legal check";
     docsCards.add(legal.card.id);
+    const statement = create({ title: "Close the March books", kind: "idea", status: "idle", phase: "inbox" });
+    statement.card.phase = "Bank statement";
+    docsCards.add(statement.card.id);
     const both = create({ title: "Tidy the changelog", kind: "idea", status: "idle", phase: "inbox" });
     [writing, drafting, review].forEach((r) => docsCards.add(r.card.id));
     conflictCards.add(both.card.id);
@@ -546,6 +555,8 @@ export function createMock() {
 
   /** A docs card sitting in the person's task phase: the agent and Autopilot never move it on. */
   const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
+  /** A docs card in the wait phase: it waits for a file or a person, and no run starts. */
+  const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
   const review = (): MorningReview => {
     const all = cards();
     const taken = new Set<number>();
@@ -893,9 +904,18 @@ export function createMock() {
       const r = get(card);
       const task = taskOf(r.card);
       if (!task) throw new Error(`Card #${card} is not in a person's task. Fix: only a card waiting on a task can be marked done.`);
-      const to = "Sign off";
+      const to = "Bank statement";
       r.card.phase = to;
       log(r, { type: "task_done", phase: task.phase }, `You marked the task in ${task.phase} done. Moved to ${to}.`);
+      return delay(undefined, 60);
+    },
+    completeWait: async (card) => {
+      const r = get(card);
+      const wait = waitOf(r.card);
+      if (!wait) throw new Error(`Card #${card} is not in a wait. Fix: only a card waiting on something can be marked done.`);
+      const to = "Sign off";
+      r.card.phase = to;
+      log(r, { type: "wait_ended", phase: wait.phase, file: null }, `You marked the wait in ${wait.phase} done. Moved to ${to}.`);
       return delay(undefined, 60);
     },
     useCurrentWorkflow: async (card) => {
@@ -1102,6 +1122,7 @@ export function createMock() {
       const r = get(card);
       const page: CardPage = pageOf(r);
       page.task = taskOf(r.card);
+      page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       return delay(clone(page), 110);
     },

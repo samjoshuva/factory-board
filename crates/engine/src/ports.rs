@@ -176,6 +176,8 @@ pub trait CardFolders: Send + Sync {
     fn versions(&self, folder: &str) -> Result<Vec<crate::FolderVersion>, EngineError>;
     /// Make the folder hold what version `id` held. Deletes no version.
     fn restore(&self, folder: &str, id: &str) -> Result<(), EngineError>;
+    /// Whether `file` (a name inside the folder) is there. A missing folder has no files.
+    fn has_file(&self, folder: &str, file: &str) -> Result<bool, EngineError>;
 }
 
 /// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.
