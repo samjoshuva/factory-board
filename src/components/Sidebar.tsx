@@ -1,4 +1,4 @@
-import {
+import { FileCog,
   ChartColumnBig,
   Columns3,
   Factory,
@@ -73,7 +73,7 @@ const THEME_OPTIONS = [
 export function Sidebar() {
   const { view } = useRoute();
   const { review, specs } = useBoard();
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setConnectOpen } = useUi();
+  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setConnectOpen, setConfigOpen } = useUi();
   const theme = useTheme();
   const [density, setDensity] = useDensity();
   const folder = useRepoFolder();
@@ -187,6 +187,11 @@ export function Sidebar() {
                 <span className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full", folder ? "bg-status-success" : "bg-muted-foreground")} aria-hidden />
               </span>
             </IconButton>
+            {folder && (
+              <IconButton label="Edit project file" tooltipSide="right" onClick={() => setConfigOpen(true)}>
+                <FileCog />
+              </IconButton>
+            )}
             <SyncRow collapsed />
             <IconButton label={nextThemeLabel} tooltipSide="right" onClick={theme.next}>
               <ThemeIcon />
@@ -216,6 +221,12 @@ export function Sidebar() {
               </TooltipTrigger>
               <TooltipContent side="right">{auth.status?.summary ?? "GitHub sign-in status unknown"}</TooltipContent>
             </Tooltip>
+            {folder && (
+              <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={() => setConfigOpen(true)}>
+                <FileCog aria-hidden />
+                Edit factory.toml
+              </Button>
+            )}
             <SyncRow collapsed={false} />
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Theme</span>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import {
+import { FileCog,
   Activity,
   Bot,
   ChartColumnBig,
@@ -48,7 +48,7 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
 
 /** Cmd+K: search cards by number or title, jump to views, run quick actions. */
 export function CommandPalette() {
-  const { paletteOpen, setPaletteOpen, setConnectOpen, setSheetOpen, toggleActivity } = useUi();
+  const { paletteOpen, setPaletteOpen, setConnectOpen, setConfigOpen, setSheetOpen, toggleActivity } = useUi();
   const { cards, capture } = useBoard();
   const actions = useActions();
   const pilot = useAutopilot();
@@ -138,6 +138,10 @@ export function CommandPalette() {
           <CommandItem value="connect repo" onSelect={done(() => setConnectOpen(true))}>
             <Plug aria-hidden />
             Connect repo
+          </CommandItem>
+          <CommandItem value="edit project file factory.toml settings checks agent" onSelect={done(() => setConfigOpen(true))}>
+            <FileCog aria-hidden />
+            Edit project file
           </CommandItem>
           <CommandItem value="choose which github issues to import filter labels" onSelect={done(() => setImportPanelOpen(true))}>
             <Download aria-hidden />

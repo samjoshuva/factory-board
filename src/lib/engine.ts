@@ -49,6 +49,12 @@ export interface Kanban {
   need_you: number;
 }
 
+/** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
+export interface ConfigFile {
+  text: string;
+  on_disk: boolean;
+}
+
 export interface ConfigDraft {
   repo: string;
   text: string;
@@ -335,6 +341,10 @@ const tauriEngine = {
     (await invoke<{ pending_configs?: ConfigDraft[] }>("board_state")).pending_configs ?? [],
   proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),
   approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
+  readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
+  checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
+  saveConfig: (repo: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
   kanban: () => invoke<Kanban>("kanban"),
   timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),

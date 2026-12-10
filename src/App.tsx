@@ -3,6 +3,7 @@ import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ConnectRepo } from "@/components/ConnectRepo";
+import { ProjectFileDialog } from "@/components/ProjectFileDialog";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
@@ -56,6 +57,7 @@ function Shell() {
       <CommandPalette />
       <ShortcutSheet />
       <ConnectRepo />
+      <ProjectFileDialog />
       <Toaster theme={theme.resolved} />
     </div>
   );

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
 use crate::connect;
+use crate::ConfigFile;
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
@@ -119,6 +120,19 @@ impl Engine {
             ))
         })?;
         config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))
+    }
+
+    /// The project file as it is on disk (`on_disk`), or a draft for a repo that has none.
+    pub fn config_file(&self, repo: &str) -> Result<ConfigFile, EngineError> {
+        Ok(match self.ports.repo.read(repo, config::CONFIG_FILE)? {
+            Some(text) => ConfigFile { text, on_disk: true },
+            None => ConfigFile { text: connect::draft(self.ports.repo.as_ref(), repo)?.text, on_disk: false },
+        })
+    }
+
+    /// Every problem in a project file's text, in plain words; empty when it can be saved.
+    pub fn config_problems(&self, text: &str) -> Vec<String> {
+        config::parse(text).err().unwrap_or_default().iter().map(ToString::to_string).collect()
     }
 
     /// The Morning review queue, derived from the board. Status wins over phase.
@@ -466,6 +480,18 @@ impl Engine {
                 let draft = next.pending_configs.remove(at);
                 config::parse(&draft.text).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
                 self.ports.repo.write(&repo, config::CONFIG_FILE, &draft.text)?;
+                Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
+            }
+            Command::SaveConfig { repo, text, previous } => {
+                if self.ports.repo.read(&repo, config::CONFIG_FILE)? != previous {
+                    return Err(EngineError::Invalid(format!(
+                        "{} changed on disk since you opened it. Fix: reload it, then make your edit again.",
+                        config::CONFIG_FILE
+                    )));
+                }
+                config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
+                self.ports.repo.write(&repo, config::CONFIG_FILE, &text)?;
+                next.pending_configs.retain(|d| d.repo != repo);
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
             Command::SetCriterion { card, number, state, evidence } => {

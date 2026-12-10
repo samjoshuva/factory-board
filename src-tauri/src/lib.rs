@@ -190,6 +190,16 @@ fn inspect_repo(engine: State<AppEngine>, folder: String) -> Result<RepoInspecti
     Ok(RepoInspection { github, has_config, config_error })
 }
 
+#[tauri::command]
+fn read_config(engine: State<AppEngine>, folder: String) -> Result<factory_board_engine::ConfigFile, String> {
+    engine.0.lock().unwrap().config_file(folder.trim()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn check_config(engine: State<AppEngine>, text: String) -> Vec<String> {
+    engine.0.lock().unwrap().config_problems(&text)
+}
+
 #[cfg(test)]
 mod inspect_tests {
     use super::github_slug;
@@ -765,6 +775,8 @@ pub fn run() {
             dispatch,
             board_state,
             inspect_repo,
+            read_config,
+            check_config,
             list_repos,
             find_local_clones,
             default_clone_parent,

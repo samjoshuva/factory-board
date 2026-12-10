@@ -249,3 +249,24 @@ fn the_autopilot_default_is_optional_and_must_be_true_or_false() {
     let err = load_err(&VALID.replace("concurrency = 2", "concurrency = 2\nautopilot = \"yes\""));
     assert!(err.contains("autopilot"), "{err}");
 }
+
+#[test]
+fn the_founder_can_edit_the_project_file_and_a_bad_or_stale_edit_is_not_written() {
+    let fakes = factory_board_engine::fakes::Fakes::new();
+    let mut engine = factory_board_engine::Engine::new(fakes.ports(1)).unwrap();
+    let save = |text: &str, previous: Option<&str>| factory_board_engine::Command::SaveConfig {
+        repo: "/repo".into(),
+        text: text.into(),
+        previous: previous.map(Into::into),
+    };
+    let first = "[repo]\nbase_branch = \"main\"\n";
+    assert!(!engine.config_file("/repo").unwrap().on_disk);
+    engine.dispatch(save(first, None)).unwrap();
+    assert_eq!(engine.config_file("/repo").unwrap().text, first);
+
+    assert!(!engine.config_problems("[repo]\n").is_empty());
+    assert!(engine.dispatch(save("[repo]\n", Some(first))).is_err());
+    // Someone else changed the file since the editor read it.
+    assert!(engine.dispatch(save(first, Some("old"))).is_err());
+    assert_eq!(engine.config_file("/repo").unwrap().text, first);
+}

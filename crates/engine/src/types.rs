@@ -594,6 +594,14 @@ pub struct MorningReview {
     pub in_review: Vec<Card>,
 }
 
+/// The project file shown in the board's editor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigFile {
+    pub text: String,
+    /// False when the repo has no file yet and `text` is a draft.
+    pub on_disk: bool,
+}
+
 /// Everything a client can ask the engine to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -623,6 +631,9 @@ pub enum Command {
     ProposeConfig { repo: String },
     /// Approve the pending draft for a repo: writes the project file into it.
     ApproveConfig { repo: String },
+    /// The founder's own edit of the project file. Refused when the text is not valid, or when
+    /// the file on disk no longer reads `previous` (`None`: there was no file).
+    SaveConfig { repo: String, text: String, previous: Option<String> },
     /// Run a card's agent in its own worktree. `repo` is the local checkout. Blocks until the
     /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
     StartRun { card: CardId, repo: String, prompt: Option<String> },

@@ -59,6 +59,8 @@ export function createMock() {
   let readyOrder = [...seed.readyOrder];
   let nextId = seed.nextId;
   let configs: ConfigDraft[] = [];
+  let projectFile =
+    '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
 
   // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
   const t0 = nowSec();
@@ -641,6 +643,12 @@ export function createMock() {
     },
     approveConfig: async (repo) => {
       configs = configs.filter((c) => c.repo !== repo);
+      return delay(undefined);
+    },
+    readConfig: async () => delay({ text: projectFile, on_disk: true }, 80),
+    checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
+    saveConfig: async (_repo, text) => {
+      projectFile = text;
       return delay(undefined);
     },
     morningReview: async () => delay(review(), 120),
