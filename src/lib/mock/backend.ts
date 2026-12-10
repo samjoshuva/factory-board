@@ -139,17 +139,27 @@ export function createMock() {
     let dflt = "";
     let phase: PhaseSummary | null = null;
     let owner: WorkflowSummary | null = null;
+    type Over = { workflow: string; phase: string; keys: Record<string, string> };
+    let over = null as Over | null;
+    const overrides: Over[] = [];
     for (const raw of text.split("\n")) {
       const line = raw.trim();
       const phaseHead = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
       const head = /^\[workflows\.([^.\]]+)\]$/.exec(line);
-      if (head) {
-        owner = { name: head[1], is_default: false, labels: [], phases: [] };
+      const overHead = /^\[workflows\.([^.\]]+)\.override\.([^\]]+)\]$/.exec(line);
+      if (overHead) {
+        over = { workflow: overHead[1], phase: overHead[2], keys: {} };
+        overrides.push(over);
+        phase = null;
+        owner = null;
+      } else if (head) {
+        owner = { name: head[1], is_default: false, labels: [], base: null, phases: [] };
         found.set(head[1], owner);
         phase = null;
+        over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -165,20 +175,49 @@ export function createMock() {
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
           if (back) phase.on_fail = { back_to: back[1], retries: retries ? Number(retries[1]) : null };
         }
+      } else if (over) {
+        const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
+        if (kv) over.keys[kv[1]] = kv[2];
       } else if (owner) {
+        const base = /^base\s*=\s*"([^"]*)"/.exec(line);
+        if (base) owner.base = base[1];
         if (line.startsWith("labels")) owner.labels = [...line.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
       } else {
         const d = /^default\s*=\s*"([^"]*)"/.exec(line);
         if (d) dflt = d[1];
       }
     }
+    // A Workflow with a base takes the base's phases and applies its overrides, marking what differs.
+    const problemsFound: string[] = [];
+    const done = new Set<string>();
+    const resolve = (w: WorkflowSummary, trail: string[]) => {
+      if (done.has(w.name) || !w.base) return;
+      const base = found.get(w.base);
+      if (!base) return void problemsFound.push(`workflow "${w.name}" is based on "${w.base}", which is not a workflow in this file.`);
+      if (trail.includes(w.base)) return void problemsFound.push(`these workflows are based on each other in a loop: "${w.name}", "${w.base}".`);
+      resolve(base, [...trail, w.name]);
+      done.add(w.name);
+      w.phases = base.phases.map((p) => ({ ...p, changed: [] }));
+      for (const o of overrides.filter((x) => x.workflow === w.name)) {
+        const p = w.phases.find((x) => x.name === o.phase);
+        if (!p) {
+          problemsFound.push(`workflow "${w.name}" overrides phase "${o.phase}", which its base "${w.base}" does not have.`);
+          continue;
+        }
+        p.changed = Object.keys(o.keys);
+        if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
+        if (o.keys.wait) p.waits = o.keys.wait === "true";
+        if (p.step === "approval" || p.step === "deliver") p.waits = true;
+      }
+    };
+    for (const w of found.values()) resolve(w, []);
     const list = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
     for (const w of list) w.is_default = w.name === dflt;
     const problems = !/^\s*version\s*=\s*1\s*$/m.test(text)
       ? ["version is not known. Fix: set version = 1."]
       : !found.has(dflt)
         ? [`default workflow "${dflt}" is not defined. Fix: name one of the workflows.`]
-        : [];
+        : problemsFound;
     return { on_disk: workflowFile !== null, workflows: problems.length ? [] : list, problems };
   };
   /** Commands a person approved, by phase and exact text: a changed command is a new one. */

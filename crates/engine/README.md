@@ -26,7 +26,7 @@ carry on or stop.
 ## Morning review
 
 `engine.morning_review()` derives the queue from the board: Needs you, Failed, Running (by
-status, any phase), then Inbox ideas (idle in Inbox) and Ready (idle in Ready). Blocked and
+status, any phase), then Inbox ideas (idle in Inbox) and Ready (cards waiting at the start of an agent phase). Blocked and
 other idle cards are not queued. The shell's store is a JSON file in the app data dir; the
 GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
 connected, new Ideas get local numbers from `LocalIssues`.
@@ -94,16 +94,19 @@ Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.
 
 ## Workflow file
 
-`workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use four step
-types (`agent`, `checks`, `approval`, `deliver`). `default_workflow.toml` is the software workflow the board
+`workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use step
+types (`agent`, `checks`, `approval`, `deliver`; the person's task and the wait are not built yet). `default_workflow.toml` is the software workflow the board
 ships with. `workflow::parse` returns every problem found.
+A workflow may set `base = "software"` instead of `phases`, plus `[workflows.bugs.override.<Phase>]` tables that
+change single settings of a base phase. `parse` resolves bases before checking (a missing base, a loop or an
+override for an unknown phase is refused), so every other reader sees full phases and the safety floor covers the
+result. `workflow_outline` reports `base` and each phase's `changed` settings.
 
 A run reads the repo's `workflow.toml` (the default when there is none; `engine.project_workflows(repo)`), picks the
 workflow by the card's labels, and takes from it the plan and build skill and prompt and the checks retry limit; what
 it leaves out comes from `factory.toml`. Phases are found by Step type, never by name (`Workflow::plan_phase`,
-`build_phase`, `checks_phase`), so a Workflow may name them as it likes. The board's shape is still fixed (agent, agent,
-checks, approval, deliver), so `workflow::not_runnable` refuses a file asking for other shapes or settings, and the run
-does not start. A card whose labels two workflows
+`build_phase`, `checks_phase`), so a Workflow may name them as it likes. The phase list is the Workflow's own (any names, number and order);
+`workflow::not_runnable` refuses only what the board cannot do yet, and the run does not start. A card whose labels two workflows
 claim is refused too, never decided by name order.
 
 The app shows `workflow_problem(repo)` before a run needs the file, and edits it through `workflow_source`,
@@ -113,6 +116,13 @@ A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a
 so the founder approves it before the merge; no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
 ## Phases and placements (`placement.rs`)
+
+The only phase names the engine knows are `Inbox` and `Done`. Every other rule goes by step type and position;
+a grep for a team-chosen name in behaviour code finds nothing. The one place the old fixed words live is the
+migration of a board saved before part 1 (`placement::legacy_phase`: `planning`, `ready`, `building`, `proving`, `review`,
+`shipped`, found in the Workflow by step type). Activity (`activity.rs`) and the Retro digest (`retro.rs`) key time
+per phase by the card's own phase names, so a team's names appear as they wrote them; `avg_inbox_to_shipped_secs`
+means Inbox to Done. Tests: `tests/activity.rs` (`activity_follows_a_teams_own_phase_names`), `tests/placement.rs`.
 
 `Card.phase` is the name of one of its Workflow's phases ("Inbox" and "Done" are reserved and the Workflow may not
 use them); `Card.waiting` means queued at the start of an agent phase (it replaces Ready; order in
@@ -133,10 +143,8 @@ Holds (`approval.rs`) are by step type: delivery (approval to Done), send to rev
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
 
-`not_runnable` refuses what the board cannot do and names it: proof files, checks
-without project checks, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
-`not_runnable` refuses what the board cannot do and names it: tools, proof files, checks
-with neither project checks nor a checklist, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
+`not_runnable` refuses what the board cannot do and names it: tools, proof files (tools are checked too), checks
+with neither project checks a checklist nor commands, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
 not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
 Inbox to Done. A checks phase's `on_fail = { back_to, retries }` names the earlier phase a failure returns to (the
 reason goes into that phase's next run) and how often before the card stops as Needs you; `retries` left out is the
@@ -224,9 +232,9 @@ Not run in tests or CI; needs a signed-in `claude`.
 ## Moves and the Kanban view
 
 `MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
-it lands idle. An agent (`Mover::Agent`) may only take Inbox to Planning, Ready to Building,
-Building to Proving and Proving back to Building. The gates (Planning to Ready, Proving to
-Review, Review to Shipped) and everything backwards or skipping are refused: the command
+it lands idle. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
+the next phase, or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
+phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
 timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
 recorded there too. `engine.kanban()` gives the columns in order (Inbox, the Workflow's phases, Done; each with name, step type and the cards waiting to start, which sit in the build column) plus the need-you count; `MoveToColumn` moves a card to a column;
