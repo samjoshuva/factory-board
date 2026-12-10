@@ -80,10 +80,9 @@ fn a_workflow_cannot_swap_an_approval_for_a_step_that_runs_by_itself() {
 }
 
 #[test]
-fn a_workflow_cannot_have_an_agent_deliver_with_a_command_of_its_own() {
-    let err = save_changed("step = \"deliver\"\npull_request = true", "step = \"deliver\"\ncommands = [\"gh pr merge\"]")
-        .unwrap_err();
-    assert!(err.contains("cannot"), "{err}");
+fn a_delivery_may_name_commands_because_the_board_runs_them_after_approval() {
+    // The file saves; running the commands needs a person's approval (tests/phase_commands.rs).
+    save_changed("step = \"deliver\"\npull_request = true", "step = \"deliver\"\ncommands = [\"./publish.sh\"]").unwrap();
 }
 
 #[test]

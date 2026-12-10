@@ -205,6 +205,12 @@ pub struct BoardState {
     /// The folder connected as a Project, whether or not it is a Git repository.
     #[serde(default)]
     pub project: Option<ProjectFolder>,
+    /// Test Cards by id: Cards that try a Workflow end to end and deliver nothing. See `test_card.rs`.
+    #[serde(default)]
+    pub test_cards: std::collections::BTreeMap<CardId, crate::test_card::TestCard>,
+    /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
+    #[serde(default)]
+    pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
 }
 
 /// A folder connected as a Project. Without Git each Card works in a folder of its own.
@@ -574,6 +580,8 @@ pub enum TimelineKind {
     MergeGateApproved,
     /// The founder merged the pull request.
     PullRequestMerged,
+    /// A test Card reached delivery; the board delivered nothing.
+    DeliverySkipped,
     /// GitHub refused the merge; the card keeps its place.
     MergeRefused,
     /// The founder sent a pull request back with changes to make.
@@ -674,6 +682,9 @@ pub struct CardPage {
     /// A newer version of the card's Workflow exists than the one it started with.
     #[serde(default)]
     pub workflow_update: Option<WorkflowUpdate>,
+    /// Set on a test Card: the Workflow it was made to try. It delivers nothing.
+    #[serde(default)]
+    pub test_workflow: Option<String>,
 }
 
 /// An offer to move a started Card to the current version of its Workflow.
@@ -814,6 +825,9 @@ pub struct WorkflowOutline {
     pub workflows: Vec<WorkflowSummary>,
     /// Everything wrong with the file, in plain words.
     pub problems: Vec<String>,
+    /// The problems not about one phase: shown above the list. The rest sit on their phase.
+    #[serde(default)]
+    pub file_problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -837,10 +851,56 @@ pub struct PhaseSummary {
     pub waits: bool,
     /// Where a failure goes; none means it stops and asks.
     pub on_fail: Option<FailRoute>,
+    /// The skill an agent phase starts with.
+    #[serde(default)]
+    pub skill: Option<String>,
+    /// The instructions an agent phase adds to the card's text.
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// The settings the editor offers for this phase: only what its Step type uses.
+    #[serde(default)]
+    pub editable: Vec<PhaseField>,
+    /// What is wrong with this phase, in plain words.
+    #[serde(default)]
+    pub problems: Vec<String>,
     /// Settings in which this phase differs from the base (their names in the file); empty when
     /// the Workflow has no base or the phase is the base's.
     #[serde(default)]
     pub changed: Vec<String>,
+}
+
+/// A setting of a phase the editor can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhaseField {
+    Name,
+    Skill,
+    Prompt,
+    /// Whether a person must say so before the card leaves.
+    Wait,
+    /// The earlier phase a failure goes back to.
+    ReturnTo,
+    Retries,
+}
+
+/// One change to one phase of one Workflow in the file's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseEdit {
+    pub workflow: String,
+    /// The phase's position in its Workflow.
+    pub phase: usize,
+    pub change: PhaseChange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "field", content = "value", rename_all = "snake_case")]
+pub enum PhaseChange {
+    Name(String),
+    Skill(Option<String>),
+    Prompt(Option<String>),
+    Wait(bool),
+    ReturnTo(Option<String>),
+    Retries(Option<u32>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -938,6 +998,10 @@ pub enum Command {
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
+    /// A person approves the commands of one phase as they stand in `workflow.toml`. Refused when
+    /// the file no longer lists exactly these, so what is approved is what was shown. Until then
+    /// the board runs none of them.
+    ApproveCommands { repo: String, phase: String, commands: Vec<String> },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -964,6 +1028,12 @@ pub enum Command {
     RequestChanges { card: CardId, note: String },
     /// Set one card's own cost and turn caps, instead of the project file's.
     SetCardCaps { card: CardId, cost_cents: Option<u64>, max_turns: Option<u32> },
+    /// Try a Workflow end to end: a test Card in the Inbox that follows the named Workflow through
+    /// every phase. Nothing is delivered (no pull request, no merge, no GitHub write), and it stays
+    /// out of Activity. `repo` is the project folder.
+    StartTestCard { repo: String, workflow: String },
+    /// Remove a test Card and what it created (its worktree, its records). Refused for any other Card.
+    RemoveTestCard { card: CardId, repo: String },
     /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
     /// local checkout holding `factory.toml`. Blocks until done.
     RunRetroNow { repo: String },
@@ -1014,6 +1084,7 @@ pub enum Event {
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
+    CommandsApproved { phase: String, commands: Vec<String> },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1038,6 +1109,12 @@ pub enum Event {
     ProvingEnded { card: CardId, run: u32, passed: bool, explanation: Option<String> },
     /// A draft pull request was opened; `review` is its Review card.
     PullRequestOpened { review: CardId, url: String, tickets: Vec<CardId> },
+    /// A test Card was made to try a Workflow.
+    TestCardStarted { card: Card, workflow: String },
+    /// A test Card and what it created were removed.
+    TestCardRemoved { card: CardId },
+    /// A test Card reached a delivery and nothing was delivered.
+    DeliverySkipped { card: CardId },
     /// The same pull request was edited after a rework.
     PullRequestUpdated { review: CardId, url: String },
     /// GitHub refused something (an image upload); the pull request itself went through.
@@ -1097,6 +1174,7 @@ impl Command {
             | Command::ApproveConfig { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveWorkflow { repo, .. }
+            | Command::ApproveCommands { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }
@@ -1106,6 +1184,8 @@ impl Command {
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }
+            | Command::StartTestCard { repo, .. }
+            | Command::RemoveTestCard { repo, .. }
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }
             | Command::ShipApprovedProposals { repo, .. }

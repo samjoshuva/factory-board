@@ -222,11 +222,7 @@ impl WorkflowFile {
 
 /// Parse and check the file text. Every problem found is returned, not just the first.
 pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
-    let mut file: WorkflowFile = toml::from_str(text).map_err(|e| {
-        let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
-        let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
-        vec![format!("{at}{}. Fix: compare this entry with the default workflow.", e.message().trim_end_matches('.'))]
-    })?;
+    let mut file = read_toml(text)?;
     resolve_bases(&mut file)?;
     let problems = problems(&file);
     if problems.is_empty() {
@@ -234,6 +230,25 @@ pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
     } else {
         Err(problems)
     }
+}
+
+fn read_toml(text: &str) -> Result<WorkflowFile, Vec<String>> {
+    toml::from_str(text).map_err(|e| {
+        let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+        let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
+        vec![format!("{at}{}. Fix: compare this entry with the default workflow.", e.message().trim_end_matches('.'))]
+    })
+}
+
+/// The file as far as it reads, with every problem the board has with it (invalid, or valid but
+/// not runnable). Only text that is not TOML of the right shape gives no file. For the editor,
+/// which shows a half-fixed file with its problems beside the phases concerned.
+pub fn read(text: &str) -> Result<(WorkflowFile, Vec<String>), Vec<String>> {
+    let mut file = read_toml(text)?;
+    resolve_bases(&mut file)?;
+    let mut all = problems(&file);
+    all.extend(not_runnable(&file));
+    Ok((file, all))
 }
 
 /// Give every Workflow with a base the phases of that base with its overrides applied. A missing
@@ -430,7 +445,7 @@ pub fn holds_floor(name: &str, workflow: &Workflow) -> bool {
 
 /// What in a valid file the board cannot do yet; empty when it can run all of it. Any list of
 /// phases runs: added, removed, renamed and reordered. What is refused is what the board has no way
-/// to do (limit tools, show named proof files, a workflow's own commands) and a
+/// to do (show named proof files) and a
 /// delivery that would skip a person. Phases are told apart by their step type, never their name.
 pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
     let mut out = vec![];
@@ -443,11 +458,8 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             if !phase.proof.is_empty() {
                 no("show named proof files");
             }
-            if !phase.commands.is_empty() {
-                no("run a workflow's own commands");
-            }
             match phase.step {
-                StepType::Checks if !phase.project_checks && phase.checklist.is_none() => no("skip the project's checks"),
+                StepType::Checks if !phase.project_checks && phase.checklist.is_none() && phase.commands.is_empty() => no("skip the project's checks"),
                 StepType::Checks if phase.wait == Some(true) => no("wait for a person after the checks"),
                 _ => {}
             }

@@ -143,8 +143,8 @@ Holds (`approval.rs`) are by step type: delivery (approval to Done), send to rev
 approval (plan phase to the next), approval (leaving a waiting agent phase). An agent may only start a waiting card,
 or move on to the next phase or the `on_fail.back_to` phase; it never approves or delivers.
 
-`not_runnable` refuses what the board cannot do and names it: tools, proof files, own commands, checks
-with neither project checks nor a checklist, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
+`not_runnable` refuses what the board cannot do and names it: tools, proof files (tools are checked too), checks
+with neither project checks a checklist nor commands, `wait` on checks, `on_fail` on non-checks, `back_to` the plan phase, a deliver phase that is
 not last or does not follow an approval (a delivery would skip a person). Any other list of phases runs a Card from
 Inbox to Done. A checks phase's `on_fail = { back_to, retries }` names the earlier phase a failure returns to (the
 reason goes into that phase's next run) and how often before the card stops as Needs you; `retries` left out is the
@@ -162,7 +162,7 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 (name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
 `project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
-Tests: `tests/workflow_outline.rs`.
+`workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates `back_to` of phases that point at it); the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
 
 ## Projects without Git: a Card's own folder (`CardFolders` port)
 
@@ -665,3 +665,25 @@ waits (plan approval), entering an approval step from checks (send to review), a
 approved plan, send to review needs proved criteria, and delivery of a pull request goes through Merge. Validation
 refuses `wait = false` on an approval or deliver step, `not_runnable` refuses skipping the plan approval, and
 unknown keys are refused, so no Workflow removes a hold. Tests: `tests/approval.rs`.
+
+## Test Cards (`test_card.rs`)
+
+`StartTestCard { repo, workflow }` makes a Ticket in the Inbox (id from `TEST_ID_BASE`, no issue on the remote) that follows the
+named Workflow through every phase by the ordinary commands. It is marked in `BoardState.test_cards` and
+`CardPage.test_workflow`. Delivery is skipped: `OpenPullRequest` and `MergePullRequest` on a test Card push, open and merge
+nothing, record `DeliverySkipped` and bring the Card to Done (only from the approval phase, found by Step type). Every command
+that would write to the remote (`SetBody`, `AddLabel`, sub-issue, blocked-by) is refused. A test Card is left out of Activity and
+Retros. `RemoveTestCard { card, repo }` tears down its worktree, deletes its proof (`ProofFolder::remove`) and drops every record
+of it; it refuses any other Card. The safety floor is unchanged: guard, canary and gates still apply to its runs. Tests: `tests/test_card.rs`.
+## A phase's own commands (`phase_commands.rs`)
+
+A checks or deliver phase may list `commands`. The board runs them in the card's worktree and only after a person
+approved the exact text: `Command::ApproveCommands { repo, phase, commands }` records it in
+`BoardState.command_approvals` (by phase name and command), and is refused when `workflow.toml` no longer lists
+exactly those commands. A new or changed command is unapproved again. `Engine::command_approvals(repo)` lists every
+phase's commands with `approved`, so the app shows the exact text. A checks phase's commands run after the project's
+checks (`prepare_proving` refuses the run, naming the unapproved ones; autopilot leaves the card as Needs you), show up as
+Checks named by their command, and a failure sends the card back like any failed check. A deliver phase's commands run
+when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
+reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
+with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.

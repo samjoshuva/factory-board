@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { ArrowUpLeft, Hand, TriangleAlert } from "lucide-react";
+import { ArrowUpLeft, Check, FlaskConical, Hand, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useActions } from "@/lib/actions";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl } from "@/components/ui/segmented";
-import { engine, type StepType, type WorkflowOutline } from "@/lib/engine";
+import { engine, type PhaseCommands, type StepType, type WorkflowOutline } from "@/lib/engine";
 
-const STEP_LABEL: Record<StepType, string> = {
+export const STEP_LABEL: Record<StepType, string> = {
   agent: "Agent run",
   checks: "Checks and proof",
   approval: "Approval",
@@ -20,10 +23,22 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
   const [outline, setOutline] = useState<WorkflowOutline | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const actions = useActions();
+  const [commands, setCommands] = useState<PhaseCommands[]>([]);
+  const [approveError, setApproveError] = useState<string | null>(null);
+
+  const readCommands = () => engine.commandApprovals(folder).then(setCommands, () => setCommands([]));
+  const approve = (p: PhaseCommands) =>
+    engine
+      .approveCommands(folder, p.phase, p.commands.map((c) => c.command))
+      .then(() => setApproveError(null), (e) => setApproveError(e instanceof Error ? e.message : String(e)))
+      .then(readCommands);
 
   useEffect(() => {
     let stale = false;
     setError(null);
+    setApproveError(null);
+    readCommands();
     engine.workflowOutline(folder).then(
       (o) => !stale && setOutline(o),
       (e) => !stale && setError(e instanceof Error ? e.message : String(e)),
@@ -38,8 +53,11 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
 
   const shown = outline.workflows.find((w) => w.name === picked) ?? outline.workflows.find((w) => w.is_default) ?? outline.workflows[0];
 
+  const commandsOf = (workflow: string, phase: string) => commands.find((c) => c.workflow === workflow && c.phase === phase);
+
   return (
     <div className="flex h-[50vh] flex-col gap-3 overflow-y-auto">
+      {approveError && <p role="alert" className="text-sm text-status-danger-fg">{approveError}</p>}
       {!outline.on_disk && (
         <p className="text-sm text-muted-foreground">This repo has no workflow.toml, so the board uses its built-in Workflow.</p>
       )}
@@ -75,9 +93,15 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
           {shown.labels.length > 0 && (
             <p className="text-sm text-muted-foreground">Cards labelled {shown.labels.join(", ")} take this Workflow.</p>
           )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={outline.problems.length > 0} onClick={() => void actions.startTestCard(folder, shown.name)}>
+              <FlaskConical /> Try this Workflow
+            </Button>
+            <p className="text-sm text-muted-foreground">Makes a test Card that walks every phase and delivers nothing.</p>
+          </div>
           <ol className="flex flex-col gap-2">
             {shown.phases.map((p, i) => (
-              <li key={p.name} className="flex items-start gap-3 rounded-md border bg-card px-3 py-2">
+              <li key={p.name} className="flex flex-wrap items-start gap-3 rounded-md border bg-card px-3 py-2">
                 <span className="mt-0.5 w-5 shrink-0 font-mono text-xs text-muted-foreground">{i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium">
@@ -105,6 +129,36 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
                     <span>On failure stops and asks</span>
                   )}
                 </div>
+                {(() => {
+                  const own = commandsOf(shown.name, p.name);
+                  if (!own) return null;
+                  const pending = own.commands.some((c) => !c.approved);
+                  return (
+                    <div className="mt-2 flex w-full basis-full flex-col gap-1.5 border-t pt-2">
+                      <p className="text-xs text-muted-foreground">
+                        {p.step === "deliver" ? "Runs when you deliver, by the board." : "Runs with the checks, by the board."} Nothing runs until you approve
+                        the exact commands. A changed command asks again.
+                      </p>
+                      {own.commands.map((c) => (
+                        <div key={c.command} className="flex items-center gap-2">
+                          <code className="min-w-0 flex-1 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{c.command}</code>
+                          {c.approved ? (
+                            <Badge variant="secondary" className="gap-1">
+                              <Check className="size-3" aria-hidden /> Approved
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline">Not approved</Badge>
+                          )}
+                        </div>
+                      ))}
+                      {pending && (
+                        <Button size="sm" className="w-fit" onClick={() => approve(own)}>
+                          Approve {own.commands.length === 1 ? "this command" : "these commands"}
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })()}
               </li>
             ))}
           </ol>

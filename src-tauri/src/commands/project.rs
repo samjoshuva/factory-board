@@ -61,6 +61,16 @@ pub fn workflow_outline(engine: State<AppEngine>, folder: String) -> factory_boa
 }
 
 #[tauri::command(async)]
+pub fn workflow_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::WorkflowOutline {
+    engine.lock().workflow_outline_of(&text)
+}
+
+#[tauri::command(async)]
+pub fn edit_workflow_text(engine: State<AppEngine>, text: String, edit: factory_board_engine::PhaseEdit) -> Result<String, String> {
+    engine.lock().edit_workflow_text(&text, &edit)
+}
+
+#[tauri::command(async)]
 pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
     engine.lock().workflow_text_problems(&text)
 }
@@ -107,4 +117,9 @@ pub fn open_in_browser(url: String) -> Result<(), String> {
     }
     std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
+    engine.lock().command_approvals(folder.trim())
 }

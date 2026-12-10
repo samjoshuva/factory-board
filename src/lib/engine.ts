@@ -93,9 +93,26 @@ export interface PhaseSummary {
   waits: boolean;
   /** Where a failure goes; null means it stops and asks. */
   on_fail: { back_to: string; retries: number | null } | null;
+  skill?: string | null;
+  prompt?: string | null;
+  /** The settings the editor offers: only what this Step type uses. */
+  editable?: PhaseField[];
+  /** What is wrong with this phase, in plain words. */
+  problems?: string[];
   /** Settings that differ from the Workflow's base (names as in the file); empty without a base. */
   changed: string[];
 }
+
+export type PhaseField = "name" | "skill" | "prompt" | "wait" | "return_to" | "retries";
+
+/** One change to one phase, applied to the file's text by the engine. */
+export type PhaseChange =
+  | { field: "name"; value: string }
+  | { field: "skill"; value: string | null }
+  | { field: "prompt"; value: string | null }
+  | { field: "wait"; value: boolean }
+  | { field: "return_to"; value: string | null }
+  | { field: "retries"; value: number | null };
 
 export interface WorkflowSummary {
   name: string;
@@ -113,6 +130,22 @@ export interface WorkflowOutline {
   on_disk: boolean;
   workflows: WorkflowSummary[];
   problems: string[];
+  /** The problems not about one phase; the rest are on their phase. */
+  file_problems?: string[];
+}
+
+/** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
+export interface CommandToApprove {
+  command: string;
+  approved: boolean;
+}
+
+/** The commands of one checks or deliver phase. The board runs none of them until each is approved. */
+export interface PhaseCommands {
+  workflow: string;
+  phase: string;
+  step: StepType;
+  commands: CommandToApprove[];
 }
 
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
@@ -158,6 +191,7 @@ export type TimelineKind =
   | { type: "pull_request_warning" }
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
+  | { type: "delivery_skipped" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
   | { type: "caps_changed" }
@@ -382,6 +416,8 @@ export interface CardPage {
   retro: RetroRecord | null;
   /** A newer version of the card's Workflow exists than the one it started with. */
   workflow_update: WorkflowUpdate | null;
+  /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
+  test_workflow: string | null;
 }
 
 /** An offer to move a started card to the current version of its Workflow. */
@@ -481,9 +517,25 @@ const tauriEngine = {
   readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
   /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
   workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
+  /** The same list for text being edited, saved or not. */
+  workflowOutlineOf: (text: string) => invoke<WorkflowOutline>("workflow_outline_of", { text }),
+  /** The text with one phase setting changed; rejects with the reason it cannot be. */
+  editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
+    invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
+  /** The commands the workflow file asks to run, with what is approved. */
+  commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
+  /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
+  approveCommands: (repo: string, phase: string, commands: string[]) =>
+    invoke("dispatch", { command: { type: "approve_commands", repo, phase, commands } }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
+  /** Try a Workflow end to end with a test Card that delivers nothing. */
+  startTestCard: (repo: string, workflow: string) =>
+    invoke("dispatch", { command: { type: "start_test_card", repo, workflow } }),
+  /** Remove a test Card and what it created. */
+  removeTestCard: (card: number, repo: string) =>
+    invoke("dispatch", { command: { type: "remove_test_card", card, repo } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),

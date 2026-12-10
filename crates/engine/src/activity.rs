@@ -189,7 +189,7 @@ impl Engine {
         let now = self.ports.clock.now_unix();
         let today = now / DAY;
         let week_start = today.saturating_sub(6);
-        let cards = || state.cards.iter().filter(|c| c.kind != CardKind::Spec);
+        let cards = || state.cards.iter().filter(|c| c.kind != CardKind::Spec && !state.test_cards.contains_key(&c.id));
 
         let running = cards()
             .filter(|c| c.status == Status::Running)
@@ -213,7 +213,7 @@ impl Engine {
             .collect();
 
         let mut spend = Spend { today: 0.0, this_week: 0.0, total: 0.0 };
-        for e in &state.ledger {
+        for e in state.ledger.iter().filter(|e| !state.test_cards.contains_key(&e.card)) {
             let day = e.at / DAY;
             if day == today {
                 spend.today += e.cost_usd;
@@ -262,11 +262,12 @@ impl Engine {
                 let day = today.saturating_sub(DAYS_SHOWN - 1 - i);
                 DayActivity {
                     day: day_label(day),
-                    agent_runs: state.ledger.iter().filter(|e| e.at / DAY == day).count() as u32,
+                    agent_runs: state.ledger.iter().filter(|e| e.at / DAY == day && !state.test_cards.contains_key(&e.card)).count() as u32,
                     proving_runs: state
                         .proving
-                        .values()
-                        .flat_map(|p| p.runs.iter())
+                        .iter()
+                        .filter(|(id, _)| !state.test_cards.contains_key(id))
+                        .flat_map(|(_, p)| p.runs.iter())
                         .filter(|r| r.at / DAY == day)
                         .count() as u32,
                 }
@@ -274,7 +275,7 @@ impl Engine {
             .collect();
 
         let (mut passed, mut failed) = (0u32, 0u32);
-        for check in state.proving.values().flat_map(|p| p.runs.iter()).flat_map(|r| r.checks.iter()) {
+        for check in state.proving.iter().filter(|(id, _)| !state.test_cards.contains_key(id)).flat_map(|(_, p)| p.runs.iter()).flat_map(|r| r.checks.iter()) {
             match check.status {
                 ResultStatus::Passed => passed += 1,
                 ResultStatus::Failed => failed += 1,
