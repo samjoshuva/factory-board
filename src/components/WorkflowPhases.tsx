@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowUpLeft, Hand, TriangleAlert } from "lucide-react";
+import { ArrowUpLeft, FlaskConical, Hand, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useActions } from "@/lib/actions";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { engine, type StepType, type WorkflowOutline } from "@/lib/engine";
@@ -20,6 +22,7 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
   const [outline, setOutline] = useState<WorkflowOutline | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const actions = useActions();
 
   useEffect(() => {
     let stale = false;
@@ -75,6 +78,12 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
           {shown.labels.length > 0 && (
             <p className="text-sm text-muted-foreground">Cards labelled {shown.labels.join(", ")} take this Workflow.</p>
           )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={outline.problems.length > 0} onClick={() => void actions.startTestCard(folder, shown.name)}>
+              <FlaskConical /> Try this Workflow
+            </Button>
+            <p className="text-sm text-muted-foreground">Makes a test Card that walks every phase and delivers nothing.</p>
+          </div>
           <ol className="flex flex-col gap-2">
             {shown.phases.map((p, i) => (
               <li key={p.name} className="flex items-start gap-3 rounded-md border bg-card px-3 py-2">

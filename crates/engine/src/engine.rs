@@ -333,6 +333,7 @@ impl Engine {
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
+            test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
         })
     }
 
@@ -346,7 +347,7 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn no_card(card: CardId) -> EngineError {
+    pub(crate) fn no_card(card: CardId) -> EngineError {
         EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board."))
     }
 
@@ -762,6 +763,13 @@ impl Engine {
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
+            Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
+            Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
+            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. }
+                if next.test_cards.contains_key(&card) =>
+            {
+                self.skip_delivery(next, card)
+            }
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
             Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),
@@ -989,6 +997,9 @@ impl Engine {
     }
 
     pub(crate) fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
+        if next.test_cards.contains_key(&card) {
+            return Err(EngineError::Invalid("a test Card has no GitHub issue: nothing it does is sent to GitHub".into()));
+        }
         next.github
             .issues
             .get_mut(&card)

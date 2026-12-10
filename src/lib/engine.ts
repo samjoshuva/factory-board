@@ -177,6 +177,7 @@ export type TimelineKind =
   | { type: "pull_request_warning" }
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
+  | { type: "delivery_skipped" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
   | { type: "caps_changed" }
@@ -401,6 +402,8 @@ export interface CardPage {
   retro: RetroRecord | null;
   /** A newer version of the card's Workflow exists than the one it started with. */
   workflow_update: WorkflowUpdate | null;
+  /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
+  test_workflow: string | null;
 }
 
 /** An offer to move a started card to the current version of its Workflow. */
@@ -508,6 +511,12 @@ const tauriEngine = {
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
+  /** Try a Workflow end to end with a test Card that delivers nothing. */
+  startTestCard: (repo: string, workflow: string) =>
+    invoke("dispatch", { command: { type: "start_test_card", repo, workflow } }),
+  /** Remove a test Card and what it created. */
+  removeTestCard: (card: number, repo: string) =>
+    invoke("dispatch", { command: { type: "remove_test_card", card, repo } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),

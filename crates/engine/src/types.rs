@@ -202,6 +202,9 @@ pub struct BoardState {
     /// One entry per finished agent run (spend, turns, time), for the activity ledger.
     #[serde(default)]
     pub ledger: Vec<crate::activity::LedgerEntry>,
+    /// Test Cards by id: Cards that try a Workflow end to end and deliver nothing. See `test_card.rs`.
+    #[serde(default)]
+    pub test_cards: std::collections::BTreeMap<CardId, crate::test_card::TestCard>,
 }
 
 /// How a Check or a piece of Proof ended. A failed one is never shown as passed; one that was
@@ -564,6 +567,8 @@ pub enum TimelineKind {
     MergeGateApproved,
     /// The founder merged the pull request.
     PullRequestMerged,
+    /// A test Card reached delivery; the board delivered nothing.
+    DeliverySkipped,
     /// GitHub refused the merge; the card keeps its place.
     MergeRefused,
     /// The founder sent a pull request back with changes to make.
@@ -664,6 +669,9 @@ pub struct CardPage {
     /// A newer version of the card's Workflow exists than the one it started with.
     #[serde(default)]
     pub workflow_update: Option<WorkflowUpdate>,
+    /// Set on a test Card: the Workflow it was made to try. It delivers nothing.
+    #[serde(default)]
+    pub test_workflow: Option<String>,
 }
 
 /// An offer to move a started Card to the current version of its Workflow.
@@ -1000,6 +1008,12 @@ pub enum Command {
     RequestChanges { card: CardId, note: String },
     /// Set one card's own cost and turn caps, instead of the project file's.
     SetCardCaps { card: CardId, cost_cents: Option<u64>, max_turns: Option<u32> },
+    /// Try a Workflow end to end: a test Card in the Inbox that follows the named Workflow through
+    /// every phase. Nothing is delivered (no pull request, no merge, no GitHub write), and it stays
+    /// out of Activity. `repo` is the project folder.
+    StartTestCard { repo: String, workflow: String },
+    /// Remove a test Card and what it created (its worktree, its records). Refused for any other Card.
+    RemoveTestCard { card: CardId, repo: String },
     /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
     /// local checkout holding `factory.toml`. Blocks until done.
     RunRetroNow { repo: String },
@@ -1073,6 +1087,12 @@ pub enum Event {
     ProvingEnded { card: CardId, run: u32, passed: bool, explanation: Option<String> },
     /// A draft pull request was opened; `review` is its Review card.
     PullRequestOpened { review: CardId, url: String, tickets: Vec<CardId> },
+    /// A test Card was made to try a Workflow.
+    TestCardStarted { card: Card, workflow: String },
+    /// A test Card and what it created were removed.
+    TestCardRemoved { card: CardId },
+    /// A test Card reached a delivery and nothing was delivered.
+    DeliverySkipped { card: CardId },
     /// The same pull request was edited after a rework.
     PullRequestUpdated { review: CardId, url: String },
     /// GitHub refused something (an image upload); the pull request itself went through.
@@ -1140,6 +1160,8 @@ impl Command {
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }
+            | Command::StartTestCard { repo, .. }
+            | Command::RemoveTestCard { repo, .. }
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }
             | Command::ShipApprovedProposals { repo, .. }

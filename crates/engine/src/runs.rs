@@ -668,6 +668,11 @@ impl Engine {
     pub(crate) fn card_workflow(&self, card: CardId, repo: &str) -> Result<Workflow, EngineError> {
         let file = self.project_workflows(repo)?;
         let labels = self.state.github.issues.get(&card).map(|m| m.labels.as_slice()).unwrap_or_default();
+        if let Some(t) = self.state.test_cards.get(&card) {
+            return file.workflows.get(&t.workflow).cloned().ok_or_else(|| {
+                EngineError::Invalid(format!("the Workflow {} is no longer in this project. Fix: remove the test Card.", t.workflow))
+            });
+        }
         let (_, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
         Ok(workflow.clone())
     }

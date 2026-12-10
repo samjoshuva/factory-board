@@ -943,6 +943,10 @@ impl ProofFolder for InMemoryProofFolder {
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError> {
         Ok(self.files.lock().unwrap().keys().filter(|(c, _)| *c == card).map(|(_, r)| *r).collect())
     }
+    fn remove(&self, card: CardId) -> Result<(), EngineError> {
+        self.files.lock().unwrap().retain(|(c, _), _| *c != card);
+        Ok(())
+    }
 }
 
 /// An in-memory repo. Paths are relative to the repo root; the repo path is ignored, so a

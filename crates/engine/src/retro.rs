@@ -303,7 +303,7 @@ pub struct RetroRecord {
 // The records digest
 
 fn counted(state: &BoardState) -> impl Iterator<Item = &Card> {
-    state.cards.iter().filter(|c| !matches!(c.kind, CardKind::Spec | CardKind::Retro))
+    state.cards.iter().filter(|c| !matches!(c.kind, CardKind::Spec | CardKind::Retro) && !state.test_cards.contains_key(&c.id))
 }
 
 fn in_window(at: u64, since: Option<u64>, until: u64) -> bool {

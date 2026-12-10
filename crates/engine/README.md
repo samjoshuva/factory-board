@@ -646,3 +646,13 @@ waits (plan approval), entering an approval step from checks (send to review), a
 approved plan, send to review needs proved criteria, and delivery of a pull request goes through Merge. Validation
 refuses `wait = false` on an approval or deliver step, `not_runnable` refuses skipping the plan approval, and
 unknown keys are refused, so no Workflow removes a hold. Tests: `tests/approval.rs`.
+
+## Test Cards (`test_card.rs`)
+
+`StartTestCard { repo, workflow }` makes a Ticket in the Inbox (id from `TEST_ID_BASE`, no issue on the remote) that follows the
+named Workflow through every phase by the ordinary commands. It is marked in `BoardState.test_cards` and
+`CardPage.test_workflow`. Delivery is skipped: `OpenPullRequest` and `MergePullRequest` on a test Card push, open and merge
+nothing, record `DeliverySkipped` and bring the Card to Done (only from the approval phase, found by Step type). Every command
+that would write to the remote (`SetBody`, `AddLabel`, sub-issue, blocked-by) is refused. A test Card is left out of Activity and
+Retros. `RemoveTestCard { card, repo }` tears down its worktree, deletes its proof (`ProofFolder::remove`) and drops every record
+of it; it refuses any other Card. The safety floor is unchanged: guard, canary and gates still apply to its runs. Tests: `tests/test_card.rs`.
