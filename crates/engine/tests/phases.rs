@@ -312,10 +312,10 @@ fn a_delivery_that_skips_a_person_is_refused_with_a_reason() {
 
 #[test]
 fn a_file_asking_for_what_the_board_cannot_do_yet_is_refused_and_named() {
-    let text = workflow(&[PLANNING, "Building|agent|tools = [\"analytics\"]", PROVING, REVIEW, MERGE]);
+    let text = workflow(&[PLANNING, "Building|agent|proof = [\"report.md\"]", PROVING, REVIEW, MERGE]);
     let (fakes, mut engine) = board(&text);
     let why = engine.workflow_problem(REPO).expect("reported before any run");
-    assert!(why.contains("Building") && why.contains("limit connected tools"), "{why}");
+    assert!(why.contains("Building") && why.contains("show named proof files"), "{why}");
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     assert!(engine.dispatch(Command::PlanCard { card: 1, repo: REPO.into() }).is_err());
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
@@ -329,5 +329,89 @@ fn no_phase_name_can_stand_for_inbox_or_done() {
     for reserved in ["Inbox", "Done"] {
         let why = parse(&workflow(&[&format!("{reserved}|agent|"), REVIEW, MERGE])).unwrap_err().join("\n");
         assert!(why.contains(reserved) && why.contains("reserved"), "{why}");
+    }
+}
+
+/// Take card #1 to the checks phase "Verify" of a workflow whose only builder is "Drafting".
+fn at_verify(on_fail: &str, factory: Option<&str>) -> (Fakes, Engine) {
+    let verify = format!("Verify|checks|project_checks = true;on_fail = {on_fail}");
+    let (fakes, mut engine) = board(&workflow(&[PLANNING, "Drafting|agent|", &verify, REVIEW, MERGE]));
+    if let Some(text) = factory {
+        fakes.repo.put("factory.toml", text);
+    }
+    engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
+    scripted_plan(&fakes);
+    engine.dispatch(Command::PlanCard { card: 1, repo: REPO.into() }).unwrap();
+    engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
+    redo(&fakes, &mut engine, false);
+    (fakes, engine)
+}
+
+/// Run the agent phase and move on to Verify.
+fn redo(fakes: &Fakes, engine: &mut Engine, resume: bool) {
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("work", &["Did it"], 0.1, 3));
+    let run = if resume {
+        Command::ResumeRun { card: 1, repo: REPO.into() }
+    } else {
+        Command::StartRun { card: 1, repo: REPO.into(), prompt: None }
+    };
+    engine.dispatch(run).unwrap();
+    fakes.worktrees.set_changed_files(&["src/lib.rs"]);
+    engine
+        .dispatch(Command::MoveCard { card: 1, to: factory_board_engine::Phase::new("Verify"), by: Mover::Agent })
+        .unwrap();
+}
+
+fn fail_verify(fakes: &Fakes, engine: &mut Engine) {
+    fakes.worktrees.script_check("cargo test", false, "assertion failed: export is empty");
+    engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
+}
+
+fn with_retries(n: u32) -> String {
+    FACTORY_TOML.replace("concurrency = 2", &format!("concurrency = 2\nretries = {n}"))
+}
+
+#[test]
+fn the_phase_it_returns_to_is_told_why_it_failed() {
+    let (fakes, mut engine) = at_verify("{ back_to = \"Drafting\" }", None);
+    fail_verify(&fakes, &mut engine);
+    assert_eq!(here(&engine).0, "Drafting");
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("work", &["Fixed"], 0.1, 3));
+    engine.dispatch(Command::ResumeRun { card: 1, repo: REPO.into() }).unwrap();
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(prompt.contains("export is empty"), "{prompt}");
+}
+
+#[test]
+fn a_phase_can_set_how_many_times_it_returns_before_asking_a_person() {
+    // The project file allows two; the phase says one, and the phase wins.
+    let (fakes, mut engine) = at_verify("{ back_to = \"Drafting\", retries = 1 }", Some(&with_retries(2)));
+    fail_verify(&fakes, &mut engine);
+    assert_eq!(here(&engine).0, "Drafting");
+    redo(&fakes, &mut engine, true);
+    fail_verify(&fakes, &mut engine);
+    assert_eq!(here(&engine).0, "Verify", "the card stops where it failed");
+    assert_eq!(engine.morning_review().needs_you.len(), 1);
+}
+
+#[test]
+fn a_limit_left_out_comes_from_the_project_file() {
+    let (fakes, mut engine) = at_verify("{ back_to = \"Drafting\" }", Some(&with_retries(2)));
+    for _ in 0..2 {
+        fail_verify(&fakes, &mut engine);
+        assert_eq!(here(&engine).0, "Drafting");
+        redo(&fakes, &mut engine, true);
+    }
+    fail_verify(&fakes, &mut engine);
+    assert_eq!(here(&engine).0, "Verify");
+    assert_eq!(engine.morning_review().needs_you.len(), 1);
+}
+
+#[test]
+fn going_back_to_a_later_or_unknown_phase_is_refused_when_the_file_is_read() {
+    for back in ["Review", "Verify", "Nowhere"] {
+        let verify = format!("Verify|checks|project_checks = true;on_fail = {{ back_to = \"{back}\" }}");
+        let why = parse(&workflow(&[PLANNING, "Drafting|agent|", &verify, REVIEW, MERGE])).unwrap_err().join("\n");
+        assert!(why.contains("Verify") && why.contains("earlier phase"), "{back}: {why}");
     }
 }

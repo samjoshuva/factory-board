@@ -198,6 +198,11 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     let agent = phase.step == StepType::Agent;
     let checks = phase.step == StepType::Checks;
     let deliver = phase.step == StepType::Deliver;
+    for tool in &phase.tools {
+        if let Some(why) = tool_entry_problem(tool) {
+            no(&why);
+        }
+    }
     if !agent && (phase.skill.is_some() || phase.prompt.is_some() || !phase.tools.is_empty()) {
         no("skill, prompt and tools belong to an agent step.");
     }
@@ -226,6 +231,21 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
         if on_fail.retries.is_some_and(|r| !(1..=MAX_RETRIES).contains(&r)) {
             no("on_fail.retries must be between 1 and 10.");
         }
+    }
+}
+
+/// A tool entry is a name: a connected tool's server (`analytics`) or one tool (`mcp__analytics__list_events`).
+/// Anything shaped like a credential is refused, and the message never repeats it.
+fn tool_entry_problem(entry: &str) -> Option<String> {
+    let plain = !entry.is_empty()
+        && entry.len() <= 80
+        && entry.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let lower = entry.to_ascii_lowercase();
+    let token = ["sk-", "ghp_", "gho_", "github_pat_", "xox", "akia", "bearer"].iter().any(|p| lower.starts_with(p));
+    if !plain || token {
+        Some("a tools entry must be a plain tool or server name; this one looks like it holds a password or key. Fix: keep credentials out of this file (they stay in the connection's own settings).".into())
+    } else {
+        None
     }
 }
 
@@ -281,9 +301,6 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             let mut no = |what: &str| {
                 out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
             };
-            if !phase.tools.is_empty() {
-                no("limit connected tools");
-            }
             if !phase.proof.is_empty() {
                 no("show named proof files");
             }

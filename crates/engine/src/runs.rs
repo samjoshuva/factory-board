@@ -78,6 +78,7 @@ pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::C
         migration_paths: config.gates.migration_paths.clone(),
         auth_paths: config.gates.auth_paths.clone(),
         outward_allow: config.gates.outward_allow.clone(),
+        tools: vec![],
         grants: gates.grants.clone(),
         denied: gates.denied.clone(),
     }
@@ -347,7 +348,11 @@ impl Engine {
             }
         }
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
-        let policy = gate_policy(card, &config, &gates);
+        let mut policy = gate_policy(card, &config, &gates);
+        if let Ok(flow) = self.card_workflow(card, repo) {
+            let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
+            policy.tools = here.or(flow.build_phase()).map(|p| p.tools.clone()).unwrap_or_default();
+        }
         // A resumed session already has the skill's instructions; only a new build invokes it.
         let skill = config.agent.build_skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty());
         let mut prompt = prompt.unwrap_or_else(|| match skill {
