@@ -5,7 +5,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CardNumber, ErrorState, StatusDot } from "@/components/card-bits";
 import { agoOf, spanOf, usd } from "@/lib/age";
-import { PHASE_LABEL } from "@/lib/board";
 import { openCard } from "@/lib/route";
 import { useActivity } from "@/lib/useActivity";
 import { cn } from "@/lib/utils";
@@ -179,7 +178,7 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
                           <span className="truncate">{c.title}</span>
                         </Button>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">{PHASE_LABEL[c.phase]}</TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">{c.phase}</TableCell>
                       <TableCell className="text-right tabular-nums">{c.agent_runs}</TableCell>
                       <TableCell className="text-right tabular-nums">{c.proving_runs}</TableCell>
                       <TableCell className="text-right tabular-nums">{c.turns}</TableCell>
@@ -205,7 +204,7 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
                     </Button>
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {PHASE_LABEL[c.phase]}
+                    {c.phase}
                     {secs !== null ? ` for ${spanOf(secs)}` : ""}
                   </span>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
@@ -248,7 +247,7 @@ function RunningNow({ data }: { data: Activity }) {
                       <span className="truncate">{r.title}</span>
                     </Button>
                     <StatusDot status="running" />
-                    <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{PHASE_LABEL[r.phase]}</span>
+                    <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{r.phase}</span>
                     <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
                       {r.started_at ? `Started ${agoOf(r.started_at)}` : <Missing name="Start time" why="The engine did not report when this run started." />}
                     </span>

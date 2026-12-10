@@ -87,7 +87,7 @@ fn prompts(fakes: &Fakes) -> Vec<String> {
 
 fn where_is(engine: &Engine) -> (Phase, String, Option<StepType>) {
     let p = engine.placement(1).unwrap();
-    (engine.state().cards[0].phase, p.phase, p.step)
+    (engine.state().cards[0].phase.clone(), p.phase, p.step)
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn a_run_takes_its_skill_and_instructions_from_the_agent_phase_whatever_it_is_ca
     let prompts = prompts(&fakes);
     assert!(prompts[0].starts_with("/team:plan "), "{}", prompts[0]);
     assert!(prompts[1].starts_with("/team:build ") && prompts[1].contains("Ship small."), "{}", prompts[1]);
-    assert_eq!(where_is(&engine), (Phase::Building, "Make".into(), Some(StepType::Agent)));
+    assert_eq!(where_is(&engine), (Phase::new("Make"), "Make".into(), Some(StepType::Agent)));
 }
 
 #[test]
@@ -132,18 +132,18 @@ fn a_failed_proof_returns_the_card_to_the_agent_phase_and_the_retry_limit_stops_
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Proving, by: Mover::Agent }).unwrap();
-    assert_eq!(where_is(&engine), (Phase::Proving, "Verify".into(), Some(StepType::Checks)));
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Verify"), by: Mover::Agent }).unwrap();
+    assert_eq!(where_is(&engine), (Phase::new("Verify"), "Verify".into(), Some(StepType::Checks)));
     fakes.worktrees.script_check("cargo test", false, "FAILED");
 
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
-    assert_eq!(where_is(&engine), (Phase::Building, "Make".into(), Some(StepType::Agent)));
+    assert_eq!(where_is(&engine), (Phase::new("Make"), "Make".into(), Some(StepType::Agent)));
 
     // The Workflow allows one retry; the second failure stops the card and asks.
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Proving, by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Verify"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
     assert_eq!(engine.state().cards[0].status, Status::NeedsYou);
-    assert_eq!(engine.state().cards[0].phase, Phase::Proving);
+    assert_eq!(engine.state().cards[0].phase, Phase::new("Verify"));
 }
 
 #[test]
@@ -159,8 +159,8 @@ fn autopilot_builds_and_proves_in_renamed_phases_and_stops_at_the_approval_step(
     }
 
     // It built and proved the card, and left the approval step to the founder.
-    assert_eq!(where_is(&engine), (Phase::Proving, "Verify".into(), Some(StepType::Checks)));
-    assert!(!engine.timeline(1).iter().any(|e| matches!(e.kind, TimelineKind::Moved { to: Phase::Review, .. })));
+    assert_eq!(where_is(&engine), (Phase::new("Verify"), "Verify".into(), Some(StepType::Checks)));
+    assert!(!engine.timeline(1).iter().any(|e| matches!(&e.kind, TimelineKind::Moved { to, .. } if *to == "Review")));
 }
 
 #[test]
@@ -176,15 +176,16 @@ fn a_blocked_card_is_not_started_in_a_renamed_workflow() {
     engine.dispatch(Command::AutopilotTick { repo: REPO.into() }).unwrap();
 
     assert_eq!(prompts(&fakes).len(), before);
-    assert_eq!(engine.state().cards[0].phase, Phase::Ready);
+    let waiting = &engine.state().cards[0];
+    assert_eq!((waiting.phase.as_str(), waiting.waiting), ("Make", true));
 }
 
 #[test]
 fn what_the_board_cannot_run_is_decided_by_step_type_and_the_failure_route() {
     let shape = |from: &str, to: &str| not_runnable(&parse(&RENAMED.replacen(from, to, 1)).unwrap()).join("\n");
-    assert!(shape("skill = \"team:build\"", "skill = \"team:build\"\nwait = true").contains("wait for a person"));
+    assert!(shape("project_checks = true", "project_checks = true\nwait = true").contains("wait for a person after the checks"));
     assert!(shape("project_checks = true", "project_checks = false\ncommands = [\"cargo test\"]").contains("skip the project's checks"));
-    assert!(shape("wait = true\n", "wait = false\n").contains("skip plan approval"));
-    assert!(shape("step = \"checks\"\nproject_checks = true", "step = \"agent\"").contains("can only run"));
-    assert!(shape("back_to = \"Make\"", "back_to = \"Think\"").contains("go back anywhere but"));
+    // Any phase may wait, or not: a team that drops the plan approval has an ordinary agent phase.
+    assert!(shape("wait = true\n", "wait = false\n").is_empty());
+    assert!(shape("back_to = \"Make\"", "back_to = \"Think\"").contains("go back to the phase that plans"));
 }

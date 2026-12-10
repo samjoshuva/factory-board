@@ -31,7 +31,7 @@ import { CardNumber } from "@/components/card-bits";
 import { KIND_META } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";
 import { useAutopilot } from "@/lib/autopilot";
-import { PHASE_LABEL, useBoard } from "@/lib/board";
+import { phaseLabel, useBoard } from "@/lib/board";
 import { useDensity } from "@/lib/prefs";
 import { navigate, openCard, type View } from "@/lib/route";
 import { setImportPanelOpen, syncNow } from "@/lib/syncStatus";
@@ -87,7 +87,7 @@ export function CommandPalette() {
                 <Icon aria-hidden />
                 <CardNumber id={c.id} />
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                <span className="font-mono text-xs text-muted-foreground">{PHASE_LABEL[c.phase]}</span>
+                <span className="font-mono text-xs text-muted-foreground">{phaseLabel(c)}</span>
               </CommandItem>
             );
           })}

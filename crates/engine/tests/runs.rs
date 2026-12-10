@@ -23,7 +23,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id,
         title: "Add dark mode".into(),
-        phase: Phase::Ready,
+        phase: Phase::new("Building"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
         created_at: 0,
@@ -77,7 +77,7 @@ fn a_card_runs_end_to_end_in_its_own_worktree_with_live_progress() {
     assert_eq!(run.session_id.as_deref(), Some("sess-1"));
     assert_eq!(run.progress, vec!["Reading the issue", "Editing theme.css"]);
     let card = &engine.state().cards[0];
-    assert_eq!((card.phase, card.status), (Phase::Building, Status::Idle));
+    assert_eq!((card.phase.clone(), card.status), (Phase::new("Building"), Status::Idle));
 }
 
 fn stopped_run() -> ScriptedRun {
@@ -270,12 +270,12 @@ fn another_cards_database_survives_a_teardown() {
 fn a_card_that_is_not_ready_cannot_run_and_nothing_changes() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
-    fakes.store.saved.lock().unwrap().cards[0].phase = Phase::Inbox;
+    fakes.store.saved.lock().unwrap().cards[0].phase = Phase::inbox();
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
 
     let err = engine.dispatch(start(7)).unwrap_err();
 
-    assert!(err.to_string().contains("Ready or Building"), "{err}");
+    assert!(err.to_string().contains("agent phase"), "{err}");
     assert!(fakes.worktrees.worktrees().is_empty());
     assert!(engine.state().runs.is_empty());
 }

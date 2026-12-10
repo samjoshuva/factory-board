@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createMock } from "./mock/backend";
 
-export type Phase = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
+/** The name of one of a Workflow's phases, or "Inbox" before the first and "Done" after the last. */
+export type Phase = string;
 export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
 
 export type CardKind = "idea" | "ticket" | "spec" | "review" | "retro";
@@ -23,6 +24,8 @@ export interface Card {
   id: number;
   title: string;
   phase: Phase;
+  /** Queued at the start of its phase, not yet started. */
+  waiting: boolean;
   status: Status;
   kind: CardKind;
   created_at: number;
@@ -54,6 +57,8 @@ export interface KanbanColumn {
   /** The Workflow's name for the phase; "Inbox" first and "Done" last. */
   name: string;
   step: StepType | null;
+  /** The phase drafts a plan that a person approves before the card moves on. */
+  plan: boolean;
   phase: Phase;
   /** Cards in the column; the waiting ones come last, in start order. */
   cards: Card[];

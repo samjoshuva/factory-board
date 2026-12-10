@@ -24,7 +24,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id,
         title: "Add dark mode".into(),
-        phase: Phase::Ready,
+        phase: Phase::new("Building"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
         created_at: 0,

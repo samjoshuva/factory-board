@@ -49,7 +49,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
             state.cards.push(Card {
                 id,
                 title: title.into(),
-                phase: Phase::Ready,
+                phase: Phase::new("Building"), waiting: true,
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: 0,
@@ -75,7 +75,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
         fakes.worktrees.set_changed_files(files);
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
         engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
-        engine.dispatch(Command::MoveCard { card: id, to: Phase::Proving, by: Mover::Agent }).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
     }
@@ -96,7 +96,7 @@ fn merge(engine: &mut Engine, review: u64) -> Result<Vec<Event>, EngineError> {
 }
 
 fn phase(engine: &Engine, card: u64) -> Phase {
-    engine.state().cards.iter().find(|c| c.id == card).unwrap().phase
+    engine.state().cards.iter().find(|c| c.id == card).unwrap().phase.clone()
 }
 
 fn spec_progress(engine: &Engine) -> (usize, usize) {
@@ -119,7 +119,7 @@ fn the_founders_merge_uses_the_configured_method_and_ships_what_the_pr_carries()
         assert_eq!(pr.merge_method.as_deref(), Some(method));
         assert!(events.iter().any(|e| matches!(e, Event::PullRequestMerged { review: r, tickets, .. } if *r == review && tickets == &vec![1, 2])));
         for card in [review, 1, 2] {
-            assert_eq!(phase(&engine, card), Phase::Shipped, "#{card}");
+            assert_eq!(phase(&engine, card), Phase::done(), "#{card}");
             let page = engine.card_page(card).unwrap();
             assert!(page.timeline.iter().any(|e| e.kind == TimelineKind::PullRequestMerged), "#{card} timeline");
         }
@@ -144,7 +144,7 @@ fn after_a_merge_the_issues_are_closed_the_spec_rolls_up_and_board_and_github_ag
     // A sync changes nothing: the board and GitHub already agree.
     engine.dispatch(Command::Sync).unwrap();
     for id in [1, 2] {
-        assert_eq!(phase(&engine, id), Phase::Shipped);
+        assert_eq!(phase(&engine, id), Phase::done());
         assert_eq!(engine.state().github.issues[&id].state, IssueState::Closed);
     }
     assert_eq!(spec_progress(&engine), (2, 2));
@@ -160,14 +160,14 @@ fn a_close_that_fails_stays_queued_and_the_next_sync_sends_it() {
     fakes.github.fail_close(true);
     merge(&mut engine, review).unwrap();
     assert_eq!(fakes.github.issue(1).state, IssueState::Open);
-    assert_eq!(phase(&engine, 1), Phase::Shipped);
+    assert_eq!(phase(&engine, 1), Phase::done());
     assert!(fakes.github.pull_request(review).merged);
 
     fakes.github.fail_close(false);
     engine.dispatch(Command::Sync).unwrap();
     assert_eq!(fakes.github.issue(1).state, IssueState::Closed);
     assert_eq!(fakes.github.issue(2).state, IssueState::Closed);
-    assert_eq!(phase(&engine, 1), Phase::Shipped);
+    assert_eq!(phase(&engine, 1), Phase::done());
     assert!(engine.state().github.outbox.is_empty());
 }
 
@@ -186,7 +186,7 @@ fn a_gated_diff_cannot_merge_until_the_founder_approves_the_gate_and_the_approva
     let err = merge(&mut engine, review).unwrap_err();
     assert!(err.to_string().contains("db/migrations/001_users.sql") && err.to_string().contains("approve"), "{err}");
     assert!(!fakes.github.pull_request(review).merged);
-    assert_eq!(phase(&engine, review), Phase::Review);
+    assert_eq!(phase(&engine, review), Phase::new("Review"));
 
     let events = engine.dispatch(Command::ApproveMergeGate { card: review }).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::MergeGateApproved { review: r } if *r == review)));
@@ -223,11 +223,11 @@ fn an_approval_does_not_cover_gated_files_that_a_later_rework_adds() {
     engine.dispatch(Command::ApproveMergeGate { card: review }).unwrap();
 
     // Rework of #2 now touches a migration too.
-    engine.dispatch(Command::MoveCard { card: 2, to: Phase::Building, by: Mover::Founder }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 2, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
     fakes.worktrees.set_changed_files(&["db/migrations/002_more.sql"]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s2", &["Reworked"], 0.1, 3));
     engine.dispatch(Command::ResumeRun { card: 2, repo: "/repo".into() }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 2, to: Phase::Proving, by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 2, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 2, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: 2, approve_unproved: true }).unwrap();
 
@@ -285,15 +285,15 @@ fn an_agent_cannot_ship_a_review_card_and_neither_can_a_bare_move() {
 
     // The agent mover is refused at the gate, and the refusal is recorded.
     for card in [review, 1] {
-        let events = engine.dispatch(Command::MoveCard { card, to: Phase::Shipped, by: Mover::Agent }).unwrap();
+        let events = engine.dispatch(Command::MoveCard { card, to: Phase::done(), by: Mover::Agent }).unwrap();
         assert!(matches!(events[0], Event::MoveRefused { .. }), "{events:?}");
-        assert_eq!(phase(&engine, card), Phase::Review);
+        assert_eq!(phase(&engine, card), Phase::new("Review"));
     }
     // Even the founder cannot skip the merge by moving a card that has a pull request.
     for card in [review, 1] {
-        let events = engine.dispatch(Command::MoveCard { card, to: Phase::Shipped, by: Mover::Founder }).unwrap();
+        let events = engine.dispatch(Command::MoveCard { card, to: Phase::done(), by: Mover::Founder }).unwrap();
         assert!(matches!(&events[0], Event::MoveRefused { reason, .. } if reason.contains("Merge")), "{events:?}");
-        assert_eq!(phase(&engine, card), Phase::Review);
+        assert_eq!(phase(&engine, card), Phase::new("Review"));
     }
     assert!(!fakes.github.pull_request(review).merged);
     assert_eq!(fakes.github.issue(1).state, IssueState::Open);

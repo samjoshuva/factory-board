@@ -5,18 +5,65 @@ use crate::gates::{DeniedAction, Gate, Grant};
 /// A card is the board's view of one GitHub issue; its id is the issue number.
 pub type CardId = u64;
 
-/// The column a card is in. Resting: Inbox, Ready, Review. Working: Planning, Building,
-/// Proving. Terminal: Shipped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    Inbox,
-    Planning,
-    Ready,
-    Building,
-    Proving,
-    Review,
-    Shipped,
+/// A card's phase: the name of one of its Workflow's phases, or the two the board keeps for every
+/// Workflow, `Inbox` before the first phase and `Done` after the last. A workflow's own phases can
+/// be named anything but those two.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Phase(String);
+
+impl Phase {
+    pub const INBOX: &'static str = "Inbox";
+    pub const DONE: &'static str = "Done";
+
+    pub fn new(name: impl Into<String>) -> Self {
+        Phase(name.into())
+    }
+    pub fn inbox() -> Self {
+        Phase(Self::INBOX.into())
+    }
+    pub fn done() -> Self {
+        Phase(Self::DONE.into())
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+    pub fn is_inbox(&self) -> bool {
+        self.0 == Self::INBOX
+    }
+    pub fn is_done(&self) -> bool {
+        self.0 == Self::DONE
+    }
+}
+
+impl Default for Phase {
+    fn default() -> Self {
+        Phase::inbox()
+    }
+}
+
+impl std::fmt::Display for Phase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for Phase {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for Phase {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<Phase> for &str {
+    fn eq(&self, other: &Phase) -> bool {
+        *self == other.0
+    }
 }
 
 /// A card's condition inside its phase.
@@ -65,11 +112,14 @@ pub struct SpecProgress {
     pub total: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
     pub id: CardId,
     pub title: String,
     pub phase: Phase,
+    /// Queued at the start of its phase, not yet started (an agent phase after an approval).
+    #[serde(default)]
+    pub waiting: bool,
     #[serde(default)]
     pub status: Status,
     #[serde(default)]
@@ -86,9 +136,15 @@ pub struct BoardState {
     #[serde(default)]
     pub version: u32,
     pub cards: Vec<Card>,
-    /// Each card's Workflow and its phase in it, by name and step type, beside the fixed phase.
+    /// Each card's Workflow and its phase in it, by name and step type. Derived from the card
+    /// and `workflows` on every save; the Workflow a card follows is kept here once it leaves
+    /// the Inbox. Boards saved before version 2 are read through it, see `placement.rs`.
     #[serde(default)]
     pub placements: std::collections::BTreeMap<CardId, crate::placement::Placement>,
+    /// The Workflows as the board last read them, by name. Cards are placed and moved by these,
+    /// so the board needs no file at hand to know what comes after a phase.
+    #[serde(default)]
+    pub workflows: std::collections::BTreeMap<String, crate::workflow::Workflow>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
@@ -114,10 +170,11 @@ pub struct BoardState {
     /// The drafted, approved or denied plan of each card (Proof kinds and PR grouping).
     #[serde(default)]
     pub plans: std::collections::BTreeMap<CardId, Plan>,
-    /// The founder's hand order of Ready, top first. Only a preference list: cards that are
-    /// not in it follow in board order, and entries for cards no longer in Ready are ignored.
-    #[serde(default)]
-    pub ready_order: Vec<CardId>,
+    /// The founder's hand order of the cards waiting to start, top first. Only a preference
+    /// list: cards that are not in it follow in board order, and entries for cards no longer
+    /// waiting are ignored.
+    #[serde(default, alias = "ready_order")]
+    pub waiting_order: Vec<CardId>,
     /// Proving runs (Checks and Proof) by card, per run.
     #[serde(default)]
     pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,
@@ -509,7 +566,10 @@ pub struct KanbanColumn {
     pub name: String,
     /// What the phase does; none for Inbox and Done.
     pub step: Option<crate::workflow::StepType>,
-    /// The fixed phase this column stands for, until the engine moves off the enum.
+    /// The phase drafts a plan that a person approves before the card moves on.
+    #[serde(default)]
+    pub plan: bool,
+    /// The phase this column stands for: its name.
     pub phase: Phase,
     /// Cards in the column. Those waiting to start come last, in the order they will start.
     pub cards: Vec<Card>,

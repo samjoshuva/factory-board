@@ -43,10 +43,13 @@ const HOUR = 3600;
 export function seedBoard(now: number): Seed {
   const ago = (days: number, hours = 0) => now - days * DAY - hours * HOUR;
 
-  const card = (id: number, kind: CardKind, phase: Phase, status: Status, title: string, createdAt: number): Card => ({
+  // The seed is written with the built-in Workflow's phases; the demo renames them when its file differs.
+  const NAME: Record<string, string> = { inbox: "Inbox", planning: "Planning", ready: "Building", building: "Building", proving: "Proving", review: "Review", shipped: "Done" };
+  const card = (id: number, kind: CardKind, phase: string, status: Status, title: string, createdAt: number): Card => ({
     id,
     title,
-    phase,
+    phase: NAME[phase],
+    waiting: phase === "ready",
     status,
     kind,
     created_at: createdAt,
@@ -102,7 +105,7 @@ export function seedBoard(now: number): Seed {
       criteria: [crit(1, "The welcome screen names the first action", "proved", "https://example.com/proof/4/welcome.png")],
       timeline: [
         entry(ago(8), { type: "captured" }, "Captured: Welcome screen copy and layout"),
-        entry(ago(7), { type: "moved", from: "building", to: "proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(7), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
         entry(ago(6), { type: "pull_request_merged" }, "Merged with pull request #12."),
       ],
     }),

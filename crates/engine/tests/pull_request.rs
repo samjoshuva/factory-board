@@ -60,7 +60,7 @@ impl ProofRunner for UiShots {
 
 fn ticket(id: u64, title: &str, body: &str, group: &[u64]) -> (Card, String, Plan) {
     (
-        Card { id, title: title.into(), phase: Phase::Ready, status: Status::Idle, kind: CardKind::Ticket, created_at: 0 },
+        Card { id, title: title.into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: CardKind::Ticket, created_at: 0 },
         body.to_string(),
         Plan {
             summary: format!("Plan for {title}"),
@@ -92,7 +92,7 @@ fn reviewed(fakes: &Fakes, tickets: Vec<(Card, String, Plan)>) -> Engine {
         let id = card.id;
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
         engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
-        engine.dispatch(Command::MoveCard { card: id, to: Phase::Proving, by: Mover::Agent }).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
     }
@@ -136,7 +136,7 @@ fn the_board_pushes_the_branch_and_opens_one_draft_pr_that_several_tickets_share
     assert_eq!(review, prs[0].number);
     let page = engine.card_page(review).unwrap();
     assert_eq!(page.card.kind, CardKind::Review);
-    assert_eq!(page.card.phase, Phase::Review);
+    assert_eq!(page.card.phase, Phase::new("Review"));
     assert_eq!(page.carries.iter().map(|c| c.id).collect::<Vec<_>>(), vec![7, 8]);
     assert_eq!(page.pull_request.unwrap().url, prs[0].url);
     // Each carried Ticket points at the same PR and has it on its timeline.
@@ -158,9 +158,9 @@ fn a_ticket_that_is_not_in_review_blocks_the_pull_request_with_a_plain_fix() {
     let fakes = Fakes::new();
     let mut engine = two_tickets(&fakes);
     // Rework on #8 is under way: it is back in Proving.
-    engine.dispatch(Command::MoveCard { card: 8, to: Phase::Proving, by: Mover::Founder }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 8, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
     let err = engine.dispatch(Command::OpenPullRequest { card: 7, repo: "/repo".into() }).unwrap_err();
-    assert!(err.to_string().contains("card #8 is in Proving, not Review"), "{err}");
+    assert!(err.to_string().contains("card #8 is in Proving, not in review"), "{err}");
     assert!(fakes.github.pushes().is_empty() && fakes.github.pull_requests().is_empty());
 }
 
@@ -231,7 +231,7 @@ fn a_rework_edits_the_same_pr_to_show_the_latest_run_and_collapse_the_earlier_on
     let url = fakes.github.pull_request(review).url;
 
     // Rework on #7: back to Proving, proved again (run 2), sent to review again.
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::Proving, by: Mover::Founder }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true }).unwrap();
     let events = engine.dispatch(Command::UpdatePullRequest { card: review, repo: "/repo".into() }).unwrap();

@@ -60,7 +60,7 @@ pub struct Spend {
 }
 
 /// Seconds a card spent in one phase (summed over every visit; the current phase runs to now).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhaseTime {
     pub phase: Phase,
     pub secs: u64,
@@ -120,18 +120,6 @@ fn day_label(days: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn rank(p: Phase) -> usize {
-    match p {
-        Phase::Inbox => 0,
-        Phase::Planning => 1,
-        Phase::Ready => 2,
-        Phase::Building => 3,
-        Phase::Proving => 4,
-        Phase::Review => 5,
-        Phase::Shipped => 6,
-    }
-}
-
 /// Seconds in each phase of a card, from its timeline, and when it was shipped (if it was).
 /// The card starts in the phase it was first moved out of (Inbox for captured cards) at
 /// `created_at`.
@@ -142,45 +130,44 @@ fn phase_times(state: &BoardState, card: &crate::Card, now: u64) -> (Vec<PhaseTi
         .map(|t| {
             t.iter()
                 .filter_map(|e| match &e.kind {
-                    TimelineKind::Moved { from, to, .. } => Some((e.at, *from, *to)),
+                    TimelineKind::Moved { from, to, .. } => Some((e.at, from.clone(), to.clone())),
                     _ => None,
                 })
                 .collect()
         })
         .unwrap_or_default();
-    let mut secs: BTreeMap<usize, u64> = BTreeMap::new();
+    let mut secs: BTreeMap<Phase, u64> = BTreeMap::new();
     let mut phases: Vec<Phase> = vec![];
     let mut add = |phase: Phase, from: u64, to: u64| {
         if !phases.contains(&phase) {
-            phases.push(phase);
+            phases.push(phase.clone());
         }
-        *secs.entry(rank(phase)).or_default() += to.saturating_sub(from);
+        *secs.entry(phase).or_default() += to.saturating_sub(from);
     };
     let mut at = card.created_at;
     let mut shipped_at = None;
     match moves.first() {
         None => {
-            if card.phase != Phase::Shipped {
-                add(card.phase, at, now);
+            if !card.phase.is_done() {
+                add(card.phase.clone(), at, now);
             }
         }
         Some((_, first_from, _)) => {
-            let mut current = *first_from;
+            let mut current = first_from.clone();
             for (t, _, to) in &moves {
                 add(current, at, *t);
                 at = *t;
-                current = *to;
-                if *to == Phase::Shipped {
+                current = to.clone();
+                if to.is_done() {
                     shipped_at = Some(*t);
                 }
             }
-            if current != Phase::Shipped {
+            if !current.is_done() {
                 add(current, at, now);
             }
         }
     }
-    phases.sort_by_key(|p| rank(*p));
-    let out = phases.into_iter().map(|p| PhaseTime { phase: p, secs: secs[&rank(p)] }).collect();
+    let out = phases.into_iter().map(|p| PhaseTime { secs: secs[&p], phase: p }).collect();
     (out, shipped_at)
 }
 
@@ -218,7 +205,7 @@ impl Engine {
                 RunningCard {
                     card: c.id,
                     title: c.title.clone(),
-                    phase: c.phase,
+                    phase: c.phase.clone(),
                     started_at,
                     progress: progress[skip..].to_vec(),
                 }
@@ -257,7 +244,7 @@ impl Engine {
             per_card.push(CardActivity {
                 card: c.id,
                 title: c.title.clone(),
-                phase: c.phase,
+                phase: c.phase.clone(),
                 cost_usd,
                 turns,
                 agent_runs: entries.len() as u32,

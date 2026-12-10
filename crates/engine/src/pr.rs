@@ -19,6 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ports::{PrAttachment, PrComment, PrSpec};
+use crate::placement::Stage;
 use crate::{
     BoardState, Card, CardId, CardKind, CriterionState, Engine, EngineError, Event, Mover, Phase, PlanState,
     ProofKind, ProvingRun, ResultStatus, Status, TimelineKind,
@@ -417,9 +418,9 @@ impl Engine {
                 .iter()
                 .find(|c| c.id == *t)
                 .ok_or_else(|| EngineError::Invalid(format!("card #{t} is not on the board")))?;
-            if card.phase != Phase::Review {
+            if state.stage_of(card) != Stage::Review {
                 return Err(EngineError::Invalid(format!(
-                    "card #{t} is in {:?}, not Review, and it ships in this pull request. Fix: finish proving it and send it to review first.",
+                    "card #{t} is in {}, not in review, and it ships in this pull request. Fix: finish proving it and send it to review first.",
                     card.phase
                 )));
             }
@@ -508,10 +509,16 @@ impl Engine {
             return Err(EngineError::Invalid(format!("card #{review} already exists, so it cannot be this pull request's card")));
         }
         let at = self.ports.clock.now_unix();
+        // The pull request's card sits in the review phase its lead is in, in the same Workflow.
+        let lead_at = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
+        if let Some(p) = next.placements.get(&card).cloned() {
+            next.placements.insert(review, p);
+        }
         next.cards.push(Card {
             id: review,
             title: spec.title.clone(),
-            phase: Phase::Review,
+            phase: lead_at,
+            waiting: false,
             status: Status::Idle,
             kind: CardKind::Review,
             created_at: at,
@@ -595,10 +602,17 @@ impl Engine {
         let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
             EngineError::Invalid(format!("card #{card} has no pull request to change"))
         })?;
-        if next.cards.iter().any(|c| c.id == pr.number && c.phase == Phase::Shipped) {
+        if next.cards.iter().any(|c| c.id == pr.number && c.phase.is_done()) {
             return Err(EngineError::Invalid(format!("pull request #{} is already merged", pr.number)));
         }
         Self::require_in_review(next, &pr.tickets)?;
+        let lead = next.cards.iter().find(|c| c.id == pr.lead).cloned();
+        let Some(rework) = lead.as_ref().and_then(|c| next.rework_dest(c)) else {
+            return Err(EngineError::Invalid(
+                "this workflow has no agent phase before the review to send the card back to. Fix: make the change on its branch yourself.".into(),
+            ));
+        };
+        let from = lead.map(|c| c.phase).unwrap_or_else(Phase::inbox);
         let resumable =
             next.runs.get(&pr.lead).is_some_and(|r| r.worktree.is_some() && r.session_id.is_some());
         if !resumable {
@@ -636,8 +650,8 @@ impl Engine {
         record.feedback = Some(feedback);
         record.retries_used = 0;
         record.stopped = None;
+        next.put_card(pr.lead, &rework);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == pr.lead) {
-            c.phase = Phase::Building;
             c.status = Status::Idle;
         }
         if let Some(p) = next.pull_requests.get_mut(&pr.number) {
@@ -655,11 +669,11 @@ impl Engine {
         self.record(
             next,
             pr.lead,
-            TimelineKind::Moved { from: Phase::Review, to: Phase::Building, by: Mover::Founder },
-            "Moved from Review to Building",
+            TimelineKind::Moved { from: from.clone(), to: rework.phase.clone(), by: Mover::Founder },
+            format!("Moved from {from} to {}", rework.phase),
         );
         Ok(vec![
-            Event::CardMoved { card: pr.lead, from: Phase::Review, to: Phase::Building, by: Mover::Founder },
+            Event::CardMoved { card: pr.lead, from, to: rework.phase, by: Mover::Founder },
             Event::ChangesRequested { review: pr.number, card: pr.lead },
         ])
     }

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use crate::config::ProjectConfig;
 use crate::ports::{ProofFolder, RunFolder, Worktrees};
 use crate::runs::{card_env, database_name, expand};
+use crate::placement::Stage;
 use crate::{
     BoardState, CardId, CheckResult, CriterionPlan, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
     Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
@@ -359,9 +360,9 @@ impl Engine {
             .iter()
             .find(|c| c.id == card)
             .ok_or_else(|| invalid(format!("card #{card} is not on the board")))?;
-        if found.phase != Phase::Proving {
+        if self.state.stage_of(found) != Stage::Prove {
             return Err(invalid(format!(
-                "card #{card} must be in Proving to run its Checks. Fix: move it there first (the agent does this when the build is done)."
+                "card #{card} must be in a checks phase to run its Checks. Fix: move it there first (the agent does this when the build is done)."
             )));
         }
         if found.status == Status::Running {
@@ -427,6 +428,8 @@ impl Engine {
         run.at = now;
         let mut events = vec![];
         let mut next = self.state.clone();
+        let back_to = next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)).map(|d| d.phase.to_string());
+        let back_name = back_to.clone().unwrap_or_else(|| "the build phase".into());
 
         for c in &run.checks {
             let text = match c.status {
@@ -483,26 +486,26 @@ impl Engine {
                     let base = &prepared.config.repo.base_branch;
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run proving again. If this card is meant to fix that Check, move it back to Building."
+                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run proving again. If this card is meant to fix that Check, move it back to {back_name}."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
-                } else if record.retries_used < retries {
+                } else if record.retries_used < retries && back_to.is_some() {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
-                        "Proving run {} failed, so the card came back to Building. Fix this, then it is proved again: {why}",
+                        "Proving run {} failed, so the card came back to {back_name}. Fix this, then it is proved again: {why}",
                         run.number
                     ));
                     sent_back = true;
                     lines.push((
                         TimelineKind::SentBack,
-                        format!("Sent back to Building (retry {} of {retries})", record.retries_used),
+                        format!("Sent back to {back_name} (retry {} of {retries})", record.retries_used),
                     ));
                 } else {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped: proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to Building, raise the retry limit in factory.toml, or run proving again.",
+                        "Stopped: proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in factory.toml, or run proving again.",
                         record.runs.len()
                     );
                     record.stopped = Some(stopped.clone());
@@ -517,20 +520,22 @@ impl Engine {
         if let Some(note) = proof_note {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note);
         }
+        let from = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
+        let back = if sent_back { next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)) } else { None };
+        if let Some(back) = &back {
+            next.put_card(card, back);
+        }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = card_status;
-            if sent_back {
-                c.phase = Phase::Building;
-            }
         }
-        if sent_back {
+        if let Some(back) = back {
             self.record(
                 &mut next,
                 card,
-                TimelineKind::Moved { from: Phase::Proving, to: Phase::Building, by: Mover::Agent },
-                "Moved from Proving to Building",
+                TimelineKind::Moved { from: from.clone(), to: back.phase.clone(), by: Mover::Agent },
+                format!("Moved from {from} to {}", back.phase),
             );
-            events.push(Event::CardMoved { card, from: Phase::Proving, to: Phase::Building, by: Mover::Agent });
+            events.push(Event::CardMoved { card, from, to: back.phase, by: Mover::Agent });
         }
 
         // The original record of the run, next to its logs. Best effort: the board state is
@@ -569,16 +574,24 @@ impl Engine {
         card: CardId,
         approve_unproved: bool,
     ) -> Result<Vec<Event>, EngineError> {
-        let phase = next.cards.iter().find(|c| c.id == card).map(|c| (c.phase, c.status));
+        let found = next.cards.iter().find(|c| c.id == card).cloned();
+        let phase = found.as_ref().map(|c| (next.stage_of(c), c.status));
         match phase {
             None => return Err(EngineError::Invalid(format!("card #{card} is not on the board"))),
-            Some((p, _)) if p != Phase::Proving => {
-                return Err(EngineError::Invalid(format!("card #{card} is not in Proving, so there is nothing to send to review")));
+            Some((p, _)) if !matches!(p, Stage::Prove | Stage::Build) => {
+                return Err(EngineError::Invalid(format!("card #{card} is not in a checks or build phase, so there is nothing to send to review")));
             }
             Some((_, Status::Running)) => {
                 return Err(EngineError::Invalid(format!("card #{card} is being proved right now. Fix: wait for the run to end.")));
             }
             _ => {}
+        }
+        let from = found.as_ref().map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
+        let found = found.expect("the card was found above");
+        let to = next.next_dest(&found);
+        let enters_review = next.flow_of(&found).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval);
+        if !enters_review {
+            return Err(EngineError::Invalid(format!("card #{card} is not in the phase before an approval, so there is nothing to send to review")));
         }
         let unproved = unproved_criteria(next, card);
         if !unproved.is_empty() && !approve_unproved {
@@ -589,10 +602,10 @@ impl Engine {
             self.record(
                 next,
                 card,
-                TimelineKind::MoveRefused { from: Phase::Proving, to: Phase::Review, by: Mover::Founder, reason: reason.clone() },
+                TimelineKind::MoveRefused { from: from.clone(), to: to.phase.clone(), by: Mover::Founder, reason: reason.clone() },
                 reason.clone(),
             );
-            return Ok(vec![Event::MoveRefused { card, from: Phase::Proving, to: Phase::Review, reason }]);
+            return Ok(vec![Event::MoveRefused { card, from, to: to.phase, reason }]);
         }
         if !unproved.is_empty() {
             self.record(
@@ -606,16 +619,16 @@ impl Engine {
         record.approved_unproved = unproved;
         record.retries_used = 0;
         record.stopped = None;
+        next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-            c.phase = Phase::Review;
             c.status = Status::Idle;
         }
         self.record(
             next,
             card,
-            TimelineKind::Moved { from: Phase::Proving, to: Phase::Review, by: Mover::Founder },
-            "Moved from Proving to Review",
+            TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by: Mover::Founder },
+            format!("Moved from {from} to {}", to.phase),
         );
-        Ok(vec![Event::CardMoved { card, from: Phase::Proving, to: Phase::Review, by: Mover::Founder }])
+        Ok(vec![Event::CardMoved { card, from, to: to.phase, by: Mover::Founder }])
     }
 }

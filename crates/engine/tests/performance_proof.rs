@@ -34,7 +34,7 @@ fn proving_card(fakes: &Fakes, toml: &str) -> Engine {
         state.cards.push(Card {
             id: 7,
             title: "Faster".into(),
-            phase: Phase::Ready,
+            phase: Phase::new("Building"), waiting: true,
             status: Status::Idle,
             kind: Default::default(),
             created_at: 0,
@@ -57,7 +57,7 @@ fn proving_card(fakes: &Fakes, toml: &str) -> Engine {
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("sess-1", &["Built it"], 0.1, 3));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::Proving, by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine
 }
 

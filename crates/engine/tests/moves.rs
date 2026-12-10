@@ -5,13 +5,17 @@ use factory_board_engine::{
     BoardState, Card, Command, Engine, Event, Mover, Phase, Status, TimelineKind,
 };
 
+/// A board with one card. `Ready` stands for a card waiting inside Building.
 fn board(phase: Phase, status: Status) -> Engine {
+    let waiting = phase == "Ready";
+    let phase = if waiting { Phase::new("Building") } else { phase };
     let fakes = Fakes::new();
     *fakes.store.saved.lock().unwrap() = BoardState {
         cards: vec![Card {
             id: 1,
             title: "A ticket".into(),
             phase,
+            waiting,
             status,
             created_at: 0,
             kind: Default::default(),
@@ -26,45 +30,45 @@ fn mv(engine: &mut Engine, to: Phase, by: Mover) -> Vec<Event> {
 }
 
 fn phase(e: &Engine) -> Phase {
-    e.state().cards[0].phase
+    let card = &e.state().cards[0];
+    if card.waiting { Phase::new("Ready") } else { card.phase.clone() }
 }
 
-const ALL: [Phase; 7] = [
-    Phase::Inbox,
-    Phase::Planning,
-    Phase::Ready,
-    Phase::Building,
-    Phase::Proving,
-    Phase::Review,
-    Phase::Shipped,
-];
+fn all() -> Vec<Phase> {
+    ["Inbox", "Planning", "Ready", "Building", "Proving", "Review", "Done"].into_iter().map(Phase::new).collect()
+}
+
+/// Where a card can be moved to: Ready is not a place, only a card waiting inside Building.
+fn places() -> Vec<Phase> {
+    all().into_iter().filter(|p| *p != "Ready").collect()
+}
 
 #[test]
 fn the_founder_can_move_a_card_to_any_other_phase_except_past_the_plan_gate() {
-    for from in ALL {
-        // Planning to Ready is the plan approval gate; tests/plans.rs covers it.
-        for to in ALL.into_iter().filter(|t| *t != from && (from, *t) != (Phase::Planning, Phase::Ready)) {
-            let mut e = board(from, Status::Idle);
-            mv(&mut e, to, Mover::Founder);
-            assert_eq!(phase(&e), to, "{from:?} -> {to:?}");
+    for from in all() {
+        // Planning to Building is the plan approval gate; tests/plans.rs covers it.
+        for to in places().into_iter().filter(|t| *t != from && !(from == "Planning" && *t == "Building")) {
+            let mut e = board(from.clone(), Status::Idle);
+            mv(&mut e, to.clone(), Mover::Founder);
+            // A card moved forward into Building queues there, which the board calls Ready.
+            let queued = to == "Building" && matches!(from.as_str(), "Inbox");
+            let expect = if queued { Phase::new("Ready") } else { to.clone() };
+            assert_eq!(phase(&e), expect, "{from} -> {to}");
         }
     }
 }
 
 #[test]
 fn a_manual_move_is_recorded_on_the_timeline() {
-    let mut e = board(Phase::Planning, Status::NeedsYou);
-    let events = mv(&mut e, Phase::Building, Mover::Founder);
+    let mut e = board(Phase::new("Building"), Status::NeedsYou);
+    let events = mv(&mut e, Phase::new("Proving"), Mover::Founder);
 
-    assert!(matches!(
-        events[0],
-        Event::CardMoved { card: 1, from: Phase::Planning, to: Phase::Building, .. }
-    ));
+    assert!(matches!(&events[0], Event::CardMoved { card: 1, from, to, .. } if *from == "Building" && *to == "Proving"));
     let entry = &e.timeline(1)[0];
     assert_eq!(entry.at, 100);
     assert_eq!(
         entry.kind,
-        TimelineKind::Moved { from: Phase::Planning, to: Phase::Building, by: Mover::Founder }
+        TimelineKind::Moved { from: Phase::new("Building"), to: Phase::new("Proving"), by: Mover::Founder }
     );
     assert_eq!(e.state().cards[0].status, Status::Idle, "a moved card starts idle in its new phase");
 }
@@ -72,29 +76,30 @@ fn a_manual_move_is_recorded_on_the_timeline() {
 #[test]
 fn an_agent_moves_forward_along_allowed_edges_and_back_from_proving_to_building() {
     let steps = [
-        (Phase::Inbox, Phase::Planning),
-        (Phase::Ready, Phase::Building),
-        (Phase::Building, Phase::Proving),
-        (Phase::Proving, Phase::Building),
+        (Phase::inbox(), Phase::new("Planning")),
+        (Phase::new("Ready"), Phase::new("Building")),
+        (Phase::new("Building"), Phase::new("Proving")),
+        (Phase::new("Proving"), Phase::new("Building")),
     ];
     for (from, to) in steps {
-        let mut e = board(from, Status::Running);
-        mv(&mut e, to, Mover::Agent);
-        assert_eq!(phase(&e), to, "{from:?} -> {to:?}");
+        let mut e = board(from.clone(), Status::Running);
+        mv(&mut e, to.clone(), Mover::Agent);
+        // Into the Planning phase the card is drafting its plan; Planning does not queue.
+        assert_eq!(phase(&e), to, "{from} -> {to}");
     }
 }
 
 #[test]
 fn an_agent_move_that_skips_a_gate_is_refused_and_recorded() {
     for (from, to) in [
-        (Phase::Planning, Phase::Ready),
-        (Phase::Proving, Phase::Review),
-        (Phase::Review, Phase::Shipped),
+        (Phase::new("Planning"), Phase::new("Building")),
+        (Phase::new("Proving"), Phase::new("Review")),
+        (Phase::new("Review"), Phase::done()),
     ] {
-        let mut e = board(from, Status::Running);
-        let events = mv(&mut e, to, Mover::Agent);
+        let mut e = board(from.clone(), Status::Running);
+        let events = mv(&mut e, to.clone(), Mover::Agent);
 
-        assert_eq!(phase(&e), from, "{from:?} -> {to:?} must not move");
+        assert_eq!(phase(&e), from, "{from} -> {to} must not move");
         assert!(matches!(events[0], Event::MoveRefused { .. }), "{events:?}");
         let TimelineKind::MoveRefused { reason, .. } = &e.timeline(1).last().unwrap().kind else {
             panic!("denial not on the timeline")
@@ -106,24 +111,24 @@ fn an_agent_move_that_skips_a_gate_is_refused_and_recorded() {
 #[test]
 fn an_agent_move_backwards_or_skipping_phases_is_refused() {
     for (from, to) in [
-        (Phase::Building, Phase::Ready),
-        (Phase::Review, Phase::Building),
-        (Phase::Shipped, Phase::Inbox),
-        (Phase::Ready, Phase::Proving),
-        (Phase::Inbox, Phase::Shipped),
+        (Phase::new("Review"), Phase::new("Building")),
+        (Phase::done(), Phase::inbox()),
+        (Phase::new("Ready"), Phase::new("Proving")),
+        (Phase::inbox(), Phase::done()),
     ] {
-        let mut e = board(from, Status::Running);
-        let events = mv(&mut e, to, Mover::Agent);
-        assert_eq!(phase(&e), from, "{from:?} -> {to:?}");
+        let mut e = board(from.clone(), Status::Running);
+        let events = mv(&mut e, to.clone(), Mover::Agent);
+        assert_eq!(phase(&e), from, "{from} -> {to}");
         assert!(matches!(events[0], Event::MoveRefused { .. }));
     }
 }
 
 #[test]
-fn moving_to_the_same_phase_or_an_unknown_card_is_an_error() {
-    let mut e = board(Phase::Ready, Status::Idle);
-    assert!(e.dispatch(Command::MoveCard { card: 1, to: Phase::Ready, by: Mover::Founder }).is_err());
-    assert!(e.dispatch(Command::MoveCard { card: 9, to: Phase::Building, by: Mover::Founder }).is_err());
+fn moving_to_the_same_phase_or_an_unknown_card_or_phase_is_an_error() {
+    let mut e = board(Phase::new("Building"), Status::Idle);
+    assert!(e.dispatch(Command::MoveCard { card: 1, to: Phase::new("Building"), by: Mover::Founder }).is_err());
+    assert!(e.dispatch(Command::MoveCard { card: 1, to: Phase::new("Ready"), by: Mover::Founder }).is_err());
+    assert!(e.dispatch(Command::MoveCard { card: 9, to: Phase::new("Building"), by: Mover::Founder }).is_err());
     assert!(e.timeline(1).is_empty());
 }
 
@@ -136,14 +141,14 @@ fn the_kanban_has_seven_columns_with_every_card_and_a_need_you_count() {
         phase,
         status,
         created_at: 0,
-        kind: Default::default(),
+        ..Default::default()
     };
     *fakes.store.saved.lock().unwrap() = BoardState {
         cards: vec![
-            card(1, Phase::Planning, Status::NeedsYou),
-            card(2, Phase::Review, Status::NeedsYou),
-            card(3, Phase::Review, Status::Idle),
-            card(4, Phase::Building, Status::Running),
+            card(1, Phase::new("Planning"), Status::NeedsYou),
+            card(2, Phase::new("Review"), Status::NeedsYou),
+            card(3, Phase::new("Review"), Status::Idle),
+            card(4, Phase::new("Building"), Status::Running),
         ],
         ..Default::default()
     };
@@ -152,19 +157,19 @@ fn the_kanban_has_seven_columns_with_every_card_and_a_need_you_count() {
     let kanban = e.kanban();
 
     assert_eq!(kanban.columns.len(), 7);
-    assert_eq!(kanban.columns[0].phase, Phase::Inbox);
-    assert_eq!(kanban.columns[6].phase, Phase::Shipped);
-    let review = kanban.columns.iter().find(|c| c.phase == Phase::Review).unwrap();
+    assert_eq!(kanban.columns[0].phase, Phase::inbox());
+    assert_eq!(kanban.columns[6].phase, Phase::done());
+    let review = kanban.columns.iter().find(|c| c.phase == Phase::new("Review")).unwrap();
     assert_eq!(review.cards.len(), 2, "Review cards show in the Kanban");
     assert_eq!(kanban.need_you, 2);
 }
 
 #[test]
 fn a_card_waiting_in_review_is_in_the_morning_review_as_well_as_the_kanban() {
-    let e = board(Phase::Review, Status::Idle);
+    let e = board(Phase::new("Review"), Status::Idle);
     let review = e.morning_review();
     assert_eq!(review.in_review.len(), 1);
     let kanban = e.kanban();
-    let column = kanban.columns.iter().find(|c| c.phase == Phase::Review).unwrap();
+    let column = kanban.columns.iter().find(|c| c.phase == Phase::new("Review")).unwrap();
     assert_eq!(column.cards.len(), 1);
 }

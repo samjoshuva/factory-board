@@ -312,7 +312,8 @@ impl Engine {
                     let card = Card {
                         id,
                         title: remote.title.clone(),
-                        phase: if shipped { Phase::Shipped } else { Phase::Inbox },
+                        phase: if shipped { Phase::done() } else { Phase::inbox() },
+                        waiting: false,
                         status: Status::Idle,
                         kind: CardKind::Idea,
                         created_at: now,
@@ -356,7 +357,8 @@ impl Engine {
                     next.cards.push(Card {
                         id: p,
                         title: remote.title.clone(),
-                        phase: Phase::Inbox,
+                        phase: Phase::inbox(),
+                        waiting: false,
                         status: Status::Idle,
                         kind: CardKind::Spec,
                         created_at: now,
@@ -535,7 +537,7 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.merge_approvals, old, new);
     rekey(&mut next.carries, old, new);
     next.carries.values_mut().for_each(|v| v.iter_mut().for_each(swap));
-    next.ready_order.iter_mut().for_each(swap);
+    next.waiting_order.iter_mut().for_each(swap);
     next.ledger.iter_mut().filter(|l| l.card == old).for_each(|l| l.card = new);
     next.github.local_cards.retain(|c| *c != old);
     if !next.github.local_cards.contains(&new) {
