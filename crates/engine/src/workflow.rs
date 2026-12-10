@@ -39,7 +39,86 @@ pub struct Workflow {
     /// A card carrying one of these labels takes this workflow.
     #[serde(default)]
     pub labels: Vec<String>,
+    /// Another Workflow this one is like. It takes that Workflow's phases (labels are not
+    /// inherited) and changes only what `override` names. Kept after the file is read, so the app
+    /// can say what differs.
+    pub base: Option<String>,
+    /// Per phase of the base, the settings that differ. Only read from the file; once read, the
+    /// phases below already hold the result and this is empty.
+    #[serde(default, rename = "override", skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: BTreeMap<String, PhaseOverride>,
+    /// Absent when `base` is set; always filled once the file is read.
+    #[serde(default)]
     pub phases: Vec<WorkflowPhase>,
+}
+
+/// The settings a Workflow with a base may change in one phase. Anything left out is the base's.
+/// The phase's name is the key and cannot change; adding or removing phases means not using a base.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseOverride {
+    pub step: Option<StepType>,
+    pub skill: Option<String>,
+    pub prompt: Option<String>,
+    pub commands: Option<Vec<String>>,
+    pub checklist: Option<String>,
+    pub project_checks: Option<bool>,
+    pub pull_request: Option<bool>,
+    pub tools: Option<Vec<String>>,
+    pub proof: Option<Vec<String>>,
+    pub wait: Option<bool>,
+    pub on_fail: Option<OnFail>,
+}
+
+impl PhaseOverride {
+    fn apply(&self, phase: &mut WorkflowPhase) {
+        fn set<T: Clone>(to: &mut T, from: &Option<T>) {
+            if let Some(v) = from {
+                *to = v.clone();
+            }
+        }
+        set(&mut phase.step, &self.step);
+        set(&mut phase.commands, &self.commands);
+        set(&mut phase.project_checks, &self.project_checks);
+        set(&mut phase.pull_request, &self.pull_request);
+        set(&mut phase.tools, &self.tools);
+        set(&mut phase.proof, &self.proof);
+        for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.checklist, &self.checklist)] {
+            if from.is_some() {
+                *to = from.clone();
+            }
+        }
+        if self.wait.is_some() {
+            phase.wait = self.wait;
+        }
+        if self.on_fail.is_some() {
+            phase.on_fail = self.on_fail.clone();
+        }
+    }
+}
+
+impl WorkflowPhase {
+    /// The settings in which this phase differs from `base`, by their names in the file.
+    pub fn differences(&self, base: &WorkflowPhase) -> Vec<String> {
+        let mut out = vec![];
+        let mut check = |name: &str, differs: bool| {
+            if differs {
+                out.push(name.to_string());
+            }
+        };
+        check("step", self.step != base.step);
+        check("skill", self.skill != base.skill);
+        check("prompt", self.prompt != base.prompt);
+        check("commands", self.commands != base.commands);
+        check("checklist", self.checklist != base.checklist);
+        check("project_checks", self.project_checks != base.project_checks);
+        check("pull_request", self.pull_request != base.pull_request);
+        check("tools", self.tools != base.tools);
+        check("proof", self.proof != base.proof);
+        check("wait", self.wait != base.wait);
+        check("on_fail", self.on_fail != base.on_fail);
+        out
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -143,16 +222,76 @@ impl WorkflowFile {
 
 /// Parse and check the file text. Every problem found is returned, not just the first.
 pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
-    let file: WorkflowFile = toml::from_str(text).map_err(|e| {
+    let mut file: WorkflowFile = toml::from_str(text).map_err(|e| {
         let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
         let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
         vec![format!("{at}{}. Fix: compare this entry with the default workflow.", e.message().trim_end_matches('.'))]
     })?;
+    resolve_bases(&mut file)?;
     let problems = problems(&file);
     if problems.is_empty() {
         Ok(file)
     } else {
         Err(problems)
+    }
+}
+
+/// Give every Workflow with a base the phases of that base with its overrides applied. A missing
+/// base, a loop of bases and an override for a phase the base lacks are refused with the reason.
+fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
+    let mut out = vec![];
+    let mut open: BTreeSet<String> = BTreeSet::new();
+    for (name, w) in &file.workflows {
+        let Some(base) = &w.base else {
+            if !w.overrides.is_empty() {
+                out.push(format!("workflow \"{name}\" has overrides but no base. Fix: add base = \"...\" or list its phases."));
+            }
+            continue;
+        };
+        if !w.phases.is_empty() {
+            out.push(format!(
+                "workflow \"{name}\" has a base (\"{base}\") and its own phases. Fix: it takes the base's phases; change one with an override, or drop base to list them all."
+            ));
+        } else if !file.workflows.contains_key(base) {
+            out.push(format!("workflow \"{name}\" is based on \"{base}\", which is not a workflow in this file."));
+        } else {
+            open.insert(name.clone());
+        }
+    }
+    // A base resolves first; what cannot be placed is in a loop (or hangs off one).
+    loop {
+        let ready: Vec<String> = open
+            .iter()
+            .filter(|n| file.workflows[*n].base.as_ref().is_some_and(|b| !open.contains(b)))
+            .cloned()
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for name in ready {
+            open.remove(&name);
+            let base_name = file.workflows[&name].base.clone().unwrap_or_default();
+            let mut phases = file.workflows[&base_name].phases.clone();
+            let w = file.workflows.get_mut(&name).expect("listed above");
+            for (phase_name, over) in std::mem::take(&mut w.overrides) {
+                match phases.iter_mut().find(|p| p.name == phase_name) {
+                    Some(phase) => over.apply(phase),
+                    None => out.push(format!(
+                        "workflow \"{name}\" overrides phase \"{phase_name}\", which its base \"{base_name}\" does not have."
+                    )),
+                }
+            }
+            w.phases = phases;
+        }
+    }
+    if !open.is_empty() {
+        let names: Vec<String> = open.iter().map(|n| format!("\"{n}\"")).collect();
+        out.push(format!("these workflows are based on each other in a loop: {}. Fix: give one of them its own phases.", names.join(", ")));
+    }
+    if out.is_empty() {
+        Ok(())
+    } else {
+        Err(out)
     }
 }
 
