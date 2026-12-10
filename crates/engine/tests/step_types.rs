@@ -183,8 +183,8 @@ fn a_blocked_card_is_not_started_in_a_renamed_workflow() {
 fn what_the_board_cannot_run_is_decided_by_step_type_and_the_failure_route() {
     let shape = |from: &str, to: &str| not_runnable(&parse(&RENAMED.replacen(from, to, 1)).unwrap()).join("\n");
     assert!(shape("skill = \"team:build\"", "skill = \"team:build\"\nwait = true").contains("wait for a person"));
-    assert!(shape("project_checks = true", "project_checks = false").contains("skip the project's checks"));
-    assert!(shape("wait = true\n", "").contains("skip plan approval"));
-    assert!(shape("step = \"checks\"", "step = \"agent\"").contains("can only run"));
+    assert!(shape("project_checks = true", "project_checks = false\ncommands = [\"cargo test\"]").contains("skip the project's checks"));
+    assert!(shape("wait = true\n", "wait = false\n").contains("skip plan approval"));
+    assert!(shape("step = \"checks\"\nproject_checks = true", "step = \"agent\"").contains("can only run"));
     assert!(shape("back_to = \"Make\"", "back_to = \"Think\"").contains("go back anywhere but"));
 }
