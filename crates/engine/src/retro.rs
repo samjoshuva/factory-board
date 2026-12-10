@@ -358,15 +358,19 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
         for e in timeline {
             if let TimelineKind::Moved { from, to, .. } = &e.kind {
                 if win(e.at) {
-                    let t = phase_time.entry(format!("{from:?}")).or_default();
+                    let t = phase_time.entry(from.to_string()).or_default();
                     t.0 += e.at.saturating_sub(entered);
                     t.1 += 1;
-                    if *to == Phase::Shipped {
+                    if to.is_done() {
                         shipped += 1;
                     }
-                    if *from == Phase::Review && *to != Phase::Shipped {
+                    let left_review = state
+                        .flow_of(card)
+                        .and_then(|f| f.phase(from.as_str()))
+                        .is_some_and(|p| p.step == crate::workflow::StepType::Approval);
+                    if left_review && !to.is_done() {
                         reworks += 1;
-                        lines.push(format!("sent back from Review to {to:?} after review"));
+                        lines.push(format!("sent back from {from} to {to} after review"));
                     }
                 }
                 entered = e.at;
@@ -703,14 +707,17 @@ impl Engine {
         let id = self.ports.github.create_issue(&title)?;
         let digest = digest(&next, since, now);
         let prompt = retro_prompt(&digest.text);
-        next.cards.push(Card {
+        let mut retro_card = Card {
             id,
             title,
-            phase: Phase::Review,
+            phase: Phase::inbox(),
+            waiting: false,
             status: Status::Running,
             kind: CardKind::Retro,
             created_at: now,
-        });
+        };
+        next.put_in_review(&mut retro_card);
+        next.cards.push(retro_card);
         if next.github.repo.is_some() {
             next.github.issues.insert(id, IssueMirror::default());
         }
@@ -931,7 +938,8 @@ impl Engine {
             let card = Card {
                 id,
                 title: title.trim().to_string(),
-                phase: Phase::Inbox,
+                phase: Phase::inbox(),
+                waiting: false,
                 status: Status::Idle,
                 kind: CardKind::Idea,
                 created_at: now,
@@ -1026,15 +1034,23 @@ impl Engine {
             .map(|(i, p)| format!("{}. {}: {}", i + 1, p.target.label(), p.summary))
             .collect();
         let body = format!("Approved in Retro #{retro}.\n\n## Acceptance criteria\n{}", criteria.join("\n"));
-        crate::plans::join_ready(&mut next, id);
-        next.cards.push(Card {
+        // An approved change is a ticket the founder already agreed to: it queues past the plan.
+        let mut change = Card {
             id,
             title,
-            phase: Phase::Ready,
+            phase: Phase::inbox(),
+            waiting: false,
             status: Status::Idle,
             kind: CardKind::Ticket,
             created_at: now,
-        });
+        };
+        let queued = next.after_plan_dest(&change);
+        change.phase = queued.phase.clone();
+        change.waiting = queued.waiting;
+        if queued.waiting {
+            next.join_waiting(id);
+        }
+        next.cards.push(change);
         next.github.issues.insert(id, IssueMirror { body: body.clone(), ..Default::default() });
         next.github.outbox.push(Write::SetBody { issue: id, body });
         next.plans.insert(
@@ -1124,20 +1140,25 @@ fn settle(engine: &Engine, next: &mut BoardState, retro: CardId) {
         return;
     }
     if all_decided {
-        let from = c.phase;
+        let from = c.phase.clone();
         c.status = Status::Idle;
-        c.phase = Phase::Shipped;
-        if from != Phase::Shipped {
+        c.phase = Phase::done();
+        c.waiting = false;
+        if !from.is_done() {
             engine.record(
                 next,
                 retro,
-                TimelineKind::Moved { from, to: Phase::Shipped, by: Mover::Founder },
+                TimelineKind::Moved { from, to: Phase::done(), by: Mover::Founder },
                 "Every proposal is decided",
             );
         }
     } else {
         c.status = Status::NeedsYou;
-        c.phase = Phase::Review;
+        let mut moved = c.clone();
+        next.put_in_review(&mut moved);
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == retro) {
+            c.phase = moved.phase;
+        }
     }
 }
 
@@ -1162,7 +1183,7 @@ fn remeasure(next: &mut BoardState, now: u64) -> (Vec<Remeasured>, Vec<(Proposal
         .collect();
     for (pref, p) in due {
         let (Some(change), Some(metric), Some(before)) = (p.change, p.metric.clone(), p.baseline) else { continue };
-        if !next.cards.iter().any(|c| c.id == change && c.phase == Phase::Shipped) {
+        if !next.cards.iter().any(|c| c.id == change && c.phase.is_done()) {
             continue;
         }
         let since = next

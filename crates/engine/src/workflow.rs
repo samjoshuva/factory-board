@@ -1,9 +1,9 @@
 //! The workflow file (`workflow.toml`): the phases a team's cards pass through, built from four
 //! step types. See `docs/adr/0002-workflow-is-a-data-file.md`.
 //!
-//! A card waits before the first phase and is finished after the last, so neither is declared.
-//! A file may describe any phases; the board runs only those [`not_runnable`] accepts, and says so
-//! rather than ignoring the rest.
+//! A card waits in Inbox before the first phase and is Done after the last, so neither is declared
+//! (and no phase may take either name). A file may describe any phases; the board runs what
+//! [`not_runnable`] accepts, and says so rather than ignoring the rest.
 //!
 //! The safety floor has no settings: unknown keys are refused, so a file cannot name a way to turn
 //! off the guard, and a delivery that does not wait for a person is refused.
@@ -191,6 +191,9 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     if phase.name.trim().is_empty() {
         no("the name is empty.");
     }
+    if phase.name == "Inbox" || phase.name == "Done" {
+        no("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
+    }
 
     let agent = phase.step == StepType::Agent;
     let checks = phase.step == StepType::Checks;
@@ -226,41 +229,42 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     }
 }
 
-/// The step types of the phases the board can run today, in order.
-const RUNNABLE: [StepType; 5] =
-    [StepType::Agent, StepType::Agent, StepType::Checks, StepType::Approval, StepType::Deliver];
-
 impl Workflow {
-    /// The agent phase that drafts the plan: the first phase, when the shape is the runnable one.
+    /// The agent phase that drafts the plan: the first phase, when it is an agent step that waits
+    /// for a person. A workflow without one starts straight into its first phase.
     pub fn plan_phase(&self) -> Option<&WorkflowPhase> {
-        self.phases.first().filter(|p| p.step == StepType::Agent)
+        self.phases.first().filter(|p| p.step == StepType::Agent && p.waits())
     }
 
-    /// The agent phase that builds: the second phase, when the shape is the runnable one.
+    /// Whether the phase at `index` is the plan phase.
+    pub fn is_plan(&self, index: usize) -> bool {
+        index == 0 && self.plan_phase().is_some()
+    }
+
+    /// The first agent phase that builds, after the plan phase when there is one.
     pub fn build_phase(&self) -> Option<&WorkflowPhase> {
-        self.phases.get(1).filter(|p| p.step == StepType::Agent)
+        self.phases.iter().enumerate().find(|(i, p)| p.step == StepType::Agent && !self.is_plan(*i)).map(|(_, p)| p)
     }
 
-    /// The checks phase that proves the build.
+    /// The first checks phase.
     pub fn checks_phase(&self) -> Option<&WorkflowPhase> {
         self.phases.iter().find(|p| p.step == StepType::Checks)
     }
+
+    /// The position of the phase called `name`.
+    pub fn index_of(&self, name: &str) -> Option<usize> {
+        self.phases.iter().position(|p| p.name == name)
+    }
 }
 
-/// What in a valid file the board cannot do yet; empty when it can run all of it. Skills, prompts
-/// and the retry limit are the team's; the shape is still the board's own. Phases are told apart
-/// by their step type, never their name.
+/// What in a valid file the board cannot do yet; empty when it can run all of it. Any list of
+/// phases runs: added, removed, renamed and reordered. What is refused is what the board has no way
+/// to do (limit tools, show named proof files, a workflow's own commands or checklist) and a
+/// delivery that would skip a person. Phases are told apart by their step type, never their name.
 pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
     let mut out = vec![];
     for (name, workflow) in &file.workflows {
-        let shape: Vec<StepType> = workflow.phases.iter().map(|p| p.step).collect();
-        if shape != RUNNABLE {
-            out.push(format!(
-                "workflow \"{name}\": the board can only run the phases agent (plan), agent (build), checks, approval and deliver, in that order."
-            ));
-            continue;
-        }
-        let build = workflow.phases[1].name.as_str();
+        let last = workflow.phases.len().saturating_sub(1);
         for (i, phase) in workflow.phases.iter().enumerate() {
             let mut no = |what: &str| {
                 out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
@@ -274,14 +278,30 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             if !phase.commands.is_empty() || phase.checklist.is_some() {
                 no("run a workflow's own commands or checklist");
             }
-            match i {
-                0 if phase.wait == Some(false) => no("skip plan approval"),
-                1 | 2 if phase.wait == Some(true) => no("wait for a person here"),
-                2 if !phase.project_checks => no("skip the project's checks"),
+            match phase.step {
+                StepType::Checks if !phase.project_checks => no("skip the project's checks"),
+                StepType::Checks if phase.wait == Some(true) => no("wait for a person after the checks"),
                 _ => {}
             }
-            if phase.on_fail.is_some() && (i != 2 || phase.on_fail.as_ref().is_some_and(|f| f.back_to != build)) {
-                no("go back anywhere but from the checks phase to the build phase");
+            if phase.on_fail.is_some() && phase.step != StepType::Checks {
+                no("go back from anywhere but a checks phase");
+            }
+            if let Some(back) = phase.on_fail.as_ref().and_then(|f| workflow.index_of(&f.back_to)) {
+                if workflow.is_plan(back) {
+                    no("go back to the phase that plans");
+                }
+            }
+            if phase.step == StepType::Deliver {
+                let mut fault = |what: &str| {
+                    out.push(format!("workflow \"{name}\", phase \"{}\": {what}", phase.name))
+                };
+                if i != last {
+                    fault("a delivery must be the last phase, because the card is done once it is delivered.");
+                }
+                let approved = i > 0 && workflow.phases[i - 1].step == StepType::Approval;
+                if !approved {
+                    fault("a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.");
+                }
             }
         }
     }

@@ -84,7 +84,7 @@ fn an_issue_labelled_inbox_becomes_an_idea_and_the_label_is_removed() {
     let events = engine.dispatch(Command::Sync).unwrap();
 
     let card = card_titled(&engine, "From my phone");
-    assert_eq!((card.id, card.phase), (n, Phase::Inbox));
+    assert_eq!((card.id, card.phase.clone()), (n, Phase::inbox()));
     assert!(events.contains(&Event::IdeaImported { card: card.clone() }));
     assert_eq!(synced(&events), (1, 0, None));
     assert_eq!(fakes.github.issue(n).labels, vec!["ui".to_string()]);

@@ -128,7 +128,7 @@ fn labels_mode_imports_issues_with_any_chosen_label_and_leaves_github_alone() {
     engine.dispatch(Command::Sync).unwrap();
 
     assert_eq!(titles(&engine), vec!["Ready one"]);
-    assert_eq!(engine.state().cards[0].phase, Phase::Inbox);
+    assert_eq!(engine.state().cards[0].phase, Phase::inbox());
     assert_eq!(fakes.github.issue(a).labels, vec!["ready-for-agent".to_string(), "ui".to_string()]);
     assert!(fakes.github.writes().is_empty(), "nothing is written to GitHub: {:?}", fakes.github.writes());
     assert!(engine.state().github.outbox.is_empty());
@@ -160,9 +160,9 @@ fn closed_issues_import_as_shipped_only_when_asked() {
     engine.dispatch(filter(ImportMode::AllOpen, true)).unwrap();
     engine.dispatch(Command::Sync).unwrap();
 
-    let by = |t: &str| engine.state().cards.iter().find(|c| c.title == t).unwrap().phase;
-    assert_eq!(by("Open"), Phase::Inbox);
-    assert_eq!(by("Done long ago"), Phase::Shipped);
+    let by = |t: &str| engine.state().cards.iter().find(|c| c.title == t).unwrap().phase.clone();
+    assert_eq!(by("Open"), Phase::inbox());
+    assert_eq!(by("Done long ago"), Phase::done());
     assert_eq!(engine.state().github.issues[&closed].state, IssueState::Closed);
 }
 
@@ -271,10 +271,10 @@ fn a_board_saved_before_the_local_id_rule_is_moved_over_on_the_first_pull() {
         s.cards.push(factory_board_engine::Card {
             id: 1,
             title: "test".into(),
-            phase: Phase::Inbox,
+            phase: Phase::inbox(),
             status: Default::default(),
             kind: Default::default(),
-            created_at: 0,
+            created_at: 0, ..Default::default()
         });
         s.timelines.insert(
             1,
@@ -285,7 +285,7 @@ fn a_board_saved_before_the_local_id_rule_is_moved_over_on_the_first_pull() {
                 delivered: false,
             }],
         );
-        s.ready_order.push(1);
+        s.waiting_order.push(1);
     }
     fakes.github.file_issue("Real issue one", "", &["inbox"]);
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
@@ -297,7 +297,7 @@ fn a_board_saved_before_the_local_id_rule_is_moved_over_on_the_first_pull() {
     assert_eq!(local, LOCAL_ID_BASE + 1);
     assert_eq!(engine.timeline(local).len(), 1);
     assert!(engine.timeline(1).iter().all(|e| e.text != "Captured as an idea"));
-    assert_eq!(engine.state().ready_order, vec![local]);
+    assert_eq!(engine.state().waiting_order, vec![local]);
     assert_eq!(engine.state().cards.iter().find(|c| c.id == 1).unwrap().title, "Real issue one");
 }
 

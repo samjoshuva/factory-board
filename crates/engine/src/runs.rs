@@ -15,8 +15,9 @@ use crate::gates::{self, Gate, GatePolicy};
 use crate::ports::{
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
 };
+use crate::placement::Stage;
 use crate::{
-    BoardState, CardId, Engine, EngineError, Event, GatedPath, Phase, PendingApproval, PlanState, RunRecord,
+    BoardState, CardId, Engine, EngineError, Event, GatedPath, PendingApproval, PlanState, RunRecord,
     RunState, Status, TimelineKind,
 };
 
@@ -32,7 +33,7 @@ pub struct PreparedRun {
     agent: Arc<dyn AgentRunner>,
     worktrees: Arc<dyn Worktrees>,
     /// Set when resuming: the existing worktree and session.
-    resume: Option<(String, String)>,
+    resume: Option<(String, Option<String>)>,
     database: String,
     spent_cost: f64,
     spent_turns: u32,
@@ -111,7 +112,7 @@ impl PreparedRun {
         };
 
         let (path, resumed) = match &self.resume {
-            Some((path, _)) => (path.clone(), true),
+            Some((path, session)) => (path.clone(), session.is_some()),
             None => {
                 let base = &self.config.repo.base_branch;
                 let info = match self.worktrees.create(&self.repo, card, base) {
@@ -143,7 +144,7 @@ impl PreparedRun {
             card,
             prompt: self.prompt.clone(),
             cwd: path,
-            resume_session: self.resume.as_ref().map(|(_, s)| s.clone()),
+            resume_session: self.resume.as_ref().and_then(|(_, s)| s.clone()),
             model: self.config.agent.model.clone(),
             max_turns: limits.max_turns_per_card.map(|c| c.saturating_sub(self.spent_turns)),
             max_budget_usd: limits.cost_usd_per_card.map(|c| (c - self.spent_cost).max(0.0)),
@@ -307,23 +308,30 @@ impl Engine {
             let session = run.session_id.clone().ok_or_else(|| {
                 invalid(format!("card #{card} has no stored session to resume. Fix: start a new run after tearing this one down."))
             })?;
-            resume_from = Some((run.worktree.clone().unwrap_or_default(), session));
+            resume_from = Some((run.worktree.clone().unwrap_or_default(), Some(session)));
         } else {
-            if !matches!(found.phase, Phase::Ready | Phase::Building) {
+            if !self.state.is_building(found) {
                 return Err(invalid(format!(
-                    "card #{card} must be in Ready or Building to run. Fix: move it there first."
+                    "card #{card} must be in an agent phase to run. Fix: move it to one first."
                 )));
             }
-            if existing.is_some() {
-                return Err(invalid(format!(
-                    "card #{card} already has a worktree. Fix: resume the run, or tear it down first."
-                )));
+            match existing {
+                // A card queued for a later agent phase carries on in the worktree it has.
+                Some(run) if found.waiting => {
+                    resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
+                }
+                Some(_) => {
+                    return Err(invalid(format!(
+                        "card #{card} already has a worktree. Fix: resume the run, or tear it down first."
+                    )));
+                }
+                None => {}
             }
         }
 
         let config = self.card_config(card, repo)?;
         let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
-            Some(r) if resume => (r.cost_usd, r.turns),
+            Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),
             _ => (0.0, 0),
         };
         if resume {
@@ -347,7 +355,9 @@ impl Engine {
             _ => self.default_prompt(card, &config),
         });
         if !resume {
-            if let Some(extra) = self.card_workflow(card, repo)?.build_phase().and_then(|p| p.prompt.clone()) {
+            let flow = self.card_workflow(card, repo)?;
+            let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
+            if let Some(extra) = here.or(flow.build_phase()).and_then(|p| p.prompt.clone()) {
                 prompt.push_str(&format!("\n\n{extra}\n"));
             }
         }
@@ -377,9 +387,7 @@ impl Engine {
             p.feedback = None;
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-            if c.phase == Phase::Ready {
-                c.phase = Phase::Building;
-            }
+            c.waiting = false;
             c.status = Status::Running;
         }
         let record = next.runs.entry(card).or_default();
@@ -453,7 +461,9 @@ impl Engine {
                 record.session_id = result.session_id.clone();
             }
             if result.cost_usd > 0.0 {
-                record.cost_usd = result.cost_usd;
+                // A new session in the card's worktree starts its own count; a resumed one carries on.
+                let new_session = prepared.resume.as_ref().is_some_and(|(_, s)| s.is_none());
+                record.cost_usd = if new_session { prepared.spent_cost + result.cost_usd } else { result.cost_usd };
             }
             record.turns = prepared.spent_turns + result.turns;
         }
@@ -517,12 +527,24 @@ impl Engine {
             .state
             .cards
             .iter()
-            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
         if !finished {
             return Ok(None);
         }
-        self.dispatch(crate::Command::MoveCard { card, to: Phase::Proving, by: crate::Mover::Agent })?;
+        let Some(next) = self.state.cards.iter().find(|c| c.id == card).map(|c| self.state.next_dest(c)) else { return Ok(None) };
+        let leaves_to_checks = self
+            .state
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .and_then(|c| self.state.flow_of(c))
+            .and_then(|f| f.phase(next.phase.as_str()))
+            .is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+        if !leaves_to_checks || self.state.cards.iter().any(|c| c.id == card && self.state.leaves_waiting(c)) {
+            return Ok(None);
+        }
+        self.dispatch(crate::Command::MoveCard { card, to: next.phase, by: crate::Mover::Agent })?;
         self.prepare_proving(card, repo).map(Some)
     }
 
@@ -534,7 +556,7 @@ impl Engine {
             .state
             .cards
             .iter()
-            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.proving.get(&card).is_some_and(|p| p.feedback.is_some())
             && self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.session_id.is_some());
         if !sent_back {
@@ -625,10 +647,13 @@ impl Engine {
         }
         // The card's workflow wins over the project file for what it states.
         let workflow = self.card_workflow(card, repo)?;
-        if let Some(skill) = workflow.build_phase().and_then(|p| p.skill.clone()) {
+        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
+        let agent = here.filter(|p| p.step == crate::workflow::StepType::Agent && !workflow.is_plan(workflow.index_of(&p.name).unwrap_or(0)));
+        if let Some(skill) = agent.or(workflow.build_phase()).and_then(|p| p.skill.clone()) {
             config.agent.build_skill = Some(skill);
         }
-        if let Some(retries) = workflow.checks_phase().and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
+        let checks = here.filter(|p| p.step == crate::workflow::StepType::Checks);
+        if let Some(retries) = checks.or(workflow.checks_phase()).and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
             config.limits.retries = retries;
         }
         Ok(config)

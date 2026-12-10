@@ -8,7 +8,10 @@ use factory_board_engine::{
 const TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[gates]\noutward_allow = []\n";
 
 fn card(id: u64, phase: Phase, status: Status) -> Card {
-    Card { id, title: format!("card {id}"), phase, status, kind: CardKind::Ticket, created_at: 0 }
+    // `Ready` stands for a card waiting inside Building.
+    let waiting = phase == "Ready";
+    let phase = if waiting { Phase::new("Building") } else { phase };
+    Card { id, title: format!("card {id}"), phase, waiting, status, kind: CardKind::Ticket, created_at: 0 }
 }
 
 fn seed(fakes: &Fakes, cards: Vec<Card>) {
@@ -19,7 +22,7 @@ fn seed(fakes: &Fakes, cards: Vec<Card>) {
 #[test]
 fn a_run_left_running_by_a_crash_is_failed_with_a_plain_timeline_entry() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::Building, Status::Running)]);
+    seed(&fakes, vec![card(1, Phase::new("Building"), Status::Running)]);
     fakes.store.saved.lock().unwrap().runs.insert(
         1,
         RunRecord { state: RunState::Running, worktree: Some("/w".into()), session_id: Some("s".into()), ..Default::default() },
@@ -44,7 +47,7 @@ fn a_run_left_running_by_a_crash_is_failed_with_a_plain_timeline_entry() {
 #[test]
 fn a_planning_or_proving_run_cut_off_by_a_crash_is_recovered_too() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::Planning, Status::Running), card(2, Phase::Proving, Status::Running)]);
+    seed(&fakes, vec![card(1, Phase::new("Planning"), Status::Running), card(2, Phase::new("Proving"), Status::Running)]);
 
     let engine = Engine::new(fakes.ports(5)).unwrap();
 
@@ -57,7 +60,7 @@ fn a_planning_or_proving_run_cut_off_by_a_crash_is_recovered_too() {
 #[test]
 fn a_run_waiting_at_a_gate_is_not_a_crash_and_keeps_its_approval() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::Ready, Status::Idle)]);
+    seed(&fakes, vec![card(1, Phase::new("Ready"), Status::Idle)]);
     fakes
         .agent
         .scripted
@@ -79,7 +82,7 @@ fn a_run_waiting_at_a_gate_is_not_a_crash_and_keeps_its_approval() {
 #[test]
 fn a_recovered_card_can_be_resumed_by_the_founder() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::Building, Status::Running)]);
+    seed(&fakes, vec![card(1, Phase::new("Building"), Status::Running)]);
     fakes.store.saved.lock().unwrap().runs.insert(
         1,
         RunRecord { state: RunState::Running, worktree: Some("/w".into()), session_id: Some("s".into()), ..Default::default() },
@@ -97,7 +100,7 @@ fn recovery_notifies_once_and_a_restart_does_not_repeat_old_notices() {
     let fakes = Fakes::new();
     seed(
         &fakes,
-        vec![card(1, Phase::Building, Status::Running), card(2, Phase::Planning, Status::NeedsYou)],
+        vec![card(1, Phase::new("Building"), Status::Running), card(2, Phase::new("Planning"), Status::NeedsYou)],
     );
     let mut engine = Engine::new(fakes.ports(5)).unwrap();
 
@@ -113,7 +116,7 @@ fn recovery_notifies_once_and_a_restart_does_not_repeat_old_notices() {
 #[test]
 fn a_card_newly_needing_you_raises_one_notice_with_the_reason() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::Ready, Status::Idle)]);
+    seed(&fakes, vec![card(1, Phase::new("Ready"), Status::Idle)]);
     fakes
         .agent
         .scripted
@@ -141,7 +144,7 @@ fn a_card_newly_needing_you_raises_one_notice_with_the_reason() {
 #[test]
 fn a_failed_run_raises_a_notice_too() {
     let fakes = Fakes::new();
-    seed(&fakes, vec![card(1, Phase::Ready, Status::Idle)]);
+    seed(&fakes, vec![card(1, Phase::new("Ready"), Status::Idle)]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
         messages: vec![],
         outcome: factory_board_engine::ports::RunOutcome::Failed { reason: "boom".into() },

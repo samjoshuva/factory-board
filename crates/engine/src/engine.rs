@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::config::{self, ProjectConfig};
 use crate::approval::Hold;
+use crate::placement::Stage;
 use crate::connect;
 use crate::workflow::{self, WorkflowFile};
 use crate::ConfigFile;
@@ -12,31 +13,6 @@ use crate::{
     EngineError, Event, GateDecision, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
     PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
-
-impl Engine {
-    /// Why an agent may not make this move, or None if it may. Agents go forward along the
-    /// edges below; Proving back to Building is the one way back. A move that needs a person,
-    /// by Step type and wait setting (see `approval.rs`), is a gate and needs the founder.
-    fn agent_refusal(&self, from: Phase, to: Phase) -> Option<String> {
-        use Phase::*;
-        let edge = matches!((from, to), (Inbox, Planning) | (Ready, Building) | (Building, Proving) | (Proving, Building));
-        if self.hold_between(from, to).is_some() && !edge {
-            return Some(format!(
-                "{} to {} is a gate: only the founder can approve it",
-                self.phase_label(from),
-                self.phase_label(to)
-            ));
-        }
-        if edge {
-            return None;
-        }
-        Some(format!(
-            "agents move cards forward along allowed edges only (and back from checks to the build phase); {} to {} is not one",
-            self.phase_label(from),
-            self.phase_label(to)
-        ))
-    }
-}
 
 /// The injected adapters.
 #[derive(Clone)]
@@ -90,6 +66,7 @@ impl Engine {
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
+        engine.migrate(&mut migrated);
         engine.place_cards(&mut migrated);
         engine.state = migrated;
         engine.recover()?;
@@ -187,47 +164,40 @@ impl Engine {
     pub fn morning_review(&self) -> MorningReview {
         let mut review = MorningReview::default();
         for card in self.state.cards.iter().filter(|c| c.kind != CardKind::Spec) {
-            let group = match (card.status, card.phase) {
+            let group = match (card.status, self.state.stage_of(card)) {
                 (Status::NeedsYou, _) => &mut review.needs_you,
                 (Status::Failed, _) => &mut review.failed,
                 (Status::Running, _) => &mut review.running,
-                (Status::Idle, Phase::Inbox) => &mut review.inbox_ideas,
-                (Status::Idle, Phase::Ready) => &mut review.ready,
-                (Status::Idle, Phase::Review) => &mut review.in_review,
+                (Status::Idle, Stage::Inbox) => &mut review.inbox_ideas,
+                (Status::Idle, Stage::Queued) => &mut review.ready,
+                (Status::Idle, Stage::Review) => &mut review.in_review,
                 _ => continue,
             };
             group.push(card.clone());
         }
-        let order = &self.state.ready_order;
+        let order = &self.state.waiting_order;
         review.ready.sort_by_key(|c| order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
         review
     }
 
-    /// The Kanban view: Inbox, the Workflow's phases, then Done. A card waiting to build is in
-    /// the build column, after the running ones, in the order it will start. Specs are not
+    /// The Kanban view: Inbox, the Workflow's phases, then Done. A card waiting to start is in
+    /// its phase's column, after the running ones, in the order it will start. Specs are not
     /// cards in a column.
     pub fn kanban(&self) -> Kanban {
         let cards = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
         let defs = self.column_defs();
-        let last = defs.len() - 1;
+        let queue = crate::plans::ordered_waiting(&self.state);
         let columns = defs
             .iter()
             .enumerate()
             .map(|(i, def)| {
-                let here = |c: &&Card| match c.phase {
-                    Phase::Shipped => i == last,
-                    Phase::Ready => false,
-                    p => i != last && p == def.phase,
-                };
-                let mut cards: Vec<Card> = cards().filter(|c| here(c)).cloned().collect();
-                let waiting = if def.phase == Phase::Building && def.step.is_some() {
-                    crate::plans::ordered_ready(&self.state)
-                } else {
-                    vec![]
-                };
+                let here = |c: &&Card| self.column_of(&defs, c) == i;
+                let queued = |c: &Card| self.state.stage_of(c) == Stage::Queued;
+                let mut cards: Vec<Card> = cards().filter(here).filter(|c| !queued(c)).cloned().collect();
+                let waiting: Vec<Card> = queue.iter().filter(|c| here(&c) && queued(c)).cloned().collect();
                 let waiting_ids = waiting.iter().map(|c| c.id).collect();
                 cards.extend(waiting);
-                KanbanColumn { name: def.name.clone(), step: def.step, phase: def.phase, cards, waiting: waiting_ids }
+                KanbanColumn { name: def.name.clone(), step: def.step, phase: Phase::new(def.name.clone()), cards, waiting: waiting_ids }
             })
             .collect();
         Kanban { columns, need_you: cards().filter(|c| c.status == Status::NeedsYou).count() }
@@ -317,7 +287,7 @@ impl Engine {
             .state
             .cards
             .iter()
-            .filter(|c| matches!(c.phase, Phase::Inbox | Phase::Planning))
+            .filter(|c| matches!(self.state.stage_of(c), Stage::Inbox | Stage::Plan))
             .filter(|c| matches!(c.kind, CardKind::Idea | CardKind::Ticket) && c.status != Status::Running)
             .filter_map(|c| {
                 let body = self.state.github.issues.get(&c.id).map(|m| m.body.as_str()).unwrap_or("");
@@ -346,7 +316,7 @@ impl Engine {
                 let shipped = children
                     .iter()
                     .filter(|c| {
-                        c.phase == Phase::Shipped
+                        c.phase.is_done()
                             || issues.get(&c.id).is_some_and(|m| m.state == IssueState::Closed)
                     })
                     .count();
@@ -375,6 +345,10 @@ impl Engine {
     ) -> Result<Vec<Event>, EngineError> {
         if let Some(folder) = command.project_folder() {
             self.project_folder = Some(folder.to_string());
+            // The file may have changed since the last command: cards are placed by what it says now.
+            if let Ok(file) = self.project_workflows(folder) {
+                self.state.workflows = file.workflows;
+            }
         }
         let mut events = self.dispatch_inner(command, emit)?;
         for e in self.notices() {
@@ -496,27 +470,33 @@ impl Engine {
             }
             Command::MoveCard { card, to, by } => {
                 let at = self.ports.clock.now_unix();
-                let ready_now: Vec<CardId> = crate::plans::ordered_ready(next).iter().map(|c| c.id).collect();
                 let unproved = crate::proving::unproved_criteria(next, card);
                 let has_pr = crate::pr::pull_request_of(next, card).is_some();
-                let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else {
+                let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
+                let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
-                let from = c.phase;
-                if from == to {
-                    return Err(EngineError::Invalid(format!("card #{card} is already in {to:?}")));
+                let Some(dest) = next.dest_named(&c, &to) else {
+                    return Err(EngineError::Invalid(format!(
+                        "there is no phase called {to} in this card's workflow. Fix: choose one of its columns."
+                    )));
+                };
+                let from = c.phase.clone();
+                if from == dest.phase && c.waiting == dest.waiting {
+                    return Err(EngineError::Invalid(format!("card #{card} is already in {to}")));
                 }
-                let hold = self.hold_between(from, to);
-                let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
+                // Moving a waiting card to its own phase starts it.
+                let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
+                let hold = self.hold_between(next, &c, &dest);
                 let refusal = if by == Mover::Agent {
-                    self.agent_refusal(from, to)
+                    self.agent_refusal(next, &c, &dest)
                 } else if hold == Some(Hold::Delivery) && has_pr {
                     Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
                 } else if hold == Some(Hold::PlanApproval) && !plan_approved {
                     Some(format!(
                         "{} to {} is the plan approval gate: approve the plan on the card (or plan it first)",
-                        self.phase_label(from),
-                        self.phase_label(to)
+                        self.phase_label(&from),
+                        self.phase_label(&dest.phase)
                     ))
                 } else if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
                     Some(format!(
@@ -526,34 +506,37 @@ impl Engine {
                 } else {
                     None
                 };
-                let timeline = next.timelines.entry(card).or_default();
+                let to = dest.phase.clone();
                 if let Some(reason) = refusal {
-                    timeline.push(TimelineEntry {
+                    next.timelines.entry(card).or_default().push(TimelineEntry {
                         at,
-                        kind: TimelineKind::MoveRefused { from, to, by, reason: reason.clone() },
+                        kind: TimelineKind::MoveRefused { from: from.clone(), to: to.clone(), by, reason: reason.clone() },
                         text: reason.clone(),
                         delivered: false,
                     });
                     return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
                 }
-                c.phase = to;
-                c.status = Status::Idle;
-                if from == Phase::Proving && by == Mover::Founder {
+                let left_checks = next.stage_of(&c) == Stage::Prove;
+                next.put_card(card, &dest);
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                    c.status = Status::Idle;
+                }
+                if left_checks && by == Mover::Founder {
                     // The founder took over: the retry count and any stop reason start fresh.
                     if let Some(p) = next.proving.get_mut(&card) {
                         p.retries_used = 0;
                         p.stopped = None;
                     }
                 }
-                if to == Phase::Ready {
-                    next.ready_order = ready_now;
-                    next.ready_order.retain(|id| *id != card);
-                    next.ready_order.push(card);
-                }
-                timeline.push(TimelineEntry {
+                let text = if from == to {
+                    format!("Started in {to}")
+                } else {
+                    format!("Moved from {} to {}", self.phase_label(&from), self.phase_label(&to))
+                };
+                next.timelines.entry(card).or_default().push(TimelineEntry {
                     at,
-                    kind: TimelineKind::Moved { from, to, by },
-                    text: format!("Moved from {} to {}", self.phase_label(from), self.phase_label(to)),
+                    kind: TimelineKind::Moved { from: from.clone(), to: to.clone(), by },
+                    text,
                     delivered: false,
                 });
                 Ok(vec![Event::CardMoved { card, from, to, by }])
@@ -725,17 +708,12 @@ impl Engine {
                 let Some(def) = defs.get(column) else {
                     return Err(EngineError::Invalid(format!("there is no column {column}. Fix: choose one from the board.")));
                 };
-                let from = next.cards.iter().find(|c| c.id == card).map(|c| c.phase);
-                let to = match (from, def.phase) {
-                    (Some(Phase::Planning), Phase::Building) => Phase::Ready,
-                    (_, p) => p,
-                };
-                self.apply(next, Command::MoveCard { card, to, by })
+                self.apply(next, Command::MoveCard { card, to: Phase::new(def.name.clone()), by })
             }
             Command::ApprovePlan { card } => self.approve_plan(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds),
-            Command::MoveInReady { card, direction } => Self::move_in_ready(next, card, direction),
+            Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),
             Command::CaptureIdea { title } => {
                 let title = title.trim().to_string();
                 if title.is_empty() {
@@ -756,7 +734,8 @@ impl Engine {
                 let card = Card {
                     id,
                     title,
-                    phase: Phase::Inbox,
+                    phase: Phase::inbox(),
+                    waiting: false,
                     status: Status::Idle,
                     kind: CardKind::Idea,
                     created_at: self.ports.clock.now_unix(),
@@ -827,9 +806,13 @@ impl Engine {
                     next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
                     next.github.outbox.push(Write::SetBody { issue: card, body });
                 }
+                let first = {
+                    let c = next.cards.iter().find(|c| c.id == card).expect("checked above");
+                    next.first_dest(c)
+                };
+                next.put_card(card, &first);
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
-                c.phase = Phase::Planning;
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
                 Ok(vec![])
             }

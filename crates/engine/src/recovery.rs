@@ -12,8 +12,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::placement::Stage;
 use crate::{
-    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, Phase, PlanState, ResultStatus, RunState, Status,
+    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, PlanState, ResultStatus, RunState, Status,
     TimelineKind,
 };
 
@@ -40,12 +41,12 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
         return e.text.clone();
     }
     let run_reason = state.runs.get(&id).and_then(|r| r.reason.clone());
-    match (card.status, card.phase) {
+    match (card.status, state.stage_of(card)) {
         (Status::Failed, _) => run_reason.unwrap_or_else(|| "A run failed. Open the card to see why.".into()),
-        (_, Phase::Planning) if state.plans.get(&id).is_some_and(|p| p.state == PlanState::Proposed) => {
+        (_, Stage::Plan) if state.plans.get(&id).is_some_and(|p| p.state == PlanState::Proposed) => {
             "A plan is ready for you to approve.".into()
         }
-        (_, Phase::Proving) => {
+        (_, Stage::Prove) => {
             let record = state.proving.get(&id);
             if let Some(stopped) = record.and_then(|p| p.stopped.clone()) {
                 return stopped;

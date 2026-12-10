@@ -52,7 +52,8 @@ fn the_default_workflow_is_one_the_board_can_run() {
 fn work_without_a_repo_can_be_described_but_not_run_yet() {
     let file = parse(ARTICLE).unwrap();
     assert!(file.workflows["article"].phases[3].waits());
-    assert!(not_runnable(&file)[0].contains("can only run"));
+    let why = not_runnable(&file).join("\n");
+    assert!(why.contains("limit connected tools") && why.contains("skip a person"), "{why}");
 }
 
 #[test]

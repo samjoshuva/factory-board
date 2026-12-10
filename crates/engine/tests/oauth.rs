@@ -226,7 +226,7 @@ fn the_token_is_never_in_state_events_timelines_or_the_agents_environment() {
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 7,
         title: "Add dark mode".into(),
-        phase: Phase::Ready,
+        phase: Phase::new("Building"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
         created_at: 0,

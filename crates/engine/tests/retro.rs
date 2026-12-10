@@ -43,10 +43,10 @@ fn seeded(fakes: &Fakes) {
         state.cards.push(Card {
             id,
             title: title.into(),
-            phase: Phase::Building,
+            phase: Phase::new("Building"),
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, ..Default::default()
         });
     }
     let t = &mut state.timelines;
@@ -376,12 +376,12 @@ fn a_follow_up_idea_proposal_captures_an_idea_when_approved() {
 
     let idea = engine.state().retros[&retro].proposals[0].idea.expect("an Idea was captured");
     let card = engine.state().cards.iter().find(|c| c.id == idea).unwrap();
-    assert_eq!((card.kind, card.phase, card.title.as_str()), (CardKind::Idea, Phase::Inbox, "Investigate flaky exports"));
+    assert_eq!((card.kind, card.phase.clone(), card.title.as_str()), (CardKind::Idea, Phase::inbox(), "Investigate flaky exports"));
 }
 
 /// Drive the Ticket-like card a Retro created through the ordinary pipeline to a merge.
 fn through_the_gates(engine: &mut Engine, ticket: u64) -> u64 {
-    engine.dispatch(Command::MoveCard { card: ticket, to: Phase::Proving, by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: ticket, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: ticket, repo: REPO.into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: ticket, approve_unproved: true }).unwrap();
     engine.dispatch(Command::OpenPullRequest { card: ticket, repo: REPO.into() }).unwrap();
@@ -422,7 +422,7 @@ fn approved_proposals_ship_as_one_ordinary_review_card_per_project() {
     assert!(!prompt.contains("lint"), "a rejected proposal is not in the change prompt");
     let page = engine.card_page(ticket).unwrap();
     assert_eq!(page.card.kind, CardKind::Ticket);
-    assert_eq!(page.card.phase, Phase::Building);
+    assert_eq!(page.card.phase, Phase::new("Building"));
     assert_eq!(page.criteria.len(), 2, "one criterion per approved change");
     let timeline = engine.timeline(ticket);
     assert!(
@@ -441,7 +441,7 @@ fn approved_proposals_ship_as_one_ordinary_review_card_per_project() {
     assert_eq!(fakes.github.pull_request(review).head.as_str(), format!("factory/card-{ticket}"));
 
     // The agent cannot take it past the merge gate; the founder merges.
-    let refused = engine.dispatch(Command::MoveCard { card: review, to: Phase::Shipped, by: Mover::Agent }).unwrap();
+    let refused = engine.dispatch(Command::MoveCard { card: review, to: Phase::done(), by: Mover::Agent }).unwrap();
     assert!(matches!(refused[0], Event::MoveRefused { .. }));
     engine.dispatch(Command::MergePullRequest { card: review, repo: REPO.into() }).unwrap();
     assert!(fakes.github.pull_request(review).merged);

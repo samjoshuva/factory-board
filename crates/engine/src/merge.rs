@@ -39,8 +39,7 @@ impl Engine {
                 "card #{review} is not a pull request's Review card. Fix: merge from the Review card that holds the pull request."
             )));
         };
-        let phase = state.cards.iter().find(|c| c.id == review).map(|c| c.phase);
-        if phase == Some(Phase::Shipped) {
+        if state.cards.iter().any(|c| c.id == review && c.phase.is_done()) {
             return Err(EngineError::Invalid(format!("pull request #{review} is already merged")));
         }
         Ok(pr.clone())
@@ -119,18 +118,19 @@ impl Engine {
         for card in std::iter::once(review).chain(pr.tickets.iter().copied()) {
             let at = self.ports.clock.now_unix();
             let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { continue };
-            let from = c.phase;
-            c.phase = Phase::Shipped;
+            let from = c.phase.clone();
+            c.phase = Phase::done();
+            c.waiting = false;
             c.status = Status::Idle;
             let timeline = next.timelines.entry(card).or_default();
             timeline.push(crate::TimelineEntry { at, kind: TimelineKind::PullRequestMerged, text: text.clone(), delivered: false });
             timeline.push(crate::TimelineEntry {
                 at,
-                kind: TimelineKind::Moved { from, to: Phase::Shipped, by: Mover::Founder },
-                text: format!("Moved from {from:?} to Shipped"),
+                kind: TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder },
+                text: format!("Moved from {from} to Done"),
                 delivered: false,
             });
-            events.push(Event::CardMoved { card, from, to: Phase::Shipped, by: Mover::Founder });
+            events.push(Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder });
         }
         for t in &pr.tickets {
             let closed = self.ports.github.close_issue(*t);
