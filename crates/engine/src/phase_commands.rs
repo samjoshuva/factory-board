@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::placement::Stage;
 use crate::secrets::redact;
-use crate::runs::{card_env, database_name, expand};
+use crate::runs::{database_name, delivery_env, expand};
 use crate::workflow::{StepType, WorkflowPhase};
 use crate::{BoardState, CardId, Engine, EngineError, Event, TimelineKind};
 
@@ -151,8 +151,11 @@ impl Engine {
             Ok(s) => s,
             Err(why) => return Some(why),
         };
-        let mut env = card_env(card, &database_name(card));
-        env.extend(secrets.iter().cloned());
+        // The project file adds `allowed_env`; with no project connected only the base names pass.
+        let config = next.project.as_ref().and_then(|p| self.project_config(&p.folder).ok());
+        let allowed = config.map(|c| c.agent.allowed_env).unwrap_or_default();
+        let mut env = delivery_env(&allowed, card, &database_name(card));
+        env.vars.extend(secrets.iter().cloned());
         for raw in &phase.commands {
             let command = expand(raw, card, &database_name(card));
             let (ok, output) = match self.ports.worktrees.run_check(&worktree, &command, &env) {

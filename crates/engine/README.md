@@ -299,7 +299,8 @@ Not run in tests or CI; needs a signed-in `claude`.
 ## Moves and the Kanban view
 
 `MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
-it lands idle. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
+it lands idle. No one can move a card that is running. Moving a card back into a build phase marks its run for
+rework (`RunRecord.rework`), so Autopilot resumes the agent before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
 the next phase, or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
 phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
@@ -329,6 +330,12 @@ shaped like a password or key is refused when the file is read, and the message 
 in the connection's own settings; the policy and prompt carry names only. Tests: `tests/gates.rs`.
 
 ## Gates and approvals
+
+The guard reads a command as the shell would: quotes and backslashes off, brackets split, shell keywords and
+wrappers (`timeout`, `xargs`, `sudo`, `find -exec`, ...) looked past. A run may write only inside its own folder
+(`GatePolicy.workspace`) and `/tmp`: Edit and Write, `>` redirects and `rm`, `mv`, `cp`, `tee`, `sed -i` and the
+like are refused elsewhere, as are `.claude/`, `.git/` and `.mcp.json` inside it. This is a text check, not a
+sandbox: a script, an interpreter, a path held in a variable and the project's Checks are not covered.
 
 Five fixed gates (`gates.rs`, `Gate`): plan approval, migration or auth change, PR ready for review,
 release, outward action. Plan approval, PR ready (Proving to Review) and merge are move rules in
@@ -461,6 +468,9 @@ semantics here come from the Claude Code documentation, not from a run.
 - Shell: `plan_card` and `run_builder` Tauri commands run in the background like `start_run`.
 
 ## Proving: Checks, Proof and retries
+
+A run passes only if at least one Check, Proof item or checklist item passed. With nothing to run, the card stops as
+Needs you without a retry.
 
 `proving.rs`, `proof_behaviour.rs`; tests in `tests/proving.rs` with `FakeWorktrees.script_check` and
 `fakes.proof`.
@@ -609,6 +619,8 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
 
 ## Autopilot
 
+Autopilot takes no step on a card whose GitHub issue is closed; reopening the issue picks it up again.
+
 `autopilot.rs`; tests in `tests/autopilot.rs`. Autopilot is a project-level switch, off by default, kept in
 `BoardState.autopilot` (`enabled`, the local `repo` the shell ticks, `last_tick_at`, `recent` actions, `held`, `tries`).
 `SetAutopilot { repo, enabled }` sets it (turning it on needs a readable `factory.toml`). `[limits] autopilot = true`
@@ -623,7 +635,7 @@ One pass does, in this order, only what agents and the board may already do:
 - Proving cards: when the current build has not been proved yet (the last move into Proving is newer than the last
   Proving result on the timeline), run Proving; when the last run passed, stop: the card stays in Proving, status
   Needs you, reason "ready to send to review" (or, with criteria still pending or unproved, that they are not proved);
-- Building cards that are idle: sent back from Proving with a failure text and a stored session, resume the agent
+- Building cards that are idle: moved back there by the founder (`RunRecord.rework`), resume the agent; sent back from Proving with a failure text and a stored session, resume the agent
   (`prepare_run` resume, so the failure reaches the prompt once); a clean finished build moves Building to Proving (the
   agent edge, through `MoveCard` by `Mover::Agent`);
 - Ready cards in the founder's order with no open blocker: start the build (the builder's rules);
@@ -739,6 +751,22 @@ with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
 ## Schedules (`schedule.rs`)
 
 A Workflow may carry `[workflows.<name>.schedule]` (`every` = daily, weekly or monthly; `title`; `brief`; optional `starts` = YYYY-MM-DD, UTC; not inherited from a base). `Command::RunSchedules { repo }` reads the clock port: for each Workflow whose next date has passed it creates one Idea in the Inbox (id from `SCHEDULED_ID_BASE`, text = the brief, `BoardState.scheduled_cards` names its Workflow) and moves the next date to the first one still to come, so a schedule missed while the app was closed makes one Card, not one per missed date. `Command::SetSchedulePaused` pauses or resumes; a paused schedule makes nothing and resuming does not make up what was skipped. State is `BoardState.schedules`; `WorkflowSummary.schedule` shows every, title, paused and next date. The shell ticks every 60 seconds (`src-tauri/src/schedules.rs`, no behaviour). A scheduled Card has no special path: same phases, same gates, an agent still cannot approve or deliver. Tests: `tests/schedules.rs`.
+
+## The environment of project commands
+
+Setup, Checks, proof, capture, teardown and delivery commands start from an empty environment (`CommandEnv`). They
+inherit a base list (`PATH`, `HOME`, `LANG`, toolchain folders and the like) plus `[agent] allowed_env`, never the
+board's `gh` login or the Claude credentials, and get the card's variables. All but delivery also have `gh` signed
+out. Delivery commands add their secrets.
+
+All of these but delivery also carry a `Sandbox`, which the shell enforces with
+[`sandbox-runtime`](https://github.com/anthropics/sandbox-runtime) (`npm install -g
+@anthropic-ai/sandbox-runtime@0.0.83`, or `FACTORY_BOARD_SRT=<path to srt>`). A command writes only its own folder, a
+temporary folder of its own and `[sandbox] write`; reaches localhost and `[sandbox] domains`; reaches only the
+`[sandbox] unix_sockets` listed; and cannot read logins, the keychain or the board's data. If the sandbox cannot start
+the command does not run. `[sandbox] unsandboxed` names commands, written as elsewhere in the file, that run without
+it (Docker needs this). `~/.npmrc` stays readable, so a registry token in it is exposed. Delivery commands are not
+sandboxed yet. The agent's own commands are not either.
 
 ## Delivery secrets (`secrets.rs`)
 

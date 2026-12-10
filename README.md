@@ -61,3 +61,13 @@ Then the board connects the repo, syncs its issues and checks or drafts its `fac
 - The folder picker is opened by the app, so the window needs no extra permission.
 
 In a plain browser (`pnpm dev`) the whole flow runs on demo data, with a small fake folder list in place of the macOS picker.
+
+## Sandbox for project commands
+
+Setup, checks and proof commands run inside [`sandbox-runtime`](https://github.com/anthropics/sandbox-runtime). Install it once, or no check will run:
+
+```bash
+npm install -g @anthropic-ai/sandbox-runtime@0.0.83
+```
+
+What a project's commands may reach is set in `[sandbox]` in its `factory.toml`; see `crates/engine/README.md`.

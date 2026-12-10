@@ -457,6 +457,10 @@ pub struct RunRecord {
     /// Changed files in the card's diff that sit on gated paths (the gate badge).
     #[serde(default)]
     pub gated_paths: Vec<GatedPath>,
+    /// The founder moved the card back into its build phase after this run, so the agent has to
+    /// run again before the card moves on.
+    #[serde(default)]
+    pub rework: bool,
 }
 
 /// A changed file that matches a gate pattern from the project file.

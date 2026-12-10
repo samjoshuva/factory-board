@@ -2,6 +2,7 @@
 //! same function the real hook calls.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
+use factory_board_engine::gates::{guard, GatePolicy, Verdict};
 use factory_board_engine::{
     Card, Command, Engine, Event, Gate, GateDecision, Phase, RunState, Status, TimelineKind,
 };
@@ -642,4 +643,79 @@ fn a_tool_entry_that_holds_a_password_or_key_is_refused_in_the_file() {
         assert!(problems.contains("password or key"), "{secret}: {problems}");
         assert!(!problems.contains(secret), "the message must not repeat the secret: {problems}");
     }
+}
+
+fn in_worktree(tool: &str, input: serde_json::Value) -> Verdict {
+    let policy = GatePolicy {
+        card: 7,
+        branch: "factory/card-7".into(),
+        base_branch: "main".into(),
+        workspace: Some("/work/card-7".into()),
+        ..Default::default()
+    };
+    guard(&policy, &serde_json::json!({"tool_name": tool, "tool_input": input}).to_string())
+}
+
+#[test]
+fn brackets_keywords_quotes_and_wrappers_do_not_hide_a_command() {
+    for command in [
+        "(git push origin main)",
+        "{ git push origin main; }",
+        "if true; then git push origin main; fi",
+        "for i in 1; do gh pr merge 1; done",
+        "(gh pr merge 1)",
+        "\"gh\" pr merge 1",
+        "g\\h pr merge 1",
+        "timeout 60 git push origin main",
+        "sudo -u me git push origin main",
+        "find . -exec git push origin main \\;",
+        "case x in x) gh pr merge 1;; esac",
+    ] {
+        assert!(matches!(in_worktree("Bash", serde_json::json!({"command": command})), Verdict::Deny { .. }), "{command}");
+    }
+    for command in ["(curl https://x.io)", "timeout 5 curl https://x.io", "! curl https://x.io", "echo main | xargs git push origin", ">out.txt curl https://x.io"] {
+        assert!(in_worktree("Bash", serde_json::json!({"command": command})).is_block(), "{command}");
+    }
+}
+
+#[test]
+fn writing_outside_the_worktree_is_refused() {
+    for command in [
+        "echo x >> ~/.zshrc",
+        "echo '{}' > .claude/settings.json",
+        "rm -rf ../../repo",
+        "cp notes.txt /work/repo/factory.toml",
+        "cd /work/repo && echo x >> factory.toml",
+        "sed -i '' 's/a/b/' /work/repo/workflow.toml",
+        "bash -c 'echo x > /work/repo/factory.toml'",
+        "echo x | tee $HOME/.zshrc",
+    ] {
+        assert!(matches!(in_worktree("Bash", serde_json::json!({"command": command})), Verdict::Deny { .. }), "{command}");
+    }
+    for path in ["/work/repo/factory.toml", "/Users/x/.zshrc", "../repo/workflow.toml"] {
+        assert!(in_worktree("Write", serde_json::json!({"file_path": path})).is_block(), "{path}");
+    }
+}
+
+#[test]
+fn ordinary_work_in_the_worktree_is_not_refused() {
+    for command in [
+        "cargo test 2>&1 | tail -5",
+        "echo hi > notes.txt",
+        "mkdir -p src/new && touch src/new/mod.rs",
+        "cp /etc/hosts ./hosts.sample",
+        "rm -rf /tmp/build-cache",
+        "cargo build > /dev/null 2>&1",
+        "sed -i '' '/^#/d' README.md",
+        "cat > page.tsx <<'EOF'\n<a href=\"/x\">/about</a>\nrm -rf /\nEOF",
+        "echo \"a > /etc/passwd\"",
+        "command -v curl",
+        "timeout 60 cargo test",
+        "(cd web && pnpm build) && git commit -m 'fix (guard)'",
+        "git push origin factory/card-7",
+    ] {
+        assert_eq!(in_worktree("Bash", serde_json::json!({"command": command})), Verdict::Allow, "{command}");
+    }
+    assert_eq!(in_worktree("Write", serde_json::json!({"file_path": "/work/card-7/src/lib.rs"})), Verdict::Allow);
+    assert_eq!(in_worktree("Edit", serde_json::json!({"file_path": "src/lib.rs"})), Verdict::Allow);
 }

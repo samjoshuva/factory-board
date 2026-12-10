@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::workflow::Workflow;
 use crate::config::ProjectConfig;
 use crate::gates::{self, Gate, GatePolicy};
-use crate::ports::{
+use crate::ports::{CommandEnv, Sandbox, 
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
 };
 use crate::placement::Stage;
@@ -86,6 +86,7 @@ pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::C
         denied: gates.denied.clone(),
         card_folder: None,
         cards_root: None,
+        workspace: None,
     }
 }
 
@@ -95,6 +96,62 @@ pub(crate) fn card_env(card: CardId, database: &str) -> Vec<(String, String)> {
         ("FACTORY_DB_NAME".into(), database.into()),
     ]
 }
+
+/// Names every project command inherits from the board: what a shell and the usual toolchains
+/// need to start, none of them a credential.
+const COMMAND_INHERIT: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "CI", "CARGO_HOME",
+    "RUSTUP_HOME", "PNPM_HOME", "JAVA_HOME", "GOPATH",
+];
+
+/// Logins that no project command inherits, even when `allowed_env` lists them.
+const NEVER_INHERIT: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
+
+/// What a delivery command sees: the base names, the project's `allowed_env` and the card's
+/// variables. The phase adds its secrets.
+pub(crate) fn delivery_env(allowed: &[String], card: CardId, database: &str) -> CommandEnv {
+    let mut inherit: Vec<String> = vec![];
+    for name in COMMAND_INHERIT.iter().copied().chain(allowed.iter().map(String::as_str)) {
+        let barred = NEVER_INHERIT.contains(&name) || crate::pr::BOARD_GH_ENV.contains(&name);
+        if !barred && !inherit.iter().any(|n| n == name) {
+            inherit.push(name.into());
+        }
+    }
+    CommandEnv { inherit, vars: card_env(card, database), sandbox: None }
+}
+
+/// What every other project command sees (setup, Checks, proof, teardown). These run code the
+/// agent wrote, so `gh` is signed out for them as it is for the agent.
+pub(crate) fn command_env(config: &ProjectConfig, card: CardId, database: &str) -> CommandEnv {
+    let mut env = delivery_env(&config.agent.allowed_env, card, database);
+    env.vars.push(("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into()));
+    let settings = &config.sandbox;
+    env.sandbox = Some(Sandbox {
+        domains: settings.domains.clone(),
+        write: settings.write.clone(),
+        unix_sockets: settings.unix_sockets.clone(),
+        deny_read: DENY_READ.iter().map(|p| p.to_string()).collect(),
+        unsandboxed: settings.unsandboxed.iter().map(|c| expand(c, card, database)).collect(),
+    });
+    env
+}
+
+/// Where logins and the board's own data live; no sandboxed command reads them.
+const DENY_READ: &[&str] = &[
+    "~/.ssh",
+    "~/.aws",
+    "~/.azure",
+    "~/.gnupg",
+    "~/.netrc",
+    "~/.config/gcloud",
+    "~/.config/gh",
+    "~/.cargo/credentials.toml",
+    "~/.claude",
+    "~/.claude.json",
+    "~/Library/Keychains",
+    "~/Library/Application Support/app.factoryboard.desktop",
+    "~/.local/share/app.factoryboard.desktop",
+];
 
 /// The private test database for a card, named after it.
 pub(crate) fn database_name(card: CardId) -> String {
@@ -144,7 +201,7 @@ impl PreparedRun {
                 for command in &self.config.worktree.setup {
                     let command = expand(command, card, &self.database);
                     if let Err(e) =
-                        self.worktrees.run_command(&info.path, &command, &card_env(card, &self.database))
+                        self.worktrees.run_command(&info.path, &command, &command_env(&self.config, card, &self.database))
                     {
                         report.failure = Some(format!(
                             "Setup step `{command}` failed: {e}. The worktree is kept so you can look; tear it down when done."
@@ -156,6 +213,8 @@ impl PreparedRun {
             }
         };
         let limits = &self.config.limits;
+        let mut gate = self.gate.clone();
+        gate.workspace = Some(path.clone());
         let request = RunRequest {
             card,
             prompt: self.prompt.clone(),
@@ -179,7 +238,7 @@ impl PreparedRun {
                 env.push(("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into()));
                 env
             },
-            gate: self.gate.clone(),
+            gate,
         };
 
         // The canary: a harmless action that must be denied before every run. If it is not,
@@ -421,6 +480,7 @@ impl Engine {
         let record = next.runs.entry(card).or_default();
         record.state = RunState::Running;
         record.reason = None;
+        record.rework = false;
         record.database = Some(database_name(card));
         let started = if resume { "Run resumed" } else { "Run started" };
         self.record(&mut next, card, TimelineKind::RunStarted, started);
@@ -667,7 +727,7 @@ impl Engine {
             let command = expand(command, card, &database);
             self.ports
                 .worktrees
-                .run_command(&path, &command, &card_env(card, &database))
+                .run_command(&path, &command, &command_env(&config, card, &database))
                 .map_err(|e| {
                     EngineError::Invalid(format!(
                         "Teardown step `{command}` failed: {e}. The worktree is kept. Fix the step in factory.toml, then try again."

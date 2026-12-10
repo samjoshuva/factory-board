@@ -88,6 +88,10 @@ pub struct GatePolicy {
     /// The folder holding every Card's folder. Nothing in it but `card_folder` may be written.
     #[serde(default)]
     pub cards_root: Option<String>,
+    /// The folder this run works in (its worktree, or the Card's folder). Writing anywhere else,
+    /// other than `/tmp`, is refused. `None` until the run has its folder.
+    #[serde(default)]
+    pub workspace: Option<String>,
 }
 
 /// The guard's answer.
@@ -149,10 +153,12 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     }
 
     let verdict = match tool {
-        "Bash" => worse(classify_bash(policy, &text("command")), outside_own_folder_bash(policy, &text("command"))),
+        "Bash" => worse(outside_own_folder_bash(policy, &text("command")), classify_bash(policy, &text("command"))),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             let path = [text("file_path"), text("notebook_path")].concat();
-            worse(classify_edit(&path), outside_own_folder_edit(policy, &path))
+            let own = worse(classify_edit(&path), outside_own_folder_edit(policy, &path));
+            let base = policy.workspace.clone().unwrap_or_default();
+            worse(own, judge_write(policy, &base, &path, &format!("Edit {path}")))
         }
         "WebFetch" | "WebSearch" => {
             let url = text("url");
@@ -415,6 +421,114 @@ fn worse(a: Verdict, b: Verdict) -> Verdict {
     }
 }
 
+const NOT_YOURS: &str = "the agent may write only inside its own working folder and /tmp";
+
+/// Whether writing `target` (a path, relative ones taken from `cwd`) is allowed: inside the run's
+/// folder or `/tmp`, and never the guard's own files, `.claude/`, `.git/` or `.mcp.json`. A target
+/// held in a variable cannot be read and is let through.
+fn judge_write(policy: &GatePolicy, cwd: &str, target: &str, action: &str) -> Verdict {
+    let deny = |reason: &str| Verdict::Deny { gate: None, action: action.into(), reason: reason.into() };
+    if target.is_empty() || matches!(target, "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty") {
+        return Verdict::Allow;
+    }
+    if target.contains("factory-board-gates") {
+        return deny("the agent may not change its own guard, settings or git internals");
+    }
+    if target.starts_with('~') || target.starts_with("$HOME") || target.starts_with("${HOME}") {
+        return if policy.workspace.is_some() { deny(NOT_YOURS) } else { Verdict::Allow };
+    }
+    if target.starts_with('$') {
+        return Verdict::Allow;
+    }
+    let Some(workspace) = policy.workspace.as_deref() else {
+        return restate(classify_edit(target), action);
+    };
+    let own = normalise("/", workspace);
+    let path = normalise(cwd, target);
+    if within(&own, &path) {
+        return restate(classify_edit(path[own.len()..].trim_start_matches('/')), action);
+    }
+    if path.starts_with("/tmp/") || path.starts_with("/private/tmp/") {
+        return Verdict::Allow;
+    }
+    deny(NOT_YOURS)
+}
+
+/// The text without the bodies of here-documents, which are data being written, unless a shell
+/// reads them.
+fn without_heredocs(text: &str) -> String {
+    let mut out = vec![];
+    let mut closing: Option<String> = None;
+    for line in text.lines() {
+        if let Some(end) = &closing {
+            if line.trim() == end {
+                closing = None;
+            }
+            continue;
+        }
+        out.push(line);
+        let Some((before, after)) = line.split_once("<<") else { continue };
+        if after.starts_with('<') || before.split_whitespace().any(|w| SHELLS.contains(&basename(w))) {
+            continue;
+        }
+        let end: String = after
+            .trim_start_matches('-')
+            .trim_start()
+            .trim_start_matches(['\'', '"', '\\'])
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        closing = (!end.is_empty()).then_some(end);
+    }
+    out.join("\n")
+}
+
+/// The files a command would change.
+fn changed_by(words: &[String]) -> Vec<String> {
+    let Some(program) = words.first().map(|w| basename(w).to_ascii_lowercase()) else { return vec![] };
+    let args: Vec<&String> = words[1..].iter().filter(|w| !w.is_empty() && !w.starts_with('-')).collect();
+    let all = || args.iter().map(|w| w.to_string()).collect();
+    match program.as_str() {
+        "rm" | "rmdir" | "mkdir" | "touch" | "truncate" | "tee" | "mv" => all(),
+        "cp" | "ln" | "install" => args.last().map(|w| vec![w.to_string()]).unwrap_or_default(),
+        "chmod" | "chown" => args.iter().skip(1).map(|w| w.to_string()).collect(),
+        // The first word of `sed -i` is its script, not a file.
+        "sed" if words.iter().any(|w| w.starts_with("-i") || w.starts_with("--in-place")) => {
+            args.iter().skip(1).map(|w| w.to_string()).collect()
+        }
+        "find" if words.iter().any(|w| w == "-delete") => args.first().map(|w| vec![w.to_string()]).unwrap_or_default(),
+        "dd" => args.iter().filter_map(|w| w.strip_prefix("of=")).map(str::to_string).collect(),
+        _ => vec![],
+    }
+}
+
+/// Shell text that writes where it should not, following `cd` from one command to the next. A
+/// lexical check like the rest of the guard: a script or an interpreter can still write anywhere.
+fn outside_writes(policy: &GatePolicy, text: &str) -> Verdict {
+    let mut cwd = policy.workspace.clone().unwrap_or_default();
+    let mut worst = Verdict::Allow;
+    let known = |p: &str| {
+        matches!(p, "rm" | "rmdir" | "mkdir" | "touch" | "truncate" | "tee" | "mv" | "cp" | "ln" | "install" | "chmod" | "chown" | "sed" | "dd")
+            || WRAPPERS.contains(&p)
+    };
+    for segment in split_commands(&without_heredocs(text), true).0 {
+        let (words, mut targets) = words_and_writes(segment.trim());
+        let words = command_words(&words, &known);
+        if words.first().is_some_and(|w| w == "cd" || w == "pushd") {
+            match words.get(1) {
+                Some(to) if to.starts_with('~') || to.starts_with("$HOME") => cwd = format!("/outside/{to}"),
+                Some(to) if !to.starts_with(['$', '-']) => cwd = normalise(&cwd, to),
+                _ => {}
+            }
+        }
+        targets.extend(changed_by(words));
+        for target in targets {
+            worst = worse(worst, judge_write(policy, &cwd, &target, segment.trim()));
+        }
+    }
+    worst
+}
+
 /// Classify shell text: the credentials check over all of it, every `$(...)`, backtick and
 /// `<(...)` body, then each command in it (split on `;`, newline, `|` and `&` outside quotes,
 /// and again naively when quotes do not balance, taking the worse answer).
@@ -430,7 +544,7 @@ fn classify_text(policy: &GatePolicy, text: &str, depth: u8) -> Verdict {
     if touches_credentials(&lower) {
         return credentials_denied(text);
     }
-    let mut worst = Verdict::Allow;
+    let mut worst = outside_writes(policy, text);
     for inner in substitutions(text) {
         worst = worse(worst, classify_text(policy, &inner, depth + 1));
     }
@@ -455,6 +569,8 @@ fn split_commands(text: &str, respect_quotes: bool) -> (Vec<String>, bool) {
     let mut cur = String::new();
     let mut quote: Option<char> = None;
     let mut escaped = false;
+    // Open `$(`, `<(` and `>(` bodies: their brackets stay with the command that holds them.
+    let mut nested = 0u32;
     for c in text.chars() {
         if escaped {
             cur.push(c);
@@ -477,7 +593,14 @@ fn split_commands(text: &str, respect_quotes: bool) -> (Vec<String>, bool) {
                 continue;
             }
         }
-        if matches!(c, ';' | '\n' | '|' | '&') {
+        let substitution = c == '(' && (nested > 0 || cur.ends_with(['$', '<', '>']));
+        if substitution {
+            nested += 1;
+            cur.push(c);
+        } else if c == ')' && nested > 0 {
+            nested -= 1;
+            cur.push(c);
+        } else if matches!(c, ';' | '\n' | '|' | '&' | '(' | ')') {
             out.push(std::mem::take(&mut cur));
         } else {
             cur.push(c);
@@ -594,41 +717,178 @@ fn restate(v: Verdict, action: &str) -> Verdict {
     }
 }
 
+/// One word or redirect sign of a command, with quotes and backslashes taken off as the shell
+/// would, so `"gh"` and `g\h` read as `gh`.
+struct Token {
+    text: String,
+    redirect: bool,
+}
+
+fn tokens(segment: &str) -> Vec<Token> {
+    fn flush(out: &mut Vec<Token>, cur: &mut String, started: &mut bool) {
+        if *started {
+            out.push(Token { text: std::mem::take(cur), redirect: false });
+            *started = false;
+        }
+    }
+    let mut out = vec![];
+    let (mut cur, mut started, mut quote, mut escaped) = (String::new(), false, None::<char>, false);
+    let mut chars = segment.chars().peekable();
+    while let Some(c) = chars.next() {
+        if escaped {
+            cur.push(c);
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+            started = true;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+            started = true;
+        } else if c.is_whitespace() {
+            flush(&mut out, &mut cur, &mut started);
+        } else if c == '<' || c == '>' {
+            // A number just before it is the stream it redirects, not a word.
+            if started && cur.chars().all(|d| d.is_ascii_digit()) {
+                cur.clear();
+                started = false;
+            }
+            flush(&mut out, &mut cur, &mut started);
+            let mut sign = c.to_string();
+            while chars.peek() == Some(&c) {
+                sign.push(c);
+                chars.next();
+            }
+            out.push(Token { text: sign, redirect: true });
+        } else {
+            cur.push(c);
+            started = true;
+        }
+    }
+    flush(&mut out, &mut cur, &mut started);
+    out
+}
+
+/// The words of a command, and the files its `>` and `>>` write.
+fn words_and_writes(segment: &str) -> (Vec<String>, Vec<String>) {
+    let (mut words, mut writes) = (vec![], vec![]);
+    let mut sign: Option<String> = None;
+    for t in tokens(segment) {
+        if t.redirect {
+            sign = Some(t.text);
+        } else if let Some(sign) = sign.take() {
+            if sign.starts_with('>') {
+                writes.push(t.text);
+            }
+        } else {
+            words.push(t.text);
+        }
+    }
+    (words, writes)
+}
+
+/// Words that come before the command they introduce: assignments, shell keywords and the
+/// prefixes that take no options of their own.
+fn leads_in(word: &str) -> bool {
+    (word.contains('=') && !word.starts_with('-'))
+        || [
+            "sudo", "env", "time", "nohup", "exec", "command", "nice", "builtin", "if", "then", "else", "elif", "do",
+            "while", "until", "!", "{", "}", "coproc",
+        ]
+        .contains(&word)
+}
+
+/// Programs that run another command given in their arguments.
+const WRAPPERS: [&str; 15] = [
+    "sudo", "doas", "env", "time", "nice", "nohup", "timeout", "gtimeout", "xargs", "stdbuf", "setsid", "caffeinate",
+    "ionice", "flock", "watch",
+];
+
+/// Programs that only read or print their arguments: after a wrapper, nothing past one is run.
+const PRINTERS: [&str; 8] = ["echo", "printf", "grep", "egrep", "fgrep", "rg", "cat", "ls"];
+
+/// The words of the command itself: past keywords and assignments, and past a wrapper such as
+/// `timeout 60` or `xargs` to the first program after it that `known` recognises.
+fn command_words<'a>(words: &'a [String], known: &dyn Fn(&str) -> bool) -> &'a [String] {
+    let mut words = words;
+    loop {
+        let start = words.iter().position(|w| !leads_in(&w.to_ascii_lowercase())).unwrap_or(words.len());
+        let skipped = &words[..start];
+        let rest = &words[start..];
+        let name = |w: &String| basename(w).to_ascii_lowercase();
+        // `sudo -u x curl` and `env -i git`: the wrapper was a lead-in and its options remain.
+        let wrapped = skipped.iter().any(|w| WRAPPERS.contains(&name(w).as_str()))
+            && rest.first().is_some_and(|w| w.starts_with('-'));
+        let from = if wrapped {
+            0
+        } else if rest.first().is_some_and(|w| WRAPPERS.contains(&name(w).as_str())) {
+            1
+        } else if rest.first().is_some_and(|w| name(w) == "find") {
+            match rest.iter().position(|w| matches!(w.as_str(), "-exec" | "-execdir" | "-ok")) {
+                Some(i) => i + 1,
+                None => return rest,
+            }
+        } else {
+            return rest;
+        };
+        let found = rest.iter().skip(from).position(|w| {
+            let n = name(w);
+            known(&n) || PRINTERS.contains(&n.as_str())
+        });
+        match found {
+            Some(i) => words = &rest[from + i..],
+            None => return rest,
+        }
+        if words.first().is_some_and(|w| !WRAPPERS.contains(&name(w).as_str())) {
+            return words;
+        }
+    }
+}
+
 fn classify_segment(policy: &GatePolicy, segment: &str, depth: u8) -> Verdict {
     let lower = segment.to_ascii_lowercase();
-    let all: Vec<&str> = lower.split_whitespace().collect();
-    // Skip a leading `sudo`, `env`, `time` and VAR=value words to find the program.
-    let start = all
-        .iter()
-        .position(|w| {
-            !(w.contains('=') && !w.starts_with('-'))
-                && !["sudo", "env", "time", "nohup", "exec", "command", "nice", "builtin"].contains(w)
-        })
-        .unwrap_or(all.len());
-    let words = &all[start..];
+    let (owned, _) = words_and_writes(&lower);
+    let known = |p: &str| {
+        matches!(p, "git" | "gh" | "eval")
+            || OUTWARD_PROGRAMS.contains(&p)
+            || SHELLS.contains(&p)
+            || WRAPPERS.contains(&p)
+            || is_interpreter(p)
+    };
+    let all: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let owned_words: Vec<String> = command_words(&owned, &known).to_vec();
+    let words: Vec<&str> = owned_words.iter().map(String::as_str).collect();
+    let words = &words[..];
     let program = basename(words.first().copied().unwrap_or(""));
     let word = |n: usize| words.get(n).copied().unwrap_or("");
     let action = segment.to_string();
     let ask = |gate| Verdict::Ask { gate, action: action.clone() };
     let deny = |reason: &str| Verdict::Deny { gate: None, action: action.clone(), reason: reason.into() };
+    // Quotes taken off, so `npm "publish"` is still `npm publish`.
+    let plain = format!("{lower}\n{}", all.join(" "));
 
     // A shell reading a payload (`bash -c '...'`) or `eval`: classify the payload as shell text.
     if SHELLS.contains(&program) {
         if let Some(i) = words.iter().position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c')) {
             let payload = words[i + 1..].join(" ");
-            return restate(classify_text(policy, strip_quotes(&payload), depth + 1), &action);
+            return restate(classify_text(policy, &payload, depth + 1), &action);
         }
     }
     if program == "eval" {
         let payload = words[1..].join(" ");
-        return restate(classify_text(policy, strip_quotes(&payload), depth + 1), &action);
+        return restate(classify_text(policy, &payload, depth + 1), &action);
     }
     // An interpreter with inline code (`python -c`, `node -e`): read every word of the code as a
     // possible command, and treat network libraries and URLs as outward actions.
     if is_interpreter(program) {
         if let Some(i) = words.iter().position(|w| matches!(*w, "-c" | "-e" | "-p" | "-r" | "--eval" | "-E")) {
             let payload = words[i + 1..].join(" ");
-            return restate(classify_code(policy, strip_quotes(&payload), depth), &action);
+            return restate(classify_code(policy, &payload, depth), &action);
         }
     }
 
@@ -658,12 +918,12 @@ fn classify_segment(policy: &GatePolicy, segment: &str, depth: u8) -> Verdict {
     if program == "gh" && word(1) == "pr" && word(2) == "ready" {
         return ask(Gate::PullRequestReady);
     }
-    if RELEASE_COMMANDS.iter().any(|c| lower.contains(c)) {
+    if RELEASE_COMMANDS.iter().any(|c| plain.contains(c)) {
         return ask(Gate::Release);
     }
 
-    let migration = MIGRATION_TOOLS.iter().any(|t| lower.contains(t))
-        || policy.migration_commands.iter().any(|c| !c.is_empty() && lower.contains(&c.to_ascii_lowercase()));
+    let migration = MIGRATION_TOOLS.iter().any(|t| plain.contains(t))
+        || policy.migration_commands.iter().any(|c| !c.is_empty() && plain.contains(&c.to_ascii_lowercase()));
     if migration {
         return if targets_private_database(&policy.database.to_ascii_lowercase(), &all) {
             Verdict::Allow

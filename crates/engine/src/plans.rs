@@ -210,6 +210,12 @@ fn checked_plan(state: &BoardState, card: CardId, draft: &PlanDraft) -> Plan {
 
 /// Whether any blocker of this card is still open. A blocker we know nothing about counts as
 /// open, the same rule the board uses to mark cards Blocked.
+/// GitHub says the card's issue is closed, so nothing should be started or spent on it.
+pub(crate) fn issue_closed(state: &BoardState, card: CardId) -> bool {
+    let github = &state.github;
+    github.issue_states.get(&card).or_else(|| github.issues.get(&card).map(|m| &m.state)) == Some(&IssueState::Closed)
+}
+
 pub(crate) fn has_open_blocker(state: &BoardState, card: CardId) -> bool {
     let github = &state.github;
     github.issues.get(&card).is_some_and(|m| {
@@ -672,7 +678,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         let slots = (config.limits.concurrency as usize).saturating_sub(running);
         Ok(ordered_waiting(&self.state)
             .into_iter()
-            .filter(|c| c.status == Status::Idle && !has_open_blocker(&self.state, c.id))
+            .filter(|c| c.status == Status::Idle && !has_open_blocker(&self.state, c.id) && !issue_closed(&self.state, c.id))
             .map(|c| c.id)
             .take(slots)
             .collect())

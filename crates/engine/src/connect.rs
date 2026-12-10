@@ -146,6 +146,19 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     for (name, command) in &checks {
         t.push_str(&format!("[[checks]]\nname = {}\ncommand = {}\n\n", quote(name), quote(command)));
     }
+    // Setup and checks run in a sandbox, so installing dependencies needs these named.
+    let (mut domains, mut caches) = (Vec::new(), Vec::new());
+    if files.exists(repo, "package.json")? {
+        domains.push("registry.npmjs.org".to_string());
+        caches.extend(["~/.npm", "~/Library/pnpm/store"].map(String::from));
+    }
+    if files.exists(repo, "Cargo.toml")? {
+        domains.extend(["index.crates.io", "static.crates.io"].map(String::from));
+        caches.extend(["~/.cargo/registry", "~/.cargo/git"].map(String::from));
+    }
+    t.push_str("# Setup and checks run sandboxed: they write only the card's folder and `write`, and reach\n");
+    t.push_str("# only localhost and `domains`. List a command in `unsandboxed` if it cannot work this way.\n");
+    t.push_str(&format!("[sandbox]\ndomains = {}\nwrite = {}\nunsandboxed = []\n\n", list(&domains), list(&caches)));
     t.push_str("# Proof recipes: add a screenshot or performance recipe when a ticket needs one.\n");
     t.push_str("# [[proof.screenshot]]\n# name = \"home\"\n# url = \"http://localhost:5173\"\n\n");
     t.push_str(&format!(
