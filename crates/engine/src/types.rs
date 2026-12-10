@@ -669,6 +669,9 @@ pub struct CardPage {
     /// A newer version of the card's Workflow exists than the one it started with.
     #[serde(default)]
     pub workflow_update: Option<WorkflowUpdate>,
+    /// Set on a test Card: the Workflow it was made to try. It delivers nothing.
+    #[serde(default)]
+    pub test_workflow: Option<String>,
 }
 
 /// An offer to move a started Card to the current version of its Workflow.

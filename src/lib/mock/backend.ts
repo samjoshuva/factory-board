@@ -481,13 +481,16 @@ export function createMock() {
     const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
     const today0 = dayStart(now);
     const sum = (list: LedgerEntry[]) => Math.round(list.reduce((n, e) => n + e.cost, 0) * 100) / 100;
-    const week = ledger.filter((e) => e.at >= today0 - 6 * DAY);
-    const all = [...recs.values()];
+    // A test Card is left out of every figure.
+    const all = [...recs.values()].filter((r) => !r.testWorkflow);
+    const mine = new Set(all.map((r) => r.card.id));
+    const led = ledger.filter((e) => mine.has(e.card));
+    const week = led.filter((e) => e.at >= today0 - 6 * DAY);
     type Moved = Extract<TimelineKind, { type: "moved" }>;
 
     const cardsAct = all
       .map((r) => {
-        const mine = ledger.filter((e) => e.card === r.card.id);
+        const mine = led.filter((e) => e.card === r.card.id);
         const moves = r.timeline.filter((e) => e.kind.type === "moved");
         const trail: { phase: string; from: number }[] = [];
         if (moves.length === 0) trail.push({ phase: r.card.phase, from: r.card.created_at });
@@ -515,7 +518,7 @@ export function createMock() {
       const inDay = (t: number) => t >= start && t < start + DAY;
       return {
         day: new Date(start * 1000).toISOString().slice(0, 10),
-        agent_runs: ledger.filter((e) => inDay(e.at)).length,
+        agent_runs: led.filter((e) => inDay(e.at)).length,
         proving_runs: all.reduce((n, r) => n + (r.proving?.runs.filter((x) => inDay(x.at)).length ?? 0), 0),
       };
     });
@@ -537,7 +540,7 @@ export function createMock() {
           started_at: [...r.timeline].reverse().find((e) => e.kind.type === "run_started" || e.kind.type === "proving_started")?.at ?? null,
           progress: r.timeline.filter((e) => e.kind.type === "run_progress").slice(-3).map((e) => e.text),
         })),
-      spend: { today: sum(ledger.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(ledger) },
+      spend: { today: sum(led.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(led) },
       cards: cardsAct,
       runs_per_day,
       check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
@@ -734,8 +737,28 @@ export function createMock() {
       log(r, { type: "moved", from: nm("proving"), to: nm("review"), by: "founder" }, `Sent to ${nm("review")} by you.`);
       return delay(undefined);
     },
+    startTestCard: async (_repo, workflow) => {
+      const r = create({ title: `Test: ${workflow}`, kind: "ticket", phase: "inbox", status: "idle" }, {
+        testWorkflow: workflow,
+        criteria: [{ number: 1, text: "The Card moves through every phase of the Workflow", state: "pending", evidence: null }],
+      });
+      log(r, { type: "captured" }, `Test Card for the ${workflow} Workflow. Nothing it does is delivered.`);
+      return delay(undefined, 150);
+    },
+    removeTestCard: async (card) => {
+      const r = get(card);
+      if (!r.testWorkflow) throw new Error("That card is not a test Card, so it cannot be removed this way");
+      recs.delete(card);
+      readyOrder = readyOrder.filter((id) => id !== card);
+      return delay(undefined);
+    },
     openPullRequest: async (card) => {
       const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay(undefined);
+      }
       const id = nextId++;
       const review = create(
         { title: `Pull request #${id}: ${r.card.title}`, kind: "review", phase: "review", status: "idle" },
@@ -773,6 +796,11 @@ export function createMock() {
     },
     mergePullRequest: async (card) => {
       const r = get(card);
+      if (r.testWorkflow) {
+        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
+        place(r, "shipped", "idle");
+        return delay([{ type: "delivery_skipped" }]);
+      }
       if (!r.pr) throw new Error("This card has no pull request");
       if (r.gated.length > 0 && !r.gateApproved) {
         log(r, { type: "merge_refused" }, "GitHub refused the merge: required status check has not passed.");

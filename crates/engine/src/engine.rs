@@ -303,6 +303,7 @@ impl Engine {
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
+            test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
         })
     }
 
@@ -316,7 +317,7 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn no_card(card: CardId) -> EngineError {
+    pub(crate) fn no_card(card: CardId) -> EngineError {
         EngineError::Invalid(format!("card #{card} is not on the board. Fix: sync, then open a card from the board."))
     }
 
@@ -966,6 +967,9 @@ impl Engine {
     }
 
     pub(crate) fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
+        if next.test_cards.contains_key(&card) {
+            return Err(EngineError::Invalid("a test Card has no GitHub issue: nothing it does is sent to GitHub".into()));
+        }
         next.github
             .issues
             .get_mut(&card)

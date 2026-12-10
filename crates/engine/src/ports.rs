@@ -390,6 +390,10 @@ pub trait ProofFolder: Send + Sync {
     fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError>;
     /// The runs that have proof for this card, ascending.
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError>;
+    /// Delete everything stored for the card (removing a test Card). Nothing stored is fine.
+    fn remove(&self, _card: CardId) -> Result<(), EngineError> {
+        Ok(())
+    }
 }
 
 /// One run's slice of the [`ProofFolder`]: what a proof runner is handed. `write` returns the
