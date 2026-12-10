@@ -713,3 +713,17 @@ with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
 ## Schedules (`schedule.rs`)
 
 A Workflow may carry `[workflows.<name>.schedule]` (`every` = daily, weekly or monthly; `title`; `brief`; optional `starts` = YYYY-MM-DD, UTC; not inherited from a base). `Command::RunSchedules { repo }` reads the clock port: for each Workflow whose next date has passed it creates one Idea in the Inbox (id from `SCHEDULED_ID_BASE`, text = the brief, `BoardState.scheduled_cards` names its Workflow) and moves the next date to the first one still to come, so a schedule missed while the app was closed makes one Card, not one per missed date. `Command::SetSchedulePaused` pauses or resumes; a paused schedule makes nothing and resuming does not make up what was skipped. State is `BoardState.schedules`; `WorkflowSummary.schedule` shows every, title, paused and next date. The shell ticks every 60 seconds (`src-tauri/src/schedules.rs`, no behaviour). A scheduled Card has no special path: same phases, same gates, an agent still cannot approve or deliver. Tests: `tests/schedules.rs`.
+
+## Delivery secrets (`secrets.rs`)
+
+A deliver phase with `commands` may name `secrets = ["NAME"]` (names are environment variable names; only on deliver
+phases with commands). The Workflow holds the names only. Values live in the OS keychain behind the `SecretStore` port
+(`Ports.secrets`; fake `InMemorySecretStore`, real `KeychainSecretStore` in `src-tauri/src/keychain.rs`, one entry per
+name, global to the app). `Command::SetSecret { repo, name, value }` enters or replaces one and `RemoveSecret` removes it;
+both are refused for a name no Workflow of the project names, and the value is a `Secret` whose `Debug` is hidden.
+`Engine::secrets(repo)` lists `SecretStatus { name, stored, used_by }` and never a value. When a person delivers (the
+move to Done), the commands get each secret as an environment variable of the same name; a secret that is not stored
+refuses the move with the names missing (the UI asks first, `DeliverySecrets.tsx`). Only the board's delivery command
+sees it: not a checks command, not an agent run. Command output and start errors are redacted (the value becomes
+`[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
+the timeline, saved or live state, events or repo files).

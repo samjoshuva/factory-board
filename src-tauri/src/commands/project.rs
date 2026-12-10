@@ -138,3 +138,9 @@ pub fn open_in_browser(url: String) -> Result<(), String> {
 pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::PhaseCommands> {
     engine.lock().command_approvals(folder.trim())
 }
+
+/// The secrets the Workflows name and whether each is stored. Never the value.
+#[tauri::command(async)]
+pub fn secrets(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::SecretStatus> {
+    engine.lock().secrets(folder.trim())
+}

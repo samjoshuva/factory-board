@@ -535,3 +535,12 @@ pub trait TokenStore: Send + Sync {
     fn set(&self, token: &StoredToken) -> Result<(), EngineError>;
     fn clear(&self) -> Result<(), EngineError>;
 }
+
+/// Where the secrets a Workflow's delivery commands need are kept: the operating system's
+/// keychain, by name. A value goes in through `set`, is read back only to be handed to the
+/// approved delivery command, and is never copied anywhere else.
+pub trait SecretStore: Send + Sync {
+    fn get(&self, name: &str) -> Result<Option<String>, EngineError>;
+    fn set(&self, name: &str, value: &str) -> Result<(), EngineError>;
+    fn remove(&self, name: &str) -> Result<(), EngineError>;
+}

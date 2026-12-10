@@ -5,7 +5,8 @@ import { useActions } from "@/lib/actions";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SegmentedControl } from "@/components/ui/segmented";
-import { engine, type PhaseCommands, type StepType, type WorkflowOutline } from "@/lib/engine";
+import { SecretFields } from "@/components/SecretFields";
+import { engine, type PhaseCommands, type SecretStatus, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 export const STEP_LABEL: Record<StepType, string> = {
   agent: "Agent run",
@@ -26,9 +27,11 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
   const [picked, setPicked] = useState<string | null>(null);
   const actions = useActions();
   const [commands, setCommands] = useState<PhaseCommands[]>([]);
+  const [secrets, setSecrets] = useState<SecretStatus[]>([]);
   const [approveError, setApproveError] = useState<string | null>(null);
 
   const readCommands = () => engine.commandApprovals(folder).then(setCommands, () => setCommands([]));
+  const readSecrets = () => engine.secrets(folder).then(setSecrets, () => setSecrets([]));
   const approve = (p: PhaseCommands) =>
     engine
       .approveCommands(folder, p.phase, p.commands.map((c) => c.command))
@@ -40,6 +43,7 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
     setError(null);
     setApproveError(null);
     readCommands();
+    readSecrets();
     engine.workflowOutline(folder).then(
       (o) => !stale && setOutline(o),
       (e) => !stale && setError(e instanceof Error ? e.message : String(e)),
@@ -54,6 +58,7 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
 
   const shown = outline.workflows.find((w) => w.name === picked) ?? outline.workflows.find((w) => w.is_default) ?? outline.workflows[0];
 
+  const phaseSecrets = (workflow: string, phase: string) => secrets.filter((s) => s.used_by.includes(`${workflow} / ${phase}`));
   const commandsOf = (workflow: string, phase: string) => commands.find((c) => c.workflow === workflow && c.phase === phase);
 
   return (
@@ -176,6 +181,14 @@ export function WorkflowPhases({ folder, version }: { folder: string; version?: 
                         <Button size="sm" className="w-fit" onClick={() => approve(own)}>
                           Approve {own.commands.length === 1 ? "this command" : "these commands"}
                         </Button>
+                      )}
+                      {phaseSecrets(shown.name, p.name).length > 0 && (
+                        <div className="mt-1 flex flex-col gap-1.5">
+                          <p className="text-xs text-muted-foreground">
+                            Secrets for these commands. Kept in your keychain, given only to the approved command when you deliver, never to an agent.
+                          </p>
+                          <SecretFields folder={folder} secrets={phaseSecrets(shown.name, p.name)} onChange={readSecrets} />
+                        </div>
                       )}
                     </div>
                   );

@@ -63,6 +63,8 @@ pub fn run() {
             let tokens: Arc<dyn factory_board_engine::ports::TokenStore> =
                 Arc::new(keychain::KeychainTokenStore::new());
             ports.tokens = tokens.clone();
+            // Delivery secrets live only in the Keychain too.
+            ports.secrets = Arc::new(keychain::KeychainSecretStore);
             ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
             ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
             let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
@@ -142,6 +144,7 @@ pub fn run() {
             commands::project::workflow_templates,
             commands::project::add_workflow_from_template,
             commands::project::command_approvals,
+            commands::project::secrets,
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,

@@ -15,6 +15,7 @@ mod engine;
 mod merge;
 mod phase_commands;
 mod phase_proof;
+mod secrets;
 mod placement;
 mod plans;
 pub mod pr;
@@ -58,6 +59,7 @@ pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport
 pub use runs::{PreparedRun, RunReport};
 pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
+pub use secrets::{Secret, SecretStatus};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
     FolderVersion,

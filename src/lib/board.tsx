@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useRawPref, writePref } from "@/lib/prefs";
+import { askForDeliverySecrets, DeliverySecretsDialog } from "@/components/DeliverySecrets";
 import { engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
 /**
@@ -215,6 +216,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     async (id: number, to: Phase) => {
       const from = cards.find((c) => c.id === id)?.phase;
       if (!from || from === to) return false;
+      if (to === "Done") await askForDeliverySecrets();
       const result = await moveOnce(id, to);
       if (!result.ok) {
         toast.error(`Could not move #${id} to ${to}`, {
@@ -246,6 +248,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
       const fromColumn = columns.find((c) => c.cards.some((x) => x.id === id));
       const card = fromColumn?.cards.find((x) => x.id === id);
       if (!target || !fromColumn || !card || fromColumn === target) return false;
+      if (target.name === "Done") await askForDeliverySecrets();
       const result = await optimistic(
         () =>
           setKanban((k) =>
@@ -326,5 +329,10 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     () => ({ review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady }),
     [review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      <DeliverySecretsDialog />
+    </Ctx.Provider>
+  );
 }

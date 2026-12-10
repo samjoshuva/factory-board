@@ -181,6 +181,14 @@ export interface PhaseCommands {
   commands: CommandToApprove[];
 }
 
+/** A secret a Workflow's delivery names, and whether a person has stored it. The value is never sent back. */
+export interface SecretStatus {
+  name: string;
+  stored: boolean;
+  /** Each Workflow and phase that names it. */
+  used_by: string[];
+}
+
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
 export interface ConfigFile {
   text: string;
@@ -608,6 +616,12 @@ const tauriEngine = {
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
   approveCommands: (repo: string, phase: string, commands: string[]) =>
     invoke("dispatch", { command: { type: "approve_commands", repo, phase, commands } }),
+  /** The secrets the Workflows name, and which are stored in the keychain. */
+  secrets: (folder: string) => invoke<SecretStatus[]>("secrets", { folder }),
+  /** Enter or replace a secret. It goes to the keychain and is never shown again. */
+  setSecret: (repo: string, name: string, value: string) =>
+    invoke("dispatch", { command: { type: "set_secret", repo, name, value } }),
+  removeSecret: (repo: string, name: string) => invoke("dispatch", { command: { type: "remove_secret", repo, name } }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),

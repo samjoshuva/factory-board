@@ -1080,6 +1080,11 @@ pub enum Command {
     /// the file no longer lists exactly these, so what is approved is what was shown. Until then
     /// the board runs none of them.
     ApproveCommands { repo: String, phase: String, commands: Vec<String> },
+    /// A person enters or replaces a secret a Workflow's delivery names. It goes to the keychain
+    /// and nowhere else; see `secrets.rs`.
+    SetSecret { repo: String, name: String, value: crate::Secret },
+    /// A person removes a stored secret. A delivery that needs it asks again.
+    RemoveSecret { repo: String, name: String },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -1168,6 +1173,9 @@ pub enum Event {
     ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
     CommandsApproved { phase: String, commands: Vec<String> },
+    /// A secret was stored or replaced. Never carries the value.
+    SecretStored { name: String },
+    SecretRemoved { name: String },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1265,6 +1273,8 @@ impl Command {
             | Command::SaveConfig { repo, .. }
             | Command::SaveWorkflow { repo, .. }
             | Command::ApproveCommands { repo, .. }
+            | Command::SetSecret { repo, .. }
+            | Command::RemoveSecret { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }

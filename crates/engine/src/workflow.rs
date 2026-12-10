@@ -63,6 +63,7 @@ pub struct PhaseOverride {
     pub skill: Option<String>,
     pub prompt: Option<String>,
     pub commands: Option<Vec<String>>,
+    pub secrets: Option<Vec<String>>,
     pub checklist: Option<String>,
     pub project_checks: Option<bool>,
     pub pull_request: Option<bool>,
@@ -81,6 +82,7 @@ impl PhaseOverride {
         }
         set(&mut phase.step, &self.step);
         set(&mut phase.commands, &self.commands);
+        set(&mut phase.secrets, &self.secrets);
         set(&mut phase.project_checks, &self.project_checks);
         set(&mut phase.pull_request, &self.pull_request);
         set(&mut phase.tools, &self.tools);
@@ -112,6 +114,7 @@ impl WorkflowPhase {
         check("skill", self.skill != base.skill);
         check("prompt", self.prompt != base.prompt);
         check("commands", self.commands != base.commands);
+        check("secrets", self.secrets != base.secrets);
         check("checklist", self.checklist != base.checklist);
         check("project_checks", self.project_checks != base.project_checks);
         check("pull_request", self.pull_request != base.pull_request);
@@ -157,6 +160,10 @@ pub struct WorkflowPhase {
     /// Checks or deliver: shell commands, run in order.
     #[serde(default)]
     pub commands: Vec<String>,
+    /// Deliver: names of secrets the commands need, kept in the keychain and given to them as
+    /// environment variables of the same name. Never an agent run, never written to a file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
     /// Checks: a written checklist a second agent scores the work against.
     pub checklist: Option<String>,
     /// Checks: also run the checks and proof in the project's `factory.toml`.
@@ -388,6 +395,17 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     }
     if !checks && !deliver && !phase.commands.is_empty() {
         no("commands belong to a checks or deliver step.");
+    }
+    if !phase.secrets.is_empty() && !(deliver && !phase.commands.is_empty()) {
+        no("secrets belong to a deliver step with commands.");
+    }
+    for (i, secret) in phase.secrets.iter().enumerate() {
+        if !crate::secrets::valid_name(secret) {
+            no(&format!("the secret name \"{secret}\" must be letters, digits and underscores, not starting with a digit, as it is an environment variable."));
+        }
+        if phase.secrets[..i].contains(secret) {
+            no(&format!("the secret \"{secret}\" is listed twice."));
+        }
     }
     if !deliver && phase.pull_request {
         no("pull_request belongs to a deliver step.");

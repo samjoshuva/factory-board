@@ -60,3 +60,34 @@ impl TokenStore for KeychainTokenStore {
         Ok(())
     }
 }
+
+/// The secrets a Workflow's delivery commands need, one Keychain entry each. The engine reads a
+/// value only to hand it to the approved delivery command.
+pub struct KeychainSecretStore;
+
+impl KeychainSecretStore {
+    fn entry(name: &str) -> Result<keyring::Entry, EngineError> {
+        keyring::Entry::new(SERVICE, &format!("secret:{name}")).map_err(keychain_err)
+    }
+}
+
+impl factory_board_engine::ports::SecretStore for KeychainSecretStore {
+    fn get(&self, name: &str) -> Result<Option<String>, EngineError> {
+        match Self::entry(name)?.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(keychain_err(e)),
+        }
+    }
+
+    fn set(&self, name: &str, value: &str) -> Result<(), EngineError> {
+        Self::entry(name)?.set_password(value).map_err(keychain_err)
+    }
+
+    fn remove(&self, name: &str) -> Result<(), EngineError> {
+        match Self::entry(name)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(keychain_err(e)),
+        }
+    }
+}
