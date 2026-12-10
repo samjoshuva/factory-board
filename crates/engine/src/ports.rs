@@ -158,6 +158,26 @@ pub trait Worktrees: Send + Sync {
     ) -> Result<Vec<u8>, EngineError>;
 }
 
+/// The folders a Project without Git gives its Cards. Each Card works in a folder of its own,
+/// beside the project (`<project>-cards/card-<n>`), so pieces of work cannot overwrite each
+/// other. The real adapter uses the file system; the fake keeps a list.
+pub trait CardFolders: Send + Sync {
+    /// Whether the project folder is a Git repository. Fails when the folder does not exist.
+    fn is_git_repo(&self, project: &str) -> Result<bool, EngineError>;
+    /// Make the Card's folder (nothing happens when it exists). Never deletes anything.
+    fn create(&self, folder: &str) -> Result<(), EngineError>;
+}
+
+/// The folder a Card works in for a project without Git: `<project>-cards/card-<n>`.
+pub fn card_folder(project: &str, card: CardId) -> String {
+    format!("{}-cards/card-{card}", project.trim_end_matches('/'))
+}
+
+/// The folder holding every Card folder of a project (what one Card may never reach into).
+pub fn cards_root(project: &str) -> String {
+    format!("{}-cards", project.trim_end_matches('/'))
+}
+
 /// What [`Worktrees::branch_state`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchState {

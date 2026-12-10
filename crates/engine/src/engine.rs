@@ -24,6 +24,8 @@ pub struct Ports {
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
     pub worktrees: Arc<dyn Worktrees>,
+    /// The folders a Project without Git gives its Cards.
+    pub folders: Arc<dyn crate::ports::CardFolders>,
     /// GitHub OAuth Device Flow (Sign in with GitHub).
     pub auth: Arc<dyn crate::ports::GitHubAuth>,
     /// Where the OAuth token is kept. Only the shell's adapters and the auth service touch it.
@@ -101,9 +103,20 @@ impl Engine {
         &self.state
     }
 
+    /// Whether the Project is a folder without Git, so its Cards run in folders of their own.
+    pub(crate) fn is_card_folder_project(&self, project: &str) -> bool {
+        self.ports.folders.is_git_repo(project) == Ok(false)
+    }
+
     /// Load and validate a repo's project file. Problems name their line and the fix.
     pub fn project_config(&self, repo: &str) -> Result<ProjectConfig, EngineError> {
-        let text = self.ports.repo.read(repo, config::CONFIG_FILE)?.ok_or_else(|| {
+        let own = self.ports.repo.read(repo, config::CONFIG_FILE)?;
+        // A folder that is not a Git repository needs no project file: there is no branch,
+        // merge or worktree for it to describe.
+        if own.is_none() && self.is_card_folder_project(repo) {
+            return config::parse("[repo]\nbase_branch = \"main\"\n").map_err(|p| EngineError::Invalid(config::describe(&p)));
+        }
+        let text = own.ok_or_else(|| {
             EngineError::Invalid(format!(
                 "{} is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
                 config::CONFIG_FILE
@@ -826,6 +839,15 @@ impl Engine {
                 next.github.repo = Some(repo.clone());
                 next.github.etag = None;
                 Ok(vec![Event::RepoConnected { repo }])
+            }
+            Command::ConnectFolder { folder } => {
+                let folder = folder.trim().trim_end_matches('/').to_string();
+                if folder.is_empty() {
+                    return Err(EngineError::Invalid("choose a folder. Fix: pick the folder the work lives in.".into()));
+                }
+                let git = self.ports.folders.is_git_repo(&folder)?;
+                next.project = Some(crate::ProjectFolder { folder: folder.clone(), git });
+                Ok(vec![Event::FolderConnected { folder, git }])
             }
             Command::SetGithubClientId { client_id } => {
                 let id = Some(client_id.trim().to_string()).filter(|s| !s.is_empty());

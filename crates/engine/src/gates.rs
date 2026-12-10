@@ -82,6 +82,12 @@ pub struct GatePolicy {
     pub tools: Vec<String>,
     pub grants: Vec<Grant>,
     pub denied: Vec<DeniedAction>,
+    /// A Project without Git: the one folder this Card may write in. `None` for a worktree run.
+    #[serde(default)]
+    pub card_folder: Option<String>,
+    /// The folder holding every Card's folder. Nothing in it but `card_folder` may be written.
+    #[serde(default)]
+    pub cards_root: Option<String>,
 }
 
 /// The guard's answer.
@@ -143,10 +149,10 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     }
 
     let verdict = match tool {
-        "Bash" => classify_bash(policy, &text("command")),
+        "Bash" => worse(classify_bash(policy, &text("command")), outside_own_folder_bash(policy, &text("command"))),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             let path = [text("file_path"), text("notebook_path")].concat();
-            classify_edit(&path)
+            worse(classify_edit(&path), outside_own_folder_edit(policy, &path))
         }
         "WebFetch" | "WebSearch" => {
             let url = text("url");
@@ -259,6 +265,70 @@ fn apply_decisions(policy: &GatePolicy, verdict: Verdict) -> Verdict {
         Verdict::Allow
     } else {
         Verdict::Ask { gate, action }
+    }
+}
+
+/// Lexical path cleanup: a relative path is taken from `base`; `.` and `..` are resolved.
+fn normalise(base: &str, path: &str) -> String {
+    let joined = if path.starts_with('/') { path.to_string() } else { format!("{base}/{path}") };
+    let mut parts: Vec<&str> = vec![];
+    for part in joined.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+fn own_folder_denied(action: String, folder: &str) -> Verdict {
+    Verdict::Deny {
+        gate: None,
+        action,
+        reason: format!(
+            "this Card works only in its own folder, {folder}. Fix: keep this Card's files there; another Card's folder is not yours to change."
+        ),
+    }
+}
+
+fn within(root: &str, path: &str) -> bool {
+    path == root || path.starts_with(&format!("{root}/"))
+}
+
+/// A Card of a Project without Git may only write inside its own folder.
+fn outside_own_folder_edit(policy: &GatePolicy, path: &str) -> Verdict {
+    let Some(folder) = policy.card_folder.as_deref() else { return Verdict::Allow };
+    let own = normalise("/", folder);
+    if within(&own, &normalise(&own, path)) {
+        Verdict::Allow
+    } else {
+        own_folder_denied(format!("Edit {path}"), folder)
+    }
+}
+
+/// A shell command may not name another Card's folder or climb out of its own with `..`. A
+/// lexical check like the rest of the guard: it stops the plain ways to reach a sibling, not every
+/// trick a shell allows.
+fn outside_own_folder_bash(policy: &GatePolicy, command: &str) -> Verdict {
+    let (Some(folder), Some(root)) = (policy.card_folder.as_deref(), policy.cards_root.as_deref()) else {
+        return Verdict::Allow;
+    };
+    let (own, root) = (normalise("/", folder), normalise("/", root));
+    let reaches_out = command.split(|c: char| c.is_whitespace() || "\"'=<>;|&()".contains(c)).any(|word| {
+        let climbs = word == ".." || word.starts_with("../");
+        let into_root = word.starts_with('/') && {
+            let abs = normalise("/", word);
+            within(&root, &abs) && !within(&own, &abs)
+        };
+        climbs || into_root
+    });
+    if reaches_out {
+        own_folder_denied(command.to_string(), folder)
+    } else {
+        Verdict::Allow
     }
 }
 

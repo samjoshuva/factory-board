@@ -17,7 +17,7 @@ let state: &BoardState = engine.state();         // current board
 
 ## Adapters (`ports.rs`)
 
-`AgentRunner`, `Worktrees`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
+`AgentRunner`, `Worktrees`, `CardFolders`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
 through `Ports`. `fakes` has an in-memory version of each (`Fakes::new().ports(now)`); fakes are
 scriptable (for example `FakeAgentRunner.scripted`). Traits are synchronous. The agent runner is
 streaming through a callback: `run(request, sink)` calls the sink per message and the sink answers
@@ -163,6 +163,25 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 `project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
 Tests: `tests/workflow_outline.rs`.
+
+## Projects without Git: a Card's own folder (`CardFolders` port)
+
+`ConnectFolder { folder }` connects any folder as the Project (`BoardState.project`, event `FolderConnected { git }`).
+`CardFolders` (`ports.rs`, fake `fakes.folders`: `set_folder(path, git)`, `created()`; real `src-tauri/src/card_folders.rs`)
+says whether the folder is a Git repository and makes folders. When it is not, `is_card_folder_project(repo)` is true and:
+
+- `StartRun` makes `ports::card_folder(project, card)` (`<project>-cards/card-<n>`, beside the project) instead of a
+  worktree: no branch, no `[worktree]` setup, no changed-file diff. `RunRecord.worktree` holds that folder and `branch`
+  is `None`. Resume uses the stored folder. `TeardownRun` is refused: the board never deletes a Card's folder.
+- `project_config` falls back to a built-in default when there is no `factory.toml` (a folder has no branch or merge to describe).
+  A Git project with no file is still an error. The Workflow file is read as before (built-in software Workflow when absent).
+- `GatePolicy.card_folder` / `cards_root` are set, so the guard denies (not approvable) any Edit/Write outside the Card's own
+  folder and any shell command that names another Card's folder or climbs out with `..`. The shell check is lexical like the
+  rest of the guard. Every other rule (outward actions, credentials, release, migrations) applies unchanged.
+- Everything else that needs Git (proving in a worktree, pull requests, merge) is untouched and is for later tickets to
+  adapt; a typed Card is the existing local Card (`LOCAL_ID_BASE`, never matched with an issue).
+
+Tests: `tests/card_folders.rs`.
 
 ## Testing rule
 
