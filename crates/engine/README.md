@@ -508,3 +508,9 @@ unsigned dev build and that the user has granted permission.
 slash command (it must be installed on the machine running the board). A resumed run does not
 repeat it. A Proving failure that sends a card back resumes the build with the failure text
 (`prepare_rebuild`), until the retry limit; Autopilot does the same on its ticks.
+
+## Base branch
+
+The worktree adapter fetches `origin/<base_branch>` and starts cards and base checkouts from it,
+so an unpulled local branch does not make them stale. A local branch that only adds unpushed
+commits is used as it is; with no `origin` (or offline) the repo's own refs are used.

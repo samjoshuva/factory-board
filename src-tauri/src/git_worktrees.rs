@@ -41,6 +41,32 @@ fn nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
 }
 
+/// Bring `origin/<base>` up to date. Best effort: offline, or with no `origin`, the board works
+/// with what the repo already has. It never prompts for a password.
+fn fetch_base(dir: &str, base_branch: &str) {
+    let _ = Command::new("git")
+        .args(["-C", dir, "fetch", "--quiet", "origin", base_branch])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10")
+        .output();
+}
+
+/// The commit a card is based on: `origin/<base>`, so a local branch nobody pulled does not make
+/// cards start out of date. The local branch is used when there is no remote one, or when it only
+/// adds commits on top of it (unpushed work).
+fn base_ref(dir: &str, base_branch: &str) -> String {
+    let remote = format!("origin/{base_branch}");
+    let ok = |args: &[&str]| git(dir, args).is_ok_and(|o| o.status.success());
+    if !ok(&["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{remote}")]) {
+        return base_branch.to_string();
+    }
+    if ok(&["merge-base", "--is-ancestor", &remote, base_branch]) {
+        base_branch.to_string()
+    } else {
+        remote
+    }
+}
+
 /// A throwaway checkout of `base_branch` outside the repo, removed when dropped. The card's
 /// worktree is untouched.
 struct BaseCheckout<'a> {
@@ -51,7 +77,9 @@ struct BaseCheckout<'a> {
 impl<'a> BaseCheckout<'a> {
     fn new(worktree: &'a str, base_branch: &str, label: &str) -> Result<Self, EngineError> {
         let path = std::env::temp_dir().join(format!("factory-board-{label}-{}-{}", std::process::id(), nanos()));
-        let out = git(worktree, &["worktree", "add", "--detach", &path.to_string_lossy(), base_branch])?;
+        fetch_base(worktree, base_branch);
+        let base = base_ref(worktree, base_branch);
+        let out = git(worktree, &["worktree", "add", "--detach", &path.to_string_lossy(), &base])?;
         if !out.status.success() {
             return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
         }
@@ -114,7 +142,9 @@ impl Worktrees for GitWorktrees {
         let out = if exists {
             git(repo, &["worktree", "add", &path_s, &branch])?
         } else {
-            git(repo, &["worktree", "add", "-b", &branch, &path_s, base_branch])?
+            fetch_base(repo, base_branch);
+            // `--no-track`: the card's branch must not push to, or pull from, the base.
+            git(repo, &["worktree", "add", "--no-track", "-b", &branch, &path_s, &base_ref(repo, base_branch)])?
         };
         if !out.status.success() {
             return Err(err(stderr(&out)));
@@ -135,7 +165,7 @@ impl Worktrees for GitWorktrees {
     fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError> {
         // Committed on the card's branch since it left the base, plus uncommitted and new files.
         let mut files: Vec<String> = vec![];
-        let range = format!("{base_branch}...HEAD");
+        let range = format!("{}...HEAD", base_ref(worktree, base_branch));
         for args in [
             vec!["diff", "--name-only", range.as_str()],
             vec!["diff", "--name-only", "HEAD"],
@@ -227,7 +257,7 @@ impl Worktrees for GitWorktrees {
                 Err(err(format!("could not read commit {rev}: {}", stderr(&out))))
             }
         };
-        Ok((id(base_branch)?, id("HEAD")?))
+        Ok((id(&base_ref(worktree, base_branch))?, id("HEAD")?))
     }
 
     fn capture_screenshot(
@@ -291,6 +321,35 @@ mod tests {
     fn worktrees_live_beside_the_repo_not_inside_it() {
         let p = worktree_path("/home/me/code/app", 12).unwrap();
         assert_eq!(p, PathBuf::from("/home/me/code/app-worktrees/card-12"));
+    }
+
+    #[test]
+    fn a_new_card_starts_from_origin_when_the_local_base_is_behind() {
+        let root = std::env::temp_dir().join(format!("factory-board-test-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        let at = |name: &str| root.join(name).to_string_lossy().into_owned();
+        let run = |dir: &str, args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            all.extend_from_slice(args);
+            let out = git(dir, &all).unwrap();
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let (upstream, repo) = (at("upstream"), at("repo"));
+        run(&at(""), &["init", "-q", "-b", "develop", &upstream]);
+        run(&upstream, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        run(&at(""), &["clone", "-q", &upstream, &repo]);
+        run(&upstream, &["commit", "-q", "--allow-empty", "-m", "two"]);
+
+        let info = GitWorktrees.create(&repo, 1, "develop").unwrap();
+        assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "two");
+
+        // Unpushed work on the local base is kept.
+        run(&repo, &["merge", "-q", "--ff-only", "origin/develop"]);
+        run(&repo, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
+        let info = GitWorktrees.create(&repo, 2, "develop").unwrap();
+        assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "unpushed");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
