@@ -1,0 +1,258 @@
+//! The workflow file (`workflow.toml`): the phases a team's cards pass through, built from four
+//! step types. See `docs/adr/0002-workflow-is-a-data-file.md`.
+//!
+//! A card waits before the first phase and is finished after the last, so neither is declared.
+//! A file may describe any phases; the board runs only those [`not_runnable`] accepts, and says so
+//! rather than ignoring the rest.
+//!
+//! The safety floor has no settings: unknown keys are refused, so a file cannot name a way to turn
+//! off the guard, and a delivery that does not wait for a person is refused.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+pub const WORKFLOW_FILE: &str = "workflow.toml";
+
+/// The software workflow the board ships with.
+pub const DEFAULT_WORKFLOW: &str = include_str!("default_workflow.toml");
+
+const VERSION: u32 = 1;
+const MAX_RETRIES: u32 = 10;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowFile {
+    pub version: u32,
+    /// The workflow for a card no label picks another for.
+    pub default: String,
+    pub workflows: BTreeMap<String, Workflow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workflow {
+    #[serde(default)]
+    pub agent: WorkflowAgent,
+    /// A card carrying one of these labels takes this workflow.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    pub phases: Vec<WorkflowPhase>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowAgent {
+    #[default]
+    Claude,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepType {
+    /// An agent does the work.
+    Agent,
+    /// Commands, a written checklist or the project's own checks judge the work.
+    Checks,
+    /// A person decides.
+    Approval,
+    /// Work leaves the board. Always the board's own act, after a person says so.
+    Deliver,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowPhase {
+    pub name: String,
+    pub step: StepType,
+    /// Agent: the skill or slash command the run starts with.
+    pub skill: Option<String>,
+    /// Agent: instructions added to the card's own text.
+    pub prompt: Option<String>,
+    /// Checks or deliver: shell commands, run in order.
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// Checks: a written checklist a second agent scores the work against.
+    pub checklist: Option<String>,
+    /// Checks: also run the checks and proof in the project's `factory.toml`.
+    #[serde(default)]
+    pub project_checks: bool,
+    /// Deliver: open and merge a pull request.
+    #[serde(default)]
+    pub pull_request: bool,
+    /// Agent: connected tools it may use. Reading is allowed; a write still asks.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    /// Files this phase leaves behind, shown to the person who approves.
+    #[serde(default)]
+    pub proof: Vec<String>,
+    /// Whether a person must say so before the card leaves. Approval and deliver always do.
+    pub wait: Option<bool>,
+    pub on_fail: Option<OnFail>,
+}
+
+impl Workflow {
+    pub fn phase(&self, name: &str) -> Option<&WorkflowPhase> {
+        self.phases.iter().find(|p| p.name == name)
+    }
+}
+
+impl WorkflowPhase {
+    pub fn waits(&self) -> bool {
+        matches!(self.step, StepType::Approval | StepType::Deliver) || self.wait.unwrap_or(false)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnFail {
+    /// An earlier phase the card goes back to.
+    pub back_to: String,
+    /// How often, before it stops and asks. Absent: the project's `[limits] retries`.
+    pub retries: Option<u32>,
+}
+
+impl WorkflowFile {
+    /// The workflow for a card with these labels: the first by name that claims one, else the default.
+    pub fn for_labels(&self, labels: &[String]) -> (&str, &Workflow) {
+        self.workflows
+            .iter()
+            .find(|(_, w)| w.labels.iter().any(|l| labels.iter().any(|x| x.eq_ignore_ascii_case(l))))
+            .or_else(|| self.workflows.get_key_value(&self.default))
+            .map(|(name, w)| (name.as_str(), w))
+            .expect("a parsed file has its default workflow")
+    }
+}
+
+/// Parse and check the file text. Every problem found is returned, not just the first.
+pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
+    let file: WorkflowFile = toml::from_str(text).map_err(|e| {
+        let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+        let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
+        vec![format!("{at}{}. Fix: compare this entry with the default workflow.", e.message().trim_end_matches('.'))]
+    })?;
+    let problems = problems(&file);
+    if problems.is_empty() {
+        Ok(file)
+    } else {
+        Err(problems)
+    }
+}
+
+fn problems(file: &WorkflowFile) -> Vec<String> {
+    let mut out = vec![];
+    if file.version != VERSION {
+        out.push(format!("version {} is not known. Fix: set version = {VERSION}.", file.version));
+    }
+    if !file.workflows.contains_key(&file.default) {
+        out.push(format!("default names \"{}\", which is not a workflow in this file.", file.default));
+    }
+    let mut claimed = BTreeMap::<String, &str>::new();
+    for (name, workflow) in &file.workflows {
+        for label in &workflow.labels {
+            if let Some(other) = claimed.insert(label.to_ascii_lowercase(), name) {
+                out.push(format!("workflows \"{other}\" and \"{name}\" both claim the label \"{label}\". Fix: give it to one."));
+            }
+        }
+        if workflow.phases.is_empty() {
+            out.push(format!("workflow \"{name}\" has no phases."));
+        }
+        let mut earlier = BTreeSet::new();
+        for phase in &workflow.phases {
+            phase_problems(name, phase, &earlier, &mut out);
+            if !earlier.insert(phase.name.as_str()) {
+                out.push(format!("workflow \"{name}\" has two phases called \"{}\".", phase.name));
+            }
+        }
+    }
+    out
+}
+
+fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str>, out: &mut Vec<String>) {
+    let at = format!("workflow \"{workflow}\", phase \"{}\"", phase.name);
+    let mut no = |what: &str| out.push(format!("{at}: {what}"));
+    if phase.name.trim().is_empty() {
+        no("the name is empty.");
+    }
+
+    let agent = phase.step == StepType::Agent;
+    let checks = phase.step == StepType::Checks;
+    let deliver = phase.step == StepType::Deliver;
+    if !agent && (phase.skill.is_some() || phase.prompt.is_some() || !phase.tools.is_empty()) {
+        no("skill, prompt and tools belong to an agent step.");
+    }
+    if !checks && (phase.checklist.is_some() || phase.project_checks) {
+        no("checklist and project_checks belong to a checks step.");
+    }
+    if !checks && !deliver && !phase.commands.is_empty() {
+        no("commands belong to a checks or deliver step.");
+    }
+    if !deliver && phase.pull_request {
+        no("pull_request belongs to a deliver step.");
+    }
+    if checks && phase.commands.is_empty() && phase.checklist.is_none() && !phase.project_checks {
+        no("there is nothing to check. Fix: add commands, a checklist or project_checks = true.");
+    }
+    if deliver && phase.pull_request == !phase.commands.is_empty() {
+        no("a delivery is either pull_request = true or commands, one of the two.");
+    }
+    if phase.wait == Some(false) && matches!(phase.step, StepType::Approval | StepType::Deliver) {
+        no("this step always waits for a person. Fix: remove wait = false.");
+    }
+    if let Some(on_fail) = &phase.on_fail {
+        if !earlier.contains(on_fail.back_to.as_str()) {
+            no("on_fail.back_to must name an earlier phase.");
+        }
+        if on_fail.retries.is_some_and(|r| !(1..=MAX_RETRIES).contains(&r)) {
+            no("on_fail.retries must be between 1 and 10.");
+        }
+    }
+}
+
+/// The phases the board can run today, in order.
+const RUNNABLE: [(&str, StepType); 5] = [
+    ("Planning", StepType::Agent),
+    ("Building", StepType::Agent),
+    ("Proving", StepType::Checks),
+    ("Review", StepType::Approval),
+    ("Merge", StepType::Deliver),
+];
+
+/// What in a valid file the board cannot do yet; empty when it can run all of it. Skills, prompts
+/// and the retry limit are the team's; the shape is still the board's own.
+pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
+    let mut out = vec![];
+    for (name, workflow) in &file.workflows {
+        let shape: Vec<(&str, StepType)> = workflow.phases.iter().map(|p| (p.name.as_str(), p.step)).collect();
+        if shape != RUNNABLE {
+            out.push(format!(
+                "workflow \"{name}\": the board can only run the phases Planning (agent), Building (agent), Proving (checks), Review (approval) and Merge (deliver), in that order."
+            ));
+            continue;
+        }
+        for phase in &workflow.phases {
+            let mut no = |what: &str| {
+                out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
+            };
+            if !phase.tools.is_empty() {
+                no("limit connected tools");
+            }
+            if !phase.proof.is_empty() {
+                no("show named proof files");
+            }
+            if !phase.commands.is_empty() || phase.checklist.is_some() {
+                no("run a workflow's own commands or checklist");
+            }
+            match phase.name.as_str() {
+                "Planning" if phase.wait == Some(false) => no("skip plan approval"),
+                "Building" | "Proving" if phase.wait == Some(true) => no("wait for a person here"),
+                "Proving" if !phase.project_checks => no("skip the project's checks"),
+                _ => {}
+            }
+            if phase.on_fail.is_some() && (phase.name != "Proving" || phase.on_fail.as_ref().is_some_and(|f| f.back_to != "Building")) {
+                no("go back anywhere but from Proving to Building");
+            }
+        }
+    }
+    out
+}

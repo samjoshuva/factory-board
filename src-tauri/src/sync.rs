@@ -1,0 +1,115 @@
+//! The shell's side of GitHub sync: the once-a-minute pull, Sync now, and what the sidebar
+//! shows. The engine is not held while GitHub answers.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use factory_board_engine::{Engine, ImportFilter, RepoLabel, SyncStatus};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::host::{publish_all, AppEngine};
+
+/// What the sidebar shows about sync. Kept outside the engine lock so it can be read while a
+/// pass is running (a pass holds the engine for as long as GitHub takes to answer).
+#[derive(Clone, serde::Serialize)]
+pub struct SyncSnapshot {
+    status: SyncStatus,
+    syncing: bool,
+    /// The connected repo, or none (the sidebar then says Not connected).
+    repo: Option<String>,
+    filter: ImportFilter,
+}
+
+#[derive(Default)]
+pub struct SyncShared(Mutex<Option<SyncSnapshot>>);
+
+impl SyncShared {
+    pub fn new(snapshot: SyncSnapshot) -> Self {
+        Self(Mutex::new(Some(snapshot)))
+    }
+}
+
+static SYNC_BUSY: AtomicBool = AtomicBool::new(false);
+
+pub fn snapshot_of(engine: &Engine, syncing: bool) -> SyncSnapshot {
+    let github = &engine.state().github;
+    SyncSnapshot {
+        status: engine.sync_status(),
+        syncing,
+        repo: github.repo.clone(),
+        filter: github.import_filter.clone(),
+    }
+}
+
+fn announce_sync(app: &AppHandle, snapshot: SyncSnapshot) {
+    *app.state::<SyncShared>().0.lock().unwrap() = Some(snapshot.clone());
+    let _ = app.emit("sync-status", snapshot);
+}
+
+/// One pull through the same path as the `Sync` command (failures are recorded in the board by
+/// the engine), then tell the UI. The background loop and `sync_now` both come here. A pass
+/// already running is not doubled; its snapshot comes back instead.
+pub fn run_sync_pass(app: &AppHandle) -> SyncSnapshot {
+    let shared = app.state::<SyncShared>();
+    if SYNC_BUSY.swap(true, Ordering::SeqCst) {
+        let current = shared.0.lock().unwrap().clone();
+        return current.unwrap_or_else(|| snapshot_of(&app.state::<AppEngine>().lock(), true));
+    }
+    let last = shared.0.lock().unwrap().clone();
+    if let Some(mut s) = last {
+        s.syncing = true;
+        announce_sync(app, s);
+    }
+    let snapshot = pull(app);
+    SYNC_BUSY.store(false, Ordering::SeqCst);
+    announce_sync(app, snapshot.clone());
+    snapshot
+}
+
+/// Prepare under the lock, read GitHub without it, record under it again. A failure is
+/// recorded in the board by the engine.
+fn pull(app: &AppHandle) -> SyncSnapshot {
+    let engine = app.state::<AppEngine>();
+    let prepared = {
+        let mut engine = engine.lock();
+        match engine.state().github.repo {
+            Some(_) => engine.prepare_sync().ok(),
+            None => None,
+        }
+    };
+    if let Some(prepared) = prepared {
+        let fetched = prepared.execute();
+        let finished = engine.lock().finish_sync(prepared, fetched);
+        if let Ok(events) = finished {
+            publish_all(app, &events);
+        }
+    }
+    let engine = engine.lock();
+    snapshot_of(&engine, false)
+}
+
+#[tauri::command(async)]
+pub fn sync_status(engine: State<AppEngine>, shared: State<SyncShared>) -> SyncSnapshot {
+    if let Some(s) = shared.0.lock().unwrap().clone() {
+        return s;
+    }
+    snapshot_of(&engine.lock(), false)
+}
+
+/// Run one pull now, off the UI thread, and return how it went.
+#[tauri::command]
+pub async fn sync_now(app: AppHandle) -> Result<SyncSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || run_sync_pass(&app)).await.map_err(|e| e.to_string())
+}
+
+/// Labels of the repo with open issue counts, from the last full pull (no network).
+#[tauri::command(async)]
+pub fn repo_labels(engine: State<AppEngine>) -> Vec<RepoLabel> {
+    engine.lock().repo_labels()
+}
+
+/// How many new cards a filter would import, from the last full pull (no network).
+#[tauri::command(async)]
+pub fn import_preview(engine: State<AppEngine>, filter: ImportFilter) -> Option<usize> {
+    engine.lock().import_preview(&filter)
+}

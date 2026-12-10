@@ -6,6 +6,7 @@
 //! is an injected adapter from [`ports`]. See README.md in this crate.
 
 mod activity;
+pub mod auth;
 mod autopilot;
 pub mod config;
 mod connect;
@@ -18,8 +19,11 @@ mod proof_performance;
 mod proof_ui;
 mod proving;
 mod recovery;
+mod repos;
 pub mod retro;
 mod runs;
+pub mod sync;
+pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
@@ -35,15 +39,17 @@ pub use autopilot::{
     AutopilotAction, AutopilotHeld, AutopilotPass, AutopilotReport, AutopilotState, AutopilotStatus, AutopilotWork,
 };
 pub use pr::PullRequest;
+pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
 pub use proof_performance::PerformanceProof;
-pub use proving::{PreparedProving, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
+pub use proving::{PreparedProving, BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
+pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use types::{
-    BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, Criterion,
+    BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
-    Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
-    TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, ProofKind, CheckResult,
+    AsWrittenCandidate, Kanban, KanbanColumn, MorningReview, Mover, Phase, RunRecord, RunState, SpecProgress, Status,
+    TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
     ProofItem, ProvingRecord, ProvingRun, ResultStatus,
 };

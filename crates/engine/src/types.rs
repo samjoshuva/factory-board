@@ -46,6 +46,16 @@ pub enum CardKind {
     Retro,
 }
 
+/// A card that could be approved as written: it has acceptance criteria and waits for a plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsWrittenCandidate {
+    pub id: CardId,
+    pub title: String,
+    pub criteria: usize,
+    /// A drafted plan is waiting for the founder; approving as written would drop it.
+    pub has_plan: bool,
+}
+
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecProgress {
@@ -122,6 +132,9 @@ pub struct BoardState {
     /// Autopilot: the project-level switch and what the last passes did.
     #[serde(default)]
     pub autopilot: crate::autopilot::AutopilotState,
+    /// Per-card caps the founder set, used instead of the project file's.
+    #[serde(default)]
+    pub cap_overrides: std::collections::BTreeMap<CardId, CapOverride>,
     /// One entry per finished agent run (spend, turns, time), for the activity ledger.
     #[serde(default)]
     pub ledger: Vec<crate::activity::LedgerEntry>,
@@ -203,12 +216,46 @@ pub enum ProofKind {
     None,
 }
 
-/// A plan as the planning agent proposes it.
+/// A card's own cost and turn caps. `None` keeps the project file's value.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct CapOverride {
+    pub cost_usd: Option<f64>,
+    pub max_turns: Option<u32>,
+}
+
+/// How one acceptance criterion of this Ticket is shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CriterionPlan {
+    /// The criterion's number on the card.
+    pub number: u32,
+    /// The Proof kind that settles it; `None` means no automatic proof can.
+    pub proof: ProofKind,
+    /// For UI proof, the screenshot recipe that shows it.
+    #[serde(default)]
+    pub recipe: Option<String>,
+}
+
+/// A smaller Ticket proposed in place of one that is too big for one agent run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChildDraft {
+    pub title: String,
+    #[serde(default)]
+    pub criteria: Vec<String>,
+}
+
+/// A plan as the planning agent proposes it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PlanDraft {
     /// The plan in plain words.
     pub summary: String,
+    #[serde(default)]
     pub proof_kinds: Vec<ProofKind>,
+    /// Which Proof settles each acceptance criterion.
+    #[serde(default)]
+    pub criteria: Vec<CriterionPlan>,
+    /// Not empty when the Ticket is too big: the smaller Tickets to make instead.
+    #[serde(default)]
+    pub split: Vec<ChildDraft>,
     /// The Tickets that ship in one pull request with this card (this card included).
     /// Empty means this card ships alone.
     #[serde(default)]
@@ -225,12 +272,16 @@ pub enum PlanState {
     Denied,
 }
 
-/// A card's plan, stored on the card for later phases to read: the approved Proof kinds
-/// (Proving) and the PR grouping (the pull request).
+/// A card's plan, stored on the card for later phases to read: the summary (the build), the
+/// Proof kinds and criteria links (Proving) and the PR grouping (the pull request).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub summary: String,
     pub proof_kinds: Vec<ProofKind>,
+    #[serde(default)]
+    pub criteria: Vec<CriterionPlan>,
+    #[serde(default)]
+    pub split: Vec<ChildDraft>,
     /// Tickets sharing one pull request, this card included.
     pub pr_group: Vec<CardId>,
     pub state: PlanState,
@@ -421,6 +472,12 @@ pub enum TimelineKind {
     PullRequestMerged,
     /// GitHub refused the merge; the card keeps its place.
     MergeRefused,
+    /// The founder sent a pull request back with changes to make.
+    ChangesRequested,
+    /// The founder changed this card's cost or turn cap.
+    CapsChanged,
+    /// A worktree could not be torn down after a merge.
+    TeardownFailed,
     /// Autopilot did something board-owned and non-gate (the text says what and why).
     Autopilot,
     /// The app closed while this card ran; the board put it right at the next start.
@@ -543,6 +600,24 @@ pub struct GithubSync {
     /// be issues that are not cards).
     #[serde(default)]
     pub issue_states: std::collections::BTreeMap<CardId, IssueState>,
+    /// The OAuth App's client id, saved from the connect dialog. A public value, not a secret.
+    /// (The OAuth token itself is never here: it lives only in the token store.)
+    #[serde(default)]
+    pub client_id: Option<String>,
+    /// Which issues become cards (see `sync.rs`). Default: only those labelled `inbox`.
+    #[serde(default)]
+    pub import_filter: crate::sync::ImportFilter,
+    /// When and how the last pulls went, for the sidebar.
+    #[serde(default)]
+    pub sync_status: crate::sync::SyncStatus,
+    /// Labels of every issue seen on the last full pull (issues without labels are absent),
+    /// for the label picker and the import preview.
+    #[serde(default)]
+    pub issue_labels: std::collections::BTreeMap<CardId, Vec<String>>,
+    /// Cards captured before any repo was connected: their ids are in the reserved local
+    /// space and can never equal an issue number.
+    #[serde(default)]
+    pub local_cards: Vec<CardId>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -576,6 +651,14 @@ pub struct MorningReview {
     pub in_review: Vec<Card>,
 }
 
+/// The project file shown in the board's editor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigFile {
+    pub text: String,
+    /// False when the repo has no file yet and `text` is a draft.
+    pub on_disk: bool,
+}
+
 /// Everything a client can ask the engine to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -586,6 +669,8 @@ pub enum Command {
     ConnectRepo { repo: String },
     /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
     Sync,
+    /// Choose which issues become cards. The next pull starts from scratch (no ETag).
+    SetImportFilter { filter: crate::sync::ImportFilter },
     /// Edit a card's issue body on the board (sent to GitHub on the next sync).
     SetBody { card: CardId, body: String },
     /// Add a label to a card's issue (sent to GitHub on the next sync).
@@ -603,6 +688,9 @@ pub enum Command {
     ProposeConfig { repo: String },
     /// Approve the pending draft for a repo: writes the project file into it.
     ApproveConfig { repo: String },
+    /// The founder's own edit of the project file. Refused when the text is not valid, or when
+    /// the file on disk no longer reads `previous` (`None`: there was no file).
+    SaveConfig { repo: String, text: String, previous: Option<String> },
     /// Run a card's agent in its own worktree. `repo` is the local checkout. Blocks until the
     /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
     StartRun { card: CardId, repo: String, prompt: Option<String> },
@@ -629,6 +717,11 @@ pub enum Command {
     PlanCard { card: CardId, repo: String },
     /// Approve the card's proposed plan: stores it as approved and moves the card to Ready.
     ApprovePlan { card: CardId },
+    /// The founder takes a Ticket as it is written, with no planning run: the issue is the plan.
+    /// Needs acceptance criteria. Moves it from Inbox or Planning to Ready, running the Proof
+    /// kinds given (none by default). No criterion is linked to a Proof, so the founder judges
+    /// each one at review.
+    ApproveAsWritten { card: CardId, #[serde(default)] proof_kinds: Vec<ProofKind> },
     /// Send the proposed plan back with a note; the card stays in Planning to be re-planned.
     DenyPlan { card: CardId, note: String },
     /// Move a card one place up or down the Ready order.
@@ -661,6 +754,12 @@ pub enum Command {
     /// the card and nothing changes. After a merge the carried Tickets are Shipped and their
     /// issues closed.
     MergePullRequest { card: CardId, repo: String },
+    /// The founder asks for changes on a pull request: the board gathers its new review
+    /// comments and `note`, and sends the Ticket whose branch it is back to Building with them.
+    /// `card` is the Review card or a carried Ticket.
+    RequestChanges { card: CardId, note: String },
+    /// Set one card's own cost and turn caps, instead of the project file's.
+    SetCardCaps { card: CardId, cost_cents: Option<u64>, max_turns: Option<u32> },
     /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
     /// local checkout holding `factory.toml`. Blocks until done.
     RunRetroNow { repo: String },
@@ -684,6 +783,16 @@ pub enum Command {
     /// when autopilot is off. Blocks until the work it starts ends; the shell uses
     /// `Engine::autopilot_next` instead so the board stays usable.
     AutopilotTick { repo: String },
+    /// Start Sign in with GitHub (OAuth Device Flow): ask GitHub for a one-time code.
+    StartGithubLogin,
+    /// Poll the sign-in once. On approval the token goes to the token store, never to the board.
+    PollGithubLogin,
+    /// Forget a sign-in under way.
+    CancelGithubLogin,
+    /// Remove the OAuth token. The gh login, if any, is untouched.
+    SignOutGithub,
+    /// Save the OAuth App's public client id (an empty id clears it).
+    SetGithubClientId { client_id: String },
 }
 
 /// Everything that happened because of a command.
@@ -734,6 +843,11 @@ pub enum Event {
     PullRequestMerged { review: CardId, method: String, tickets: Vec<CardId> },
     /// GitHub refused the merge (branch protection, a failing check). Nothing changed.
     MergeRefused { review: CardId, reason: String },
+    /// A pull request was sent back; `card` is the Ticket now in Building.
+    ChangesRequested { review: CardId, card: CardId },
+    CardCapsSet { card: CardId },
+    /// An approved plan split a Ticket: it is now a Spec with these child Tickets.
+    TicketSplit { spec: CardId, tickets: Vec<CardId> },
     /// A Retro ran: how many proposals it holds and how many the board refused.
     RetroFinished { card: CardId, proposals: usize, refused: usize },
     ProposalDecided { retro: CardId, number: u32, approved: bool },
@@ -747,6 +861,12 @@ pub enum Event {
     AutopilotTicked { did: usize },
     /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
     NeedsYou { card: CardId, reason: String },
+    /// A sign-in started: the code to type on GitHub.
+    GithubLoginStarted { login: crate::auth::LoginStart },
+    /// One poll of a sign-in under way.
+    GithubLoginPolled { poll: crate::auth::LoginPoll },
+    GithubSignedOut,
+    GithubClientIdSaved { saved: bool },
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

@@ -34,10 +34,14 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     ];
     let mut setup: Vec<String> = Vec::new();
     let mut checks: Vec<(String, String)> = Vec::new();
+    // Root scripts that became checks, and whether each is a plain `turbo run`.
+    let mut scripts: Vec<(&str, bool)> = Vec::new();
 
     // package.json scripts.
     if let Some(pkg) = files.read(repo, "package.json")? {
-        let pm = if files.exists(repo, "pnpm-lock.yaml")? {
+        let pm = if files.exists(repo, "bun.lock")? || files.exists(repo, "bun.lockb")? {
+            "bun"
+        } else if files.exists(repo, "pnpm-lock.yaml")? {
             "pnpm"
         } else if files.exists(repo, "yarn.lock")? {
             "yarn"
@@ -48,8 +52,10 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
         match serde_json::from_str::<serde_json::Value>(&pkg) {
             Ok(v) => {
                 for name in ["typecheck", "lint", "test", "build"] {
-                    if v["scripts"].get(name).is_some() {
+                    if let Some(script) = v["scripts"].get(name) {
                         checks.push((name.to_string(), format!("{pm} run {name}")));
+                        let turbo = script.as_str().is_some_and(|s| s.trim() == format!("turbo run {name}"));
+                        scripts.push((name, turbo));
                     }
                 }
             }
@@ -67,7 +73,8 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
         let Some(text) = files.read(repo, &format!(".github/workflows/{wf}"))? else { continue };
         for line in text.lines() {
             let Some(cmd) = line.trim_start().trim_start_matches("- ").strip_prefix("run:") else { continue };
-            let cmd = cmd.trim().trim_matches(|c| c == '"' || c == '\'');
+            // Unwrap a YAML-quoted value only; a quote that closes an argument stays.
+            let cmd = unwrap_quotes(cmd.trim());
             if cmd.is_empty() || cmd.starts_with('|') || cmd.starts_with('>') {
                 continue;
             }
@@ -76,6 +83,11 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
                 .any(|w| cmd.contains(w));
             let is_install = cmd.contains("install") || cmd.starts_with("npm ci");
             if !looks_like_check || is_install || checks.iter().any(|(_, c)| c == cmd) {
+                continue;
+            }
+            // Running the same thing twice only makes Proving slower.
+            if let Some(name) = covered_by_script(cmd, &scripts) {
+                notes.push(format!("Left out \"{cmd}\" from {wf}: the {name} check already runs it."));
                 continue;
             }
             if let Some(why) = line_problems(cmd).first() {
@@ -146,4 +158,39 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
 
     config::parse(&t).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
     Ok(ConfigDraft { repo: repo.to_string(), text: t, notes })
+}
+
+/// The root script that already runs a CI command: the script itself under any package
+/// manager, or a filtered `turbo run` of a script that runs turbo over the whole repo.
+fn covered_by_script<'a>(command: &str, scripts: &[(&'a str, bool)]) -> Option<&'a str> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let (name, via_turbo, extra) = match words.as_slice() {
+        ["npm" | "pnpm" | "yarn" | "bun", "run", name, extra @ ..] => (*name, false, extra),
+        ["bunx" | "npx", "turbo", "run", name, extra @ ..] | ["turbo", "run", name, extra @ ..] => {
+            (*name, true, extra)
+        }
+        _ => return None,
+    };
+    // Only flags that narrow or schedule a turbo run leave it a subset of the whole one.
+    let narrowing = |a: &&str| a.starts_with("--filter=") || a.starts_with("--concurrency=") || *a == "--continue";
+    scripts
+        .iter()
+        .find(|(script, turbo)| *script == name && if via_turbo { *turbo && extra.iter().all(narrowing) } else { extra.is_empty() })
+        .map(|(script, _)| *script)
+}
+
+fn unwrap_quotes(s: &str) -> &str {
+    ['"', '\'']
+        .iter()
+        .find_map(|&q| s.strip_prefix(q).and_then(|r| r.strip_suffix(q)))
+        .unwrap_or(s)
+}
+
+#[cfg(test)]
+mod unwrap_tests {
+    #[test]
+    fn only_a_pair_around_the_whole_command_is_removed() {
+        assert_eq!(super::unwrap_quotes("\"npm test\""), "npm test");
+        assert_eq!(super::unwrap_quotes("turbo run lint --filter='!@a/b'"), "turbo run lint --filter='!@a/b'");
+    }
 }

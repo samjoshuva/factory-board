@@ -96,3 +96,7 @@ sandbox (`sandbox.filesystem.denyRead`), which is not built.
   `src-tauri/src/gh_cli.rs` and are untested against GitHub.
 - Provisioning the deploy key (generate, register with the repo, store) is not built; it is not
   needed while the board does the pushing.
+
+## Addendum: the board's own credential (Sign in with GitHub)
+
+The decision above is unchanged: the agent has no credential that can merge or open pull requests. What changed is where the board's founder credential comes from. It is now either an OAuth token from the founder's own OAuth App (Device Flow, scope `repo`), held only in the macOS Keychain, or, when there is none, the `gh` CLI login as before. The OAuth token wins when both exist. The board hands it to `gh` and `git` as `GH_TOKEN` in the child's environment, never on a command line, and never to the agent: `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise variants stay on the agent's strip list, and a test signs in with a token and checks the agent's environment. Signing out deletes the Keychain entry; revoking is done on GitHub (settings/applications).

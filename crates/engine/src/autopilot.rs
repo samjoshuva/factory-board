@@ -266,8 +266,7 @@ impl Engine {
         if active && self.state.autopilot.repo.as_deref() != Some(repo) {
             let mut next = self.state.clone();
             next.autopilot.repo = Some(repo.to_string());
-            self.ports.store.save(&next)?;
-            self.state = next;
+            self.commit(next)?;
         }
         Ok(AutopilotPass {
             repo: repo.to_string(),
@@ -332,8 +331,7 @@ impl Engine {
         let excess = a.recent.len().saturating_sub(RECENT_KEPT);
         a.recent.drain(..excess);
         a.held = pass.held;
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(vec![Event::AutopilotTicked { did: pass.did.len() }])
     }
 
@@ -389,6 +387,18 @@ impl Engine {
             }
             pass.done.insert((c.id, "open_pr"));
             return self.open_pr(pass, c.id);
+        }
+
+        // 1b. A rework the founder sent to review again: update its pull request.
+        let stale = self.state.pull_requests.values().find(|pr| {
+            cards.iter().any(|c| c.id == pr.lead && c.phase == Phase::Review && self.todo(pass, c, "update_pr"))
+                && !self.state.cards.iter().any(|c| c.id == pr.number && c.phase == Phase::Shipped)
+                && crate::pr::is_stale(&self.state, pr)
+                && Self::require_in_review(&self.state, &pr.tickets).is_ok()
+        });
+        if let Some(lead) = stale.map(|pr| pr.lead) {
+            pass.done.insert((lead, "update_pr"));
+            return self.update_pr(pass, lead);
         }
 
         // 2. Proving cards: prove the new build, or stop at a pass.
@@ -501,8 +511,7 @@ impl Engine {
     fn note(&mut self, pass: &mut AutopilotPass, card: CardId, action: &str, text: String) -> Result<(), EngineError> {
         let mut next = self.state.clone();
         self.note_in(&mut next, pass, card, action, text);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(())
     }
 
@@ -545,10 +554,28 @@ impl Engine {
                 ),
             );
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         pass.events.extend(self.notices());
         Ok(Pick::Again)
+    }
+
+    fn update_pr(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {
+        let mut next = self.state.clone();
+        match self.update_pull_request(&mut next, card, &pass.repo.clone()) {
+            Ok(events) => {
+                pass.events.extend(events);
+                self.note_in(
+                    &mut next,
+                    pass,
+                    card,
+                    "updated_pr",
+                    "Autopilot updated the pull request because you sent the rework to review. Merging stays yours.".into(),
+                );
+                self.commit(next)?;
+                Ok(Pick::Again)
+            }
+            Err(e) => self.step_failed(pass, card, "update_pr", format!("the pull request could not be updated: {e}")),
+        }
     }
 
     fn open_pr(&mut self, pass: &mut AutopilotPass, card: CardId) -> Result<Pick, EngineError> {
@@ -567,8 +594,7 @@ impl Engine {
                         self.note_in(&mut next, pass, *t, "opened_pull_request", text.clone());
                     }
                 }
-                self.ports.store.save(&next)?;
-                self.state = next;
+                self.commit(next)?;
                 self.clear_tries(card, "open_pr");
                 pass.events.extend(events);
                 pass.events.extend(self.notices());
@@ -593,8 +619,7 @@ impl Engine {
             )
         };
         self.note_in(&mut next, pass, card, "ready_for_review", text);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         pass.events.extend(self.notices());
         Ok(())
     }
@@ -615,8 +640,7 @@ impl Engine {
         if moved {
             self.note_in(&mut next, pass, card, action, format!("Autopilot {what}."));
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         Ok(())
     }
 

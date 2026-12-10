@@ -54,6 +54,10 @@ pub struct DeniedAction {
 /// and the founder's decisions, then handed to the runner.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GatePolicy {
+    /// Planning and Retro runs: only the tools that read, and a single read-only `gh` command, are
+    /// allowed; nothing can be approved.
+    #[serde(default)]
+    pub read_only: bool,
     pub card: u64,
     /// The card's branch: the only one the agent may push.
     pub branch: String,
@@ -98,7 +102,8 @@ pub fn canary_input() -> String {
 /// Raw hook input for an ordinary call the guard allows: the canary's second probe, proving
 /// the hook says "allow" out loud (see the shell's `gate_hook`).
 pub fn canary_allow_input() -> String {
-    serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "true"}}).to_string()
+    // A read, so it is allowed under a read-only policy too.
+    serde_json::json!({"tool_name": "Read", "tool_input": {"file_path": "README.md"}}).to_string()
 }
 
 /// The verdict for a hook that did not answer in time.
@@ -116,6 +121,15 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     };
     let input = value.get("tool_input").cloned().unwrap_or(serde_json::Value::Null);
     let text = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    if policy.read_only && !SAFE_TOOLS.contains(&tool) && !(tool == "Bash" && is_gh_lookup(&text("command"))) {
+        let detail = ["command", "file_path", "notebook_path", "url"].map(|k| text(k)).concat();
+        return Verdict::Deny {
+            gate: None,
+            action: format!("{tool} {detail}").trim_end().to_string(),
+            reason: "this run only reads: use Read, Glob, Grep, or one read-only gh command such as `gh issue view 12`".into(),
+        };
+    }
 
     let verdict = match tool {
         "Bash" => classify_bash(policy, &text("command")),
@@ -154,7 +168,9 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
 }
 
 /// Tools that only read, search or keep notes. Anything else not named in `guard` is asked.
-const SAFE_TOOLS: [&str; 13] = [
+const SAFE_TOOLS: [&str; 14] = [
+    // A skill is only instructions; every tool it then uses comes through this guard.
+    "Skill",
     "Read",
     "Glob",
     "Grep",
@@ -171,6 +187,28 @@ const SAFE_TOOLS: [&str; 13] = [
 ];
 
 /// Run the founder's earlier decisions over an `Ask`.
+/// `gh issue list`, `gh pr view` and the like: looking things up on GitHub changes nothing there.
+fn is_gh_read(words: &[&str]) -> bool {
+    let word = |i: usize| words.get(i).copied().unwrap_or("");
+    matches!(word(1), "issue" | "pr" | "repo" | "run" | "search")
+        && (word(1) == "search" || matches!(word(2), "list" | "view" | "status" | "diff" | "checks"))
+        && !words.iter().any(|w| w.starts_with("--web") || *w == "-w")
+}
+
+/// Whether the whole command is one `gh` lookup and nothing else, for read-only runs. Strict on
+/// purpose: no second command, pipe, substitution or redirect (dropping stderr is the exception).
+fn is_gh_lookup(command: &str) -> bool {
+    let command = command.replace("2>/dev/null", " ").replace("2>&1", " ");
+    if command.contains(['$', '`', '<', '>', '(', ')', '\\', '\n', '\r']) {
+        return false;
+    }
+    let (segments, balanced) = split_commands(&command, true);
+    let segments: Vec<&str> = segments.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    let [only] = segments[..] else { return false };
+    let words: Vec<&str> = only.split_whitespace().collect();
+    balanced && words.first() == Some(&"gh") && is_gh_read(&words)
+}
+
 fn apply_decisions(policy: &GatePolicy, verdict: Verdict) -> Verdict {
     let Verdict::Ask { gate, action } = verdict else { return verdict };
     if let Some(d) = policy.denied.iter().find(|d| d.action == action) {
@@ -529,6 +567,12 @@ fn classify_segment(policy: &GatePolicy, segment: &str, depth: u8) -> Verdict {
         } else {
             ask(Gate::MigrationOrAuth)
         };
+    }
+
+    // Looking things up on GitHub changes nothing there: `gh issue list`, `gh pr view` and the like.
+    // Anything that writes, and the raw `gh api`, still asks.
+    if program == "gh" && is_gh_read(&["gh", word(1), word(2)]) && !lower.contains("--web") {
+        return Verdict::Allow;
     }
 
     if OUTWARD_PROGRAMS.contains(&program) || program == "gh" {

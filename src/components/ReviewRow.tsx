@@ -1,16 +1,16 @@
+import { PromoteForm } from "@/components/PromoteForm";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, GitMerge, GripVertical, Hand } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
 import { GateNotice, MergeConfirm, NoteDecision, SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { openCard } from "@/lib/route";
 import { useDensity } from "@/lib/prefs";
 import { useUi } from "@/lib/ui";
-import { useCardPage } from "@/lib/useCardPage";
+import { prefetchCardPage, useCardPage } from "@/lib/useCardPage";
 import { cn } from "@/lib/utils";
 import type { Card, CardPage } from "@/lib/engine";
 
@@ -173,7 +173,6 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
   const { page } = useCardPage(decides ? card.id : null);
   const [denying, setDenying] = useState(false);
   const [promoting, setPromoting] = useState(false);
-  const [criteria, setCriteria] = useState("");
   const focused = focusedId === card.id;
   const attention = card.status === "needs_you";
   const reason = !compact ? reasonOf(card, page) : null;
@@ -182,6 +181,8 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
   return (
     <li
       data-card-row={card.id}
+      onPointerEnter={() => prefetchCardPage(card.id)}
+      onFocus={() => prefetchCardPage(card.id)}
       data-focused={focused || undefined}
       {...ready?.drag}
       className={cn(
@@ -252,37 +253,14 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
         </div>
       )}
       {promoting && (
-        <form
+        <PromoteForm
+          cardId={card.id}
+          idPrefix={`row-${card.id}`}
+          labelClassName="text-sm font-medium"
           className="flex flex-col gap-2 px-3 pb-3 pl-[3.75rem]"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const lines = criteria.split("\n").map((l) => l.trim()).filter(Boolean);
-            const ok = await actions.promote(card.id, lines);
-            if (ok) {
-              setCriteria("");
-              setPromoting(false);
-            }
-          }}
-        >
-          <label htmlFor={`criteria-${card.id}`} className="text-sm font-medium">
-            Acceptance criteria, one per line
-          </label>
-          <Textarea
-            id={`criteria-${card.id}`}
-            rows={3}
-            placeholder={"The toggle switches the theme\nThe choice survives a restart"}
-            value={criteria}
-            onChange={(e) => setCriteria(e.target.value)}
-          />
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={!criteria.trim()}>
-              Promote to ticket
-            </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setPromoting(false)}>
-              Cancel
-            </Button>
-          </div>
-        </form>
+          onDone={() => setPromoting(false)}
+          onCancel={() => setPromoting(false)}
+        />
       )}
     </li>
   );

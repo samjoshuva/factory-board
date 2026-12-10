@@ -1,0 +1,77 @@
+//! `dispatch` and the engine's read accessors.
+
+use factory_board_engine::{
+    Activity, AsWrittenCandidate, BoardState, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
+};
+use tauri::{AppHandle, State};
+
+use crate::host::{notify, AppEngine};
+
+#[tauri::command(async)]
+pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> Result<Vec<Event>, String> {
+    let events = engine.lock().dispatch(command).map_err(|e| e.to_string())?;
+    // The UI gets the events as the return value; the notice is the shell's alone.
+    for e in &events {
+        notify(&app, e);
+    }
+    Ok(events)
+}
+
+#[tauri::command(async)]
+pub fn board_state(engine: State<AppEngine>) -> BoardState {
+    engine.lock().state().clone()
+}
+
+#[tauri::command(async)]
+pub fn morning_review(engine: State<AppEngine>) -> MorningReview {
+    engine.lock().morning_review()
+}
+
+#[tauri::command(async)]
+pub fn specs(engine: State<AppEngine>) -> Vec<SpecProgress> {
+    engine.lock().specs()
+}
+
+#[tauri::command(async)]
+pub fn as_written_candidates(engine: State<AppEngine>) -> Vec<AsWrittenCandidate> {
+    engine.lock().as_written_candidates()
+}
+
+#[tauri::command(async)]
+pub fn kanban(engine: State<AppEngine>) -> Kanban {
+    engine.lock().kanban()
+}
+
+#[tauri::command(async)]
+pub fn timeline(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
+    engine.lock().timeline(card).to_vec()
+}
+
+#[tauri::command(async)]
+pub fn card_page(engine: State<AppEngine>, card: u64) -> Result<CardPage, String> {
+    engine.lock().card_page(card).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn pending_comments(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
+    engine.lock().pending_comments(card)
+}
+
+/// Spend, runs, time per phase and pass rates.
+#[tauri::command(async)]
+pub fn activity(engine: State<AppEngine>) -> Activity {
+    engine.lock().activity()
+}
+
+/// The full text of a stored proof file (a check log), by card, run and name.
+#[tauri::command(async)]
+pub fn proof_text(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<String>, String> {
+    let bytes = engine.lock().proof_file(card, run, &name).map_err(|e| e.to_string())?;
+    Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
+}
+
+/// The bytes of a stored proof file (a screenshot), by card, run and name.
+#[tauri::command(async)]
+pub fn proof_bytes(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<Vec<u8>>, String> {
+    engine.lock().proof_file(card, run, &name).map_err(|e| e.to_string())
+}

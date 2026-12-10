@@ -5,13 +5,23 @@ import { engine, type CardPage } from "@/lib/engine";
 // The last page seen per card, so a card opens at once and refreshes behind the scenes.
 const cache = new Map<number, CardPage>();
 
+/** Fetch a card's page before it is asked for (pointer or focus on its row), so it opens filled. */
+export function prefetchCardPage(id: number) {
+  void engine.cardPage(id).then(
+    (page) => cache.set(id, page),
+    () => undefined, // Opening the card reports the error.
+  );
+}
+
 /**
  * A card's page. Shows the last copy straight away, looks again when the board changes (or on a
  * timer with `pollMs`), and keeps the old copy on screen when a refresh fails.
  */
 export function useCardPage(id: number | null, opts: { pollMs?: number } = {}) {
   const { version } = useBoard();
-  const [page, setPage] = useState<CardPage | null>(() => (id !== null ? cache.get(id) ?? null : null));
+  const [loaded, setPage] = useState<CardPage | null>(null);
+  // Never another card's page: until this card's own arrives, its last copy stands in.
+  const page = loaded && loaded.card.id === id ? loaded : id !== null ? cache.get(id) ?? null : null;
   const [error, setError] = useState<string | null>(null);
   const current = useRef(id);
   current.current = id;
@@ -31,7 +41,6 @@ export function useCardPage(id: number | null, opts: { pollMs?: number } = {}) {
   }, [id]);
 
   useEffect(() => {
-    setPage(id !== null ? cache.get(id) ?? null : null);
     setError(null);
   }, [id]);
 

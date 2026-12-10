@@ -81,6 +81,9 @@ pub struct AgentSection {
     #[serde(default)]
     pub agent: AgentKind,
     pub model: Option<String>,
+    /// A skill or slash command every new build starts with, for example
+    /// "mattpocock-skills:implement". It must be installed on this machine.
+    pub build_skill: Option<String>,
     /// Fall back to an API key instead of the local login. The key itself is never in the file.
     #[serde(default)]
     pub api_key_switch: bool,
@@ -127,7 +130,7 @@ pub struct BehaviourRecipe {
     pub test_paths: Vec<String>,
     /// A query or record count run on the card's private database after the test passes.
     pub query: Option<String>,
-    /// Numbers of the acceptance criteria this proof settles when it passes.
+    /// Unused, accepted so older files still load: the approved plan links criteria to Proof.
     #[serde(default)]
     pub criteria: Vec<u32>,
 }
@@ -151,7 +154,7 @@ pub struct ScreenshotRecipe {
     /// FACTORY_SHOT_OUT (PNG path), FACTORY_SHOT_URL, FACTORY_SHOT_VIEWPORT, FACTORY_SHOT_THEME,
     /// FACTORY_SHOT_ROLE, and FACTORY_SHOT_SERVE / FACTORY_SHOT_SEED when set.
     pub capture: Option<String>,
-    /// Numbers of the acceptance criteria this proof settles when it passes.
+    /// Unused, accepted so older files still load: the approved plan links criteria to Proof.
     #[serde(default)]
     pub criteria: Vec<u32>,
 }
@@ -176,7 +179,7 @@ pub struct PerformanceRecipe {
     pub warmup: u32,
     #[serde(default = "default_runs")]
     pub runs: u32,
-    /// Numbers of the acceptance criteria this proof settles when it passes.
+    /// Unused, accepted so older files still load: the approved plan links criteria to Proof.
     #[serde(default)]
     pub criteria: Vec<u32>,
 }

@@ -1,383 +1,72 @@
-//! Thin Tauri shell. It owns no behaviour: it holds one `Engine` and exposes
-//! `dispatch`, `board_state` and `morning_review` to the UI. Real adapters replace the
-//! fakes here as later tickets land (store is real; GitHub is a local stand-in).
+//! Thin Tauri shell. It owns no behaviour: it holds one `Engine`, plugs the real adapters into
+//! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, `autopilot`).
 
+mod autopilot;
 mod claude_runner;
-pub mod gate_hook;
+mod clone;
+mod commands;
 mod file_store;
+pub mod gate_hook;
 mod gh_cli;
 mod git_worktrees;
+mod host;
+mod jobs;
+mod keychain;
+mod local_repos;
+mod oauth_http;
 mod proof_folder;
 mod repo_files;
+mod sync;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{
-    Activity, AutopilotStatus, BoardState, CardPage, Command, Engine, Event, GateDecision, Kanban, MorningReview,
-    SpecProgress, TimelineEntry,
-};
-use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_notification::NotificationExt;
+use factory_board_engine::Engine;
+use tauri::Manager;
 
 use claude_runner::ClaudeRunner;
 use file_store::{FileStore, LocalIssues};
 use gh_cli::GhCli;
 use git_worktrees::GitWorktrees;
+use host::{publish, AppEngine};
+use sync::{run_sync_pass, snapshot_of, SyncShared};
 
-struct AppEngine(Mutex<Engine>);
-
-/// Send an engine event to the UI on `run-event`. A `needs_you` event also raises a native
-/// notification (the engine says it once per card entering Needs you or Failed). The shell decides
-/// nothing here: it only forwards.
-fn publish(app: &AppHandle, event: &Event) {
-    let _ = app.emit("run-event", event);
-    if let Event::NeedsYou { card, reason } = event {
-        let _ = app
-            .notification()
-            .builder()
-            .title(format!("Card #{card} needs you"))
-            .body(reason)
-            .show();
-    }
-}
-
-#[tauri::command]
-fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> Result<Vec<Event>, String> {
-    let events = engine.0.lock().unwrap().dispatch(command).map_err(|e| e.to_string())?;
-    // The UI gets the events as the return value; the notice is the shell's alone.
-    for e in events.iter().filter(|e| matches!(e, Event::NeedsYou { .. })) {
-        if let Event::NeedsYou { card, reason } = e {
-            let _ = app.notification().builder().title(format!("Card #{card} needs you")).body(reason).show();
-        }
-    }
-    Ok(events)
-}
-
-#[tauri::command]
-fn board_state(engine: State<AppEngine>) -> BoardState {
-    engine.0.lock().unwrap().state().clone()
-}
-
-#[tauri::command]
-fn morning_review(engine: State<AppEngine>) -> MorningReview {
-    engine.0.lock().unwrap().morning_review()
-}
-
-/// Start (or resume) a card's agent run in the background. The engine is held only to check
-/// and mark the card running, and again to record the outcome, so the board stays usable
-/// while the agent works. Live progress goes to the UI as `run-event` events.
-#[tauri::command]
-fn start_run(
-    app: AppHandle,
-    engine: State<AppEngine>,
-    card: u64,
-    repo: String,
-    prompt: Option<String>,
-    resume: bool,
-) -> Result<(), String> {
-    let prepared = engine
-        .0
-        .lock()
-        .unwrap()
-        .prepare_run(card, &repo, prompt, resume)
-        .map_err(|e| e.to_string())?;
-    std::thread::spawn(move || {
-        let report = prepared.execute(&mut |e| {
-            publish(&app, &e);
-        });
-        let engine = app.state::<AppEngine>();
-        let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
-        if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
-        }
-    });
-    Ok(())
-}
-
-/// Run the planning agent on a card in Planning, in the background. Same shape as `start_run`.
-#[tauri::command]
-fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
-    let prepared = engine.0.lock().unwrap().prepare_plan(card, &repo).map_err(|e| e.to_string())?;
-    std::thread::spawn(move || {
-        let report = prepared.execute(&mut |e| {
-            publish(&app, &e);
-        });
-        let engine = app.state::<AppEngine>();
-        let finished = engine.0.lock().unwrap().finish_plan(&prepared, report);
-        if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
-        }
-    });
-    Ok(())
-}
-
-/// Run the Retro in the background. `only_if_due` is the clock-driven tick: nothing happens
-/// unless two weeks have passed since the last Retro. Otherwise it is "Run retro now". The
-/// result arrives on `run-event` as `retro_finished`. Returns whether a Retro started.
-#[tauri::command]
-fn run_retro(app: AppHandle, engine: State<AppEngine>, repo: String, only_if_due: bool) -> Result<bool, String> {
-    let Some(prepared) = engine.0.lock().unwrap().prepare_retro(&repo, only_if_due).map_err(|e| e.to_string())? else {
-        return Ok(false);
-    };
-    std::thread::spawn(move || {
-        let report = prepared.execute(&mut |e| {
-            publish(&app, &e);
-        });
-        let engine = app.state::<AppEngine>();
-        let finished = engine.0.lock().unwrap().finish_retro(&prepared, report);
-        if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
-        }
-    });
-    Ok(true)
-}
-
-/// Make the changes of a Retro's approved proposals for one project, in the background (an
-/// agent run in a worktree). The card that carries them is then an ordinary card: the run's
-/// events arrive on `run-event`, and it goes through Proving, review and one pull request.
-#[tauri::command]
-fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, repo: String) -> Result<(), String> {
-    let (_ticket, prepared) = engine.0.lock().unwrap().prepare_ship(retro, &repo).map_err(|e| e.to_string())?;
-    std::thread::spawn(move || {
-        let report = prepared.execute(&mut |e| {
-            publish(&app, &e);
-        });
-        let engine = app.state::<AppEngine>();
-        let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
-        if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
-        }
-    });
-    Ok(())
-}
-
-/// Run Checks and Proof for a card in Proving, in the background. Same shape as `start_run`.
-/// The result arrives on `run-event` as `proving_ended` (and `card_moved` when sent back).
-#[tauri::command]
-fn run_proving(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
-    let prepared = engine.0.lock().unwrap().prepare_proving(card, &repo).map_err(|e| e.to_string())?;
-    std::thread::spawn(move || {
-        let report = prepared.execute(&mut |e| {
-            publish(&app, &e);
-        });
-        let engine = app.state::<AppEngine>();
-        let finished = engine.0.lock().unwrap().finish_proving(&prepared, report);
-        if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
-        }
-    });
-    Ok(())
-}
-
-/// The full text of a stored proof file (a check log), by card, run and name.
-#[tauri::command]
-fn proof_text(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<String>, String> {
-    let bytes = engine.0.lock().unwrap().proof_file(card, run, &name).map_err(|e| e.to_string())?;
-    Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
-}
-
-/// The bytes of a stored proof file (a screenshot), by card, run and name.
-#[tauri::command]
-fn proof_bytes(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<Vec<u8>>, String> {
-    engine.0.lock().unwrap().proof_file(card, run, &name).map_err(|e| e.to_string())
-}
-
-/// The builder: start Building on the top Ready cards whose blockers are closed, up to the
-/// concurrency limit, each in the background like `start_run`. Returns the cards it started.
-#[tauri::command]
-fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Result<Vec<u64>, String> {
-    let mut engine = engine.0.lock().unwrap();
-    let picked = engine.build_candidates(&repo).map_err(|e| e.to_string())?;
-    let mut started = vec![];
-    for card in picked {
-        let Ok(prepared) = engine.prepare_run(card, &repo, None, false) else { continue };
-        started.push(card);
-        let app = app.clone();
-        std::thread::spawn(move || {
-            let report = prepared.execute(&mut |e| {
-                publish(&app, &e);
-            });
-            let engine = app.state::<AppEngine>();
-            let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
-            if let Ok(events) = finished {
-                for e in events {
-                    publish(&app, &e);
-                }
-            }
-        });
-    }
-    Ok(started)
-}
-
-/// Record the founder's decision on a blocked action, then resume the run with it. The
-/// decision is recorded first, so a refused resume (cap reached, for example) still keeps it.
-#[tauri::command]
-fn decide_gate(
-    app: AppHandle,
-    engine: State<AppEngine>,
-    card: u64,
-    repo: String,
-    decision: GateDecision,
-) -> Result<(), String> {
-    let prepared = {
-        let mut engine = engine.0.lock().unwrap();
-        engine.dispatch(Command::DecideGate { card, decision }).map_err(|e| e.to_string())?;
-        engine.prepare_run(card, &repo, None, true).map_err(|e| e.to_string())?
-    };
-    std::thread::spawn(move || {
-        let report = prepared.execute(&mut |e| {
-            publish(&app, &e);
-        });
-        let engine = app.state::<AppEngine>();
-        let finished = engine.0.lock().unwrap().finish_run(&prepared, report);
-        if let Ok(events) = finished {
-            for e in events {
-                publish(&app, &e);
-            }
-        }
-    });
-    Ok(())
-}
-
-/// Stop a running card's agent cleanly. It can be resumed from its stored session.
-#[tauri::command]
-fn stop_run(runner: State<Arc<ClaudeRunner>>, card: u64) -> bool {
-    runner.stop(card)
-}
-
-/// Turn autopilot on or off for the project (`repo` is the local checkout). Returns its status.
-#[tauri::command]
-fn set_autopilot(app: AppHandle, engine: State<AppEngine>, repo: String, enabled: bool) -> Result<AutopilotStatus, String> {
-    let status = {
-        let mut engine = engine.0.lock().unwrap();
-        engine.dispatch(Command::SetAutopilot { repo, enabled }).map_err(|e| e.to_string())?;
-        engine.autopilot_status()
-    };
-    let _ = app.emit("autopilot-status", &status);
-    if enabled {
-        // Do a pass now instead of waiting for the next 30 seconds.
-        let app = app.clone();
-        std::thread::spawn(move || run_autopilot_pass(&app));
-    }
-    Ok(status)
-}
-
-/// Autopilot's state: on or off, the last pass, what waits on the founder, what it held and why.
-#[tauri::command]
-fn autopilot_status(engine: State<AppEngine>) -> AutopilotStatus {
-    engine.0.lock().unwrap().autopilot_status()
-}
-
-/// Spend, runs, time per phase and pass rates.
-#[tauri::command]
-fn activity(engine: State<AppEngine>) -> Activity {
-    engine.0.lock().unwrap().activity()
-}
-
-#[tauri::command]
-fn specs(engine: State<AppEngine>) -> Vec<SpecProgress> {
-    engine.0.lock().unwrap().specs()
-}
-
-#[tauri::command]
-fn kanban(engine: State<AppEngine>) -> Kanban {
-    engine.0.lock().unwrap().kanban()
-}
-
-#[tauri::command]
-fn timeline(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
-    engine.0.lock().unwrap().timeline(card).to_vec()
-}
-
-#[tauri::command]
-fn card_page(engine: State<AppEngine>, card: u64) -> Result<CardPage, String> {
-    engine.0.lock().unwrap().card_page(card).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn pending_comments(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
-    engine.0.lock().unwrap().pending_comments(card)
-}
-
-/// Set while a pass is looking for work, so two passes never overlap.
-static AUTOPILOT_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// One autopilot pass, off the UI thread and without holding the engine during a run: each
-/// piece of work is prepared under the lock, executed without it, and recorded under it again,
-/// the same three steps as `start_run`. Does nothing when autopilot is off. When a piece of work
-/// ends, another pass follows, so a build flows on to Proving without waiting for the clock.
-fn run_autopilot_pass(app: &AppHandle) {
-    use std::sync::atomic::Ordering;
-    if AUTOPILOT_BUSY.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let state = app.state::<AppEngine>();
-    let target = state.0.lock().unwrap().autopilot_target();
-    let Some(repo) = target else {
-        AUTOPILOT_BUSY.store(false, Ordering::SeqCst);
-        return;
-    };
-    let began = state.0.lock().unwrap().autopilot_begin(&repo);
-    let Ok(mut pass) = began else {
-        AUTOPILOT_BUSY.store(false, Ordering::SeqCst);
-        return;
-    };
-    loop {
-        let (next, events) = {
-            let mut engine = state.0.lock().unwrap();
-            let next = engine.autopilot_next(&mut pass);
-            (next, pass.take_events())
-        };
-        for e in &events {
-            publish(app, e);
-        }
-        let Ok(Some(work)) = next else { break };
-        let app = app.clone();
-        std::thread::spawn(move || {
-            let report = work.execute(&mut |e| {
-                publish(&app, &e);
-            });
-            let state = app.state::<AppEngine>();
-            let finished = state.0.lock().unwrap().autopilot_finish_work(&work, report);
-            if let Ok(events) = finished {
-                for e in events {
-                    publish(&app, &e);
-                }
-            }
-            // The card moved on: look for what comes next.
-            run_autopilot_pass(&app);
-        });
-    }
-    let ended = state.0.lock().unwrap().autopilot_end(pass);
-    if let Ok(events) = ended {
-        for e in &events {
-            publish(app, e);
-        }
-    }
-    let status = state.0.lock().unwrap().autopilot_status();
-    let _ = app.emit("autopilot-status", &status);
-    AUTOPILOT_BUSY.store(false, Ordering::SeqCst);
+pub(crate) fn github_slug(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
+    let rest = url
+        .strip_prefix("git@github.com:")
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| url.strip_prefix("https://github.com/"))
+        .or_else(|| url.strip_prefix("http://github.com/"))?;
+    let mut parts = rest.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    (!owner.is_empty() && !name.is_empty() && parts.next().is_none()).then(|| format!("{owner}/{name}"))
 }
 
 pub fn run() {
+    // In dev, read the repo-root `.env` (see `.env.example`). Missing is fine, and variables
+    // already set in the real environment win. An empty value counts as not set.
+    if cfg!(debug_assertions) {
+        let _ = dotenvy::from_path("../.env");
+        let _ = dotenvy::dotenv();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
-            ports.github = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
+            // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
+            let tokens: Arc<dyn factory_board_engine::ports::TokenStore> =
+                Arc::new(keychain::KeychainTokenStore::new());
+            ports.tokens = tokens.clone();
+            ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
+            ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
+            let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
+            ports.github = gh.clone();
+            app.manage(gh);
+            app.manage(Arc::new(clone::CloneJob::default()));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.clock = Arc::new(SystemClock);
             let runner = Arc::new(ClaudeRunner::default());
@@ -386,17 +75,19 @@ pub fn run() {
             // Proof lives in the app data folder, never in a project repo.
             ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
             app.manage(runner);
-            app.manage(AppEngine(Mutex::new(Engine::new(ports)?)));
-            // Pull loop: once a minute, sync if a repo is connected. Errors surface on the
-            // next manual Sync; nothing is retried faster than the interval.
+            let engine = Engine::new(ports)?;
+            app.manage(engine.github_auth());
+            let initial = snapshot_of(&engine, false);
+            app.manage(SyncShared::new(initial));
+            app.manage(engine.github());
+            app.manage(AppEngine::new(engine));
+            // Pull loop: once a minute, sync if a repo is connected. A failure is recorded in the
+            // board (and shown in the sidebar) by the same path as the Sync now button; nothing
+            // is retried faster than the interval. The UI hears `sync-status` after every pass.
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(60));
-                let engine = handle.state::<AppEngine>();
-                let mut engine = engine.0.lock().unwrap();
-                if engine.state().github.repo.is_some() {
-                    let _ = engine.dispatch(Command::Sync);
-                }
+                run_sync_pass(&handle);
             });
             // Autopilot loop: every 30 seconds, if it is on for the connected project, one pass
             // (the first a few seconds after start). Cards the engine has newly put in Needs you or
@@ -405,49 +96,90 @@ pub fn run() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(3));
                 loop {
-                    let notices = handle.state::<AppEngine>().0.lock().unwrap().needs_you_events();
+                    let notices = handle.state::<AppEngine>().lock().needs_you_events();
                     for e in &notices {
                         publish(&handle, e);
                     }
-                    run_autopilot_pass(&handle);
+                    autopilot::run_pass(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            dispatch,
-            board_state,
-            morning_review,
-            specs,
-            kanban,
-            timeline,
-            card_page,
-            pending_comments,
-            start_run,
-            plan_card,
-            run_retro,
-            ship_retro_changes,
-            run_proving,
-            proof_text,
-            proof_bytes,
-            run_builder,
-            decide_gate,
-            stop_run,
-            set_autopilot,
-            autopilot_status,
-            activity
+            commands::board::dispatch,
+            commands::board::board_state,
+            commands::board::morning_review,
+            commands::board::specs,
+            commands::board::as_written_candidates,
+            commands::board::kanban,
+            commands::board::timeline,
+            commands::board::card_page,
+            commands::board::pending_comments,
+            commands::board::activity,
+            commands::board::proof_text,
+            commands::board::proof_bytes,
+            commands::project::inspect_repo,
+            commands::project::read_config,
+            commands::project::check_config,
+            commands::project::default_clone_parent,
+            commands::project::choose_folder,
+            commands::project::open_in_browser,
+            commands::github::list_repos,
+            commands::github::find_local_clones,
+            commands::github::clone_repo,
+            commands::github::cancel_clone,
+            commands::github::github_auth_status,
+            commands::github::github_login_start,
+            commands::github::github_login_poll,
+            commands::github::github_login_cancel,
+            commands::github::github_sign_out,
+            commands::github::set_github_client_id,
+            commands::runs::start_run,
+            commands::runs::plan_card,
+            commands::runs::run_retro,
+            commands::runs::ship_retro_changes,
+            commands::runs::run_proving,
+            commands::runs::run_builder,
+            commands::runs::decide_gate,
+            commands::runs::stop_run,
+            autopilot::set_autopilot,
+            autopilot::autopilot_status,
+            sync::sync_status,
+            sync::sync_now,
+            sync::repo_labels,
+            sync::import_preview,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Factory Board");
 }
 
 struct SystemClock;
+
 impl factory_board_engine::ports::Clock for SystemClock {
     fn now_unix(&self) -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod inspect_tests {
+    use super::github_slug;
+
+    #[test]
+    fn reads_the_owner_and_name_from_common_remote_forms() {
+        for url in [
+            "https://github.com/samjoshuva/factory-board.git\n",
+            "git@github.com:samjoshuva/factory-board.git",
+            "ssh://git@github.com/samjoshuva/factory-board",
+            "https://github.com/samjoshuva/factory-board/",
+        ] {
+            assert_eq!(github_slug(url).as_deref(), Some("samjoshuva/factory-board"), "{url}");
+        }
+        assert_eq!(github_slug("https://gitlab.com/a/b.git"), None);
+        assert_eq!(github_slug("https://github.com/only-owner"), None);
     }
 }

@@ -45,6 +45,8 @@ fn proving_card(fakes: &Fakes, toml: &str) -> Engine {
             factory_board_engine::Plan {
                 summary: "Speed up".into(),
                 proof_kinds: vec![ProofKind::Performance],
+                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Performance, recipe: None }],
+                split: Default::default(),
                 pr_group: vec![],
                 state: PlanState::Approved,
                 notes: vec![],

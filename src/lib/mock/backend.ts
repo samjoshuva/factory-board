@@ -9,14 +9,22 @@ import type {
   CriterionState,
   Engine,
   GateDecision,
+  GithubAuthStatus,
+  ImportFilter,
   Kanban,
+  LoginPoll,
+  LoginStart,
   MorningReview,
   NeedsYou,
   Phase,
+  RepoLabel,
   SpecProgress,
+  SyncSnapshot,
+  SyncStatus,
   TimelineEntry,
   TimelineKind,
 } from "../engine";
+import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, type Rec } from "./seed";
 
 const PHASES: Phase[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
@@ -51,6 +59,8 @@ export function createMock() {
   let readyOrder = [...seed.readyOrder];
   let nextId = seed.nextId;
   let configs: ConfigDraft[] = [];
+  let projectFile =
+    '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
 
   // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
   const t0 = nowSec();
@@ -479,6 +489,37 @@ export function createMock() {
       log(r, { type: "plan_denied" }, note ? `You sent the plan back: ${note}` : "You sent the plan back.");
       return delay(undefined);
     },
+    approveAsWritten: async (card, proofKinds) => {
+      const r = get(card);
+      if (r.criteria.length === 0) throw new Error("A ticket needs acceptance criteria to be built as written");
+      r.card.kind = "ticket";
+      r.plan = {
+        summary: "",
+        proof_kinds: proofKinds.length ? proofKinds : ["none"],
+        pr_group: [card],
+        state: "approved",
+        notes: [],
+        approved_at: nowSec(),
+      };
+      place(r, "ready", "idle");
+      log(r, { type: "plan_approved" }, "You approved the ticket as written, with no plan.");
+      return delay(undefined);
+    },
+    requestChanges: async (card, note) => {
+      const r = get(card);
+      const lead = r.pr ? get(r.pr.lead) : null;
+      if (!r.pr || !lead) throw new Error("This card has no pull request to change");
+      if (!note.trim()) throw new Error("Write what to change (the demo has no review comments)");
+      place(lead, "building", "idle");
+      log(r, { type: "changes_requested" }, `You asked for changes: ${note}`);
+      log(lead, { type: "changes_requested" }, `You asked for changes: ${note}`);
+      return delay(undefined);
+    },
+    setCardCaps: async (card, costCents, maxTurns) => {
+      const parts = [costCents !== null ? `cost $${(costCents / 100).toFixed(2)}` : "", maxTurns !== null ? `${maxTurns} turns` : ""];
+      log(get(card), { type: "caps_changed" }, `You set this card's cap: ${parts.filter(Boolean).join(", ")}`);
+      return delay(undefined);
+    },
     moveInReady: async (card, direction) => {
       const i = readyOrder.indexOf(card);
       if (i < 0) throw new Error(`#${card} is not in Ready`);
@@ -635,6 +676,12 @@ export function createMock() {
       configs = configs.filter((c) => c.repo !== repo);
       return delay(undefined);
     },
+    readConfig: async () => delay({ text: projectFile, on_disk: true }, 80),
+    checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
+    saveConfig: async (_repo, text) => {
+      projectFile = text;
+      return delay(undefined);
+    },
     morningReview: async () => delay(review(), 120),
     kanban: async () => {
       const all = cards();
@@ -676,6 +723,14 @@ export function createMock() {
         });
       return delay(clone(out), 100);
     },
+    asWrittenCandidates: async () => {
+      const out = [...recs.values()]
+        .filter((r) => (r.card.phase === "inbox" || r.card.phase === "planning") && (r.card.kind === "idea" || r.card.kind === "ticket"))
+        .filter((r) => r.card.status !== "running" && r.criteria.length > 0)
+        .map((r) => ({ id: r.card.id, title: r.card.title, criteria: r.criteria.length, has_plan: r.plan?.state === "proposed" }))
+        .sort((a, b) => a.id - b.id);
+      return delay(out, 40);
+    },
     promoteToTicket: async (card, criteria) => {
       const r = get(card);
       r.card.kind = "ticket";
@@ -690,6 +745,11 @@ export function createMock() {
       return delay(undefined, 150);
     },
     connectRepo: async () => delay(undefined),
+    inspectRepo: async (folder) => {
+      const github = demoFolderSlug(folder);
+      if (!folder.startsWith("/")) throw new Error(`${folder.trim()} is not a folder on this computer. Check the path and try again.`);
+      return delay({ github, has_config: folder.includes("billing"), config_error: null });
+    },
     sync: async () => delay(undefined),
   };
   // `?demo=error` makes every read fail, to see the error states.
@@ -701,8 +761,171 @@ export function createMock() {
     }
   }
 
+  // Sign in with GitHub, simulated: the code stays pending for about five seconds, then succeeds.
+  // `?demo=noclient` has no OAuth App client id, `?demo=denied` and `?demo=expired` end the
+  // sign-in that way, `?demo=signedout` starts with no gh login.
+  const flag = new URLSearchParams(location.search).get("demo");
+  let authVia: GithubAuthStatus["via"] = flag === "signedout" ? "signed_out" : "gh_cli";
+  let authLogin: string | null = flag === "signedout" ? null : "samjoshuva";
+  let clientId = flag === "noclient" ? "" : "demo-client-id";
+  let loginStartedAt: number | null = null;
+  const authStatus = (): GithubAuthStatus => ({
+    via: authVia,
+    login: authLogin,
+    client_id_set: clientId !== "",
+    summary:
+      authVia === "oauth"
+        ? `Signed in as @${authLogin} via OAuth`
+        : authVia === "gh_cli"
+          ? `Signed in as @${authLogin} via the gh CLI`
+          : "Not signed in to GitHub",
+  });
+  const githubAuth = {
+    status: async () => delay(authStatus(), 120),
+    start: async (): Promise<LoginStart> => {
+      if (!clientId) {
+        throw new Error(
+          "Sign in with GitHub needs an OAuth App client id, and none is set. Register an OAuth App with Device Flow enabled (steps in the README, \"Sign in with GitHub\"), then set FACTORY_BOARD_GITHUB_CLIENT_ID or paste the client id here. Connecting with your gh login still works.",
+        );
+      }
+      loginStartedAt = Date.now();
+      return delay({ user_code: "WDJB-MJHT", verification_uri: "https://github.com/login/device", interval: 2, expires_in: flag === "expired" ? 6 : 900 });
+    },
+    poll: async (): Promise<LoginPoll> => {
+      if (loginStartedAt === null) throw new Error("There is no sign-in under way. Start Sign in with GitHub first.");
+      const waited = Date.now() - loginStartedAt;
+      if (flag === "denied" && waited > 4000) {
+        loginStartedAt = null;
+        return delay({ status: "denied", message: "You declined the sign-in on GitHub, so nothing was connected. Try again when you are ready." });
+      }
+      if (flag === "expired" && waited > 5500) {
+        loginStartedAt = null;
+        return delay({ status: "expired", message: "The code ran out before it was approved. Start again to get a new one." });
+      }
+      if (waited > 5000 && flag !== "denied" && flag !== "expired") {
+        loginStartedAt = null;
+        authVia = "oauth";
+        authLogin = "samjoshuva";
+        return delay({ status: "signed_in", login: "samjoshuva" });
+      }
+      return delay({ status: "pending", interval: 2 }, 60);
+    },
+    cancel: async () => {
+      loginStartedAt = null;
+    },
+    signOut: async (): Promise<GithubAuthStatus> => {
+      authVia = flag === "signedout" ? "signed_out" : "gh_cli";
+      authLogin = flag === "signedout" ? null : "samjoshuva";
+      return delay(authStatus());
+    },
+    setClientId: async (id: string) => {
+      clientId = id.trim();
+      return delay(undefined);
+    },
+    openInBrowser: async (url: string) => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+  };
+
+  // GitHub sync, simulated against a made-up repo of 54 issues, none labelled `inbox` (the
+  // founder's real case: sync works, nothing imports). `?demo=syncerror` makes every pass fail,
+  // `?demo=syncing` makes a pass take a long time, `?demo=notconnected` starts without a repo.
+  const syncFlag = new URLSearchParams(location.search).get("demo");
+  const remoteIssues = Array.from({ length: 54 }, (_, i) => {
+    const n = i + 1;
+    const labels = [
+      ...(n % 4 === 0 ? ["ready-for-agent"] : []),
+      ...(n % 3 === 0 ? ["bug"] : []),
+      ...(n % 5 === 0 ? ["enhancement"] : []),
+      ...(n % 7 === 0 ? ["ui"] : []),
+    ];
+    return { number: n, title: `Repo issue ${n}`, labels, closed: n % 6 === 0 };
+  });
+  const importedNumbers = new Set<number>();
+  let syncRepo: string | null = syncFlag === "notconnected" ? null : "samjoshuva/factory-demo";
+  let syncFilter: ImportFilter = { mode: "inbox", include_closed: false };
+  let filterChanged = false;
+  let syncing = false;
+  const syncListeners = new Set<(s: SyncSnapshot) => void>();
+  const syncStatus: SyncStatus =
+    syncFlag === "syncerror"
+      ? {
+          last_attempt_at: nowSec() - 40,
+          last_success_at: nowSec() - 3 * 3600,
+          last_result: { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" },
+          issues_seen: 54,
+          imported_total: 0,
+          pending_writes: 2,
+        }
+      : { last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
+  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter) });
+  const pushSync = () => {
+    const s = syncSnapshot();
+    syncListeners.forEach((l) => l(s));
+  };
+  const picks = (f: ImportFilter, issue: (typeof remoteIssues)[number]) => {
+    if (issue.closed && !f.include_closed) return false;
+    if (f.mode === "inbox") return false;
+    if (f.mode === "all_open") return true;
+    return f.mode.labels.some((l) => issue.labels.includes(l));
+  };
+  const previewCount = (f: ImportFilter) => remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(f, i)).length;
+  const sync = {
+    status: async () => delay(syncSnapshot(), 60),
+    now: async (): Promise<SyncSnapshot> => {
+      if (!syncRepo || syncing) return syncSnapshot();
+      syncing = true;
+      pushSync();
+      await delay(undefined, syncFlag === "syncing" ? 20000 : 1400);
+      const now = nowSec();
+      syncStatus.last_attempt_at = now;
+      if (syncFlag === "syncerror") {
+        syncStatus.last_result = { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" };
+      } else {
+        const fresh = remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(syncFilter, i));
+        for (const i of fresh) {
+          importedNumbers.add(i.number);
+          const r = create({ title: i.title, kind: "idea", phase: i.closed ? "shipped" : "inbox", status: "idle" });
+          log(r, { type: "imported" }, "Imported from GitHub as an idea (not changed on GitHub)");
+        }
+        syncStatus.last_success_at = now;
+        syncStatus.imported_total += fresh.length;
+        syncStatus.last_result = fresh.length > 0 || filterChanged ? { imported: fresh.length } : "unchanged";
+        filterChanged = false;
+      }
+      syncing = false;
+      pushSync();
+      return syncSnapshot();
+    },
+    labels: async (): Promise<RepoLabel[]> => {
+      const counts = new Map<string, number>();
+      for (const i of remoteIssues.filter((x) => !x.closed)) for (const l of i.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
+      return delay([...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)), 120);
+    },
+    preview: async (f: ImportFilter) => delay(previewCount(f), 80),
+    setFilter: async (f: ImportFilter) => {
+      syncFilter = clone(f);
+      filterChanged = true;
+      return delay(undefined, 60);
+    },
+    onStatus: (cb: (s: SyncSnapshot) => void) => {
+      syncListeners.add(cb);
+      return () => void syncListeners.delete(cb);
+    },
+  };
+  const connect = engine.connectRepo;
+  engine.connectRepo = async (repo: string) => {
+    await connect(repo);
+    syncRepo = repo;
+    pushSync();
+  };
+  const repos = createRepos(flag, () => authVia !== "signed_out");
+
   return {
     engine,
+    sync,
+    githubAuth,
+    repos,
     autopilot: {
       set: async (repo: string, enabled: boolean): Promise<AutopilotStatus> => {
         if (enabled && !repo.trim()) throw new Error("Connect a repo first: autopilot needs its factory.toml.");

@@ -22,11 +22,21 @@ export function PlanPanel({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
   const [denying, setDenying] = useState(false);
+  const [asWritten, setAsWritten] = useState<ProofKind[]>([]);
 
-  if (!plan && card.phase !== "planning") return null;
+  // A Ticket (or an idea that came with criteria) can be built from what it says, unplanned.
+  const canSkip =
+    (card.phase === "inbox" || card.phase === "planning") &&
+    (card.kind === "ticket" || card.kind === "idea") &&
+    card.status !== "running" &&
+    page.criteria.length > 0;
+
+  if (!plan && card.phase !== "planning" && !canSkip) return null;
 
   const planning = card.phase === "planning";
   const waiting = plan?.state === "proposed" && planning;
+  const split = plan?.split ?? [];
+  const links = plan?.criteria ?? [];
   const others = plan?.pr_group.filter((id) => id !== card.id) ?? [];
 
   const run = async (fn: () => Promise<boolean>) => {
@@ -66,8 +76,38 @@ export function PlanPanel({ page }: { page: Page }) {
 
       {plan ? (
         <>
-          <p className="whitespace-pre-wrap text-sm">{plan.summary}</p>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <p className="whitespace-pre-wrap text-sm">{plan.summary || "Approved as written: the ticket itself is the plan."}</p>
+          {split.length > 0 && (
+            <div>
+              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Too big for one run: split into</h4>
+              <ol className="list-decimal pl-5 text-sm">
+                {split.map((t) => (
+                  <li key={t.title}>
+                    {t.title}
+                    <ul className="list-disc pl-5 text-muted-foreground">
+                      {t.criteria.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {links.length > 0 && (
+            <div>
+              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>What proves each criterion</h4>
+              <ul className="text-sm">
+                {links.map((l) => (
+                  <li key={l.number}>
+                    {l.number}. {l.proof === "none" ? "No automatic proof: you judge it" : PROOF_LABEL[l.proof]}
+                    {l.recipe ? ` (${l.recipe})` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className={cn("grid gap-3 sm:grid-cols-2", split.length > 0 && "hidden")}>
             <div>
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Proof kinds</h4>
               <ul className="flex flex-wrap gap-1" aria-label="Proof kinds">
@@ -98,7 +138,7 @@ export function PlanPanel({ page }: { page: Page }) {
             </div>
           )}
         </>
-      ) : (
+      ) : planning && (
         <p className="text-sm text-muted-foreground">
           No plan yet. The planning agent reads the repo and proposes the steps, the Proof kinds and which tickets share
           a pull request.
@@ -109,7 +149,7 @@ export function PlanPanel({ page }: { page: Page }) {
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
-              <Check /> Approve plan
+              <Check /> {split.length > 0 ? "Create these tickets" : "Approve plan"}
             </Button>
             {!denying && (
               <Button size="sm" variant="outline" onClick={() => setDenying(true)}>
@@ -132,8 +172,10 @@ export function PlanPanel({ page }: { page: Page }) {
             />
           )}
           <p className="text-xs text-muted-foreground">
-            Approving moves the card to Ready with these Proof kinds. Denying keeps it in Planning; the next plan is
-            written with your note.
+            {split.length > 0
+              ? "Approving creates these as sub-issues in Planning, and this card becomes their Spec."
+              : "Approving moves the card to Ready with these Proof kinds."}{" "}
+            Denying keeps it in Planning; the next plan is written with your note.
           </p>
         </div>
       )}
@@ -143,6 +185,30 @@ export function PlanPanel({ page }: { page: Page }) {
           {plan ? <RotateCcw /> : <ClipboardList />}
           {plan ? "Plan again" : "Draft a plan"}
         </Button>
+      )}
+      {canSkip && plan?.state !== "approved" && (
+        <div className="flex flex-col gap-2 border-t pt-3">
+          <p className="text-sm text-muted-foreground">
+            Already complete? Build it as written, with no planning run. Pick any Proof to capture; you judge each
+            criterion at review.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {(["ui", "behaviour_or_data", "performance"] as const).map((k) => (
+              <Button
+                key={k}
+                size="sm"
+                variant={asWritten.includes(k) ? "secondary" : "ghost"}
+                aria-pressed={asWritten.includes(k)}
+                onClick={() => setAsWritten((v) => (v.includes(k) ? v.filter((x) => x !== k) : [...v, k]))}
+              >
+                {asWritten.includes(k) && <Check />} {PROOF_LABEL[k]}
+              </Button>
+            ))}
+            <Button size="sm" variant={waiting ? "outline" : "default"} disabled={busy} onClick={() => void run(() => actions.approveAsWritten(card.id, asWritten))}>
+              Build as written
+            </Button>
+          </div>
+        </div>
       )}
       {card.status === "running" && planning && (
         <p role="status" className="text-sm text-muted-foreground">

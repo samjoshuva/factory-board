@@ -1,3 +1,4 @@
+import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { Fragment, useMemo, useState } from "react";
 import { Hammer, Plug, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { AutopilotSwitch, AutopilotTray } from "@/components/AutopilotPanel";
 import { CaptureBox } from "@/components/CaptureBox";
 import { ErrorState } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
+import { ImportHint } from "@/components/SyncRow";
 import { useActions } from "@/lib/actions";
 import { ageOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
@@ -110,6 +112,7 @@ export function MorningReview() {
             ))
           )}
         </div>
+        <BuildAsWritten />
         <AutopilotSwitch />
         <CaptureBox className="w-full sm:w-72" />
         <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
@@ -132,6 +135,7 @@ export function MorningReview() {
               <Sparkles className="size-5" aria-hidden />
             </span>
             <p className="text-base font-medium">Nothing on the board yet. Start with one idea.</p>
+            <ImportHint />
             <Button onClick={focusCapture}>Capture your first idea</Button>
             <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
               <Plug /> Connect a repo

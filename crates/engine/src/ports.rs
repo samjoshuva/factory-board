@@ -103,6 +103,16 @@ pub trait Worktrees: Send + Sync {
     /// Run a command against the base branch's code with `overlay` (files of the card's
     /// worktree, relative paths) copied on top. This is how a failing-first test is proved: the
     /// card's new test, run without the card's change. Never changes the card's worktree.
+    /// Run `command` in a throwaway checkout of `base_branch` with nothing carried over from the
+    /// card's worktree (no overlaid files, no installed dependencies), so the command can install
+    /// its own. The card's worktree is never touched.
+    fn run_on_clean_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError>;
     fn run_on_base(
         &self,
         worktree: &str,
@@ -122,6 +132,15 @@ pub trait Worktrees: Send + Sync {
         count: u32,
         env: &[(String, String)],
     ) -> Result<SeriesOutput, EngineError>;
+    /// What the card's branch holds: files not committed, and commits since the base branch.
+    fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError>;
+    /// Merge another card's branch into this worktree's branch (a grouped pull request). On a
+    /// conflict nothing changes and the error says so.
+    fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
+    /// A throwaway checkout of `base_branch` outside the repo, for a run that only reads.
+    /// Returns its folder; remove it with [`Worktrees::remove_checkout`].
+    fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError>;
+    fn remove_checkout(&self, repo: &str, path: &str);
     /// The commits a proof compares: (base branch tip, card branch head), as short ids.
     fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError>;
     /// Take one screenshot of the app (UI proof). With `base_branch` set, of a throwaway
@@ -135,6 +154,28 @@ pub trait Worktrees: Send + Sync {
         shot: &ScreenshotRequest,
         env: &[(String, String)],
     ) -> Result<Vec<u8>, EngineError>;
+}
+
+/// What [`Worktrees::branch_state`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchState {
+    /// Changed or new files that are not committed.
+    pub uncommitted: Vec<String>,
+    /// Commits on the branch that the base branch does not have.
+    pub commits_ahead: u32,
+}
+
+/// One review comment on a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrComment {
+    /// Stable id, so a comment is handed to the agent once.
+    pub id: String,
+    pub author: String,
+    /// Whether the author can write to the repo (owner, member or collaborator).
+    pub trusted: bool,
+    /// The file it is on, for inline comments.
+    pub path: Option<String>,
+    pub text: String,
 }
 
 /// A build and then the same measuring command run several times, as [`Worktrees::run_series_on_base`]
@@ -175,9 +216,9 @@ pub struct WorktreeInfo {
     pub branch: String,
 }
 
-/// Shown when `gh` has no login. Both the real adapter and the fake use it.
+/// Shown when GitHub has no login for the board. Both the real adapter and the fake use it.
 pub const NOT_SIGNED_IN: &str =
-    "GitHub CLI is not signed in. Run `gh auth login` in a terminal, then connect again.";
+    "Not signed in to GitHub. Use Sign in with GitHub in the connect dialog, or run `gh auth login` in a terminal, then connect again.";
 
 /// One issue as GitHub reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +236,43 @@ pub struct RemoteIssue {
     pub state: IssueState,
 }
 
+/// What the signed-in founder may do in a repo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepoPermission {
+    Admin,
+    Push,
+    Pull,
+}
+
+/// One repo the founder can see on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RepoSummary {
+    /// `owner/name`.
+    pub full_name: String,
+    pub description: Option<String>,
+    pub private: bool,
+    pub default_branch: String,
+    /// ISO 8601, when the repo last changed.
+    pub updated_at: String,
+    pub permission: RepoPermission,
+    pub archived: bool,
+}
+
+/// Keep the repos whose name or description contains `query` (case-insensitive). No query, or
+/// a blank one, keeps all. Shared by the real adapter and the fake so they filter alike.
+pub fn filter_repos(repos: Vec<RepoSummary>, query: Option<&str>) -> Vec<RepoSummary> {
+    let q = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty());
+    let Some(q) = q else { return repos };
+    repos
+        .into_iter()
+        .filter(|r| {
+            r.full_name.to_lowercase().contains(&q)
+                || r.description.as_deref().is_some_and(|d| d.to_lowercase().contains(&q))
+        })
+        .collect()
+}
+
 /// Answer to a conditional list request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssueList {
@@ -203,9 +281,16 @@ pub enum IssueList {
     Modified { etag: Option<String>, issues: Vec<RemoteIssue> },
 }
 
-/// The GitHub client. Issues are the source of truth for cards. It uses the existing `gh`
-/// login, so there is no token to hold. After `connect`, calls act on that repo.
+/// The GitHub client. Issues are the source of truth for cards. It acts as the founder: with
+/// the OAuth token from the [`TokenStore`] when there is one (handed to `gh` and `git` in the
+/// child's environment only), otherwise with the existing `gh` login. After `connect`, calls
+/// act on that repo.
 pub trait GitHub: Send + Sync {
+    /// Who the `gh` CLI is signed in as, ignoring any OAuth token the board holds. `None` when
+    /// `gh` is missing or signed out.
+    fn cli_login(&self) -> Option<String> {
+        None
+    }
     /// Check `gh` is signed in and the repo is reachable, then target it.
     /// Fails with a plain message (see [`NOT_SIGNED_IN`]) when there is no login.
     fn connect(&self, repo: &str) -> Result<(), EngineError>;
@@ -233,8 +318,15 @@ pub trait GitHub: Send + Sync {
     /// `Err` carries GitHub's own words, such as a branch protection message; the engine shows
     /// it on the card and changes nothing.
     fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError>;
+    /// Review comments on a pull request: review bodies, inline comments and conversation.
+    fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError>;
     /// Close an issue (a Ticket that shipped).
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError>;
+    /// The repos the founder can see (owned, collaborated on, or through an organization), most
+    /// recently pushed first, filtered by `query` on name and description. Read-only. Fails
+    /// with [`NOT_SIGNED_IN`] when there is no login, and with a plain message when GitHub
+    /// refuses (a rate limit, no answer).
+    fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError>;
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.
@@ -332,4 +424,78 @@ impl RunFolder {
 /// [`crate::Engine::proof_file`].
 pub fn proof_link(card: CardId, run: u32, name: &str) -> String {
     format!("proof/card-{card}/run-{run}/{name}")
+}
+
+/// What the sign-in service returns when the board asks to sign a founder in (OAuth Device
+/// Flow, RFC 8628).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceCode {
+    /// The one-time code the founder types on the verification page.
+    pub user_code: String,
+    /// Where they type it (`https://github.com/login/device`).
+    pub verification_uri: String,
+    /// Secret half of the pair: only the engine holds it; it never reaches the UI.
+    pub device_code: String,
+    /// Seconds to wait between polls.
+    pub interval: u64,
+    /// Seconds until the code stops working.
+    pub expires_in: u64,
+}
+
+/// One poll of the token endpoint.
+#[derive(Clone, PartialEq, Eq)]
+pub enum TokenPoll {
+    /// `authorization_pending`: the founder has not approved yet.
+    Pending,
+    /// `slow_down`: poll less often. `interval` is the new interval when the server gave one.
+    SlowDown { interval: Option<u64> },
+    /// Approved: the access token.
+    Token(String),
+    /// `access_denied`: the founder said no.
+    Denied,
+    /// `expired_token`: the code ran out.
+    Expired,
+}
+
+impl std::fmt::Debug for TokenPoll {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pending => write!(f, "Pending"),
+            Self::SlowDown { interval } => write!(f, "SlowDown({interval:?})"),
+            Self::Token(_) => write!(f, "Token(..)"),
+            Self::Denied => write!(f, "Denied"),
+            Self::Expired => write!(f, "Expired"),
+        }
+    }
+}
+
+/// The OAuth Device Flow of the founder's own OAuth App. A desktop app cannot keep a client
+/// secret, and this flow needs none: only the public client id. Errors carry plain text and
+/// never a token.
+pub trait GitHubAuth: Send + Sync {
+    fn request_device_code(&self, client_id: &str, scope: &str) -> Result<DeviceCode, EngineError>;
+    fn poll_token(&self, client_id: &str, device_code: &str) -> Result<TokenPoll, EngineError>;
+    /// The login (`octocat`) the token belongs to.
+    fn user_login(&self, token: &str) -> Result<String, EngineError>;
+}
+
+/// The founder's OAuth credential: the token and the login it belongs to.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredToken {
+    pub token: String,
+    pub login: String,
+}
+
+impl std::fmt::Debug for StoredToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "StoredToken {{ login: {:?}, token: .. }}", self.login)
+    }
+}
+
+/// The only place the OAuth token lives (the macOS Keychain in the app). It is never put in
+/// the board state, an event, a timeline entry, a log or an error.
+pub trait TokenStore: Send + Sync {
+    fn get(&self) -> Result<Option<StoredToken>, EngineError>;
+    fn set(&self, token: &StoredToken) -> Result<(), EngineError>;
+    fn clear(&self) -> Result<(), EngineError>;
 }

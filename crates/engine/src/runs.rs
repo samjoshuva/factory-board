@@ -9,14 +9,15 @@
 
 use std::sync::Arc;
 
+use crate::workflow::Workflow;
 use crate::config::ProjectConfig;
 use crate::gates::{self, Gate, GatePolicy};
 use crate::ports::{
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
 };
 use crate::{
-    BoardState, CardId, Engine, EngineError, Event, GatedPath, Phase, PendingApproval, RunRecord, RunState,
-    Status, TimelineKind,
+    BoardState, CardId, Engine, EngineError, Event, GatedPath, Phase, PendingApproval, PlanState, RunRecord,
+    RunState, Status, TimelineKind,
 };
 
 /// How many progress lines a card keeps.
@@ -67,6 +68,7 @@ pub(crate) fn expand(command: &str, card: CardId, database: &str) -> String {
 /// What the guard enforces for a card's agent, from the project file and the founder's decisions.
 pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::CardGates) -> GatePolicy {
     GatePolicy {
+        read_only: false,
         card,
         branch: format!("factory/card-{card}"),
         base_branch: config.repo.base_branch.clone(),
@@ -260,7 +262,7 @@ impl PreparedRun {
 
 fn cost_cap_reason(cap: f64, spent: f64) -> String {
     format!(
-        "Stopped at the cost cap: this card has spent {} of its {} limit. Fix: raise cost_usd_per_card in factory.toml, then resume.",
+        "Stopped at the cost cap: this card has spent {} of its {} limit. Fix: raise this card's cap, or cost_usd_per_card in factory.toml, then resume.",
         money(spent),
         money(cap)
     )
@@ -268,7 +270,7 @@ fn cost_cap_reason(cap: f64, spent: f64) -> String {
 
 fn turn_cap_reason(cap: u32) -> String {
     format!(
-        "Stopped at the turn cap: this card used its {cap} agent turns. Fix: raise max_turns_per_card in factory.toml, then resume."
+        "Stopped at the turn cap: this card used its {cap} agent turns. Fix: raise this card's cap, or max_turns_per_card in factory.toml, then resume."
     )
 }
 
@@ -319,7 +321,7 @@ impl Engine {
             }
         }
 
-        let config = self.project_config(repo)?;
+        let config = self.card_config(card, repo)?;
         let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
             Some(r) if resume => (r.cost_usd, r.turns),
             _ => (0.0, 0),
@@ -338,7 +340,17 @@ impl Engine {
         }
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
         let policy = gate_policy(card, &config, &gates);
-        let mut prompt = prompt.unwrap_or_else(|| self.default_prompt(card, &config));
+        // A resumed session already has the skill's instructions; only a new build invokes it.
+        let skill = config.agent.build_skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty());
+        let mut prompt = prompt.unwrap_or_else(|| match skill {
+            Some(skill) if !resume => format!("/{skill} {}", self.default_prompt(card, &config)),
+            _ => self.default_prompt(card, &config),
+        });
+        if !resume {
+            if let Some(extra) = self.card_workflow(card, repo)?.phase("Building").and_then(|p| p.prompt.clone()) {
+                prompt.push_str(&format!("\n\n{extra}\n"));
+            }
+        }
         if !gates.notes.is_empty() {
             prompt.push_str("\n\nThe founder decided on actions you were blocked on:\n");
             for note in &gates.notes {
@@ -380,8 +392,7 @@ impl Engine {
             // The agent gets these in its prompt, so they count as delivered from here.
             self.dispatch_delivered(&mut next, card);
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
 
         Ok(PreparedRun {
             card,
@@ -483,12 +494,45 @@ impl Engine {
             None => format!("Run ended ({state:?})"),
         };
         self.record(&mut next, card, TimelineKind::RunEnded, ended);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         // The notice comes first so the run's own closing event stays last.
         let mut events = self.notices();
         events.push(Event::RunEnded { card, state, reason });
         Ok(events)
+    }
+
+    /// What follows a build that finished cleanly: the card moves to Proving and its Checks are
+    /// prepared to run. Autopilot does the same on its next tick; this is for a build the founder
+    /// started. Does nothing (`None`) unless the card is idle in Building after a completed run.
+    pub fn prepare_follow_up(&mut self, card: CardId, repo: &str) -> Result<Option<crate::PreparedProving>, EngineError> {
+        let finished = self
+            .state
+            .cards
+            .iter()
+            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
+        if !finished {
+            return Ok(None);
+        }
+        self.dispatch(crate::Command::MoveCard { card, to: Phase::Proving, by: crate::Mover::Agent })?;
+        self.prepare_proving(card, repo).map(Some)
+    }
+
+    /// What follows a failed Proving that sent the card back: the same session resumes with the
+    /// failure text. `None` when there is nothing to rebuild (passed, stopped for the founder, or
+    /// a run is already going). The retry limit is Proving's, which stops sending cards back.
+    pub fn prepare_rebuild(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedRun>, EngineError> {
+        let sent_back = self
+            .state
+            .cards
+            .iter()
+            .any(|c| c.id == card && c.phase == Phase::Building && c.status == Status::Idle)
+            && self.state.proving.get(&card).is_some_and(|p| p.feedback.is_some())
+            && self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.session_id.is_some());
+        if !sent_back {
+            return Ok(None);
+        }
+        self.prepare_run(card, repo, None, true).map(Some)
     }
 
     /// All three steps in one go, for `Command::StartRun` and `Command::ResumeRun`.
@@ -564,10 +608,42 @@ impl Engine {
         Ok(vec![Event::RunTornDown { card }])
     }
 
+    /// The project config with this card's own caps applied.
+    pub(crate) fn card_config(&self, card: CardId, repo: &str) -> Result<ProjectConfig, EngineError> {
+        let mut config = self.project_config(repo)?;
+        if let Some(caps) = self.state.cap_overrides.get(&card) {
+            config.limits.cost_usd_per_card = caps.cost_usd.or(config.limits.cost_usd_per_card);
+            config.limits.max_turns_per_card = caps.max_turns.or(config.limits.max_turns_per_card);
+        }
+        // The card's workflow wins over the project file for what it states.
+        let workflow = self.card_workflow(card, repo)?;
+        if let Some(skill) = workflow.phase("Building").and_then(|p| p.skill.clone()) {
+            config.agent.build_skill = Some(skill);
+        }
+        if let Some(retries) = workflow.phase("Proving").and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
+            config.limits.retries = retries;
+        }
+        Ok(config)
+    }
+
+    /// The workflow this card's labels pick.
+    pub(crate) fn card_workflow(&self, card: CardId, repo: &str) -> Result<Workflow, EngineError> {
+        let file = self.project_workflows(repo)?;
+        let labels = self.state.github.issues.get(&card).map(|m| m.labels.as_slice()).unwrap_or_default();
+        Ok(file.for_labels(labels).1.clone())
+    }
+
     fn default_prompt(&self, card: CardId, config: &ProjectConfig) -> String {
         let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
         let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
         let mut prompt = format!("Work on issue #{card}: {title}\n\n{body}\n\n");
+        if let Some(plan) = self.state.plans.get(&card).filter(|p| p.state == PlanState::Approved && !p.summary.trim().is_empty())
+        {
+            prompt.push_str(&format!(
+                "The founder approved this plan. Follow it. If the code shows it is wrong, say where you differ and why.\n\n{}\n\n",
+                plan.summary
+            ));
+        }
         if !config.instructions.files.is_empty() {
             prompt.push_str(&format!(
                 "Read and follow these rules files first: {}.\n",

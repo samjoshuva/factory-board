@@ -1,14 +1,13 @@
 import {
   ChartColumnBig,
   Columns3,
-  Factory,
   Inbox,
   Layers,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Plug,
+ 
   Repeat2,
   Rows3,
   Search,
@@ -16,15 +15,16 @@ import {
   Sun,
   type LucideIcon,
 } from "lucide-react";
+import { LogoMark } from "@/components/LogoMark";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { RepoCard } from "@/components/RepoCard";
 import { useBoard } from "@/lib/board";
 import { isDemo } from "@/lib/engine";
 import { useDensity, type Density } from "@/lib/prefs";
-import { repoName, useRepoFolder } from "@/lib/repoFolder";
 import { navigate, useRoute, type View } from "@/lib/route";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
 import { useUi } from "@/lib/ui";
@@ -71,10 +71,9 @@ const THEME_OPTIONS = [
 export function Sidebar() {
   const { view } = useRoute();
   const { review, specs } = useBoard();
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setConnectOpen } = useUi();
+  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen } = useUi();
   const theme = useTheme();
   const [density, setDensity] = useDensity();
-  const folder = useRepoFolder();
   const need = review?.needs_you.length ?? 0;
   const counts: Partial<Record<View, number>> = { specs: specs?.length };
 
@@ -88,7 +87,7 @@ export function Sidebar() {
     >
       <div className={cn("flex items-center gap-2", collapsed ? "flex-col" : "px-1")}>
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-          <Factory className="size-4" aria-hidden />
+          <LogoMark />
         </span>
         {!collapsed && <span className="flex-1 truncate text-sm font-semibold">Factory Board</span>}
         <IconButton dense label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar}>
@@ -174,14 +173,9 @@ export function Sidebar() {
             {collapsed ? "Demo" : "Demo data"}
           </span>
         )}
+        <RepoCard collapsed={collapsed} />
         {collapsed ? (
           <>
-            <IconButton label={folder ? `Connected: ${repoName(folder)}` : "Connect a repo"} tooltipSide="right" onClick={() => setConnectOpen(true)}>
-              <span className="relative">
-                <Plug />
-                <span className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full", folder ? "bg-status-success" : "bg-muted-foreground")} aria-hidden />
-              </span>
-            </IconButton>
             <IconButton label={nextThemeLabel} tooltipSide="right" onClick={theme.next}>
               <ThemeIcon />
             </IconButton>
@@ -191,20 +185,6 @@ export function Sidebar() {
           </>
         ) : (
           <>
-            <Button variant="outline" onClick={() => setConnectOpen(true)} className="h-auto w-full justify-start gap-2 px-2.5 py-2 text-left">
-              <Plug className="text-muted-foreground" aria-hidden />
-              {folder ? (
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{repoName(folder)}</span>
-                  <span className="flex items-center gap-1.5 text-xs font-normal text-status-success-fg">
-                    <span className="size-2 rounded-full bg-status-success" aria-hidden />
-                    Connected
-                  </span>
-                </span>
-              ) : (
-                <span className="flex-1 font-medium">Connect a repo</span>
-              )}
-            </Button>
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Theme</span>
               <SegmentedControl<ThemeChoice> label="Theme" value={theme.choice} onChange={theme.setChoice} options={THEME_OPTIONS} />

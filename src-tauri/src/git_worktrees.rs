@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use factory_board_engine::ports::{CommandOutput, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees};
+use factory_board_engine::ports::{
+    BranchState, CommandOutput, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
+};
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -37,16 +39,101 @@ fn stderr(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).trim().to_string()
 }
 
-/// Run `sh -c` in a folder and return what it printed, whether it passed or not.
-fn sh_output(dir: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
-    let out = Command::new("sh")
+fn nanos() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+}
+
+/// Bring `origin/<base>` up to date. Best effort: offline, or with no `origin`, the board works
+/// with what the repo already has. It never prompts for a password.
+fn fetch_base(dir: &str, base_branch: &str) {
+    let _ = Command::new("git")
+        .args(["-C", dir, "fetch", "--quiet", "origin", base_branch])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10")
+        .output();
+}
+
+/// The commit a card is based on: `origin/<base>`, so a local branch nobody pulled does not make
+/// cards start out of date. The local branch is used when there is no remote one, or when it only
+/// adds commits on top of it (unpushed work).
+fn base_ref(dir: &str, base_branch: &str) -> String {
+    let remote = format!("origin/{base_branch}");
+    let ok = |args: &[&str]| git(dir, args).is_ok_and(|o| o.status.success());
+    if !ok(&["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{remote}")]) {
+        return base_branch.to_string();
+    }
+    if ok(&["merge-base", "--is-ancestor", &remote, base_branch]) {
+        base_branch.to_string()
+    } else {
+        remote
+    }
+}
+
+/// A throwaway checkout of `base_branch` outside the repo, removed when dropped. The card's
+/// worktree is untouched.
+struct BaseCheckout<'a> {
+    worktree: &'a str,
+    path: PathBuf,
+}
+
+/// A detached checkout of the latest `base_branch` in a new temporary folder.
+fn add_base_checkout(dir: &str, base_branch: &str, label: &str) -> Result<PathBuf, EngineError> {
+    let path = std::env::temp_dir().join(format!("factory-board-{label}-{}-{}", std::process::id(), nanos()));
+    fetch_base(dir, base_branch);
+    let base = base_ref(dir, base_branch);
+    let out = git(dir, &["worktree", "add", "--detach", &path.to_string_lossy(), &base])?;
+    if !out.status.success() {
+        return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
+    }
+    Ok(path)
+}
+
+fn drop_checkout(dir: &str, path: &str) {
+    let _ = git(dir, &["worktree", "remove", "--force", path]);
+    let _ = git(dir, &["worktree", "prune"]);
+}
+
+impl<'a> BaseCheckout<'a> {
+    fn new(worktree: &'a str, base_branch: &str, label: &str) -> Result<Self, EngineError> {
+        Ok(Self { worktree, path: add_base_checkout(worktree, base_branch, label)? })
+    }
+
+    fn dir(&self) -> String {
+        self.path.to_string_lossy().into_owned()
+    }
+
+    /// Installed dependencies are not in git; borrow the card's so commands can run.
+    fn borrow_modules(&self) {
+        let modules = Path::new(self.worktree).join("node_modules");
+        let to = self.path.join("node_modules");
+        if modules.exists() && !to.exists() {
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(&modules, to);
+        }
+    }
+}
+
+impl Drop for BaseCheckout<'_> {
+    fn drop(&mut self) {
+        drop_checkout(self.worktree, &self.dir());
+    }
+}
+
+/// One project command. It runs as the founder, but never sees an API key meant for the agent.
+fn shell(dir: &str, command: &str, env: &[(String, String)]) -> Result<std::process::Output, EngineError> {
+    Command::new("sh")
         .arg("-c")
         .arg(command)
         .current_dir(dir)
         .envs(env.iter().map(|(k, v)| (k, v)))
         .env_remove("ANTHROPIC_API_KEY")
         .output()
-        .map_err(|e| err(format!("could not run `{command}`: {e}")))?;
+        .map_err(|e| err(format!("could not run `{command}`: {e}")))
+}
+
+/// Run `sh -c` in a folder and return what it printed, whether it passed or not.
+fn sh_output(dir: &str, command: &str, env: &[(String, String)]) -> Result<CommandOutput, EngineError> {
+    let out = shell(dir, command, env)?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     Ok(CommandOutput { success: out.status.success(), output: text })
@@ -66,7 +153,9 @@ impl Worktrees for GitWorktrees {
         let out = if exists {
             git(repo, &["worktree", "add", &path_s, &branch])?
         } else {
-            git(repo, &["worktree", "add", "-b", &branch, &path_s, base_branch])?
+            fetch_base(repo, base_branch);
+            // `--no-track`: the card's branch must not push to, or pull from, the base.
+            git(repo, &["worktree", "add", "--no-track", "-b", &branch, &path_s, &base_ref(repo, base_branch)])?
         };
         if !out.status.success() {
             return Err(err(stderr(&out)));
@@ -75,15 +164,7 @@ impl Worktrees for GitWorktrees {
     }
 
     fn run_command(&self, worktree: &str, command: &str, env: &[(String, String)]) -> Result<(), EngineError> {
-        let out = Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(worktree)
-            .envs(env.iter().map(|(k, v)| (k, v)))
-            // Project commands run as the founder, but never see an API key meant for the agent.
-            .env_remove("ANTHROPIC_API_KEY")
-            .output()
-            .map_err(|e| err(format!("could not run `{command}`: {e}")))?;
+        let out = shell(worktree, command, env)?;
         if out.status.success() {
             return Ok(());
         }
@@ -95,7 +176,7 @@ impl Worktrees for GitWorktrees {
     fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError> {
         // Committed on the card's branch since it left the base, plus uncommitted and new files.
         let mut files: Vec<String> = vec![];
-        let range = format!("{base_branch}...HEAD");
+        let range = format!("{}...HEAD", base_ref(worktree, base_branch));
         for args in [
             vec!["diff", "--name-only", range.as_str()],
             vec!["diff", "--name-only", "HEAD"],
@@ -117,6 +198,17 @@ impl Worktrees for GitWorktrees {
         sh_output(worktree, command, env)
     }
 
+    fn run_on_clean_base(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError> {
+        let base = BaseCheckout::new(worktree, base_branch, "clean")?;
+        sh_output(&base.dir(), command, env)
+    }
+
     fn run_on_base(
         &self,
         worktree: &str,
@@ -125,40 +217,19 @@ impl Worktrees for GitWorktrees {
         command: &str,
         env: &[(String, String)],
     ) -> Result<CommandOutput, EngineError> {
-        // A throwaway checkout of the base branch outside the repo; the card's worktree is untouched.
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!("factory-board-base-{}-{stamp}", std::process::id()));
-        let tmp_s = tmp.to_string_lossy().to_string();
-        let out = git(worktree, &["worktree", "add", "--detach", &tmp_s, base_branch])?;
-        if !out.status.success() {
-            return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
+        let base = BaseCheckout::new(worktree, base_branch, "base")?;
+        for file in overlay {
+            if file.starts_with('/') || file.split('/').any(|p| p == "..") {
+                return Err(err(format!("{file} is outside the worktree")));
+            }
+            let to = base.path.join(file);
+            if let Some(dir) = to.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| err(format!("could not copy {file}: {e}")))?;
+            }
+            std::fs::copy(Path::new(worktree).join(file), &to).map_err(|e| err(format!("could not copy {file}: {e}")))?;
         }
-        let result = (|| {
-            for file in overlay {
-                if file.starts_with('/') || file.split('/').any(|p| p == "..") {
-                    return Err(err(format!("{file} is outside the worktree")));
-                }
-                let to = tmp.join(file);
-                if let Some(dir) = to.parent() {
-                    std::fs::create_dir_all(dir).map_err(|e| err(format!("could not copy {file}: {e}")))?;
-                }
-                std::fs::copy(Path::new(worktree).join(file), &to)
-                    .map_err(|e| err(format!("could not copy {file}: {e}")))?;
-            }
-            // Installed dependencies are not in git; borrow the card's so the test can run.
-            let modules = Path::new(worktree).join("node_modules");
-            if modules.exists() && !tmp.join("node_modules").exists() {
-                #[cfg(unix)]
-                let _ = std::os::unix::fs::symlink(&modules, tmp.join("node_modules"));
-            }
-            sh_output(&tmp_s, command, env)
-        })();
-        let _ = git(worktree, &["worktree", "remove", "--force", &tmp_s]);
-        let _ = git(worktree, &["worktree", "prune"]);
-        result
+        base.borrow_modules();
+        sh_output(&base.dir(), command, env)
     }
 
     fn run_series_on_base(
@@ -170,39 +241,62 @@ impl Worktrees for GitWorktrees {
         count: u32,
         env: &[(String, String)],
     ) -> Result<SeriesOutput, EngineError> {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!("factory-board-perf-{}-{stamp}", std::process::id()));
-        let tmp_s = tmp.to_string_lossy().to_string();
-        let out = git(worktree, &["worktree", "add", "--detach", &tmp_s, base_branch])?;
-        if !out.status.success() {
-            return Err(err(format!("could not check out {base_branch}: {}", stderr(&out))));
-        }
-        let result = (|| {
-            let modules = Path::new(worktree).join("node_modules");
-            if modules.exists() && !tmp.join("node_modules").exists() {
-                #[cfg(unix)]
-                let _ = std::os::unix::fs::symlink(&modules, tmp.join("node_modules"));
-            }
-            let built = sh_output(&tmp_s, build, env)?;
-            let mut runs = vec![];
-            if built.success {
-                for _ in 0..count {
-                    let one = sh_output(&tmp_s, measure, env)?;
-                    let ok = one.success;
-                    runs.push(one);
-                    if !ok {
-                        break;
-                    }
+        let base = BaseCheckout::new(worktree, base_branch, "perf")?;
+        base.borrow_modules();
+        let dir = base.dir();
+        let built = sh_output(&dir, build, env)?;
+        let mut runs = vec![];
+        if built.success {
+            for _ in 0..count {
+                let one = sh_output(&dir, measure, env)?;
+                let ok = one.success;
+                runs.push(one);
+                if !ok {
+                    break;
                 }
             }
-            Ok(SeriesOutput { build: built, runs })
-        })();
-        let _ = git(worktree, &["worktree", "remove", "--force", &tmp_s]);
-        let _ = git(worktree, &["worktree", "prune"]);
-        result
+        }
+        Ok(SeriesOutput { build: built, runs })
+    }
+
+    fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError> {
+        let status = git(worktree, &["status", "--porcelain"])?;
+        if !status.status.success() {
+            return Err(err(stderr(&status)));
+        }
+        let uncommitted = String::from_utf8_lossy(&status.stdout)
+            .lines()
+            .filter_map(|l| l.get(3..))
+            .map(str::to_string)
+            .collect();
+        let range = format!("{}..HEAD", base_ref(worktree, base_branch));
+        let count = git(worktree, &["rev-list", "--count", &range])?;
+        if !count.status.success() {
+            return Err(err(stderr(&count)));
+        }
+        let commits_ahead = String::from_utf8_lossy(&count.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| err("git did not count the branch's commits"))?;
+        Ok(BranchState { uncommitted, commits_ahead })
+    }
+
+    fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
+        let out = git(worktree, &["merge", "--no-edit", branch])?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let said = format!("{} {}", String::from_utf8_lossy(&out.stdout).trim(), stderr(&out));
+        let _ = git(worktree, &["merge", "--abort"]);
+        Err(err(format!("could not merge {branch} into this branch, so nothing was changed: {}", said.trim())))
+    }
+
+    fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError> {
+        Ok(add_base_checkout(repo, base_branch, "read")?.to_string_lossy().into_owned())
+    }
+
+    fn remove_checkout(&self, repo: &str, path: &str) {
+        drop_checkout(repo, path);
     }
 
     fn commit_ids(&self, worktree: &str, base_branch: &str) -> Result<(String, String), EngineError> {
@@ -214,7 +308,7 @@ impl Worktrees for GitWorktrees {
                 Err(err(format!("could not read commit {rev}: {}", stderr(&out))))
             }
         };
-        Ok((id(base_branch)?, id("HEAD")?))
+        Ok((id(&base_ref(worktree, base_branch))?, id("HEAD")?))
     }
 
     fn capture_screenshot(
@@ -224,8 +318,7 @@ impl Worktrees for GitWorktrees {
         shot: &ScreenshotRequest,
         env: &[(String, String)],
     ) -> Result<Vec<u8>, EngineError> {
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let out_file = std::env::temp_dir().join(format!("factory-board-shot-{}-{stamp}.png", std::process::id()));
+        let out_file = std::env::temp_dir().join(format!("factory-board-shot-{}-{}.png", std::process::id(), nanos()));
         let mut vars: Vec<(String, String)> = env.to_vec();
         vars.push(("FACTORY_SHOT_OUT".into(), out_file.to_string_lossy().into()));
         vars.push(("FACTORY_SHOT_URL".into(), shot.url.clone()));
@@ -251,21 +344,9 @@ impl Worktrees for GitWorktrees {
         let result = match base_branch {
             None => run(worktree),
             Some(base) => {
-                let tmp = std::env::temp_dir().join(format!("factory-board-shotbase-{}-{stamp}", std::process::id()));
-                let tmp_s = tmp.to_string_lossy().to_string();
-                let co = git(worktree, &["worktree", "add", "--detach", &tmp_s, base])?;
-                if !co.status.success() {
-                    return Err(err(format!("could not check out {base}: {}", stderr(&co))));
-                }
-                let modules = Path::new(worktree).join("node_modules");
-                if modules.exists() {
-                    #[cfg(unix)]
-                    let _ = std::os::unix::fs::symlink(&modules, tmp.join("node_modules"));
-                }
-                let r = run(&tmp_s);
-                let _ = git(worktree, &["worktree", "remove", "--force", &tmp_s]);
-                let _ = git(worktree, &["worktree", "prune"]);
-                r
+                let base = BaseCheckout::new(worktree, base, "shotbase")?;
+                base.borrow_modules();
+                run(&base.dir())
             }
         };
         let _ = std::fs::remove_file(&out_file);
@@ -291,6 +372,35 @@ mod tests {
     fn worktrees_live_beside_the_repo_not_inside_it() {
         let p = worktree_path("/home/me/code/app", 12).unwrap();
         assert_eq!(p, PathBuf::from("/home/me/code/app-worktrees/card-12"));
+    }
+
+    #[test]
+    fn a_new_card_starts_from_origin_when_the_local_base_is_behind() {
+        let root = std::env::temp_dir().join(format!("factory-board-test-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        let at = |name: &str| root.join(name).to_string_lossy().into_owned();
+        let run = |dir: &str, args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            all.extend_from_slice(args);
+            let out = git(dir, &all).unwrap();
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let (upstream, repo) = (at("upstream"), at("repo"));
+        run(&at(""), &["init", "-q", "-b", "develop", &upstream]);
+        run(&upstream, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        run(&at(""), &["clone", "-q", &upstream, &repo]);
+        run(&upstream, &["commit", "-q", "--allow-empty", "-m", "two"]);
+
+        let info = GitWorktrees.create(&repo, 1, "develop").unwrap();
+        assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "two");
+
+        // Unpushed work on the local base is kept.
+        run(&repo, &["merge", "-q", "--ff-only", "origin/develop"]);
+        run(&repo, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
+        let info = GitWorktrees.create(&repo, 2, "develop").unwrap();
+        assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "unpushed");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -330,6 +440,20 @@ mod tests {
             .capture_screenshot(d, None, &shot("printf \"$FACTORY_SHOT_THEME\" > \"$FACTORY_SHOT_OUT\""), &[])
             .unwrap();
         assert_eq!(bytes, b"dark");
+    }
+
+    #[test]
+    fn branch_state_sees_uncommitted_files_and_commits() {
+        let tmp = std::env::temp_dir().join(format!("fb-state-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().into_owned();
+        let run = |c: &str| assert!(shell(&dir, c, &[]).unwrap().status.success(), "{c}");
+        run("git init -q -b main && git config user.email t@t.test && git config user.name t");
+        run("echo a > a && git add a && git commit -qm a && git checkout -qb work");
+        run("echo b > b && git add b && git commit -qm b && echo c > c");
+        let state = GitWorktrees.branch_state(&dir, "main").unwrap();
+        assert_eq!(state, BranchState { uncommitted: vec!["c".into()], commits_ahead: 1 });
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

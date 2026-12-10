@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { engine, type Card, type Kanban, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
+import { engine, onRunEvent, type Card, type Kanban, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
 export const PHASE_LABEL: Record<Phase, string> = {
   inbox: "Inbox",
@@ -30,6 +30,9 @@ interface BoardState {
   /** Optimistic reorder inside Ready, from an index to an index. */
   reorderReady: (id: number, toIndex: number) => Promise<boolean>;
 }
+
+/** The most often a stream of engine events reloads the board. */
+const EVENT_REFRESH_MS = 250;
 
 const Ctx = createContext<BoardState | null>(null);
 
@@ -75,7 +78,18 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     const timer = setInterval(() => void refresh(), 5000);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
+    // Background work says when it changes something, so the board does not wait for the poll.
+    // A busy run reports many times a second: look at most once per interval.
+    let queued: ReturnType<typeof setTimeout> | undefined;
+    const off = onRunEvent(() => {
+      queued ??= setTimeout(() => {
+        queued = undefined;
+        void refresh(true);
+      }, EVENT_REFRESH_MS);
+    });
     return () => {
+      off();
+      clearTimeout(queued);
       clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };

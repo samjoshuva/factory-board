@@ -26,6 +26,8 @@ fn ready(fakes: &Fakes, id: u64) {
         Plan {
             summary: "s".into(),
             proof_kinds: vec![ProofKind::None],
+            criteria: Default::default(),
+            split: Default::default(),
             pr_group: vec![],
             state: PlanState::Approved,
             notes: vec![],
@@ -131,6 +133,8 @@ fn time_per_phase_and_the_average_from_inbox_to_shipped_come_from_the_timelines(
         let mut engine = Engine::new(fakes.ports(now)).unwrap();
         engine.dispatch(command).unwrap();
     };
+    // Connected, so the ideas get real issue numbers (1, 2) rather than local ids.
+    step(900, Command::ConnectRepo { repo: "me/app".into() });
     step(1_000, Command::CaptureIdea { title: "one".into() });
     step(1_600, Command::MoveCard { card: 1, to: Phase::Planning, by: Mover::Founder });
     step(2_600, Command::MoveCard { card: 1, to: Phase::Building, by: Mover::Founder });
@@ -205,7 +209,7 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
             created_at: 0,
         });
     }
-    let draft = PlanDraft { summary: "s".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![] };
+    let draft = PlanDraft { summary: "s".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![], ..Default::default() };
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", draft));
     let mut engine = Engine::new(fakes.ports(D0 + 5)).unwrap();
     engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap();

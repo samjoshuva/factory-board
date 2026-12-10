@@ -4,6 +4,10 @@
 //! hand order, and the builder starts the top Ready cards whose blockers are closed, up to the
 //! project's concurrency limit.
 //!
+//! A planning run only reads: it works in a throwaway checkout of the base branch and its guard
+//! allows no edit, command or network call. A Ticket too big for one run can come back as a
+//! split; approving it makes the smaller Tickets and turns the card into their Spec.
+//!
 //! A planning run has the same three steps as a build run so a client can hold the engine only
 //! briefly: [`Engine::prepare_plan`], [`PreparedPlan::execute`] (touches no engine state) and
 //! [`Engine::finish_plan`]. `Command::PlanCard` does all three in one blocking dispatch.
@@ -11,18 +15,25 @@
 use std::sync::Arc;
 
 use crate::config::ProjectConfig;
-use crate::ports::{AgentMessage, AgentRunner, RunRequest};
+use crate::ports::{AgentMessage, AgentRunner, RunRequest, Worktrees};
 use crate::runs::{card_env, database_name, gate_policy};
 use crate::{
-    BoardState, Card, CardId, CardKind, Direction, Engine, EngineError, Event, IssueState, Mover, Phase,
-    Plan, PlanDraft, PlanState, ProofKind, Status, TimelineKind,
+    BoardState, Card, CardId, CardKind, CriterionPlan, Direction, Engine, EngineError, Event, IssueMirror,
+    IssueState, Mover, Phase, Plan, PlanDraft, PlanState, ProofKind, Status, TimelineKind, Write,
 };
+
+/// A split makes at least this many Tickets and at most [`MAX_CHILDREN`].
+const MIN_CHILDREN: usize = 2;
+const MAX_CHILDREN: usize = 8;
 
 /// A planning run that has been checked and marked running, ready to execute.
 pub struct PreparedPlan {
     card: CardId,
     request: RunRequest,
+    repo: String,
+    base_branch: String,
     agent: Arc<dyn AgentRunner>,
+    worktrees: Arc<dyn Worktrees>,
 }
 
 /// What happened during [`PreparedPlan::execute`], to be recorded by [`Engine::finish_plan`].
@@ -35,11 +46,29 @@ pub struct PlanReport {
 }
 
 impl PreparedPlan {
-    /// Run the planning agent in the repo checkout. Never fails: problems are in the report.
+    /// Run the planning agent in a throwaway checkout of the base branch, so it reads current
+    /// code and cannot touch the founder's own checkout. Never fails: problems are in the report.
     pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> PlanReport {
+        let path = match self.worktrees.checkout_base(&self.repo, &self.base_branch) {
+            Ok(path) => path,
+            Err(e) => {
+                let why = format!(
+                    "The planning run did not start: could not check out {} to read ({e}). Fix: check the repo, then plan again.",
+                    self.base_branch
+                );
+                return PlanReport { plan: None, failure: Some(why), cost_usd: 0.0 };
+            }
+        };
+        let request = RunRequest { cwd: path.clone(), ..self.request.clone() };
+        let report = self.run_agent(&request, emit);
+        self.worktrees.remove_checkout(&self.repo, &path);
+        report
+    }
+
+    fn run_agent(&self, request: &RunRequest, emit: &mut dyn FnMut(Event)) -> PlanReport {
         let card = self.card;
         let mut report = PlanReport { plan: None, failure: None, cost_usd: 0.0 };
-        match self.agent.gate_canary(&self.request) {
+        match self.agent.gate_canary(request) {
             Ok(true) => {}
             other => {
                 let why = match other {
@@ -55,7 +84,7 @@ impl PreparedPlan {
         let mut plan: Option<PlanDraft> = None;
         let mut blocked: Option<String> = None;
         let mut cost = 0.0;
-        let result = self.agent.run(&self.request, &mut |message| match message {
+        let result = self.agent.run(request, &mut |message| match message {
             AgentMessage::Session { .. } => true,
             AgentMessage::Progress { text } => {
                 emit(Event::RunProgress { card, text });
@@ -114,6 +143,71 @@ fn proof_label(kind: ProofKind) -> &'static str {
     }
 }
 
+/// Why a drafted plan cannot be stored, if it cannot.
+fn plan_problem(draft: &PlanDraft) -> Option<String> {
+    if !draft.split.is_empty() {
+        let whole = draft.split.iter().all(|c| !c.title.trim().is_empty() && c.criteria.iter().any(|x| !x.trim().is_empty()));
+        if !(MIN_CHILDREN..=MAX_CHILDREN).contains(&draft.split.len()) || !whole {
+            return Some(format!(
+                "The plan split the ticket badly: a split needs {MIN_CHILDREN} to {MAX_CHILDREN} tickets, each with a title and acceptance criteria. Fix: plan again."
+            ));
+        }
+        return None;
+    }
+    (draft.proof_kinds.is_empty() && draft.criteria.is_empty()).then(|| {
+        "The plan did not say which Proof kinds it needs (UI, performance, behaviour or data, or none). Fix: plan again."
+            .to_string()
+    })
+}
+
+/// The draft as stored: criteria that exist on the card, the Proof kinds they need, and a PR
+/// group made only of cards that can still ship.
+fn checked_plan(state: &BoardState, card: CardId, draft: &PlanDraft) -> Plan {
+    let body = state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+    let total = crate::engine::parse_criteria(body).len() as u32;
+    let mut criteria: Vec<CriterionPlan> = vec![];
+    for c in &draft.criteria {
+        if (1..=total).contains(&c.number) && !criteria.iter().any(|k| k.number == c.number) {
+            let recipe = c.recipe.clone().filter(|r| c.proof == ProofKind::Ui && !r.trim().is_empty());
+            criteria.push(CriterionPlan { recipe, ..c.clone() });
+        }
+    }
+    let mut kinds = vec![];
+    let needed = criteria.iter().map(|c| c.proof).filter(|k| *k != ProofKind::None);
+    for k in draft.proof_kinds.iter().copied().chain(needed) {
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
+    }
+    if kinds.len() > 1 {
+        kinds.retain(|k| *k != ProofKind::None);
+    }
+    if kinds.is_empty() {
+        kinds.push(ProofKind::None);
+    }
+    let ships = |id: &CardId| {
+        state.cards.iter().any(|c| {
+            c.id == *id && matches!(c.kind, CardKind::Idea | CardKind::Ticket) && c.phase != Phase::Shipped
+        })
+    };
+    let mut group = vec![card];
+    for id in draft.pr_group.iter().filter(|id| ships(id)) {
+        if !group.contains(id) {
+            group.push(*id);
+        }
+    }
+    Plan {
+        summary: draft.summary.clone(),
+        proof_kinds: if draft.split.is_empty() { kinds } else { vec![] },
+        criteria,
+        split: draft.split.clone(),
+        pr_group: group,
+        state: PlanState::Proposed,
+        notes: vec![],
+        approved_at: None,
+    }
+}
+
 /// Whether any blocker of this card is still open. A blocker we know nothing about counts as
 /// open, the same rule the board uses to mark cards Blocked.
 pub(crate) fn has_open_blocker(state: &BoardState, card: CardId) -> bool {
@@ -161,8 +255,8 @@ impl Engine {
         if found.status == Status::Running {
             return Err(invalid(format!("card #{card} is already running")));
         }
-        let config = self.project_config(repo)?;
-        let prompt = self.plan_prompt(card, &config);
+        let config = self.card_config(card, repo)?;
+        let prompt = self.with_planning_step(card, repo, self.plan_prompt(card, &config))?;
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
         let request = RunRequest {
             card,
@@ -175,7 +269,7 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(card, &database_name(card)),
-            gate: gate_policy(card, &config, &gates),
+            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(card, &config, &gates) },
         };
 
         let mut next = self.state.clone();
@@ -183,9 +277,15 @@ impl Engine {
             c.status = Status::Running;
         }
         self.record(&mut next, card, TimelineKind::RunStarted, "Planning started");
-        self.ports.store.save(&next)?;
-        self.state = next;
-        Ok(PreparedPlan { card, request, agent: self.ports.agent.clone() })
+        self.commit(next)?;
+        Ok(PreparedPlan {
+            card,
+            request,
+            repo: repo.to_string(),
+            base_branch: config.repo.base_branch.clone(),
+            agent: self.ports.agent.clone(),
+            worktrees: self.ports.worktrees.clone(),
+        })
     }
 
     /// Record how a planning run ended. A plan with no Proof kinds is refused: the founder
@@ -197,45 +297,25 @@ impl Engine {
         let failure = match (&report.failure, &report.plan) {
             (Some(f), _) => Some(f.clone()),
             (None, None) => Some("The agent finished without a plan. Fix: plan again.".to_string()),
-            (None, Some(d)) if d.proof_kinds.is_empty() => Some(
-                "The plan did not say which Proof kinds it needs (UI, performance, behaviour or data, or none). Fix: plan again."
-                    .to_string(),
-            ),
-            _ => None,
+            (None, Some(d)) => plan_problem(d),
         };
         let status = match (&failure, &report.plan) {
             (None, Some(draft)) => {
-                let mut kinds = vec![];
-                for k in &draft.proof_kinds {
-                    if !kinds.contains(k) {
-                        kinds.push(*k);
-                    }
-                }
-                let mut group = draft.pr_group.clone();
-                if !group.contains(&card) {
-                    group.insert(0, card);
-                }
-                group.dedup();
+                let plan = checked_plan(&next, card, draft);
+                let text = if plan.split.is_empty() {
+                    let labels: Vec<_> = plan.proof_kinds.iter().map(|k| proof_label(*k)).collect();
+                    let others: Vec<String> =
+                        plan.pr_group.iter().filter(|g| **g != card).map(|g| format!("#{g}")).collect();
+                    format!(
+                        "Plan drafted. Proof: {}. Ships in one pull request with: {}.",
+                        labels.join(", "),
+                        if others.is_empty() { "nothing else (alone)".to_string() } else { others.join(", ") }
+                    )
+                } else {
+                    format!("Plan drafted: this is too big for one run, so split it into {} Tickets.", plan.split.len())
+                };
                 let notes = next.plans.get(&card).map(|p| p.notes.clone()).unwrap_or_default();
-                let labels: Vec<_> = kinds.iter().map(|k| proof_label(*k)).collect();
-                let text = format!(
-                    "Plan drafted. Proof: {}. Ships in one pull request with: {}.",
-                    labels.join(", "),
-                    if group.len() == 1 { "nothing else (alone)".to_string() } else {
-                        group.iter().filter(|g| **g != card).map(|g| format!("#{g}")).collect::<Vec<_>>().join(", ")
-                    }
-                );
-                next.plans.insert(
-                    card,
-                    Plan {
-                        summary: draft.summary.clone(),
-                        proof_kinds: kinds,
-                        pr_group: group,
-                        state: PlanState::Proposed,
-                        notes,
-                        approved_at: None,
-                    },
-                );
+                next.plans.insert(card, Plan { notes, ..plan });
                 self.record(&mut next, card, TimelineKind::PlanDrafted, text);
                 events.push(Event::PlanDrafted { card });
                 Status::NeedsYou
@@ -250,8 +330,7 @@ impl Engine {
             c.status = status;
         }
         self.ledger_push(&mut next, card, crate::LedgerKind::Plan, report.cost_usd, 0);
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
     }
@@ -276,33 +355,108 @@ impl Engine {
         Ok(events)
     }
 
+    /// The planning prompt with the workflow's skill and instructions for this step.
+    fn with_planning_step(&self, card: CardId, repo: &str, prompt: String) -> Result<String, EngineError> {
+        let workflow = self.card_workflow(card, repo)?;
+        let Some(phase) = workflow.phase("Planning") else { return Ok(prompt) };
+        let mut out = match phase.skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty()) {
+            Some(skill) => format!("/{skill} {prompt}"),
+            None => prompt,
+        };
+        if let Some(extra) = &phase.prompt {
+            out.push_str(&format!("\n{extra}\n"));
+        }
+        Ok(out)
+    }
+
     fn plan_prompt(&self, card: CardId, config: &ProjectConfig) -> String {
         let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
         let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
         let mut prompt = format!(
-            "Plan issue #{card}: {title}\n\n{body}\n\nDo not change any files. Read the repo and write a plan: the steps, \
-and for the whole ticket which Proof kinds it needs (ui, performance, behaviour_or_data, none) and which other \
-tickets should ship in the same pull request.\n"
+            "Plan issue #{card}: {title}\n\n{body}\n\nYou can only read: use Read, Glob and Grep, and one read-only gh command at a time (such as `gh pr list`) to look up GitHub. Edits and other commands are refused, \
+and the issue is above. Read the repo and write a plan: the steps, which Proof kinds it needs (ui, performance, \
+behaviour_or_data, none), and for each acceptance criterion which one Proof kind shows it. Use none for a \
+criterion no automatic proof can show. Put the whole plan, steps included, in the summary below: it is the only \
+text the founder approves and the build agent receives.\n"
         );
         if !config.instructions.files.is_empty() {
             prompt.push_str(&format!("Read and follow these rules files first: {}.\n", config.instructions.files.join(", ")));
         }
-        let notes = self.state.plans.get(&card).map(|p| p.notes.clone()).unwrap_or_default();
+
+        let criteria = crate::engine::parse_criteria(body);
+        if !criteria.is_empty() {
+            prompt.push_str("\nAcceptance criteria by number:\n");
+            for (i, c) in criteria.iter().enumerate() {
+                prompt.push_str(&format!("{}. {c}\n", i + 1));
+            }
+        }
+        let recipes: Vec<String> =
+            config.proof.screenshot.iter().map(|r| format!("{} ({})", r.name, r.url)).collect();
+        if !recipes.is_empty() {
+            prompt.push_str(&format!(
+                "\nScreenshot recipes a ui criterion can name in \"recipe\": {}.\n",
+                recipes.join(", ")
+            ));
+        }
+        let others: Vec<String> = self
+            .state
+            .cards
+            .iter()
+            .filter(|c| c.id != card && c.kind == CardKind::Ticket && c.phase != Phase::Shipped)
+            .map(|c| format!("- #{} {}", c.id, c.title))
+            .collect();
+        if others.is_empty() {
+            prompt.push_str("\nThere are no other open tickets, so this one ships in its own pull request.\n");
+        } else {
+            prompt.push_str(&format!(
+                "\nOther open tickets. List one in pr_group only if it must ship in the same pull request as this one:\n{}\n",
+                others.join("\n")
+            ));
+        }
+
+        let comments: Vec<&str> = self
+            .state
+            .timelines
+            .get(&card)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.kind == TimelineKind::Comment)
+            .map(|e| e.text.as_str())
+            .collect();
+        if !comments.is_empty() {
+            prompt.push_str("\nThe founder's comments on this card:\n");
+            for c in comments {
+                prompt.push_str(&format!("- {c}\n"));
+            }
+        }
+
+        let earlier = self.state.plans.get(&card);
+        let notes = earlier.map(|p| p.notes.clone()).unwrap_or_default();
         if !notes.is_empty() {
+            if let Some(p) = earlier {
+                prompt.push_str(&format!("\nThe plan the founder sent back:\n{}\n", p.summary));
+                for child in &p.split {
+                    prompt.push_str(&format!("- proposed ticket: {} ({})\n", child.title, child.criteria.join("; ")));
+                }
+            }
             prompt.push_str("\nThe founder sent the earlier plan back. Plan again and address each note:\n");
             for n in &notes {
                 prompt.push_str(&format!("- {n}\n"));
             }
         }
         prompt.push_str(
-            "\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
-{\"summary\": \"the plan in plain words\", \"proof_kinds\": [\"ui\"], \"pr_group\": [ticket numbers sharing the pull request, this one included]}\n```\n",
+            "\nIf this is too big for one agent run, do not plan it: put 2 to 6 smaller tickets in \"split\", each with a title and \
+its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
+{\"summary\": \"the whole plan in plain words, steps included (\\n for new lines, no code fences)\", \"proof_kinds\": [\"ui\"], \
+\"criteria\": [{\"number\": 1, \"proof\": \"ui\", \"recipe\": \"recipe name, or null\"}], \"pr_group\": [ticket numbers sharing the pull request, this one included], \
+\"split\": [{\"title\": \"smaller ticket\", \"criteria\": [\"what must be true\"]}]}\n```\n",
         );
         prompt
     }
 
-    /// Apply `ApprovePlan`: the plan is stored as approved and the card moves to Ready.
-    pub(crate) fn approve_plan(&self, next: &mut BoardState, card: CardId) -> Result<Vec<Event>, EngineError> {
+    /// Apply `ApprovePlan`: the plan is stored as approved and the card moves to Ready. A split
+    /// plan makes its smaller Tickets instead, and the card becomes their Spec.
+    pub(crate) fn approve_plan(&mut self, next: &mut BoardState, card: CardId) -> Result<Vec<Event>, EngineError> {
         let at = self.ports.clock.now_unix();
         let phase = Self::planning_card(next, card)?;
         let plan = next.plans.get_mut(&card).filter(|p| p.state == PlanState::Proposed).ok_or_else(|| {
@@ -310,6 +464,9 @@ tickets should ship in the same pull request.\n"
         })?;
         plan.state = PlanState::Approved;
         plan.approved_at = Some(at);
+        if !plan.split.is_empty() {
+            return self.split_ticket(next, card);
+        }
         join_ready(next, card);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.phase = Phase::Ready;
@@ -326,6 +483,108 @@ tickets should ship in the same pull request.\n"
             Event::PlanApproved { card },
             Event::CardMoved { card, from: phase, to: Phase::Ready, by: Mover::Founder },
         ])
+    }
+
+    /// Apply `ApproveAsWritten`: the founder's approval of the issue itself stands in for a plan.
+    pub(crate) fn approve_as_written(
+        &self,
+        next: &mut BoardState,
+        card: CardId,
+        proof_kinds: Vec<ProofKind>,
+    ) -> Result<Vec<Event>, EngineError> {
+        let invalid = EngineError::Invalid;
+        let found = next
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .ok_or_else(|| invalid(format!("card #{card} is not on the board")))?;
+        if !matches!(found.phase, Phase::Inbox | Phase::Planning) || !matches!(found.kind, CardKind::Idea | CardKind::Ticket) {
+            return Err(invalid(format!("card #{card} is not a ticket waiting to be planned")));
+        }
+        if found.status == Status::Running {
+            return Err(invalid(format!("card #{card} is being planned right now. Fix: wait for the run to end.")));
+        }
+        let body = next.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+        if crate::engine::parse_criteria(body).is_empty() {
+            return Err(invalid(
+                "a ticket needs acceptance criteria to be built as written. Fix: add an 'Acceptance criteria' list to the issue, or plan it.".into(),
+            ));
+        }
+        let from = found.phase;
+        let mut kinds: Vec<ProofKind> = vec![];
+        for k in proof_kinds {
+            if k != ProofKind::None && !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+        if kinds.is_empty() {
+            kinds.push(ProofKind::None);
+        }
+        let at = self.ports.clock.now_unix();
+        next.plans.insert(
+            card,
+            Plan {
+                summary: String::new(),
+                proof_kinds: kinds,
+                criteria: vec![],
+                split: vec![],
+                pr_group: vec![card],
+                state: PlanState::Approved,
+                notes: vec![],
+                approved_at: Some(at),
+            },
+        );
+        join_ready(next, card);
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.kind = CardKind::Ticket;
+            c.phase = Phase::Ready;
+            c.status = Status::Idle;
+        }
+        self.record(next, card, TimelineKind::PlanApproved, "You approved the ticket as written, with no plan");
+        self.record(next, card, TimelineKind::Moved { from, to: Phase::Ready, by: Mover::Founder }, format!("Moved from {from:?} to Ready"));
+        Ok(vec![Event::PlanApproved { card }, Event::CardMoved { card, from, to: Phase::Ready, by: Mover::Founder }])
+    }
+
+    /// Make the Tickets an approved split proposes, as sub-issues of the card.
+    fn split_ticket(&mut self, next: &mut BoardState, card: CardId) -> Result<Vec<Event>, EngineError> {
+        if next.github.repo.is_none() {
+            return Err(EngineError::Invalid(
+                "splitting a ticket creates GitHub issues. Fix: connect a repo first.".into(),
+            ));
+        }
+        self.ensure_connected(next)?;
+        let children = next.plans.get(&card).map(|p| p.split.clone()).unwrap_or_default();
+        let at = self.ports.clock.now_unix();
+        let mut made = vec![];
+        for child in children {
+            let id = self.ports.github.create_issue(child.title.trim())?;
+            let list: Vec<String> =
+                child.criteria.iter().enumerate().map(|(i, c)| format!("{}. {}", i + 1, c.trim())).collect();
+            let body = format!("Split from #{card}.\n\n## Acceptance criteria\n{}", list.join("\n"));
+            next.github.issues.insert(
+                id,
+                IssueMirror { body: body.clone(), parent: Some(card), ..Default::default() },
+            );
+            next.github.outbox.push(Write::SetBody { issue: id, body });
+            next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
+            next.cards.push(Card {
+                id,
+                title: child.title.trim().to_string(),
+                phase: Phase::Planning,
+                status: Status::Idle,
+                kind: CardKind::Ticket,
+                created_at: at,
+            });
+            self.record(next, id, TimelineKind::Promoted, format!("Created by splitting #{card}"));
+            made.push(id);
+        }
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.kind = CardKind::Spec;
+            c.status = Status::Idle;
+        }
+        let list: Vec<String> = made.iter().map(|id| format!("#{id}")).collect();
+        self.record(next, card, TimelineKind::PlanApproved, format!("You approved splitting this into {}", list.join(", ")));
+        Ok(vec![Event::PlanApproved { card }, Event::TicketSplit { spec: card, tickets: made }])
     }
 
     /// Apply `DenyPlan`: the note is kept for the next planning run.

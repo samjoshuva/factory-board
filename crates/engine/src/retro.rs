@@ -727,8 +727,7 @@ impl Engine {
             },
         );
         self.record(&mut next, id, TimelineKind::RunStarted, "Retro started");
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         let request = RunRequest {
             card: id,
             prompt,
@@ -740,7 +739,7 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(id, &database_name(id)),
-            gate: gate_policy(id, &config, &CardGates::default()),
+            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, &config, &CardGates::default()) },
         };
         Ok(Some(PreparedRetro { card: id, request, agent: self.ports.agent.clone() }))
     }
@@ -848,8 +847,7 @@ impl Engine {
             }
             (None, None) => unreachable!("a missing draft is a failure"),
         }
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
     }
@@ -1044,6 +1042,8 @@ impl Engine {
             Plan {
                 summary: format!("Apply the changes the founder approved in Retro #{retro}."),
                 proof_kinds: vec![ProofKind::None],
+                criteria: vec![],
+                split: vec![],
                 pr_group: vec![id],
                 state: PlanState::Approved,
                 notes: vec![],
@@ -1078,8 +1078,7 @@ impl Engine {
             ),
         );
         self.record(&mut next, retro, TimelineKind::Comment, format!("Approved changes for {repo} go out as #{id}"));
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
 
         let mut prompt = format!(
             "Make the changes the founder approved in Retro #{retro}. Change only what is listed; touch no other file or setting.\n\n"

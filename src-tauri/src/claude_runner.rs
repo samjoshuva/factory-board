@@ -383,6 +383,7 @@ mod tests {
             summary: "Do it".into(),
             proof_kinds: vec![factory_board_engine::ProofKind::Ui],
             pr_group: vec![4, 5],
+            ..Default::default()
         })));
     }
 

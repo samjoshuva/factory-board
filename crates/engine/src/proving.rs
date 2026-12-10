@@ -10,7 +10,10 @@
 //! Extension point for Proof kinds: implement [`ProofRunner`] for a [`ProofKind`] and add it to
 //! [`builtin_runners`] (or call [`Engine::register_proof_runner`]). A runner gets a
 //! [`ProofContext`] (the worktree, the project config, the run's [`RunFolder`]) and returns
-//! [`ProofOutcome`]: the items it stored and the criteria it proved with their evidence links.
+//! [`ProofOutcome`]: the items it stored and the evidence they give. Which acceptance criteria that
+//! evidence settles is the approved plan's call, per Ticket.
+//!
+//! Before any Check, the card's work must be committed: only commits reach the pull request.
 
 use std::sync::Arc;
 
@@ -18,7 +21,7 @@ use crate::config::ProjectConfig;
 use crate::ports::{ProofFolder, RunFolder, Worktrees};
 use crate::runs::{card_env, database_name, expand};
 use crate::{
-    BoardState, CardId, CheckResult, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
+    BoardState, CardId, CheckResult, CriterionPlan, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
     Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
 };
 
@@ -45,9 +48,9 @@ pub struct ProofContext<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProofOutcome {
     pub items: Vec<ProofItem>,
-    /// Criteria this proof settles: number and the evidence link. Applied only when no item
-    /// failed.
-    pub proved: Vec<(u32, String)>,
+    /// What this proof can show a criterion with: the recipe's name (UI proof) or `None`, and
+    /// the evidence link. Used only when no item failed.
+    pub evidence: Vec<(Option<String>, String)>,
 }
 
 /// Produces one kind of Proof. A runner returns `Err` only for what it cannot even attempt;
@@ -74,6 +77,7 @@ pub struct PreparedProving {
     database: String,
     config: ProjectConfig,
     kinds: Vec<ProofKind>,
+    criteria: Vec<CriterionPlan>,
     runners: Vec<Arc<dyn ProofRunner>>,
     worktrees: Arc<dyn Worktrees>,
     folder: RunFolder,
@@ -86,9 +90,15 @@ pub struct ProvingReport {
     run: ProvingRun,
     /// Criteria proved by Proof, with evidence links. Empty when the run failed.
     proved: Vec<(u32, String)>,
+    /// The Check that failed also fails on the base branch, so a rebuild would not help.
+    fails_on_base: Option<String>,
 }
 
 const LOG_TAIL_CHARS: usize = 4000;
+
+/// Printed once setup has worked in the base checkout, so a failure there is known to be the
+/// Check's own and not a missing install.
+pub const BASE_SETUP_OK: &str = "factory-base-setup-ok";
 
 fn tail(text: &str, max: usize) -> String {
     let count = text.chars().count();
@@ -134,6 +144,14 @@ impl PreparedProving {
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
+        let mut fails_on_base = None;
+        let unfinished = self.unfinished_work();
+        let not_run = if unfinished.is_some() {
+            "Not run: the work is not committed."
+        } else {
+            "Not run: an earlier Check failed."
+        };
+        why = why.or(unfinished);
 
         for (i, check) in self.config.checks.iter().enumerate() {
             let command = expand(&check.command, self.card, &self.database);
@@ -143,7 +161,7 @@ impl PreparedProving {
                     command,
                     status: ResultStatus::Skipped,
                     log: String::new(),
-                    log_tail: "Not run: an earlier Check failed.".into(),
+                    log_tail: not_run.into(),
                 });
                 continue;
             }
@@ -162,6 +180,9 @@ impl PreparedProving {
             };
             let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
             if !success && why.is_none() {
+                if self.also_fails_on_base(i, &check.name, &command, &env) {
+                    fails_on_base = Some(check.name.clone());
+                }
                 why = Some(format!(
                     "Check \"{}\" (`{command}`) failed. Last output: {}",
                     check.name,
@@ -182,7 +203,53 @@ impl PreparedProving {
             run.explanation = Some(reason);
             proved.clear();
         }
-        ProvingReport { run, proved }
+        ProvingReport { run, proved, fails_on_base }
+    }
+
+    /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
+    /// commits are pushed, so everything must be committed.
+    fn unfinished_work(&self) -> Option<String> {
+        let state = match self.worktrees.branch_state(&self.worktree, &self.config.repo.base_branch) {
+            Ok(s) => s,
+            Err(e) => return Some(format!("The board could not read the card's branch: {e}.")),
+        };
+        if !state.uncommitted.is_empty() {
+            let shown: Vec<&str> = state.uncommitted.iter().take(10).map(String::as_str).collect();
+            let more = state.uncommitted.len() - shown.len();
+            let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+            return Some(format!(
+                "The work is not all committed, so the pull request would not carry it: {}{more}. Commit it, or remove what does not belong.",
+                shown.join(", ")
+            ));
+        }
+        (state.commits_ahead == 0).then(|| {
+            format!(
+                "The branch has no commits beyond {}, so there is nothing to ship. Make the change and commit it.",
+                self.config.repo.base_branch
+            )
+        })
+    }
+
+    /// Run the project's setup and then the failed Check on a clean checkout of the base
+    /// branch. Only a Check that ran there and failed counts: if setup or the checkout fails,
+    /// nothing is known and the card is retried as usual.
+    fn also_fails_on_base(&self, index: usize, name: &str, command: &str, env: &[(String, String)]) -> bool {
+        let mut script: Vec<String> = self
+            .config
+            .worktree
+            .setup
+            .iter()
+            .map(|c| format!("({})", expand(c, self.card, &self.database)))
+            .collect();
+        script.push(format!("echo {BASE_SETUP_OK}"));
+        script.push(format!("({command})"));
+        let base = &self.config.repo.base_branch;
+        let Ok(out) = self.worktrees.run_on_clean_base(&self.worktree, base, &script.join(" && "), env) else {
+            return false;
+        };
+        // Best effort: the log explains the verdict, it does not decide it.
+        let _ = self.folder.write(&format!("checks/{:02}-{}.base.log", index + 1, slug(name)), out.output.as_bytes());
+        !out.success && out.output.contains(BASE_SETUP_OK)
     }
 
     fn prove_all(&self, env: &[(String, String)]) -> (Vec<ProofItem>, Vec<(u32, String)>, Option<String>) {
@@ -226,7 +293,15 @@ impl PreparedProving {
                     if let Some(f) = failed {
                         failure.get_or_insert_with(|| format!("{} proof failed: {}", kind_label(kind), f.summary));
                     } else {
-                        proved.extend(outcome.proved.iter().cloned());
+                        for c in self.criteria.iter().filter(|c| c.proof == kind) {
+                            let hit = outcome
+                                .evidence
+                                .iter()
+                                .find(|(name, _)| c.recipe.is_none() || *name == c.recipe);
+                            if let Some((_, link)) = hit {
+                                proved.push((c.number, link.clone()));
+                            }
+                        }
                     }
                     items.extend(outcome.items);
                 }
@@ -300,14 +375,10 @@ impl Engine {
             .ok_or_else(|| {
                 invalid(format!("card #{card} has no worktree to prove in. Fix: run the build first; teardown happens after review."))
             })?;
-        let config = self.project_config(repo)?;
-        let kinds = self
-            .state
-            .plans
-            .get(&card)
-            .filter(|p| p.state == crate::PlanState::Approved)
-            .map(|p| p.proof_kinds.clone())
-            .unwrap_or_default();
+        let config = self.card_config(card, repo)?;
+        let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
+        let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
+        let criteria = plan.map(|p| p.criteria.clone()).unwrap_or_default();
 
         let mut next = self.state.clone();
         let number = next.proving.entry(card).or_default().runs.len() as u32 + 1;
@@ -326,8 +397,7 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criteria reset for Proving run {number}"));
         }
         self.record(&mut next, card, TimelineKind::ProvingStarted, format!("Proving run {number} started"));
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
 
         Ok(PreparedProving {
             card,
@@ -336,6 +406,7 @@ impl Engine {
             database: database_name(card),
             config,
             kinds,
+            criteria,
             runners: self.proof_runners.clone(),
             worktrees: self.ports.worktrees.clone(),
             folder: RunFolder::new(self.ports.proof.clone(), card, number),
@@ -408,7 +479,16 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
-                if record.retries_used < retries {
+                if let Some(check) = &report.fails_on_base {
+                    let base = &prepared.config.repo.base_branch;
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run proving again. If this card is meant to fix that Check, move it back to Building."
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if record.retries_used < retries {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
                         "Proving run {} failed, so the card came back to Building. Fix this, then it is proved again: {why}",
@@ -460,8 +540,7 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::ProofRecorded, format!("The run summary could not be stored: {e}"));
         }
         events.insert(0, Event::ProvingEnded { card, run: run.number, passed: run.passed, explanation: run.explanation.clone() });
-        self.ports.store.save(&next)?;
-        self.state = next;
+        self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
     }

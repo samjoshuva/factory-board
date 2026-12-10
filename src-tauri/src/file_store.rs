@@ -1,5 +1,4 @@
-//! Real adapters for the shell: a JSON file store, and a stand-in for GitHub that numbers
-//! issues locally until the real GitHub adapter lands.
+//! The JSON file store, and the local issue numbers used before a repo is connected.
 
 use std::fs;
 use std::path::PathBuf;
@@ -41,7 +40,7 @@ impl Store for FileStore {
     }
 }
 
-/// Stand-in until the real GitHub adapter exists: issue numbers from a counter file, so ids
+/// Issue numbers for cards captured before a repo is connected, from a counter file so ids
 /// stay unique across restarts.
 pub struct LocalIssues {
     counter: PathBuf,
@@ -52,9 +51,7 @@ impl LocalIssues {
     pub fn new(counter: PathBuf) -> Self {
         Self { counter, lock: Mutex::new(()) }
     }
-}
 
-impl LocalIssues {
     pub fn create_issue(&self, _title: &str) -> Result<CardId, EngineError> {
         let _guard = self.lock.lock().unwrap();
         let err = |e: &dyn std::fmt::Display| EngineError::GitHub(e.to_string());
@@ -87,7 +84,7 @@ mod tests {
         let ports = || {
             let mut p = Fakes::new().ports(7);
             p.store = Arc::new(FileStore::new(dir.join("board.json")));
-            p.github = Arc::new(crate::gh_cli::GhCli::new(LocalIssues::new(dir.join("issue-counter"))));
+            p.github = Arc::new(crate::gh_cli::GhCli::new(LocalIssues::new(dir.join("issue-counter")), Fakes::new().tokens));
             p
         };
 
@@ -98,7 +95,9 @@ mod tests {
         second.dispatch(Command::CaptureIdea { title: "two".into() }).unwrap();
 
         let ids: Vec<_> = second.state().cards.iter().map(|c| (c.id, c.title.clone())).collect();
-        assert_eq!(ids, vec![(1, "one".to_string()), (2, "two".to_string())]);
+        // No repo is connected, so the counter's numbers go in the local id space.
+        let base = factory_board_engine::LOCAL_ID_BASE;
+        assert_eq!(ids, vec![(base + 1, "one".to_string()), (base + 2, "two".to_string())]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

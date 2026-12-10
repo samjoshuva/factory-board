@@ -49,6 +49,12 @@ export interface Kanban {
   need_you: number;
 }
 
+/** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
+export interface ConfigFile {
+  text: string;
+  on_disk: boolean;
+}
+
 export interface ConfigDraft {
   repo: string;
   text: string;
@@ -87,6 +93,9 @@ export type TimelineKind =
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
   | { type: "merge_refused" }
+  | { type: "changes_requested" }
+  | { type: "caps_changed" }
+  | { type: "teardown_failed" }
   | { type: "autopilot" }
   | { type: "recovered" };
 
@@ -128,12 +137,37 @@ export interface ProvingRecord {
 }
 
 export type ProofKind = "ui" | "performance" | "behaviour_or_data" | "none";
+/** A card with acceptance criteria still waiting for a plan. */
+export interface AsWrittenCandidate {
+  id: number;
+  title: string;
+  criteria: number;
+  /** A drafted plan is waiting; approving as written drops it. */
+  has_plan: boolean;
+}
+
 export type PlanState = "proposed" | "approved" | "denied";
 
-/** A card's plan: approved Proof kinds and the PR grouping are read from here by later phases. */
+/** Which Proof settles one acceptance criterion; `none` means no automatic proof can. */
+export interface CriterionPlan {
+  number: number;
+  proof: ProofKind;
+  recipe?: string | null;
+}
+
+/** A smaller Ticket proposed in place of one too big for one agent run. */
+export interface ChildDraft {
+  title: string;
+  criteria: string[];
+}
+
+/** A card's plan: the build reads the summary, later phases the Proof kinds and PR grouping. */
 export interface Plan {
   summary: string;
   proof_kinds: ProofKind[];
+  criteria?: CriterionPlan[];
+  /** Not empty: approving makes these Tickets instead of building this one. */
+  split?: ChildDraft[];
   /** Tickets sharing one pull request, this card included. */
   pr_group: number[];
   state: PlanState;
@@ -265,6 +299,14 @@ export interface CardPage {
   retro: RetroRecord | null;
 }
 
+export interface RepoInspection {
+  /** `owner/name` of the folder's GitHub origin, or null when it has none. */
+  github: string | null;
+  has_config: boolean;
+  /** Plain-words problem with an existing project file, with its line and fix. */
+  config_error: string | null;
+}
+
 const tauriEngine = {
   /**
    * Run the Retro over the board's records (background). With `onlyIfDue` it is the clock tick:
@@ -288,6 +330,15 @@ const tauriEngine = {
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
   denyPlan: (card: number, note: string) =>
     invoke("dispatch", { command: { type: "deny_plan", card, note } }),
+  /** Take a Ticket with acceptance criteria to Ready with no planning run. */
+  approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
+    invoke("dispatch", { command: { type: "approve_as_written", card, proof_kinds: proofKinds } }),
+  /** Send a pull request back: new review comments and the note go to the build. */
+  requestChanges: (card: number, note: string) =>
+    invoke("dispatch", { command: { type: "request_changes", card, note } }),
+  /** One card's own caps, instead of the project file's. */
+  setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
+    invoke("dispatch", { command: { type: "set_card_caps", card, cost_cents: costCents, max_turns: maxTurns } }),
   moveInReady: (card: number, direction: "up" | "down") =>
     invoke("dispatch", { command: { type: "move_in_ready", card, direction } }),
   /** Start Building on the top Ready cards with closed blockers, up to the concurrency limit. */
@@ -327,16 +378,24 @@ const tauriEngine = {
     (await invoke<{ pending_configs?: ConfigDraft[] }>("board_state")).pending_configs ?? [],
   proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),
   approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
+  readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
+  checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
+  saveConfig: (repo: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
   kanban: () => invoke<Kanban>("kanban"),
   timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),
   moveCard: (card: number, to: Phase) =>
     invoke("dispatch", { command: { type: "move_card", card, to, by: "founder" } }),
   specs: () => invoke<SpecProgress[]>("specs"),
+  /** Cards that `approveAsWritten` would accept now. */
+  asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
   captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
+  /** Read-only look at a local folder: its GitHub remote and whether it has a valid project file. */
+  inspectRepo: (folder: string) => invoke<RepoInspection>("inspect_repo", { folder }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),
 };
 
@@ -419,6 +478,16 @@ export function onAutopilotStatus(cb: (status: AutopilotStatus) => void): () => 
   return () => void pending.then((off) => off());
 }
 
+/**
+ * Subscribe to everything background work reports (`run-event`): runs, Proving, moves, sync. The
+ * demo backend has no such stream; its changes arrive through the board's poll.
+ */
+export function onRunEvent(cb: () => void): () => void {
+  if (mock) return () => undefined;
+  const pending = listen("run-event", () => cb());
+  return () => void pending.then((off) => off());
+}
+
 /** Subscribe to `needs_you` events (the Tauri `run-event` stream, filtered). Returns an unsubscribe. */
 export function onNeedsYou(cb: (notice: NeedsYou) => void): () => void {
   if (mock) return mock.onNeedsYou(cb);
@@ -429,3 +498,169 @@ export function onNeedsYou(cb: (notice: NeedsYou) => void): () => void {
   });
   return () => void pending.then((off) => off());
 }
+
+// --- Sign in with GitHub (OAuth Device Flow) ---
+
+/** How the board is signed in to GitHub. OAuth wins over the gh CLI login. */
+export type AuthVia = "oauth" | "gh_cli" | "signed_out";
+
+export interface GithubAuthStatus {
+  via: AuthVia;
+  login: string | null;
+  /** Whether an OAuth App client id is known (env var, `.env` or the saved setting). */
+  client_id_set: boolean;
+  /** One plain line, such as "Signed in as @octocat via OAuth". */
+  summary: string;
+}
+
+/** The one-time code to type on GitHub. The secret half never reaches the UI. */
+export interface LoginStart {
+  user_code: string;
+  verification_uri: string;
+  /** Seconds between polls. */
+  interval: number;
+  expires_in: number;
+}
+
+export type LoginPoll =
+  | { status: "pending"; interval: number }
+  | { status: "slow_down"; interval: number }
+  | { status: "signed_in"; login: string }
+  | { status: "denied"; message: string }
+  | { status: "expired"; message: string };
+
+/** The README section that explains registering the OAuth App. */
+export const OAUTH_SETUP_URL = "https://github.com/samjoshuva/factory-board#sign-in-with-github";
+
+export const githubAuth = {
+  status: (): Promise<GithubAuthStatus> => (mock ? mock.githubAuth.status() : invoke<GithubAuthStatus>("github_auth_status")),
+  start: (): Promise<LoginStart> => (mock ? mock.githubAuth.start() : invoke<LoginStart>("github_login_start")),
+  poll: (): Promise<LoginPoll> => (mock ? mock.githubAuth.poll() : invoke<LoginPoll>("github_login_poll")),
+  cancel: (): Promise<void> => (mock ? mock.githubAuth.cancel() : invoke<void>("github_login_cancel")),
+  /** Remove the OAuth token. The gh login, if any, stays. */
+  signOut: (): Promise<GithubAuthStatus> => (mock ? mock.githubAuth.signOut() : invoke<GithubAuthStatus>("github_sign_out")),
+  setClientId: (clientId: string): Promise<void> =>
+    mock ? mock.githubAuth.setClientId(clientId) : invoke<void>("set_github_client_id", { clientId }),
+  /** Open one of GitHub's pages in the founder's browser (the shell allows only a few). */
+  openInBrowser: (url: string): Promise<void> => (mock ? mock.githubAuth.openInBrowser(url) : invoke<void>("open_in_browser", { url })),
+};
+
+// --- GitHub sync status and import filter (additive) ---
+
+/** Cards at or above this id are local only (captured before a repo was connected). The UI shows `L-n`. */
+export const LOCAL_ID_BASE = 1_000_000_000_000;
+
+export type SyncResult = "unchanged" | { imported: number } | { error: string };
+
+export interface SyncStatus {
+  last_attempt_at: number | null;
+  last_success_at: number | null;
+  last_result: SyncResult | null;
+  issues_seen: number;
+  imported_total: number;
+  pending_writes: number;
+}
+
+export type ImportMode = "inbox" | "all_open" | { labels: string[] };
+
+export interface ImportFilter {
+  mode: ImportMode;
+  include_closed: boolean;
+}
+
+export interface SyncSnapshot {
+  status: SyncStatus;
+  /** A pass is running right now. */
+  syncing: boolean;
+  /** The connected repo as owner/name, or null (Not connected). */
+  repo: string | null;
+  filter: ImportFilter;
+}
+
+export interface RepoLabel {
+  name: string;
+  count: number;
+}
+
+export const repoSync = {
+  status: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("sync_status")),
+  /** One pull now. Resolves with how it went; a failure is in `status.last_result`, not a rejection. */
+  now: (): Promise<SyncSnapshot> => (mock ? mock.sync.now() : invoke<SyncSnapshot>("sync_now")),
+  /** The repo's labels with open issue counts, from the last pull (empty before the first). */
+  labels: (): Promise<RepoLabel[]> => (mock ? mock.sync.labels() : invoke<RepoLabel[]>("repo_labels")),
+  /** How many new cards a filter would import, or null before the first pull. */
+  preview: (filter: ImportFilter): Promise<number | null> =>
+    mock ? mock.sync.preview(filter) : invoke<number | null>("import_preview", { filter }),
+  /** Save the filter. The next pull starts from scratch; call `now` after it. */
+  setFilter: (filter: ImportFilter): Promise<unknown> =>
+    mock ? mock.sync.setFilter(filter) : invoke("dispatch", { command: { type: "set_import_filter", filter } }),
+};
+
+/** Subscribe to `sync-status` pushes (after every background or manual pass). Returns an unsubscribe. */
+export function onSyncStatus(cb: (s: SyncSnapshot) => void): () => void {
+  if (mock) return mock.sync.onStatus(cb);
+  const pending = listen<SyncSnapshot>("sync-status", (e) => cb(e.payload));
+  return () => void pending.then((off) => off());
+}
+// --- Choosing a repo ---
+
+/** A GitHub repo the founder can see. `connectable` is false when the board cannot work in it. */
+export interface RepoChoice {
+  /** `owner/name`. */
+  full_name: string;
+  description: string | null;
+  private: boolean;
+  default_branch: string;
+  /** ISO 8601. */
+  updated_at: string;
+  permission: "admin" | "push" | "pull";
+  archived: boolean;
+  connectable: boolean;
+  /** Plain words, set when `connectable` is false. */
+  reason: string | null;
+}
+
+/** A copy of a repo already on this computer. */
+export interface LocalClone {
+  path: string;
+  /** The branch checked out; null for a detached HEAD. */
+  branch: string | null;
+}
+
+export interface CloneProgress {
+  full_name: string;
+  stage: string;
+  percent: number | null;
+}
+
+/** A folder in the demo's pretend file system, for the simulated folder picker. */
+export interface DemoFolder {
+  path: string;
+  /** `owner/name` of its GitHub origin, or null when it has none. */
+  github: string | null;
+}
+
+export const repos = {
+  /** The repos the founder can see, most recently pushed first. Read-only. Rejects when signed out or GitHub refuses. */
+  list: (query?: string): Promise<RepoChoice[]> =>
+    mock ? mock.repos.list(query) : invoke<RepoChoice[]>("list_repos", { query: query ?? null }),
+  /** Copies of the repo already on this computer (a bounded, read-only look at the usual folders). */
+  findLocalClones: (fullName: string): Promise<LocalClone[]> =>
+    mock ? mock.repos.findLocalClones(fullName) : invoke<LocalClone[]>("find_local_clones", { fullName }),
+  /** The native folder picker. Null when cancelled. In a plain browser the dialog shows its own list instead. */
+  chooseFolder: (start?: string): Promise<string | null> =>
+    mock ? Promise.reject(new Error("The demo uses its own folder list.")) : invoke<string | null>("choose_folder", { start: start ?? null }),
+  /** Where Clone puts repos unless another folder is chosen. */
+  defaultCloneParent: (): Promise<string> => (mock ? mock.repos.defaultCloneParent() : invoke<string>("default_clone_parent")),
+  /** Clone into `<destParent>/<name>`. Resolves with the new folder. Progress arrives through `onCloneProgress`. */
+  clone: (fullName: string, destParent: string): Promise<string> =>
+    mock ? mock.repos.clone(fullName, destParent) : invoke<string>("clone_repo", { fullName, destParent }),
+  cancelClone: (): Promise<boolean> => (mock ? mock.repos.cancelClone() : invoke<boolean>("cancel_clone")),
+  onCloneProgress: (cb: (p: CloneProgress) => void): (() => void) => {
+    if (mock) return mock.repos.onProgress(cb);
+    const pending = listen<CloneProgress>("clone-progress", (e) => cb(e.payload));
+    return () => void pending.then((off) => off());
+  },
+  /** Demo only: the pretend folders the simulated picker offers. */
+  demoFolders: (): DemoFolder[] => (mock ? mock.repos.demoFolders() : []),
+};

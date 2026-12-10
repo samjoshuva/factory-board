@@ -27,7 +27,7 @@ fn board(cards: Vec<Card>) -> (Fakes, Engine) {
 }
 
 fn draft(kinds: &[ProofKind], group: &[CardId]) -> PlanDraft {
-    PlanDraft { summary: "Add the toggle, wire it to the theme".into(), proof_kinds: kinds.to_vec(), pr_group: group.to_vec() }
+    PlanDraft { summary: "Add the toggle, wire it to the theme".into(), proof_kinds: kinds.to_vec(), pr_group: group.to_vec(), ..Default::default() }
 }
 
 fn plan_cmd(card: CardId) -> Command {
@@ -40,7 +40,7 @@ fn phase_of(e: &Engine, id: CardId) -> Phase {
 
 #[test]
 fn a_planning_run_stores_a_plan_with_proof_kinds_and_grouping_on_the_card() {
-    let (fakes, mut engine) = board(vec![card(1, Phase::Planning, Status::Idle)]);
+    let (fakes, mut engine) = board(vec![card(1, Phase::Planning, Status::Idle), card(2, Phase::Inbox, Status::Idle)]);
     fakes
         .agent
         .scripted
@@ -60,8 +60,11 @@ fn a_planning_run_stores_a_plan_with_proof_kinds_and_grouping_on_the_card() {
     assert_eq!(engine.card_page(1).unwrap().plan.as_ref(), Some(plan));
     let c = &engine.state().cards[0];
     assert_eq!((c.phase, c.status), (Phase::Planning, Status::NeedsYou));
-    // A planning run needs no worktree: it reads the repo checkout.
-    assert_eq!(fakes.agent.requests.lock().unwrap()[0].cwd, "/repo");
+    // A planning run needs no worktree: it reads a throwaway checkout of the base branch.
+    let request = fakes.agent.requests.lock().unwrap()[0].clone();
+    assert!(request.cwd.starts_with("/fake/checkouts/"), "{}", request.cwd);
+    assert!(request.gate.read_only);
+    assert!(fakes.worktrees.checkouts().is_empty(), "the checkout is removed afterwards");
     assert!(fakes.worktrees.databases().is_empty());
 }
 
@@ -81,6 +84,7 @@ fn a_group_without_the_card_still_includes_it_and_an_empty_group_means_alone() {
     let (fakes, mut engine) = board(vec![
         card(1, Phase::Planning, Status::Idle),
         card(2, Phase::Planning, Status::Idle),
+        card(3, Phase::Inbox, Status::Idle),
     ]);
     {
         let mut s = fakes.agent.scripted.lock().unwrap();
@@ -163,6 +167,30 @@ fn denying_a_plan_keeps_the_card_in_planning_and_the_next_plan_gets_the_note() {
     assert_eq!(plan.proof_kinds, vec![ProofKind::None]);
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
     assert_eq!(phase_of(&engine, 1), Phase::Ready);
+}
+
+#[test]
+fn the_build_prompt_carries_the_approved_plan() {
+    let (fakes, mut engine) = planned(&[ProofKind::Ui], &[1]);
+    engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
+
+    engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
+
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(prompt.contains("Add the toggle, wire it to the theme"), "{prompt}");
+}
+
+#[test]
+fn a_plan_the_founder_has_not_approved_is_not_given_to_the_builder() {
+    let (fakes, mut engine) = planned(&[ProofKind::Ui], &[1]);
+    engine.dispatch(Command::DenyPlan { card: 1, note: "no".into() }).unwrap();
+    // The founder skips ahead by hand, with the plan sent back.
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::Building, by: Mover::Founder }).unwrap();
+
+    engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
+
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(!prompt.contains("Add the toggle, wire it to the theme"), "{prompt}");
 }
 
 fn ready_ids(e: &Engine) -> Vec<CardId> {

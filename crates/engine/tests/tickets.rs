@@ -35,6 +35,39 @@ fn promoting_an_idea_needs_at_least_one_numbered_criterion() {
 }
 
 #[test]
+fn promoting_with_no_criteria_uses_the_ones_already_in_the_issue() {
+    let (fakes, mut engine) = connected();
+    let body = "Rate-limit the webhook.\n\n## Acceptance criteria\n- [ ] Over-limit calls get a 429\n- [ ] The limit is per key\n\n## Notes\nSee the incident.";
+    let n = fakes.github.file_issue("Rate limit", body, &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+
+    engine.dispatch(Command::PromoteToTicket { card: n, criteria: vec![] }).unwrap();
+    assert_eq!(card(&engine, n).kind, CardKind::Ticket);
+    assert_eq!(card(&engine, n).phase, Phase::Planning);
+    let page = engine.card_page(n).unwrap();
+    assert_eq!(page.criteria.len(), 2);
+    // The issue is left exactly as written: nothing to send back.
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(fakes.github.issue(n).body, body);
+}
+
+#[test]
+fn edited_criteria_replace_the_issues_section_and_keep_the_rest() {
+    let (fakes, mut engine) = connected();
+    let body = "Intro.\n\n## Acceptance criteria\n- [ ] Old one\n\n## Notes\nKeep me.";
+    let n = fakes.github.file_issue("Thing", body, &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+
+    engine.dispatch(Command::PromoteToTicket { card: n, criteria: vec!["New one".into(), "New two".into()] }).unwrap();
+    engine.dispatch(Command::Sync).unwrap();
+    let sent = fakes.github.issue(n).body;
+    assert!(sent.contains("## Acceptance criteria\n1. New one\n2. New two"), "{sent}");
+    assert!(!sent.contains("Old one"), "{sent}");
+    assert!(sent.contains("Intro.") && sent.contains("## Notes\nKeep me."), "{sent}");
+    assert_eq!(sent.matches("Acceptance criteria").count(), 1, "{sent}");
+}
+
+#[test]
 fn a_promoted_idea_is_a_ticket_with_numbered_criteria_in_its_issue() {
     let (fakes, mut engine) = connected();
     let n = idea(&fakes, &mut engine, "Dark mode");

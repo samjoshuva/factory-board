@@ -7,7 +7,7 @@
 //! covers only the paths seen then. GitHub branch protection stays the real guard: when GitHub
 //! refuses the merge, the reason is recorded on the card as it came and nothing else changes.
 //! After a merge the carried Tickets are Shipped, their issues closed (a close that cannot be
-//! sent is queued for the next sync), and the Review card is Shipped too.
+//! sent is queued for the next sync), their worktrees torn down, and the Review card is Shipped.
 
 use crate::{
     BoardState, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
@@ -90,6 +90,11 @@ impl Engine {
                 unapproved.join(", ")
             )));
         }
+        if crate::pr::is_stale(next, &pr) {
+            return Err(EngineError::Invalid(
+                "this card was rebuilt after the pull request was written, so GitHub has the older code. Fix: update the pull request first, then merge.".into(),
+            ));
+        }
         let method = self.project_config(repo)?.repo.merge_method_of(&pr.base);
 
         if let Err(e) = self.ports.github.merge_pr(review, method) {
@@ -136,6 +141,16 @@ impl Engine {
                 m.state = IssueState::Closed;
             }
             next.github.issue_states.insert(*t, IssueState::Closed);
+        }
+        // The work is merged: free each card's worktree and private database.
+        for t in &pr.tickets {
+            if !next.runs.get(t).is_some_and(|r| r.worktree.is_some()) {
+                continue;
+            }
+            match self.teardown(next, *t, repo) {
+                Ok(more) => events.extend(more),
+                Err(e) => self.record(next, *t, TimelineKind::TeardownFailed, format!("Merged, but not torn down: {e}")),
+            }
         }
         Ok(events)
     }

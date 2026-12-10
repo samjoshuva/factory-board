@@ -17,7 +17,7 @@ let state: &BoardState = engine.state();         // current board
 
 ## Adapters (`ports.rs`)
 
-`AgentRunner`, `Worktrees`, `GitHub`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
+`AgentRunner`, `Worktrees`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected
 through `Ports`. `fakes` has an in-memory version of each (`Fakes::new().ports(now)`); fakes are
 scriptable (for example `FakeAgentRunner.scripted`). Traits are synchronous. The agent runner is
 streaming through a callback: `run(request, sink)` calls the sink per message and the sink answers
@@ -39,7 +39,47 @@ the outbox), and merges per field: GitHub wins open or closed, labels are unione
 changed on both sides keeps the board's text, holds GitHub's in `body_conflict` and emits
 `BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
-runs `Sync` every minute. Tests: `tests/github_sync.rs` with `FakeGitHub`.
+pulls every minute, in three steps so the engine is not held while GitHub answers: `prepare_sync`,
+`PreparedSync::execute`, `finish_sync` (a list overtaken by a board change is read again; queued
+writes are still sent under the lock). Tests: `tests/github_sync.rs` with `FakeGitHub`.
+
+### Sync status, import filter, local cards (`sync.rs`)
+
+Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
+
+Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) up, listed in `github.local_cards`; they are never matched with an issue number and never created on GitHub. A board saved before this rule (an Idea with no issue mirror) is moved into that space on the first full pull, remapping its timeline, criteria, plan, gates, runs, proving, carries, ready order and ledger. Tests: `tests/sync_status.rs`; `FakeGitHub::local_issue_numbers(true)` makes the fake behave like the real adapter before connecting.
+
+## Sign in with GitHub (OAuth Device Flow)
+
+Ports `GitHubAuth` (`request_device_code`, `poll_token`, `user_login`) and `TokenStore`
+(`get`, `set`, `clear`), with `FakeGitHubAuth` (scripted polls) and `InMemoryTokenStore` in
+`fakes`. The behaviour is in `auth.rs`; `Engine::github_auth()` hands out the shared service so
+the shell can poll without holding the engine. Commands: `StartGithubLogin` (code and
+verification URL, scope `repo`), `PollGithubLogin` (`LoginPoll`: `pending`, `slow_down` with the
+new interval, `signed_in` with the login, `denied`, `expired`, each with a plain message),
+`CancelGithubLogin`, `SignOutGithub`, `SetGithubClientId`. Query: `github_auth_status()` (signed
+in via `oauth`, via `gh_cli`, or `signed_out`; OAuth wins). The client id comes from
+`Ports.env_client_id` (the shell reads `FACTORY_BOARD_GITHUB_CLIENT_ID`) or the saved setting;
+empty counts as unset and `StartGithubLogin` then fails with `auth::NO_CLIENT_ID`.
+
+The token is never in `BoardState`, an event, a timeline or an error: on approval it goes
+straight from `poll_token` to the `TokenStore`, and only the login comes back. The real `GhCli`
+passes it as `GH_TOKEN` in the child environment of every `gh` and `git push` it runs; with no
+token it uses the `gh` login. The agent's environment strips `BOARD_GH_ENV` and never receives
+it. Tests: `tests/oauth.rs`.
+
+## Choosing a repo
+
+`GitHub::list_repos(query)` (read-only) returns `RepoSummary` (`full_name`, `description`,
+`private`, `default_branch`, `updated_at`, `permission` admin/push/pull, `archived`).
+`Engine::list_repos(query)` is the command-less accessor the picker reads: it wraps each repo in
+a `RepoChoice` with `connectable` and a plain `reason` (read-only access or archived), and fails
+with `NOT_SIGNED_IN` or GitHub's own plain message (a rate limit). `ports::filter_repos`
+(case-insensitive on name and description) is shared by the real adapter and `FakeGitHub`
+(`set_repos`, `fail_repo_listing`). The real adapter reads `user/repos` (owner, collaborator and
+organization member, sorted by push) up to three pages and filters client-side. Tests:
+`tests/repos.rs`. Local clone search, the folder picker and `clone` are shell concerns
+(`src-tauri/src/{local_repos,clone}.rs`) with no engine behaviour.
 
 ## Tickets, Specs and dependencies
 
@@ -52,6 +92,17 @@ is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.spe
 its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
 Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
 
+## Workflow file
+
+`workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use four step
+types (`agent`, `checks`, `approval`, `deliver`). `default_workflow.toml` is the software workflow the board
+ships with. `workflow::parse` returns every problem found.
+
+A run reads the repo's `workflow.toml` (the default when there is none; `engine.project_workflows(repo)`), picks the
+workflow by the card's labels, and takes from it the Planning and Building skill and prompt and the Proving retry
+limit; what it leaves out comes from `factory.toml`. The board's phases are still fixed, so `workflow::not_runnable`
+refuses a file asking for other phases or settings, and the run does not start. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+
 ## Testing rule
 
 Test only through `dispatch` and the engine's documented read accessors (`state`, `card_page`, `project_config`, `timeline`, `kanban`, `morning_review`, `specs`, `pending_comments`, `proof_file`) with the fakes (see `tests/scenarios.rs`). Do not
@@ -62,7 +113,8 @@ assert on internals or adapter call order beyond what the outcome needs.
 Each repo keeps `factory.toml` (this repo's own is at the root). `engine.project_config(repo)` loads
 and validates it (`config.rs`); errors name the line and the fix, and the file is rejected if it
 holds a secret value or a database that is not on this machine. The wizard is a command pair:
-`ProposeConfig { repo }` drafts a file from `package.json`, `Cargo.toml`, CI workflows and rules files
+`ProposeConfig { repo }` drafts a file from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`,
+CI workflows (leaving out commands a root script already runs) and rules files
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
 
@@ -238,13 +290,26 @@ semantics here come from the Claude Code documentation, not from a run.
 
 `plans.rs`; tests in `tests/plans.rs` with scripted `ScriptedRun::planning`.
 
-- `PlanCard { card, repo }` runs the planning agent in the repo checkout (no worktree) for a card in
-  Planning. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
+- `PlanCard { card, repo }` runs the planning agent for a card in Planning, in a throwaway checkout of
+  `origin/<base_branch>` (`Worktrees::checkout_base`), with a `read_only` gate policy: only reading tools and
+  a single read-only `gh` lookup (`gh issue view`, `gh pr list`, `gh search`; no pipes or redirects) are allowed.
+  Edits, other commands and network calls are refused with nothing to approve. Retro runs are read-only too.
+  The prompt carries the criteria by number, the screenshot recipe names, the other open Tickets, the card's
+  comments and, after a denial, the plan that was sent back with the notes. The agent sends `AgentMessage::Plan(PlanDraft)`; the real runner reads it from a fenced
   `factory-plan` JSON block in its text (`parse_plan`). The plan is stored in `BoardState.plans[card]`
   (`Plan`: summary, `proof_kinds` of UI / performance / behaviour or data / none, `pr_group` of the Tickets
   sharing one pull request with this card included, state, denial notes) and shown on `CardPage.plan`. The
   card stays in Planning, Needs you. A plan with no Proof kinds is refused (card Failed). Later phases read
-  the approved `Plan`: Proving reads `proof_kinds`, the PR step reads `pr_group`.
+  the approved `Plan`: the build prompt carries `summary` (the planning agent is told to put its steps there),
+  Proving reads `proof_kinds` and `criteria` (which Proof kind, and for UI which recipe, settles each criterion),
+  the PR step reads `pr_group` (only Ideas and Tickets that have not shipped). A plan that is not approved is not
+  given to the builder.
+- Split: a Ticket too big for one run comes back with `split` (2 to 8 smaller Tickets, each with criteria).
+  `ApprovePlan` then creates them as sub-issues in Planning and the card becomes their Spec. Needs a connected repo.
+- As written: `ApproveAsWritten { card, proof_kinds }` takes a Ticket (or an Idea) with acceptance criteria from
+  Inbox or Planning to Ready with no planning run. The issue is the build's whole prompt; no criterion is linked to
+  a Proof, so the founder judges each one at review.
+  `engine.as_written_candidates()` lists every card it would accept now, for approving several at once.
 - `ApprovePlan` stores it as approved and moves the card to Ready (bottom of the order). `DenyPlan { note }`
   keeps it in Planning, idle; the next `PlanCard` prompt carries every note. Planning to Ready by `MoveCard`
   is refused for the founder too unless the plan is approved (the plan approval gate).
@@ -253,6 +318,8 @@ semantics here come from the Claude Code documentation, not from a run.
 - `RunBuilder { repo }` (and `Engine::build_candidates` for clients that start runs themselves) takes Ready
   cards in order that are idle with every blocker closed, at most `[limits] concurrency` minus cards in
   Building that are Running, and starts each through `StartRun`. Blocked cards are skipped.
+- `SetCardCaps { card, cost_cents, max_turns }` gives one card its own caps instead of the project file's (both
+  `None` goes back). The figures are totals, including what the card already used.
 - Shell: `plan_card` and `run_builder` Tauri commands run in the background like `start_run`.
 
 ## Proving: Checks, Proof and retries
@@ -266,6 +333,15 @@ semantics here come from the Claude Code documentation, not from a run.
   `BoardState.proving[card].runs[n]` (`CheckResult`, `log_tail`), full log in the ProofFolder at `checks/NN-name.log`.
   If all Checks pass, each Proof kind of the approved plan runs (below). Three-step form for the shell:
   `prepare_proving`, `PreparedProving::execute`, `finish_proving` (Tauri command `run_proving`).
+- Committed work: before any Check, `Worktrees::branch_state` must show a clean tree and at least one commit beyond
+  the base branch, because only commits are pushed. Otherwise the run fails (Checks `Skipped`) and is retried like
+  any failure.
+- Which criteria a Proof settles comes from the approved plan, per Ticket. The `criteria` key of a proof recipe in
+  `factory.toml` is still accepted and no longer used.
+- Failing on the base branch: when a Check fails, `[worktree] setup` and that Check run again on a clean checkout of the
+  base branch (`Worktrees::run_on_clean_base`). If setup works there and the Check still fails, the card stops as Needs
+  you with no retry spent (log: `checks/NN-name.base.log`). It compares pass or fail, not the output. If setup fails
+  there (a `createdb {db}` step will, as the card's database exists), the card is retried as usual.
 - Retries: a failed run sends the card back to Building (agent edge Proving to Building) while
   `retries_used < [limits] retries` (default 2), and the failure text goes into the next build run's prompt once.
   When the limit is used up the card stays in Proving as Needs you and `ProvingRecord.stopped` holds a plain
@@ -298,7 +374,9 @@ semantics here come from the Claude Code documentation, not from a run.
   base branch. The group is the card plus its approved plan's `pr_group`; every member must be in Review. A Review
   card is created whose id is the PR number (issues and PRs share one number space); it carries the group
   (`BoardState.carries`, `BoardState.pull_requests`, `CardPage.pull_request` on the Review card and each Ticket).
-  The group shares the lead's branch: the other Tickets' own branches are not pushed (open point for grouped builds).
+  Each grouped Ticket is built on its own branch; before every push the board merges the others into the lead's
+  (`Worktrees::merge_branch`). A conflict stops the command with nothing pushed. The combination is not run by the
+  board, and the body says so.
 - The body is generated, never hand-written, from stored records: `## Summary` (the plan's agent-written text,
   labelled unverified), `## Tickets` (criteria with state and evidence; an unproved criterion is bold with the
   founder's approval recorded, or "NOT approved"), `## Proof` (latest run's items and screenshots), `## Checks`,
@@ -309,6 +387,10 @@ semantics here come from the Claude Code documentation, not from a run.
   board records a `PullRequestWarning` on the timeline (Review card and Tickets) and an event; the command succeeds.
 - Rework: the founder moves a Ticket back, it is proved again (a new run) and sent to review, then
   `UpdatePullRequest { card }` pushes again and edits the same PR: the latest run is shown, earlier runs collapse.
+- `RequestChanges { card, note }` gathers the pull request's new review comments (`GitHub::pr_comments`, only from
+  owners, members and collaborators, since the text goes into the agent's prompt) and the founder's note, and moves
+  the lead Ticket back to Building with them. It resumes the same session. After the founder sends it to review
+  again, `UpdatePullRequest` (or Autopilot) pushes; until then merging is refused.
 - Credentials: the agent never gets the board's `gh` login (`pr::BOARD_GH_ENV` is stripped from `allowed_env`,
   `GH_CONFIG_DIR` is pinned to a nonexistent folder) and merge is never allowed. See
   `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
@@ -333,6 +415,8 @@ semantics here come from the Claude Code documentation, not from a run.
 
 `MergePullRequest { card, repo }` is the founder's one click on a Review card; no agent can issue it (the agent's mover refuses Review to Shipped, its guard denies `gh pr merge`, and a founder `MoveCard` to Shipped is refused for a card that has a pull request: use Merge). It asks GitHub to merge with the method `[repo.merge_method]` sets for the PR's target branch (`merge`, `squash` or `rebase`; squash when unlisted) through `GitHub::merge_pr`.
 
+- After the merge each carried Ticket's worktree is torn down (`[worktree] teardown`, then removal). A failing step
+  keeps the worktree and records `TeardownFailed`; the merge stands.
 - A gate badge (gated paths on any carried Ticket) must be approved first with `ApproveMergeGate`, recorded on the timeline. The approval covers the paths seen then; a rework that adds a gated path needs a new one.
 - GitHub branch protection is the real guard. If GitHub refuses, `Event::MergeRefused` and a `MergeRefused` timeline entry carry its words on the Review card and each Ticket; no phase, issue or record changes.
 - After a merge the Review card and every carried Ticket move to Shipped, the Ticket issues are closed (`GitHub::close_issue`; a close that fails is queued as `Write::CloseIssue` and sent by the next sync), and Spec rollups follow.
@@ -383,6 +467,7 @@ value is a plain config error naming the setting. `AutopilotTick { repo }` does 
 
 One pass does, in this order, only what agents and the board may already do:
 
+- update the pull request of a rework the founder has sent to Review again;
 - open the draft pull request for a Ticket the founder has sent to Review (`OpenPullRequest`; the group rules of the
   pull request section apply, so it waits for the other Tickets of the group to reach Review);
 - Proving cards: when the current build has not been proved yet (the last move into Proving is newer than the last
@@ -456,3 +541,16 @@ repeat old ones, and `Engine::needs_you_events()` returns those not yet announce
 shell's `publish` forwards every event on `run-event` and raises a native macOS notification for `needs_you` through
 `tauri-plugin-notification` (capability `notification:default`). Unverified: that macOS shows the notification from an
 unsigned dev build and that the user has granted permission.
+
+## Build skill and rebuilds
+
+`[agent] build_skill = "plugin:skill"` in `factory.toml` makes every new build start with that
+slash command (it must be installed on the machine running the board). A resumed run does not
+repeat it. A Proving failure that sends a card back resumes the build with the failure text
+(`prepare_rebuild`), until the retry limit; Autopilot does the same on its ticks.
+
+## Base branch
+
+The worktree adapter fetches `origin/<base_branch>` and starts cards and base checkouts from it,
+so an unpulled local branch does not make them stale. A local branch that only adds unpushed
+commits is used as it is; with no `origin` (or offline) the repo's own refs are used.

@@ -5,7 +5,7 @@ A desktop board where a founder captures work, approves a plan, and lets agents 
 ## Language
 
 **Card**:
-The board's view of one GitHub issue. A card is never a separate record that can drift from the issue.
+One piece of work on the board, from a Source or captured on the board. Where a Source owns a fact about it, the Card shows that fact and keeps no copy of its own.
 _Avoid_: Task, item
 
 **Idea**:
@@ -24,12 +24,36 @@ _Avoid_: PR card
 A parent issue whose child issues are Tickets. Shown as a progress rollup, not as a card in a column.
 _Avoid_: Epic, project
 
+**Spec run**:
+Building a Spec's Tickets as one piece of work, in the order their GitHub blocked-by links give, ending in one pull request.
+_Avoid_: Batch, sprint
+
+**Workflow**:
+The shareable description of how a Card gets from captured to shipped: which phases it passes through, what runs in each and where the founder is asked.
+_Avoid_: Pipeline, process, flow
+
+**Step type**:
+One of the kinds of work a Workflow's phases are built from: agent run, checks and proof, approval or deliver.
+_Avoid_: Node, action
+
+**Source**:
+A system Cards come from and report back to, such as GitHub or dpaperwork.
+_Avoid_: Integration, tracker
+
+**Deliver**:
+Work leaving the board after a person approves it: a merged pull request, a sent report, a published page. Never done by an agent.
+_Avoid_: Ship (the phase a delivered Card ends in is Shipped), deploy
+
+**Later**:
+The status of a Card its owner has decided not to work on yet. Nothing starts it, and what it blocks waits.
+_Avoid_: Backlog, snoozed
+
 **Phase**:
 The column a card is in. Resting (only the founder moves it), working (an agent runs a skill) or terminal (finished).
 _Avoid_: Stage, lane
 
 **Status**:
-A card's condition inside its phase: idle, running, needs you, failed or blocked. Separate from the phase.
+A card's condition inside its phase: idle, running, needs you, failed, blocked or later. Separate from the phase.
 _Avoid_: State
 
 **Gate**:

@@ -31,6 +31,8 @@ interface UiState {
   setSheetOpen: (open: boolean) => void;
   connectOpen: boolean;
   setConnectOpen: (open: boolean) => void;
+  configOpen: boolean;
+  setConfigOpen: (open: boolean) => void;
   activityOpen: boolean;
   toggleActivity: () => void;
   sidebarCollapsed: boolean;
@@ -72,6 +74,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const queue = useRef<number[]>([]);
   const focused = useRef<number | null>(null);
@@ -175,6 +178,8 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setSheetOpen,
       connectOpen,
       setConnectOpen,
+      configOpen,
+      setConfigOpen,
       activityOpen: activity === "open",
       toggleActivity,
       sidebarCollapsed: sidebar === "collapsed",
@@ -183,7 +188,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setFocusedId,
       setQueue,
     }),
-    [paletteOpen, sheetOpen, connectOpen, activity, toggleActivity, sidebar, toggleSidebar, focusedId, setQueue],
+    [paletteOpen, sheetOpen, connectOpen, configOpen, activity, toggleActivity, sidebar, toggleSidebar, focusedId, setQueue],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

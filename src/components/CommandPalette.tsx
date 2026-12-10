@@ -1,9 +1,10 @@
 import { useState } from "react";
-import {
+import { FileCog,
   Activity,
   Bot,
   ChartColumnBig,
   Columns3,
+  Download,
   Hammer,
   Inbox,
   Keyboard,
@@ -12,6 +13,7 @@ import {
   Palette,
   Play,
   Plug,
+  RefreshCw,
   Repeat2,
   Rows3,
   type LucideIcon,
@@ -32,6 +34,7 @@ import { useAutopilot } from "@/lib/autopilot";
 import { PHASE_LABEL, useBoard } from "@/lib/board";
 import { useDensity } from "@/lib/prefs";
 import { navigate, openCard, type View } from "@/lib/route";
+import { setImportPanelOpen, syncNow } from "@/lib/syncStatus";
 import { useTheme } from "@/lib/theme";
 import { focusCapture, useUi } from "@/lib/ui";
 
@@ -45,7 +48,7 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
 
 /** Cmd+K: search cards by number or title, jump to views, run quick actions. */
 export function CommandPalette() {
-  const { paletteOpen, setPaletteOpen, setConnectOpen, setSheetOpen, toggleActivity } = useUi();
+  const { paletteOpen, setPaletteOpen, setConnectOpen, setConfigOpen, setSheetOpen, toggleActivity } = useUi();
   const { cards, capture } = useBoard();
   const actions = useActions();
   const pilot = useAutopilot();
@@ -135,6 +138,18 @@ export function CommandPalette() {
           <CommandItem value="connect repo" onSelect={done(() => setConnectOpen(true))}>
             <Plug aria-hidden />
             Connect repo
+          </CommandItem>
+          <CommandItem value="edit project file factory.toml settings checks agent" onSelect={done(() => setConfigOpen(true))}>
+            <FileCog aria-hidden />
+            Edit project file
+          </CommandItem>
+          <CommandItem value="choose which github issues to import filter labels" onSelect={done(() => setImportPanelOpen(true))}>
+            <Download aria-hidden />
+            Choose which issues to import
+          </CommandItem>
+          <CommandItem value="sync now github pull" onSelect={done(() => void syncNow())}>
+            <RefreshCw aria-hidden />
+            Sync now
           </CommandItem>
           <CommandItem value="toggle theme light dark system" onSelect={done(theme.next)}>
             <Palette aria-hidden />

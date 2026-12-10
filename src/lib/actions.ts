@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { useBoard } from "@/lib/board";
-import { engine, type CriterionState, type GateDecision } from "@/lib/engine";
+import { engine, type CriterionState, type GateDecision, type ProofKind } from "@/lib/engine";
 import { repoForRun } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
 
@@ -131,13 +131,54 @@ export function useActions() {
         if (!repo) return false;
         return attempt(() => engine.planCard(card, repo), { title: `Planning started for #${card}` }, `Could not start planning for #${card}`, "Try again.");
       },
+      approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
+        attempt(() => engine.approveAsWritten(card, proofKinds), { title: `#${card} is Ready`, description: "It is built from the ticket as written." }, `Could not approve #${card}`, "Try again, or plan it."),
+      /** One after the other, so Ready keeps the order given. A refusal does not stop the rest. */
+      approveManyAsWritten: async (cards: number[]) => {
+        const failed: string[] = [];
+        for (const card of cards) {
+          try {
+            await engine.approveAsWritten(card, []);
+          } catch (e) {
+            failed.push(`#${card}: ${message(e)}`);
+          }
+        }
+        const done = cards.length - failed.length;
+        if (done > 0) toast.success(`${done} ${done === 1 ? "ticket is" : "tickets are"} Ready`, { description: "Each is built from the ticket as written." });
+        if (failed.length > 0) toast.error(`Could not approve ${failed.length}`, { description: failed.join(" ") });
+        await refresh(true);
+        return failed.length === 0;
+      },
+      requestChanges: (card: number, note: string) =>
+        attempt(() => engine.requestChanges(card, note), { title: "Sent back to Building", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
+      setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
+        attempt(() => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for #${card}` }, `Could not set the cap for #${card}`, "Use numbers above zero."),
       runProving: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
         return attempt(() => engine.runProving(card, repo), { title: `Proving started for #${card}` }, `Could not start proving for #${card}`, "Try again.");
       },
-      promote: (card: number, criteria: string[]) =>
-        attempt(() => engine.promoteToTicket(card, criteria), { title: `#${card} promoted to a ticket`, description: `${criteria.length} criteria. It is in Planning.` }, `Could not promote #${card}`, "Your criteria are still in the box; try again."),
+      promote: async (card: number, criteria: string[]) => {
+        const ok = await attempt(
+          () => engine.promoteToTicket(card, criteria),
+          { title: `#${card} promoted to a ticket`, description: "It is in Planning." },
+          `Could not promote #${card}`,
+          "Your criteria are still in the box; try again.",
+        );
+        if (!ok) return false;
+        // Drafting a plan is not a founder gate (approving it is), so start it straight away.
+        // Without a local repo folder the agent has nowhere to run: say so and leave the card in Planning.
+        const repo = repoForRun();
+        if (!repo) {
+          toast.message(`#${card} is waiting for a plan`, {
+            description: "Connect the repo's local folder, then press Draft a plan on the card.",
+            action: { label: "Connect a repo", onClick: () => setConnectOpen(true) },
+          });
+          return true;
+        }
+        await attempt(() => engine.planCard(card, repo), { title: `Drafting a plan for #${card}`, description: "It appears under Needs you when ready." }, `Could not start the plan for #${card}`, "Open the card and press Draft a plan.");
+        return true;
+      },
       comment: (card: number, text: string) =>
         attempt(() => engine.addComment(card, text), { title: "Comment sent", description: "The agent gets it on its next run." }, "Could not send the comment", "Your text is still in the box; try again."),
       setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
@@ -149,6 +190,6 @@ export function useActions() {
       shipRetro: (retro: number, project: string) =>
         attempt(() => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not ship the changes", "Try again."),
     }),
-    [attempt, needRepo, refresh],
+    [attempt, needRepo, refresh, setConnectOpen],
   );
 }

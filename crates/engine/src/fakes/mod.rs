@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
-    AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
-    CommandOutput, RunOutcome, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+    BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
+    filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
@@ -222,6 +222,12 @@ struct FakeWorktreeState {
     commits: Option<(String, String)>,
     capture_error: Option<String>,
     base_capture_error: Option<String>,
+    /// What `branch_state` reports; `None` means clean, one commit ahead.
+    branch_state: Option<BranchState>,
+    merge_conflict: Option<String>,
+    merged: Vec<(String, String)>,
+    checkouts: Vec<String>,
+    checkouts_made: usize,
 }
 
 struct ScriptedMeasure {
@@ -297,6 +303,23 @@ impl FakeWorktrees {
             used: 0,
         });
     }
+    /// Set what `branch_state` reports: uncommitted files and commits beyond the base.
+    pub fn set_branch_state(&self, uncommitted: &[&str], commits_ahead: u32) {
+        self.inner.lock().unwrap().branch_state =
+            Some(BranchState { uncommitted: uncommitted.iter().map(|f| f.to_string()).collect(), commits_ahead });
+    }
+    /// Make merging this branch fail as a conflict would.
+    pub fn conflict_on(&self, branch: &str) {
+        self.inner.lock().unwrap().merge_conflict = Some(branch.into());
+    }
+    /// Branches merged into worktrees, as (worktree, branch).
+    pub fn merged(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().merged.clone()
+    }
+    /// Read-only base checkouts that exist now.
+    pub fn checkouts(&self) -> Vec<String> {
+        self.inner.lock().unwrap().checkouts.clone()
+    }
     /// Set the commits `commit_ids` reports: base branch tip, card head.
     pub fn set_commits(&self, base: &str, head: &str) {
         self.inner.lock().unwrap().commits = Some((base.into(), head.into()));
@@ -356,6 +379,15 @@ impl Worktrees for FakeWorktrees {
             None => CommandOutput { success: true, output: "ok".into() },
         })
     }
+    fn run_on_clean_base(
+        &self,
+        worktree: &str,
+        base: &str,
+        command: &str,
+        env: &[(String, String)],
+    ) -> Result<CommandOutput, EngineError> {
+        self.run_on_base(worktree, base, &[], command, env)
+    }
     fn run_on_base(
         &self,
         worktree: &str,
@@ -393,6 +425,28 @@ impl Worktrees for FakeWorktrees {
             runs.push(Self::measured(&mut s, measure, true).unwrap_or(CommandOutput { success: true, output: "ok".into() }));
         }
         Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
+    }
+    fn branch_state(&self, _worktree: &str, _base: &str) -> Result<BranchState, EngineError> {
+        let s = self.inner.lock().unwrap();
+        Ok(s.branch_state.clone().unwrap_or(BranchState { uncommitted: vec![], commits_ahead: 1 }))
+    }
+    fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if s.merge_conflict.as_deref() == Some(branch) {
+            return Err(EngineError::Invalid(format!("{branch} conflicts with this branch, so nothing was merged")));
+        }
+        s.merged.push((worktree.into(), branch.into()));
+        Ok(())
+    }
+    fn checkout_base(&self, _repo: &str, base: &str) -> Result<String, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        s.checkouts_made += 1;
+        let path = format!("/fake/checkouts/{base}-{}", s.checkouts_made);
+        s.checkouts.push(path.clone());
+        Ok(path)
+    }
+    fn remove_checkout(&self, _repo: &str, path: &str) {
+        self.inner.lock().unwrap().checkouts.retain(|p| p != path);
     }
     fn commit_ids(&self, _worktree: &str, _base: &str) -> Result<(String, String), EngineError> {
         Ok(self.inner.lock().unwrap().commits.clone().unwrap_or(("aaaaaaa".into(), "bbbbbbb".into())))
@@ -448,6 +502,12 @@ struct FakeRepo {
     fail_push: bool,
     merge_refusal: Option<String>,
     fail_close: bool,
+    /// Numbers handed out before any repo is connected (the real adapter's counter file).
+    local_counter: CardId,
+    local_numbers: bool,
+    repos: Vec<RepoSummary>,
+    repo_listing_failure: Option<String>,
+    pr_comments: Vec<(u64, PrComment)>,
 }
 
 /// A pull request as the fake GitHub holds it.
@@ -488,12 +548,22 @@ impl Default for FakeGitHub {
                 fail_push: false,
                 merge_refusal: None,
                 fail_close: false,
+                local_counter: 0,
+                local_numbers: false,
+                repos: vec![],
+                repo_listing_failure: None,
+                pr_comments: vec![],
             }),
         }
     }
 }
 
 impl FakeGitHub {
+    /// Before a repo is connected, `create_issue` hands out numbers from a local counter
+    /// without filing anything, as the real adapter does (its `issue-counter` file).
+    pub fn local_issue_numbers(&self, on: bool) {
+        self.inner.lock().unwrap().local_numbers = on;
+    }
     pub fn sign_out(&self) {
         self.inner.lock().unwrap().signed_in = false;
     }
@@ -521,6 +591,20 @@ impl FakeGitHub {
     /// Closing an issue fails from now on (GitHub did not answer), while everything else works.
     pub fn fail_close(&self, fail: bool) {
         self.inner.lock().unwrap().fail_close = fail;
+    }
+    /// Someone comments on a pull request; `trusted` means they can write to the repo.
+    pub fn comment_on_pr(&self, number: u64, author: &str, text: &str, trusted: bool) {
+        let mut r = self.inner.lock().unwrap();
+        let id = format!("c{}", r.pr_comments.len() + 1);
+        r.pr_comments.push((number, PrComment { id, author: author.into(), text: text.into(), trusted, path: None }));
+    }
+    /// The repos the founder can see on GitHub, in the order GitHub lists them.
+    pub fn set_repos(&self, repos: Vec<RepoSummary>) {
+        self.inner.lock().unwrap().repos = repos;
+    }
+    /// Listing repos fails with this message (a rate limit, no answer) until cleared.
+    pub fn fail_repo_listing(&self, message: Option<&str>) {
+        self.inner.lock().unwrap().repo_listing_failure = message.map(String::from);
     }
     /// Pushes the board made: worktree and branch, in order.
     pub fn pushes(&self) -> Vec<(String, String)> {
@@ -606,6 +690,19 @@ impl FakeGitHub {
 }
 
 impl GitHub for FakeGitHub {
+    fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError> {
+        let r = self.inner.lock().unwrap();
+        if !r.signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        if let Some(m) = &r.repo_listing_failure {
+            return Err(EngineError::GitHub(m.clone()));
+        }
+        Ok(filter_repos(r.repos.clone(), query))
+    }
+    fn cli_login(&self) -> Option<String> {
+        self.inner.lock().unwrap().signed_in.then(|| "gh-user".to_string())
+    }
     fn connect(&self, repo: &str) -> Result<(), EngineError> {
         let mut r = self.inner.lock().unwrap();
         if !r.signed_in {
@@ -615,6 +712,13 @@ impl GitHub for FakeGitHub {
         Ok(())
     }
     fn create_issue(&self, title: &str) -> Result<CardId, EngineError> {
+        {
+            let mut r = self.inner.lock().unwrap();
+            if r.connected.is_none() && r.local_numbers {
+                r.local_counter += 1;
+                return Ok(r.local_counter);
+            }
+        }
         Ok(self.file_issue(title, "", &[]))
     }
     fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError> {
@@ -739,6 +843,10 @@ impl GitHub for FakeGitHub {
         pr.draft = false;
         pr.merge_method = Some(method.as_str().to_string());
         Ok(())
+    }
+    fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError> {
+        let r = self.inner.lock().unwrap();
+        Ok(r.pr_comments.iter().filter(|(n, _)| *n == number).map(|(_, c)| c.clone()).collect())
     }
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
         if self.inner.lock().unwrap().fail_close {
@@ -888,6 +996,8 @@ pub struct Fakes {
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
     pub worktrees: Arc<FakeWorktrees>,
+    pub auth: Arc<FakeGitHubAuth>,
+    pub tokens: Arc<InMemoryTokenStore>,
 }
 
 impl Fakes {
@@ -899,6 +1009,8 @@ impl Fakes {
             proof: Arc::default(),
             repo: Arc::default(),
             worktrees: Arc::default(),
+            auth: Arc::default(),
+            tokens: Arc::default(),
         }
     }
 
@@ -911,6 +1023,9 @@ impl Fakes {
             proof: self.proof.clone(),
             repo: self.repo.clone(),
             worktrees: self.worktrees.clone(),
+            auth: self.auth.clone(),
+            tokens: self.tokens.clone(),
+            env_client_id: None,
         }
     }
 }
@@ -918,5 +1033,109 @@ impl Fakes {
 impl Default for Fakes {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The token the fake sign-in hands out. Tests search for it in state, events and errors.
+pub const FAKE_OAUTH_TOKEN: &str = "gho_fake-oauth-token-for-tests";
+
+/// A scriptable OAuth Device Flow. Polls answer from the script in order; the last answer
+/// repeats. Records every client id it was asked with, and never touches a network.
+pub struct FakeGitHubAuth {
+    inner: Mutex<FakeAuth>,
+}
+
+struct FakeAuth {
+    device: DeviceCode,
+    script: std::collections::VecDeque<TokenPoll>,
+    login: String,
+    fail_request: Option<String>,
+    requests: Vec<(String, String)>,
+    polls: usize,
+}
+
+impl Default for FakeGitHubAuth {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(FakeAuth {
+                device: DeviceCode {
+                    user_code: "WDJB-MJHT".into(),
+                    verification_uri: "https://example.test/login/device".into(),
+                    device_code: "fake-device-code".into(),
+                    interval: 5,
+                    expires_in: 900,
+                },
+                script: [TokenPoll::Token(FAKE_OAUTH_TOKEN.into())].into(),
+                login: "octocat".into(),
+                fail_request: None,
+                requests: vec![],
+                polls: 0,
+            }),
+        }
+    }
+}
+
+impl FakeGitHubAuth {
+    /// What the next polls answer, in order.
+    pub fn script(&self, polls: Vec<TokenPoll>) {
+        self.inner.lock().unwrap().script = polls.into();
+    }
+    pub fn fail_request(&self, message: &str) {
+        self.inner.lock().unwrap().fail_request = Some(message.to_string());
+    }
+    /// The (client id, scope) of every device-code request.
+    pub fn requests(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().requests.clone()
+    }
+    pub fn polls(&self) -> usize {
+        self.inner.lock().unwrap().polls
+    }
+}
+
+impl GitHubAuth for FakeGitHubAuth {
+    fn request_device_code(&self, client_id: &str, scope: &str) -> Result<DeviceCode, EngineError> {
+        let mut a = self.inner.lock().unwrap();
+        if let Some(m) = &a.fail_request {
+            return Err(EngineError::GitHub(m.clone()));
+        }
+        a.requests.push((client_id.to_string(), scope.to_string()));
+        Ok(a.device.clone())
+    }
+    fn poll_token(&self, _client_id: &str, device_code: &str) -> Result<TokenPoll, EngineError> {
+        let mut a = self.inner.lock().unwrap();
+        if device_code != a.device.device_code {
+            return Err(EngineError::GitHub("unknown device code".into()));
+        }
+        a.polls += 1;
+        Ok(if a.script.len() > 1 { a.script.pop_front().unwrap() } else { a.script[0].clone() })
+    }
+    fn user_login(&self, _token: &str) -> Result<String, EngineError> {
+        Ok(self.inner.lock().unwrap().login.clone())
+    }
+}
+
+/// An in-memory token store. `peek` lets a test see what a real store would hold.
+#[derive(Default)]
+pub struct InMemoryTokenStore {
+    inner: Mutex<Option<StoredToken>>,
+}
+
+impl InMemoryTokenStore {
+    pub fn peek(&self) -> Option<StoredToken> {
+        self.inner.lock().unwrap().clone()
+    }
+}
+
+impl TokenStore for InMemoryTokenStore {
+    fn get(&self) -> Result<Option<StoredToken>, EngineError> {
+        Ok(self.inner.lock().unwrap().clone())
+    }
+    fn set(&self, token: &StoredToken) -> Result<(), EngineError> {
+        *self.inner.lock().unwrap() = Some(token.clone());
+        Ok(())
+    }
+    fn clear(&self) -> Result<(), EngineError> {
+        *self.inner.lock().unwrap() = None;
+        Ok(())
     }
 }
