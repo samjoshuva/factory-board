@@ -33,6 +33,11 @@ pub struct Placement {
     /// missing here is then read from the Project when a run needs it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pinned_skills: crate::skills::SkillTexts,
+    /// The Project's skills were read when the card started, so a skill absent from
+    /// `pinned_skills` was missing or invalid then and later edits never reach this card; it
+    /// offers the newer version instead. False for older boards, which read it from the Project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skills_read: bool,
 }
 
 /// What a card is doing in its phase, by step type. These are the roles the board's behaviour
@@ -462,6 +467,7 @@ impl Engine {
         if let Some(p) = next.placements.get_mut(&card) {
             p.pinned = Some(current);
             p.pinned_skills = current_skills;
+            p.skills_read = next.workflow_skills.contains_key(&name);
         }
         next.put_card(card, &dest);
         let (from, to) = (found.phase.clone(), dest.phase.clone());
@@ -494,7 +500,6 @@ impl Engine {
                         .workflows
                         .iter()
                         .map(|(name, w)| (name.clone(), self.current_skill_texts(repo, w)))
-                        .filter(|(_, texts)| !texts.is_empty())
                         .collect();
                 }
             }
@@ -526,13 +531,17 @@ impl Engine {
                 .get(&card.id)
                 .filter(|p| p.workflow == workflow)
                 .filter(|p| p.pinned.as_ref().is_some_and(|w| workflow::holds_floor(&workflow, w)));
-            let (pinned, pinned_skills) = if card.phase.is_inbox() {
-                (None, Default::default())
+            let (pinned, pinned_skills, skills_read) = if card.phase.is_inbox() {
+                (None, Default::default(), false)
             } else if let Some(p) = kept {
-                (p.pinned.clone(), p.pinned_skills.clone())
+                (p.pinned.clone(), p.pinned_skills.clone(), p.skills_read)
             } else {
                 // First time out of the Inbox: take the current version, skills included.
-                (state.workflows.get(&workflow).cloned(), state.workflow_skills.get(&workflow).cloned().unwrap_or_default())
+                (
+                    state.workflows.get(&workflow).cloned(),
+                    state.workflow_skills.get(&workflow).cloned().unwrap_or_default(),
+                    state.workflow_skills.contains_key(&workflow),
+                )
             };
             let step = pinned
                 .as_ref()
@@ -542,7 +551,7 @@ impl Engine {
                 .filter(|_| !card.phase.is_inbox() && !card.phase.is_done());
             placed.insert(
                 card.id,
-                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting, pinned, pinned_skills },
+                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting, pinned, pinned_skills, skills_read },
             );
         }
         state.placements = placed;

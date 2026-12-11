@@ -21,6 +21,8 @@ pub struct Skill {
     pub description: String,
     /// The whole `SKILL.md`, as written.
     pub content: String,
+    /// The instructions after the front matter, for showing the skill without parsing it.
+    pub body: String,
     /// Other files in the folder, copied with the skill.
     pub files: Vec<String>,
     /// What is wrong with it, in words that never repeat the content.
@@ -126,7 +128,10 @@ fn credential_kind(line: &str) -> Option<&'static str> {
             let v = value.trim().trim_matches(|c| c == '"' || c == '\'' || c == '`' || c == ',').to_string();
             let vl = v.to_ascii_lowercase();
             let placeholder = v.starts_with(['$', '<', '{', '%', '[']) || ["your", "example", "xxx", "changeme", "placeholder", "..."].iter().any(|p| vl.contains(p));
+            // A reference to a value (process.env.X1, os.getenv(KEY), a::b) is code, not the secret.
+            let expression = v.contains(['.', '(', ')']) || v.contains("::") || v.contains("->");
             if v.len() >= 12
+                && !expression
                 && !v.contains(char::is_whitespace)
                 && v.chars().any(|c| c.is_ascii_digit())
                 && v.chars().any(|c| c.is_ascii_alphabetic())
@@ -180,8 +185,8 @@ impl Engine {
             let used_by = usage.iter().filter(|(s, _)| *s == name).map(|(_, p)| p.clone()).collect();
             out.push(match text {
                 Some(content) => {
-                    let (_, description, _) = split(&content);
-                    Skill { name, description: description.unwrap_or_default(), problems: problems_of(&content), content, files, used_by }
+                    let (_, description, body) = split(&content);
+                    Skill { name, description: description.unwrap_or_default(), body, problems: problems_of(&content), content, files, used_by }
                 }
                 None => Skill {
                     name,
@@ -265,7 +270,8 @@ impl Engine {
 
     /// The same, for a Card: its Workflow version's skill names and text when it has started, so
     /// an edit made since changes nothing for it; the Project's current skills in the Inbox. A
-    /// skill the version never held (it was missing then) is read from the Project and checked.
+    /// skill the version never held (it was missing or invalid then) refuses the run, and the
+    /// Card offers the newer version; it is never read from the Project afterwards.
     /// Returns the names the run was given with the text.
     pub(crate) fn skills_brief_for_card(
         &self,
@@ -282,18 +288,29 @@ impl Engine {
             .unwrap_or_else(|| current_names.to_vec());
         let none = SkillTexts::new();
         let kept = placement.map(|p| &p.pinned_skills).unwrap_or(&none);
-        let brief = self.skills_brief_from(repo, phase, &names, kept)?;
+        let brief = self.skills_brief_from(repo, phase, &names, kept, placement.is_some_and(|p| p.skills_read))?;
         Ok((names, brief))
     }
 
     /// The text a run is given for these skills: each SKILL.md in full, and where its supporting
     /// files are, from `kept` when it holds the skill and else from the Project. Refused, naming
     /// the skill, when any is missing or invalid.
-    fn skills_brief_from(&self, repo: &str, phase: &str, names: &[String], kept: &SkillTexts) -> Result<String, EngineError> {
+    fn skills_brief_from(&self, repo: &str, phase: &str, names: &[String], kept: &SkillTexts, started: bool) -> Result<String, EngineError> {
         if names.is_empty() {
             return Ok(String::new());
         }
         let missing: Vec<String> = names.iter().filter(|n| !kept.contains_key(*n)).cloned().collect();
+        if started && !missing.is_empty() {
+            let list = missing.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
+            let mut why = self.skill_blockers(repo, &missing);
+            if why.is_empty() {
+                why.push("it was not usable when this card started.".into());
+            }
+            return Err(EngineError::Invalid(format!(
+                "the phase \"{phase}\" cannot run: the skill(s) {list} were missing or invalid when this card started, so it does not take later edits. Fix: move the card to the newer version of its workflow, which holds the current text. {}",
+                why.join(" ")
+            )));
+        }
         let blockers = self.skill_blockers(repo, &missing);
         if !blockers.is_empty() {
             return Err(EngineError::Invalid(format!("the phase \"{phase}\" cannot run: {}", blockers.join(" "))));

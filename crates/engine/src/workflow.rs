@@ -164,7 +164,8 @@ pub enum StepType {
 pub struct WorkflowPhase {
     pub name: String,
     pub step: StepType,
-    /// Agent: the skill or slash command the run starts with.
+    /// Agent: the skill or slash command the run starts with. Not a Project skill, so it is neither
+    /// checked nor pinned; moving it over to `skills` is ticket #90.
     pub skill: Option<String>,
     /// Agent: skills of the Project (`.claude/skills/<name>`) whose full text the run is given.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

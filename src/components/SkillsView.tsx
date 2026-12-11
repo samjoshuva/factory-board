@@ -29,7 +29,6 @@ const STARTER = (name: string) =>
   `---\nname: ${name || "my-skill"}\ndescription: Say when an agent should use this skill\n---\n\n# ${name || "My skill"}\n\nWrite the instructions here.\n`;
 
 /** Everything after the front matter, for the formatted view. */
-const bodyOf = (content: string) => content.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 
 /** The Project's skills: a list, each shown formatted, with create, edit, delete and open in my editor. */
 export function SkillsView() {
@@ -246,7 +245,7 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
       ) : (
         <div className="rounded-lg border bg-card p-4">
           {skill.description && <p className="mb-3 text-sm text-muted-foreground">{skill.description}</p>}
-          <Markdown text={bodyOf(skill.content)} />
+          <Markdown text={skill.body} />
         </div>
       )}
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>

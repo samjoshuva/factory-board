@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 import { TemplatePicker } from "@/components/TemplatePicker";
+import { cn } from "@/lib/utils";
 import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type Skill, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 const NONE = "__none";
@@ -31,7 +32,7 @@ function TextField({ label, value, onCommit, multiline }: { label: string; value
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <Label className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{label}</Label>
+      <Label className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{label}</Label>
       {children}
     </div>
   );
@@ -203,7 +204,7 @@ function SkillsField({ phase: p, skills, onChange }: { phase: PhaseSummary; skil
             return (
               <li key={name} className="flex items-center gap-2">
                 <Checkbox id={id} checked={chosen.includes(name)} onCheckedChange={(v) => toggle(name, v === true)} />
-                <Label htmlFor={id} className={`font-mono text-sm ${absent ? "text-status-danger-fg" : ""}`}>
+                <Label htmlFor={id} className={cn("font-mono text-sm", absent && "text-status-danger-fg")}>
                   {name}
                 </Label>
                 {absent && <span className="text-xs text-status-danger-fg">not in this Project</span>}
@@ -276,7 +277,7 @@ function PhaseRow({
           <GripVertical className="size-4" />
         </span>
         <span className="w-5 shrink-0 font-mono text-xs text-muted-foreground">{index + 1}</span>
-        <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</span>
+        <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{STEP_LABEL[p.step]}</span>
         <span className="ml-auto flex items-center">
           <IconButton dense label="Move up" accessibleName={`Move ${p.name} up`} disabled={index === 0} onClick={() => onMove(index - 1)}>
             <ArrowUp className="size-4" />
