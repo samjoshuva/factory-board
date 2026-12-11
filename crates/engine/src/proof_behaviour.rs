@@ -36,7 +36,7 @@ fn cannot_start(name: &str, e: EngineError, files: Vec<String>) -> Result<ProofO
 }
 
 /// Wrap one file name for the shell: single quotes, with any quote inside closed and escaped.
-fn shell_quote(file: &str) -> String {
+pub(crate) fn shell_quote(file: &str) -> String {
     format!("'{}'", file.replace('\'', "'\\''"))
 }
 

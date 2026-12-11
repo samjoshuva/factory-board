@@ -1,6 +1,8 @@
 //! Adapter traits the engine depends on. Real implementations live in the shell
 //! (or later crates); `fakes` holds the in-memory ones used by tests.
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::MergeMethod;
 use crate::gates::{Gate, GatePolicy};
 use crate::{BoardState, CardId, EngineError, IssueState};
@@ -211,6 +213,56 @@ pub trait Worktrees: Send + Sync {
         shot: &ScreenshotRequest,
         env: &CommandEnv,
     ) -> Result<Vec<u8>, EngineError>;
+    /// Start `serve` (sandboxed like any project command) in the card's worktree, or in a
+    /// throwaway checkout of `base_branch`, wait until `ready_url` answers, call `run` with the
+    /// folder it runs in, then stop it, on every path. A server that never answers within
+    /// `timeout_secs`, or that cannot start, is `EngineError::Environment`. `run`'s own error is
+    /// returned as it is.
+    #[allow(clippy::too_many_arguments)]
+    fn with_served_app(
+        &self,
+        worktree: &str,
+        base_branch: Option<&str>,
+        serve: &str,
+        ready_url: &str,
+        timeout_secs: u64,
+        env: &CommandEnv,
+        run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError>;
+}
+
+/// The board's own headless browser. It runs outside the sandbox and opens only the pages on
+/// this machine that a recipe names.
+pub trait Browser: Send + Sync {
+    fn status(&self) -> BrowserStatus;
+    /// Sign in (the requests, in order, cookies kept), open `url` at the viewport and theme and
+    /// return a PNG. A browser that is not installed is `EngineError::Environment`.
+    fn capture(&self, shot: &BrowserShot) -> Result<Vec<u8>, EngineError>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserStatus {
+    pub installed: bool,
+    pub version: Option<String>,
+    pub path: Option<String>,
+}
+
+/// One page for the browser to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserShot {
+    pub url: String,
+    /// Width x height, such as `390x844`.
+    pub viewport: String,
+    pub theme: String,
+    pub login: Vec<LoginRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRequest {
+    pub method: String,
+    pub url: String,
+    /// JSON text.
+    pub body: Option<String>,
 }
 
 /// The folders a Project without Git gives its Cards. Each Card works in a folder of its own,

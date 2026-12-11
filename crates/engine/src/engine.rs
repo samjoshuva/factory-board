@@ -24,6 +24,8 @@ pub struct Ports {
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
     pub worktrees: Arc<dyn Worktrees>,
+    /// The board's own headless browser (UI proof without a capture command).
+    pub browser: Arc<dyn crate::ports::Browser>,
     /// The folders a Project without Git gives its Cards.
     pub folders: Arc<dyn crate::ports::CardFolders>,
     /// GitHub OAuth Device Flow (Sign in with GitHub).

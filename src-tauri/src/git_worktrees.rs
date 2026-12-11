@@ -210,6 +210,88 @@ fn shell(dir: &str, command: &str, env: &CommandEnv) -> Result<std::process::Out
     files.command(dir, command, env).output().map_err(failed)
 }
 
+/// Whether anything answers HTTP at `url` (any status counts: the app is up).
+fn answers(url: &str) -> bool {
+    match ureq::get(url).timeout(std::time::Duration::from_secs(2)).call() {
+        Ok(_) | Err(ureq::Error::Status(..)) => true,
+        Err(_) => false,
+    }
+}
+
+/// Stop a server and everything it started: the whole process group, whatever state it is in.
+struct ServerGroup(std::process::Child);
+
+impl Drop for ServerGroup {
+    fn drop(&mut self) {
+        let _ = Command::new("kill").args(["-KILL", &format!("-{}", self.0.id())]).output();
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Start `serve` in `dir` (sandboxed like any command, in its own process group), wait for
+/// `ready_url`, call `run`, and stop the group on every path.
+fn serve_and_run(
+    dir: &str,
+    serve: &str,
+    ready_url: &str,
+    timeout_secs: u64,
+    env: &CommandEnv,
+    run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    use std::os::unix::process::CommandExt;
+    let log_path = std::env::temp_dir().join(format!("factory-board-serve-{}-{}.log", std::process::id(), nanos()));
+    let log = std::fs::File::create(&log_path).map_err(|e| err(format!("could not keep the server's output: {e}")))?;
+    let log_err = log.try_clone().map_err(|e| err(format!("could not keep the server's output: {e}")))?;
+    let failed = |e: std::io::Error| EngineError::Environment(format!("could not start `{serve}`: {e}."));
+    // Held until the server is stopped: it removes the sandbox's files when dropped.
+    let files;
+    let mut process = match env.sandbox_for(serve) {
+        None => {
+            let mut p = in_env("sh", dir, env);
+            p.arg("-c").arg(serve);
+            p
+        }
+        Some(sandbox) => {
+            files = SandboxFiles::new(dir, sandbox)?;
+            files.command(dir, serve, env)
+        }
+    };
+    process.stdout(log).stderr(log_err).process_group(0);
+    let mut child = ServerGroup(process.spawn().map_err(failed)?);
+    let tail = || {
+        let text = std::fs::read_to_string(&log_path).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        lines[lines.len().saturating_sub(3)..].iter().map(|l| l.trim().chars().take(240).collect::<String>()).collect::<Vec<_>>().join(" | ")
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    let result = loop {
+        if answers(ready_url) {
+            break run(dir);
+        }
+        match child.0.try_wait() {
+            Ok(Some(status)) => {
+                break Err(EngineError::Environment(format!(
+                    "`{serve}` ended ({status}) before {ready_url} answered: {}. Fix: make `serve` start the app and keep it running.",
+                    tail()
+                )))
+            }
+            Ok(None) => {}
+            Err(e) => break Err(failed(e)),
+        }
+        if std::time::Instant::now() >= deadline {
+            break Err(EngineError::Environment(format!(
+                "{ready_url} did not answer within {timeout_secs} seconds after `{serve}`: {}. Fix: check that `serve` starts the app and that `ready_url` is the address it listens on, or raise `ready_timeout_secs`.",
+                tail()
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    };
+    drop(child);
+    let _ = std::fs::remove_file(&log_path);
+    result
+}
+
 /// Run `sh -c` in a folder and return what it printed, whether it passed or not.
 fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
     let out = shell(dir, command, env)?;
@@ -460,6 +542,26 @@ impl Worktrees for GitWorktrees {
         result
     }
 
+    fn with_served_app(
+        &self,
+        worktree: &str,
+        base_branch: Option<&str>,
+        serve: &str,
+        ready_url: &str,
+        timeout_secs: u64,
+        env: &CommandEnv,
+        run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        match base_branch {
+            None => serve_and_run(worktree, serve, ready_url, timeout_secs, env, run),
+            Some(base) => {
+                let base = BaseCheckout::new(worktree, base, "serve")?;
+                base.borrow_modules();
+                serve_and_run(&base.dir(), serve, ready_url, timeout_secs, env, run)
+            }
+        }
+    }
+
     fn remove(&self, repo: &str, worktree: &str) -> Result<(), EngineError> {
         let out = git(repo, &["worktree", "remove", "--force", worktree])?;
         if out.status.success() || !Path::new(worktree).exists() {
@@ -477,6 +579,27 @@ mod tests {
 
     fn test_env() -> CommandEnv {
         CommandEnv { inherit: vec!["PATH".into(), "HOME".into()], ..Default::default() }
+    }
+
+    #[test]
+    fn a_served_app_is_waited_for_used_and_always_stopped() {
+        let dir = std::env::temp_dir().join(format!("fb-serve-{}", nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        let port = 20000 + (nanos() % 20000) as u16;
+        let url = format!("http://127.0.0.1:{port}/");
+        let mut seen = false;
+        serve_and_run(d, &format!("python3 -m http.server {port} --bind 127.0.0.1"), &url, 20, &test_env(), &mut |_| {
+            seen = answers(&url);
+            Err(err("run failed"))
+        })
+        .unwrap_err();
+        assert!(seen, "the server answered while run was called");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!answers(&url), "the server was stopped even though run failed");
+        let e = serve_and_run(d, "sleep 30", "http://127.0.0.1:1/", 1, &test_env(), &mut |_| Ok(())).unwrap_err();
+        assert!(matches!(e, EngineError::Environment(_)) && e.to_string().contains("Fix:"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Needs the real `sandbox-runtime`: `FACTORY_BOARD_SRT=<path to srt> cargo test -- --ignored`.

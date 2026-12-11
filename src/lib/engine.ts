@@ -1068,6 +1068,29 @@ export interface RepoLabel {
   count: number;
 }
 
+/** The board's own browser for screenshots (Chrome for Testing, downloaded once into the app data folder). */
+export interface BrowserInfo {
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+  installing: boolean;
+  /** Why the last download failed, if it did. */
+  error: string | null;
+}
+
+export const browser = {
+  status: (): Promise<BrowserInfo> => (mock ? mock.browser.status() : invoke<BrowserInfo>("browser_status")),
+  /** Start the one-time download in the background; `onBrowserStatus` hears when it ends. */
+  install: (): Promise<BrowserInfo> => (mock ? mock.browser.install() : invoke<BrowserInfo>("install_browser")),
+};
+
+/** Subscribe to `browser-status` pushes (the download ended). Returns an unsubscribe. */
+export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
+  if (mock) return mock.browser.onStatus(cb);
+  const pending = listen<BrowserInfo>("browser-status", (e) => cb(e.payload));
+  return () => void pending.then((off) => off());
+}
+
 export const repoSync = {
   status: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("sync_status")),
   /** One pull now. Resolves with how it went; a failure is in `status.last_result`, not a rejection. */

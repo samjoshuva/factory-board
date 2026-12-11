@@ -276,6 +276,7 @@ struct FakeWorktreeState {
     measures: Vec<ScriptedMeasure>,
     commits: Option<(String, String)>,
     capture_error: Option<String>,
+    never_ready: bool,
     capture_environment_error: Option<String>,
     base_capture_error: Option<String>,
     /// What `branch_state` reports; `None` means clean, one commit ahead.
@@ -412,6 +413,10 @@ impl FakeWorktrees {
     /// Set the commits `commit_ids` reports: base branch tip, card head.
     pub fn set_commits(&self, base: &str, head: &str) {
         self.inner.lock().unwrap().commits = Some((base.into(), head.into()));
+    }
+    /// Make a served app never answer its ready URL.
+    pub fn never_ready(&self) {
+        self.inner.lock().unwrap().never_ready = true;
     }
     /// Make every screenshot capture fail with this output.
     pub fn fail_capture(&self, why: &str) {
@@ -572,9 +577,92 @@ impl Worktrees for FakeWorktrees {
         png.extend(format!("{}/{}/{}", base.unwrap_or("worktree"), shot.scenario, shot.theme).bytes());
         Ok(png)
     }
+    fn with_served_app(
+        &self,
+        worktree: &str,
+        base: Option<&str>,
+        serve: &str,
+        ready_url: &str,
+        _timeout_secs: u64,
+        _env: &CommandEnv,
+        run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
+        let never = {
+            let mut s = self.inner.lock().unwrap();
+            s.commands.push(format!("{worktree} serve{place}: {serve} until {ready_url}"));
+            s.never_ready
+        };
+        let result = if never {
+            Err(EngineError::Environment(format!("{ready_url} did not answer in time. Fix: check that `serve` starts the app and that `ready_url` is the address it listens on.")))
+        } else {
+            run(worktree)
+        };
+        self.inner.lock().unwrap().commands.push(format!("{worktree} stop serve"));
+        result
+    }
     fn remove(&self, _repo: &str, worktree: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().worktrees.retain(|w| w != worktree);
         Ok(())
+    }
+}
+
+/// A fake browser: records what it was asked to open and returns a PNG.
+#[derive(Default)]
+pub struct FakeBrowser {
+    inner: Mutex<FakeBrowserState>,
+}
+
+#[derive(Default)]
+struct FakeBrowserState {
+    missing: bool,
+    error: Option<String>,
+    shots: Vec<String>,
+    logins: Vec<String>,
+}
+
+impl FakeBrowser {
+    /// Behave as a browser that was never downloaded.
+    pub fn uninstall(&self) {
+        self.inner.lock().unwrap().missing = true;
+    }
+    pub fn fail(&self, why: &str) {
+        self.inner.lock().unwrap().error = Some(why.into());
+    }
+    /// Each page opened: `<url> <theme> <viewport>`.
+    pub fn shots(&self) -> Vec<String> {
+        self.inner.lock().unwrap().shots.clone()
+    }
+    /// Each login request sent: `<method> <url> <body>`.
+    pub fn logins(&self) -> Vec<String> {
+        self.inner.lock().unwrap().logins.clone()
+    }
+}
+
+impl crate::ports::Browser for FakeBrowser {
+    fn status(&self) -> crate::ports::BrowserStatus {
+        let missing = self.inner.lock().unwrap().missing;
+        crate::ports::BrowserStatus {
+            installed: !missing,
+            version: (!missing).then(|| "fake".to_string()),
+            path: (!missing).then(|| "/fake/chrome".to_string()),
+        }
+    }
+    fn capture(&self, shot: &crate::ports::BrowserShot) -> Result<Vec<u8>, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if s.missing {
+            return Err(EngineError::Environment("the browser is not installed.".into()));
+        }
+        for r in &shot.login {
+            s.logins.push(format!("{} {} {}", r.method, r.url, r.body.clone().unwrap_or_default()));
+        }
+        s.shots.push(format!("{} {} {}", shot.url, shot.theme, shot.viewport));
+        if let Some(why) = s.error.clone() {
+            return Err(EngineError::Invalid(why));
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(format!("browser {} {}", shot.url, shot.theme).bytes());
+        Ok(png)
     }
 }
 
@@ -1251,6 +1339,7 @@ pub struct Fakes {
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
     pub worktrees: Arc<FakeWorktrees>,
+    pub browser: Arc<FakeBrowser>,
     pub auth: Arc<FakeGitHubAuth>,
     pub tokens: Arc<InMemoryTokenStore>,
     pub secrets: Arc<InMemorySecretStore>,
@@ -1266,6 +1355,7 @@ impl Fakes {
             proof: Arc::default(),
             repo: Arc::default(),
             worktrees: Arc::default(),
+            browser: Arc::default(),
             auth: Arc::default(),
             tokens: Arc::default(),
             secrets: Arc::default(),
@@ -1281,6 +1371,7 @@ impl Fakes {
             proof: self.proof.clone(),
             repo: self.repo.clone(),
             worktrees: self.worktrees.clone(),
+            browser: self.browser.clone(),
             folders: self.folders.clone(),
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),

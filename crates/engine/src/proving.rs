@@ -42,6 +42,7 @@ pub struct ProofContext<'a> {
     /// Files changed on the card's branch since it left the base branch.
     pub changed_files: &'a [String],
     pub worktrees: &'a dyn Worktrees,
+    pub browser: &'a dyn crate::ports::Browser,
     /// This run's slice of the proof folder. Write originals here; keep the returned links.
     pub folder: &'a RunFolder,
 }
@@ -82,6 +83,7 @@ pub struct PreparedProving {
     criteria: Vec<CriterionPlan>,
     runners: Vec<Arc<dyn ProofRunner>>,
     worktrees: Arc<dyn Worktrees>,
+    browser: Arc<dyn crate::ports::Browser>,
     folder: RunFolder,
     store: Arc<dyn ProofFolder>,
     /// Run the project's `[[checks]]` and the plan's Proof (the phase says so).
@@ -318,6 +320,7 @@ impl PreparedProving {
             database: &self.database,
             changed_files: &changed,
             worktrees: self.worktrees.as_ref(),
+            browser: self.browser.as_ref(),
             folder: &self.folder,
         };
         let mut items = vec![];
@@ -466,6 +469,7 @@ impl Engine {
             criteria,
             runners: self.proof_runners.clone(),
             worktrees: self.ports.worktrees.clone(),
+            browser: self.ports.browser.clone(),
             folder: RunFolder::new(self.ports.proof.clone(), card, number),
             store: self.ports.proof.clone(),
             project_checks,

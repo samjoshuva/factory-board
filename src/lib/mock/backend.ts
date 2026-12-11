@@ -1839,8 +1839,30 @@ export function createMock() {
         return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
       }));
 
+  // The browser the demo "downloads": two seconds, then installed.
+  let browserInfo = { installed: false, version: null as string | null, path: null as string | null, installing: false, error: null as string | null };
+  const browserListeners = new Set<(s: typeof browserInfo) => void>();
+  const browser = {
+    status: async () => delay({ ...browserInfo }, 10),
+    install: async () => {
+      if (!browserInfo.installing) {
+        browserInfo = { ...browserInfo, installing: true, error: null };
+        setTimeout(() => {
+          browserInfo = { installed: true, version: "131.0.6778.85", path: "~/Library/Application Support/factory-board/browser/131.0.6778.85/chrome", installing: false, error: null };
+          browserListeners.forEach((f) => f({ ...browserInfo }));
+        }, 2000);
+      }
+      return { ...browserInfo };
+    },
+    onStatus: (cb: (s: typeof browserInfo) => void) => {
+      browserListeners.add(cb);
+      return () => void browserListeners.delete(cb);
+    },
+  };
+
   return {
     engine,
+    browser,
     sync,
     githubAuth,
     repos,
