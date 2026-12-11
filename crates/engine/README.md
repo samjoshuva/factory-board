@@ -316,7 +316,8 @@ idle Review cards also show in the Morning review (`in_review`). Tests: `tests/m
 
 ## Card page: criteria, timeline and comments
 
-`engine.card_page(card)` returns the card, its numbered criteria (read from the issue body's
+`engine.card_page(card)` returns the card, its issue text (`body`) and `issue_url` once it has an
+issue, its numbered criteria (read from the issue body's
 "Acceptance criteria" list, numbered or checkbox; state `pending`/`proved`/`unproved`/
 `not_applicable` plus an evidence link, set by `SetCriterion`), the timeline, and for a Review
 card the Tickets it carries (`CarryTickets`, which makes the card a `CardKind::Review`). The

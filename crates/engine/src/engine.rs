@@ -356,6 +356,13 @@ impl Engine {
             .unwrap_or_default();
         Ok(CardPage {
             card: c.clone(),
+            body: body.to_string(),
+            issue_url: match &self.state.github.repo {
+                Some(repo) if card < crate::LOCAL_ID_BASE && self.state.github.issues.contains_key(&card) => {
+                    Some(format!("https://github.com/{repo}/issues/{card}"))
+                }
+                _ => None,
+            },
             criteria,
             timeline: self.state.timelines.get(&card).cloned().unwrap_or_default(),
             pending_comments: self.pending_comments(card),

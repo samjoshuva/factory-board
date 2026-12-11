@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { GateNotice } from "@/components/Decisions";
+import { IssueText } from "@/components/IssueText";
 import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanPanel } from "@/components/PlanPanel";
 import { ProofReview } from "@/components/ProofReview";
@@ -578,6 +579,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <PhaseProofPanel page={page} />
         <WaitPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
+        <IssueText key={card.id} body={page.body} />
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />
         {card.kind === "review" && <ProofReview page={page} onOpenCard={onOpenCard} />}
@@ -680,6 +682,11 @@ export function CardDialog() {
                       </span>
                     )}
                   </>
+                )}
+                {page?.issue_url && (
+                  <a href={page.issue_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md py-1 text-xs underline underline-offset-4">
+                    GitHub issue <ExternalLink className="size-3" aria-hidden />
+                  </a>
                 )}
                 <IconButton
                   label="Copy link"

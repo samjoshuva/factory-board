@@ -707,6 +707,12 @@ pub struct CardPage {
     pub gated_paths: Vec<GatedPath>,
     /// The card's plan, once one has been drafted.
     pub plan: Option<Plan>,
+    /// The issue's text as the board holds it; empty when the card has no issue yet.
+    #[serde(default)]
+    pub body: String,
+    /// The card's issue on GitHub, once it has one.
+    #[serde(default)]
+    pub issue_url: Option<String>,
     /// Where the card's own agent run stands, once it has had one.
     #[serde(default)]
     pub run: Option<RunSummary>,

@@ -476,6 +476,9 @@ export interface RunSummary {
 
 export interface CardPage {
   card: Card;
+  /** The issue's text; empty when the card has no issue yet. */
+  body: string;
+  issue_url: string | null;
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];

@@ -93,6 +93,29 @@ fn an_issue_labelled_inbox_becomes_an_idea_and_the_label_is_removed() {
 }
 
 #[test]
+fn a_card_page_carries_its_issue_text_and_link() {
+    let (fakes, mut engine) = connected();
+    let n = fakes.github.file_issue("From my phone", "The header wraps on a narrow screen.", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+
+    let page = engine.card_page(n).unwrap();
+
+    assert_eq!(page.body, "The header wraps on a narrow screen.");
+    assert_eq!(page.issue_url.as_deref(), Some(format!("https://github.com/{REPO}/issues/{n}").as_str()));
+}
+
+#[test]
+fn a_card_without_an_issue_has_no_text_and_no_link() {
+    let mut engine = Engine::new(Fakes::new().ports(1)).unwrap();
+    engine.dispatch(Command::CaptureIdea { title: "Dark mode".into() }).unwrap();
+    let id = engine.state().cards[0].id;
+
+    let page = engine.card_page(id).unwrap();
+
+    assert_eq!((page.body.as_str(), page.issue_url), ("", None));
+}
+
+#[test]
 fn issues_without_the_inbox_label_are_not_imported() {
     let (fakes, mut engine) = connected();
     fakes.github.file_issue("Not an idea", "", &["bug"]);

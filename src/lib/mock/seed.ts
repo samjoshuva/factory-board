@@ -43,6 +43,8 @@ export interface Rec {
   versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
+  /** The issue's text, for the demo. */
+  body?: string;
   /** The card's agent run, for the demo's resume and restart. */
   run?: RunSummary | null;
 }
@@ -128,6 +130,7 @@ export function seedBoard(now: number): Seed {
   );
   recs.push(
     rec(card(5, "ticket", "planning", "needs_you", "Connect-repo step with a draft preview", ago(6)), {
+      body: "Setting up a project means writing factory.toml by hand, and people stop there.\n\nAdd a Connect step after the welcome screen. The founder types the folder, sees a draft of the file with notes on what was guessed, and nothing is written until they approve.\n\nOut of scope:\n- cloning a repo from the app\n- editing the draft in place",
       parent: 3,
       criteria: [
         crit(1, "The step shows the drafted project file before anything is written"),
@@ -213,6 +216,7 @@ export function seedBoard(now: number): Seed {
   );
   recs.push(
     rec(card(8, "ticket", "building", "needs_you", "Add a rate limit to the webhook endpoint", ago(2, 1)), {
+      body: "One noisy key can slow every other webhook.\n\nLimit each key to 60 requests a minute and answer 429 above that. Say so in the README.",
       parent: 19,
       criteria: [crit(1, "More than 60 requests a minute from one key get a 429"), crit(2, "The limit is documented in the README")],
       plan: {
@@ -587,6 +591,8 @@ export function seedBoard(now: number): Seed {
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
+    body: r.body ?? "",
+    issue_url: r.card.id > 0 && r.card.kind !== "review" ? `https://github.com/acme/factory-demo/issues/${r.card.id}` : null,
     criteria: r.criteria,
     timeline: r.timeline,
     pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),
