@@ -266,7 +266,11 @@ fn a_card_the_founder_moves_back_is_reworked_by_the_same_worker_before_it_moves_
 }
 
 fn ready_issue(fakes: &Fakes, id: u64, body: &str) {
-    card(id, Phase::inbox(), CardKind::Idea, body, fakes);
+    ready_issue_of(fakes, id, body, CardKind::Ticket);
+}
+
+fn ready_issue_of(fakes: &Fakes, id: u64, body: &str, kind: CardKind) {
+    card(id, Phase::inbox(), kind, body, fakes);
     fakes.store.saved.lock().unwrap().github.issue_labels.insert(id, vec!["ready-for-agent".into()]);
 }
 
@@ -285,6 +289,19 @@ fn a_ready_for_agent_issue_is_built_as_written_when_the_project_file_says_so() {
     assert_eq!(fakes.github.pull_requests().len(), 1);
     assert_eq!(at(&engine, 3), (Phase::new("Review"), Status::Idle));
     assert!(engine.timeline(3).iter().any(|e| e.text.contains("ready-for-agent")));
+}
+
+#[test]
+fn an_idea_is_never_started_as_written_even_when_labelled_ready() {
+    let fakes = Fakes::new();
+    ready_issue_of(&fakes, 3, BODY, CardKind::Idea);
+    let mut engine = engine_on(&fakes, &toml(1, BUILD_READY));
+    orch(&fakes, vec![Attempt::board("start_worker", json!({"card": 3, "brief": "Build it."}))]);
+
+    wake(&mut engine);
+
+    assert_eq!((at(&engine, 3), runs_of(&fakes, 3)), ((Phase::inbox(), Status::Idle), 0));
+    assert!(!refusals(&engine, 3, "start_worker").is_empty());
 }
 
 #[test]

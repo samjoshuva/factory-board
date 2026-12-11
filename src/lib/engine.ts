@@ -535,6 +535,10 @@ export interface CardPage {
   pending_comments: TimelineEntry[];
   /** Questions asked on this card, oldest first. */
   questions: Question[];
+  /** Of those, the ones waiting for your answer. */
+  questions_for_founder: Question[];
+  /** The rest worth reading: answered ones, and a Worker's not yet passed on to you. */
+  questions_earlier: Question[];
   carries: Card[];
   pending_approval: PendingApproval | null;
   gated_paths: GatedPath[];

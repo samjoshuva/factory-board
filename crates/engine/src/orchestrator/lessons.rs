@@ -59,6 +59,7 @@ impl Engine {
         if !running {
             return Err(format!("card #{behind} is not running, so there is nothing to wait for. Start card #{id} instead."));
         }
+        next.orchestrator.held_back.insert(id, behind);
         self.record(
             next,
             id,

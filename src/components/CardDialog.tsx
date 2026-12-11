@@ -710,7 +710,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <WaitPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         <ActionError cardId={card.id} />
-        <QuestionsPanel questions={page.questions} />
+        <QuestionsPanel mine={page.questions_for_founder} others={page.questions_earlier} />
         <IssueText key={card.id} body={page.body} />
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

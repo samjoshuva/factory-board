@@ -103,10 +103,11 @@ impl Engine {
         self.state.orchestrator.questions.iter().filter(|q| q.card == card).cloned().collect()
     }
 
-    /// True when something has happened the Orchestrator should hear about and no turn is running.
+    /// True when something has happened the Orchestrator should hear about, no turn is running and
+    /// the last one did not fail (a failing agent is woken by the founder, not in a loop).
     pub fn orchestrator_wanted(&self) -> bool {
         let o = &self.state.orchestrator;
-        o.enabled && !o.working && !o.wakes.is_empty()
+        o.enabled && !o.working && o.failure.is_none() && !o.wakes.is_empty()
     }
 
     pub(crate) fn wake_for(&self, next: &mut BoardState, text: String, founder: bool) {
