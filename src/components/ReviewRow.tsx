@@ -4,6 +4,8 @@ import { ArrowDown, ArrowUp, FolderDown, GitMerge, GripVertical, Hand } from "lu
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { GATE_LABEL } from "@/components/ApprovalPanel";
+import { RowEvidence } from "@/components/RowEvidence";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
 import { GateNotice, MergeConfirm, NoteDecision, SaveToFolderConfirm, SendAnywayConfirm } from "@/components/Decisions";
@@ -31,21 +33,12 @@ const ACTIONS_WIDTH: Record<BandKey, string> = {
   running: "md:w-[4.5rem]",
 };
 
-const GATE_WORD: Record<string, string> = {
-  plan_approval: "Plan approval",
-  migration_or_auth: "Migration or auth change",
-  rule_change: "Change to the board's rules",
-  pull_request_ready: "PR ready for review",
-  release: "Release",
-  outward_action: "Outward action",
-};
-
 /** One line saying why the card is here, from its page. */
 function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | null {
   if (!page) return null;
   if (page.pending_approval) {
-    const gate = page.pending_approval.gate ? `${GATE_WORD[page.pending_approval.gate]}: ` : "";
-    return `Approval pending. ${gate}${page.pending_approval.action}`;
+    const gate = page.pending_approval.gate ? `: ${GATE_LABEL[page.pending_approval.gate].toLowerCase()}` : "";
+    return `The agent stopped for your approval${gate}.`;
   }
   if (page.plan?.state === "proposed" && stage === "planning") return "Plan waiting for your approval.";
   if (page.task) return page.task.instructions || `A task for you in ${page.task.phase}.`;
@@ -82,13 +75,13 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (page.pending_approval) {
     return (
       <>
-        <Button size="sm" disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_once" }))}>
+        <Button size="sm" aria-label={`Approve once for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_once" }))}>
           Approve once
         </Button>
         <Button size="sm" variant="outline" aria-label={`Approve #${card.id} for this card`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_for_card" }))}>
           For this card
         </Button>
-        <Button size="sm" variant="outline" onClick={onDeny}>
+        <Button size="sm" variant="outline" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
           Deny with a note
         </Button>
       </>
@@ -97,10 +90,10 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (page.plan?.state === "proposed" && stage === "planning") {
     return (
       <>
-        <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
-          Approve plan
+        <Button size="sm" aria-label={page.plan.split?.length ? `Create these tickets for #${card.id}` : `Approve plan for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
+          {page.plan.split?.length ? "Create these tickets" : "Approve plan"}
         </Button>
-        <Button size="sm" variant="outline" onClick={onDeny}>
+        <Button size="sm" variant="outline" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
           Deny with a note
         </Button>
       </>
@@ -108,14 +101,14 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (page.task) {
     return (
-      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.completeTask(card.id))}>
+      <Button size="sm" aria-label={`Mark done, #${card.id}`} disabled={busy} onClick={() => void run(() => actions.completeTask(card.id))}>
         Mark done
       </Button>
     );
   }
   if (card.kind === "retro" && card.status === "needs_you") {
     return (
-      <Button size="sm" onClick={() => openCard(card.id)}>
+      <Button size="sm" aria-label={`Review proposals on #${card.id}`} onClick={() => openCard(card.id)}>
         Review proposals
       </Button>
     );
@@ -124,7 +117,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
     return (
       <>
-        <Button size="sm" disabled={busy} onClick={() => (unproved.length > 0 ? setSendOpen(true) : void run(() => actions.sendToReview(card.id, false)))}>
+        <Button size="sm" aria-label={`${unproved.length > 0 ? "Send to review anyway" : "Send to review"}, #${card.id}`} disabled={busy} onClick={() => (unproved.length > 0 ? setSendOpen(true) : void run(() => actions.sendToReview(card.id, false)))}>
           {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
         </Button>
         <SendAnywayConfirm open={sendOpen} onOpenChange={setSendOpen} cardId={card.id} unproved={unproved} />
@@ -133,7 +126,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (stage === "proving" && card.status === "failed") {
     return (
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
+      <Button size="sm" variant="outline" aria-label={`Run proving again on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
         Run proving again
       </Button>
     );
@@ -141,7 +134,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (card.kind === "review" && stage === "review" && page.pull_request) {
     const gated = page.gated_paths.length > 0 && !page.merge_gate_approved;
     return gated ? (
-      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+      <Button size="sm" aria-label={`Approve gated paths on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
         Approve gated paths
       </Button>
     ) : (
@@ -157,7 +150,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (stage === "review" && !page.pull_request && page.gated_paths.length > 0 && !page.merge_gate_approved) {
     // A folder save or a delivery's commands wait for the same approval as a merge.
     return (
-      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+      <Button size="sm" aria-label={`Approve gated paths on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
         Approve gated paths
       </Button>
     );
@@ -180,7 +173,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (card.status === "failed" && stage === "planning") {
     return (
-      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
+      <Button size="sm" aria-label={`Plan again, #${card.id}`} disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
         Plan again
       </Button>
     );
@@ -254,7 +247,11 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
           variant="ghost"
           onClick={() => openCard(card.id)}
           aria-label={`Open #${card.id}: ${card.title}`}
-          className="h-auto min-w-0 flex-1 basis-[22rem] justify-start gap-3 rounded-md p-0 text-left font-normal hover:bg-transparent hover:underline"
+          className={cn(
+            "h-auto min-w-0 flex-1 justify-start gap-3 rounded-md p-0 text-left font-normal hover:bg-transparent hover:underline",
+            // A decision row keeps its title readable: its buttons wrap below before it is cut short.
+            band === "needs_you" ? "basis-[34rem]" : "basis-[22rem]",
+          )}
         >
           <CardNumber id={card.id} className="w-9 shrink-0" />
           {!compact && <KindChip kind={card.kind} className="w-[4.5rem] shrink-0 justify-center" />}
@@ -272,7 +269,7 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
           {page && decides && <Decisions card={card} page={page} onDeny={() => setDenying(true)} />}
           {band === "running" && stage === "building" && <StopRunButton cardId={card.id} />}
           {inboxIdea && (
-            <Button size="sm" variant="outline" onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
+            <Button size="sm" variant="outline" aria-label={`Promote to ticket, #${card.id}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
               Promote to ticket
             </Button>
           )}
@@ -288,6 +285,7 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
           )}
         </div>
       </div>
+      {page && decides && <RowEvidence card={card} page={page} stage={stage} />}
       {denying && page && (
         <div className="px-3 pb-3 pl-[3.75rem]">
           <NoteDecision

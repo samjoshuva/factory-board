@@ -5,7 +5,7 @@ import { NoteDecision } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import type { Gate, PendingApproval } from "@/lib/engine";
 
-const GATE_LABEL: Record<Gate, string> = {
+export const GATE_LABEL: Record<Gate, string> = {
   plan_approval: "Plan approval",
   migration_or_auth: "Migration or auth change",
   rule_change: "Change to the board's rules",

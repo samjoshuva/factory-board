@@ -8,7 +8,7 @@ import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import type { CardPage as Page, ProofKind } from "@/lib/engine";
 
-const PROOF_LABEL: Record<ProofKind, string> = {
+export const PROOF_LABEL: Record<ProofKind, string> = {
   ui: "UI",
   performance: "Performance",
   behaviour_or_data: "Behaviour or data",
