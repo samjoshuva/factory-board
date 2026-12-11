@@ -778,6 +778,8 @@ impl Engine {
                 next.pending_configs.retain(|d| d.repo != repo);
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
+            Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
+            Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
                 if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {
@@ -888,6 +890,7 @@ impl Engine {
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::SetOrchestratorAgent { agent } => self.set_orchestrator_agent(next, &agent),
+            Command::SetOrchestratorLimit { cents } => self.set_orchestrator_limit(next, cents.map(|c| c as f64 / 100.0)),
             Command::SetOrchestratorModel { agent, model } => self.set_orchestrator_model(next, &agent, &model),
             Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),

@@ -12,6 +12,7 @@ import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
 import { SyncBanner } from "@/components/SyncBanner";
 import { SpecsView } from "@/components/SpecsView";
+import { SkillsView } from "@/components/SkillsView";
 import { WorkflowProblem } from "@/components/WorkflowProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -63,6 +64,7 @@ function Shell() {
           {view === "specs" && <SpecsView />}
           {view === "activity" && <ActivityView />}
           {view === "retro" && <RetroView />}
+          {view === "skills" && <SkillsView />}
         </main>
         {activityOpen && <RunActivity />}
       </div>

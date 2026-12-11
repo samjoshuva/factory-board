@@ -186,3 +186,21 @@ pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factor
 pub fn secrets(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::SecretStatus> {
     engine.lock().secrets(folder.trim())
 }
+
+/// The Project's skills (folders with a SKILL.md), each with its problems and the phases using it.
+#[tauri::command(async)]
+pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::Skill>, String> {
+    engine.lock().skills(folder.trim()).map_err(|e| e.to_string())
+}
+
+/// Open a skill's folder in the machine's file manager or default editor. The engine names the
+/// folder, so only a skill folder of the project can be opened.
+#[tauri::command(async)]
+pub fn open_skill_folder(engine: State<AppEngine>, folder: String, name: String) -> Result<(), String> {
+    let path = engine.lock().skill_folder(folder.trim(), &name).map_err(|e| e.to_string())?;
+    let status = std::process::Command::new("open").arg(&path).status().map_err(|e| format!("could not open the folder ({e})"))?;
+    if !status.success() {
+        return Err("the folder did not open".into());
+    }
+    Ok(())
+}

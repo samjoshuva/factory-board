@@ -251,6 +251,21 @@ come with it, and a command whose job starts a service or uses a CI expression i
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
 
+## Skills
+
+A skill is a folder `.claude/skills/<name>/` with a `SKILL.md` (front matter `name` and `description`, then the
+instructions), read and written through the `RepoFiles` adapter (`list_dirs` and `remove_dir` were added to it), so a
+Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with `fakes.repo`).
+
+- `engine.skills(repo) -> Vec<Skill>`: name, description, whole content, supporting files, `problems` and `used_by`
+  (the `workflow / phase` entries whose `skill` names it). Problems: folder without SKILL.md, no name, no description,
+  empty content, credential-like content. A problem never repeats the text it found, only the line number and kind.
+- `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
+- `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
+  changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.
+- `DeleteSkill { repo, name, even_if_used }` removes the folder; refused while a phase uses it, naming the phases, unless
+  `even_if_used`. Event `SkillDeleted`.
+
 ## Agent runs
 
 `StartRun { card, repo, prompt }`, `ResumeRun { card, repo }` and `TeardownRun { card, repo }`
@@ -859,3 +874,7 @@ phase and exact command, so an import never inherits an approval, not even one l
 ## Orchestrator settings
 
 `OrchestratorState.settings` holds the Orchestrator's agent and a model per agent (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent` and `Command::SetOrchestratorModel`, which are not board tools, so no agent can change them. The Workers' model still comes from the project file. A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the UI holds no model list. A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.
+
+## Orchestrator status and spending limit
+
+`Engine::orchestrator_status()` reads the Orchestrator as working, waiting or stopped (`StatusKind`), with the reason when stopped (off, a failed turn, or the daily limit) and its own spend today and in all. `orchestrator_view()` is the state plus that status, which is what the shell sends to the UI. Its spend is kept in `OrchestratorState` (`spend_day`, `spend_today_usd`, `spend_total_usd`), added from each turn's reported cost in `finish_turn`; Worker spend stays on the runs. `Command::SetOrchestratorLimit { cents }` sets `settings.daily_limit_usd` (`None` removes it); like the agent and model it is not a board tool. A turn may spend at most what is left of the day (it lowers `max_budget_usd`). When spend today reaches the limit, `finish_turn` adds `Event::OrchestratorLimitReached`, `prepare_turn` refuses with the reason and the status is stopped. The day is UTC and is read from the clock, so the next day it runs again with nothing to reset. Tests: `tests/orchestrator_settings.rs`.

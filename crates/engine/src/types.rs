@@ -1113,6 +1113,8 @@ pub enum Command {
     SetOrchestratorAgent { agent: String },
     /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
     SetOrchestratorModel { agent: String, model: String },
+    /// What its own turns may cost per day; `None` removes the limit. The founder's only.
+    SetOrchestratorLimit { cents: Option<u64> },
     /// One Orchestrator turn, blocking.
     WakeOrchestrator { repo: String },
     /// Put a card in or out of Later. Only its owner does this.
@@ -1228,6 +1230,14 @@ pub enum Command {
     /// when it does not parse or the board cannot run it, when the name is taken, or when a label
     /// is in use (unless `without_labels`). Its commands stay unapproved: nothing runs on import.
     ImportWorkflow { repo: String, text: String, name: Option<String>, without_labels: bool },
+    /// Create or edit a skill of the project: the folder `.claude/skills/<name>` with its
+    /// `SKILL.md`. `previous` is the text the person opened (`None` when creating): creating never
+    /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
+    /// invalid name, empty content and credential-like content (the message never repeats it).
+    SaveSkill { repo: String, name: String, text: String, previous: Option<String> },
+    /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
+    /// `even_if_used`.
+    DeleteSkill { repo: String, name: String, even_if_used: bool },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -1317,6 +1327,8 @@ pub enum Event {
     OrchestratorSettingsChanged,
     ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
     OrchestratorTurnEnded { failure: Option<String> },
+    /// Its spend today reached the daily limit; it runs again tomorrow.
+    OrchestratorLimitReached { message: String },
     CardCaptured { card: Card },
     RepoConnected { repo: String },
     FolderConnected { folder: String, git: bool },
@@ -1334,6 +1346,9 @@ pub enum Event {
     SecretRemoved { name: String },
     /// A shared Workflow was added to the project's `workflow.toml`.
     WorkflowImported { repo: String, workflow: String },
+    /// A skill was created or edited in the project's `.claude/skills`.
+    SkillSaved { repo: String, name: String },
+    SkillDeleted { repo: String, name: String },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1442,6 +1457,8 @@ impl Command {
             | Command::SetSecret { repo, .. }
             | Command::RemoveSecret { repo, .. }
             | Command::ImportWorkflow { repo, .. }
+            | Command::SaveSkill { repo, .. }
+            | Command::DeleteSkill { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }

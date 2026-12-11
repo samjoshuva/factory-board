@@ -209,6 +209,22 @@ export interface WorkflowImportPreview {
   problems: string[];
 }
 
+/** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
+export interface Skill {
+  /** The folder name. */
+  name: string;
+  /** From the front matter; empty when missing. */
+  description: string;
+  /** The whole SKILL.md as written. */
+  content: string;
+  /** Other files in the folder, copied with the skill. */
+  files: string[];
+  /** What is wrong with it, in words that never repeat the content. */
+  problems: string[];
+  /** The phases that name it, as `workflow / phase`. */
+  used_by: string[];
+}
+
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
 export interface ConfigFile {
   text: string;
@@ -717,6 +733,16 @@ const tauriEngine = {
   /** Add a shared Workflow to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
   importWorkflow: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
     invoke("dispatch", { command: { type: "import_workflow", repo, text, name, without_labels: withoutLabels } }),
+  /** The Project's skills, each with its problems and the phases using it. */
+  skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
+  /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */
+  saveSkill: (repo: string, name: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_skill", repo, name, text, previous } }),
+  /** Delete a skill's folder. Rejects naming the phases that use it unless `evenIfUsed`. */
+  deleteSkill: (repo: string, name: string, evenIfUsed: boolean) =>
+    invoke("dispatch", { command: { type: "delete_skill", repo, name, even_if_used: evenIfUsed } }),
+  /** Open a skill's folder in the machine's editor or file manager. */
+  openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
@@ -824,6 +850,8 @@ export interface OrchestratorSettings {
   agent: string;
   /** The model chosen for each agent by id. No entry: that agent's default. */
   models: Record<string, string>;
+  /** What its own turns may cost per day (UTC), in dollars. Null: no limit. */
+  daily_limit_usd: number | null;
 }
 
 /** An agent the Orchestrator can run on, as the adapter reports it. */
@@ -836,6 +864,17 @@ export interface AgentChoice {
   signed_in: boolean;
 }
 
+/** Working, waiting for something to wake it, or stopped. */
+export interface OrchestratorStatus {
+  state: "working" | "waiting" | "stopped";
+  /** Why it is stopped and what to do. */
+  reason: string | null;
+  /** Its own spend today, apart from the Workers'. */
+  spend_today_usd: number;
+  spend_total_usd: number;
+  daily_limit_usd: number | null;
+}
+
 /** The Orchestrator's switch and how its last turn went. */
 export interface OrchestratorState {
   /** The agent and model chosen in Settings. App-level; no agent can change it. */
@@ -846,6 +885,7 @@ export interface OrchestratorState {
   /** Why the last turn failed and what to do. */
   failure: string | null;
   last_turn_at: number | null;
+  status: OrchestratorStatus;
 }
 
 export const orchestrator = {
@@ -858,6 +898,13 @@ export const orchestrator = {
   setAgent: async (agent: string): Promise<OrchestratorState> => {
     if (mock) return mock.orchestrator.setAgent(agent);
     await invoke("dispatch", { command: { type: "set_orchestrator_agent", agent } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** Dollars per day for its own turns; null removes the limit. Reaching it stops it until tomorrow. */
+  setLimit: async (usd: number | null): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setLimit(usd);
+    const cents = usd === null ? null : Math.round(usd * 100);
+    await invoke("dispatch", { command: { type: "set_orchestrator_limit", cents } });
     return invoke<OrchestratorState>("orchestrator_status");
   },
   /** An empty model means the agent's own default. */
