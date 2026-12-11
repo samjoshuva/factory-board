@@ -145,7 +145,8 @@ cards are placed, so an old version cannot loosen the safety floor. The version 
 phases name: `BoardState.workflow_skills` holds the current text per Workflow, and a Card copies it into
 `Placement.pinned_skills` when it leaves the Inbox. A run (and a planning run) is given the Card's copy through
 `skills_brief_for_card`, so editing or deleting a skill changes nothing for a started Card; a skill the copy never held
-(missing then) is read from the Project and checked. `WorkflowUpdate.changed_skills` names skills that differ, and
+(missing or invalid then) refuses the run and the Card offers the newer version; it is never read live. The old single
+`skill = "x"` on a phase stays a slash command the run starts with: it is not pinned or checked, and moving it to `skills` is #90. `WorkflowUpdate.changed_skills` names skills that differ, and
 `UseCurrentWorkflow` moves the copy too. Orchestrator instructions will join `pinned_skills` the same way. Tests:
 `tests/pinning.rs`, `tests/skill_pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.

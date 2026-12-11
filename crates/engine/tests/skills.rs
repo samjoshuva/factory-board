@@ -164,3 +164,20 @@ fn the_folder_to_open_in_an_editor_is_the_skills_folder() {
     assert!(engine.skill_folder(REPO, "nope").unwrap_err().to_string().contains("Fix"));
     assert!(engine.skill_folder(REPO, "../x").is_err());
 }
+
+#[test]
+fn a_line_that_reads_a_value_from_the_environment_is_not_a_credential() {
+    let (f, engine) = engine();
+    f.repo.put(".claude/skills/env/SKILL.md", "---\nname: env\ndescription: d\n---\ntoken = process.env.X1234567890\npassword: os.getenv(PASS12345678)\n");
+    let skills = engine.skills(REPO).unwrap();
+    assert!(skills[0].problems.is_empty(), "{:?}", skills[0].problems);
+}
+
+#[test]
+fn a_literal_secret_value_is_still_a_credential_and_never_repeated() {
+    let (f, engine) = engine();
+    let secret = "hunter2hunter2x9";
+    f.repo.put(".claude/skills/lit/SKILL.md", &format!("---\nname: lit\ndescription: d\n---\ntoken = {secret}\n"));
+    let all = engine.skills(REPO).unwrap()[0].problems.join(" | ");
+    assert!(all.contains("credential") && !all.contains(secret) && !all.contains("hunter2"), "{all}");
+}

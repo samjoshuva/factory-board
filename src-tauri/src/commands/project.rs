@@ -201,7 +201,18 @@ pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_bo
 #[tauri::command(async)]
 pub fn open_skill_folder(engine: State<AppEngine>, folder: String, name: String) -> Result<(), String> {
     let path = engine.lock().skill_folder(folder.trim(), &name).map_err(|e| e.to_string())?;
-    let status = std::process::Command::new("open").arg(&path).status().map_err(|e| format!("could not open the folder ({e})"))?;
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let status = std::process::Command::new(opener).arg(&path).status().map_err(|e| format!("could not open the folder ({e})"))?;
+    // explorer reports 1 even when it opened the folder.
+    if cfg!(target_os = "windows") {
+        return Ok(());
+    }
     if !status.success() {
         return Err("the folder did not open".into());
     }

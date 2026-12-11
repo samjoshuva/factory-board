@@ -1521,6 +1521,7 @@ export function createMock() {
             name,
             description: frontMatter(v.content).description,
             content: v.content,
+            body: frontMatter(v.content).body,
             files: v.files,
             problems: skillProblems(v.content),
             used_by: skillUsers(name),

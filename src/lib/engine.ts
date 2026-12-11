@@ -221,6 +221,8 @@ export interface Skill {
   description: string;
   /** The whole SKILL.md as written. */
   content: string;
+  /** The instructions after the front matter. */
+  body: string;
   /** Other files in the folder, copied with the skill. */
   files: string[];
   /** What is wrong with it, in words that never repeat the content. */
