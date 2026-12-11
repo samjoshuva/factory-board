@@ -38,11 +38,13 @@ pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: Strin
         if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_some() {
             // A Worker's result is the Orchestrator's to judge: it was woken by the run ending.
             if directed(&app, card) {
-                crate::orchestrator::drive(&app);
+                crate::orchestrator::wake_if_wanted(&app);
             } else {
                 prove_and_rebuild(&app, card, &repo, None);
             }
         }
+        // A Worker may have asked the Orchestrator something.
+        crate::orchestrator::wake_if_wanted(&app);
     });
 }
 
@@ -61,7 +63,7 @@ pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
         if let Ok(events) = finished {
             publish_all(&app, &events);
         }
-        crate::orchestrator::drive(&app);
+        crate::orchestrator::wake_if_wanted(&app);
     });
 }
 

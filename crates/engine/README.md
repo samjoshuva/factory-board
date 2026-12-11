@@ -333,7 +333,7 @@ run keeps it and its tool, a run the founder starts has neither. Later is `Statu
 `Command::SetLater`; nothing starts a Later Card. Tests: `tests/orchestrator_workers.rs`.
 
 Judging a Worker's result (`orchestrator/workers.rs`, `orchestrator/mod.rs`). A Worker's run ending
-(`finish_run`) and Proving ending (`finish_proving`) each add a `Wake` to `orchestrator.wakes`, which is kept
+(`finish_run`) and Proving ending (`finish_proving`) each add a `Wake` (the same news twice is one) to `orchestrator.wakes`, which is kept
 with the board. A turn takes all of them as its batch (`orchestrator.batch`), so events arriving together or
 during a turn are handled by one later turn, never one turn each, and one turn runs at a time. A batch cut
 short by the app closing goes back to `wakes` on the next start, and a Worker run lost to a close adds a
@@ -347,8 +347,18 @@ same worktree with a brief built from the Card's timeline; those replacements ar
 work }` (`Work::Start`, `Resume`, `Fresh`, `Prove`) and drops, with a note on the Card, anything for a Card the
 founder has moved or put in Later since: the founder's move wins. `prepare_worker` gives a `PreparedWork`;
 finish it with `finish_work`. `WakeOrchestrator` chains turns while wakes are pending (bounded). The shell
-calls `orchestrator::drive` after each piece of work and on its 30 second clock. Approve, merge, deliver and
+calls `wake_if_wanted` after each piece of work and on its 30 second clock. Approve, merge, deliver and
 accept-unproved are not tools, so they are refused like any other name. Tests: `tests/orchestrator_rework.rs`.
+
+Questions (`orchestrator/questions.rs`). The Orchestrator holds `ask_founder` (one open question per Card; `about` passes
+on a Worker's question) and `answer_worker`; a Worker holds `ask_orchestrator`, recorded when its run ends. Questions live in
+`OrchestratorState.questions` and show in `card_page.questions` and `morning_review.questions` (those waiting for the
+founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open. The founder
+answers with `Command::AnswerQuestion` (never a board tool); an answer to a passed-on question is the Worker's answer too, and a
+Worker is told its answer in the prompt of its next run. An answer, a Worker's question and `AddComment` push a `Wake` onto
+`OrchestratorState.wakes` (only while the Orchestrator is on); `Engine::orchestrator_wanted()` is true while one waits and no
+turn runs, the shell then calls `prepare_turn` (`wake_if_wanted`), and the wakes go into that turn's prompt, the founder's
+words marked as such and a Worker's as information. Tests: `tests/orchestrator_questions.rs`.
 
 Founder's check with the real command: `docs/orchestrator-manual-check.md`.
 
@@ -892,3 +902,7 @@ phase and exact command, so an import never inherits an approval, not even one l
 ## Orchestrator settings
 
 `OrchestratorState.settings` holds the Orchestrator's agent and a model per agent (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent` and `Command::SetOrchestratorModel`, which are not board tools, so no agent can change them. The Workers' model still comes from the project file. A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the UI holds no model list. A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.
+
+## Orchestrator status and spending limit
+
+`Engine::orchestrator_status()` reads the Orchestrator as working, waiting or stopped (`StatusKind`), with the reason when stopped (off, a failed turn, or the daily limit) and its own spend today and in all. `orchestrator_view()` is the state plus that status, which is what the shell sends to the UI. Its spend is kept in `OrchestratorState` (`spend_day`, `spend_today_usd`, `spend_total_usd`), added from each turn's reported cost in `finish_turn`; Worker spend stays on the runs. `Command::SetOrchestratorLimit { cents }` sets `settings.daily_limit_usd` (`None` removes it); like the agent and model it is not a board tool. A turn may spend at most what is left of the day (it lowers `max_budget_usd`). When spend today reaches the limit, `finish_turn` adds `Event::OrchestratorLimitReached`, `prepare_turn` refuses with the reason and the status is stopped. The day is UTC and is read from the clock, so the next day it runs again with nothing to reset. Tests: `tests/orchestrator_settings.rs`.

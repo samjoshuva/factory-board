@@ -99,7 +99,8 @@ impl Engine {
         }
         for card in lost {
             if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
-                next.orchestrator.wake(card, crate::orchestrator::WakeReason::SessionLost);
+                let text = format!("Card #{card}: the app closed while its Worker was running, so the session is lost.");
+                self.wake_for(&mut next, text, false);
             }
             if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                 c.status = Status::Failed;

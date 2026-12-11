@@ -9,18 +9,20 @@ use serde::{Deserialize, Serialize};
 use crate::ports::AgentRunner;
 use crate::{BoardState, Engine, EngineError, Event};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OrchestratorSettings {
     /// The id of the agent it runs on, from the adapter's list.
     pub agent: String,
     /// The model chosen for each agent. No entry: that agent's own default.
     pub models: BTreeMap<String, String>,
+    /// What its own turns may cost in one day (UTC). `None`: no limit.
+    pub daily_limit_usd: Option<f64>,
 }
 
 impl Default for OrchestratorSettings {
     fn default() -> Self {
-        Self { agent: "claude".into(), models: BTreeMap::new() }
+        Self { agent: "claude".into(), models: BTreeMap::new(), daily_limit_usd: None }
     }
 }
 
@@ -70,6 +72,14 @@ impl Engine {
     pub(crate) fn set_orchestrator_agent(&mut self, next: &mut BoardState, agent: &str) -> Result<Vec<Event>, EngineError> {
         self.known_agent(agent)?;
         next.orchestrator.settings.agent = agent.into();
+        Ok(vec![Event::OrchestratorSettingsChanged])
+    }
+
+    pub(crate) fn set_orchestrator_limit(&mut self, next: &mut BoardState, usd: Option<f64>) -> Result<Vec<Event>, EngineError> {
+        if usd.is_some_and(|u| u <= 0.0) {
+            return Err(EngineError::Invalid("the daily limit must be more than zero. Fix: type an amount in dollars, or clear it for no limit.".into()));
+        }
+        next.orchestrator.settings.daily_limit_usd = usd;
         Ok(vec![Event::OrchestratorSettingsChanged])
     }
 

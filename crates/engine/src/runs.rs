@@ -63,6 +63,8 @@ pub struct RunReport {
     changed_files: Vec<String>,
     /// What a Worker reported through its tool, in order.
     worker_reports: Vec<String>,
+    /// What a Worker asked the Orchestrator, in order.
+    worker_questions: Vec<String>,
 }
 
 fn money(usd: f64) -> String {
@@ -178,6 +180,7 @@ impl PreparedRun {
             gate_log: vec![],
             changed_files: vec![],
             worker_reports: vec![],
+            worker_questions: vec![],
         };
 
         let (path, resumed) = match &self.resume {
@@ -276,6 +279,7 @@ impl PreparedRun {
         let mut blocked: Option<PendingApproval> = None;
         let mut gate_log: Vec<String> = vec![];
         let mut worker_reports: Vec<String> = vec![];
+        let mut worker_questions: Vec<String> = vec![];
         let result = self.agent.run(&request, &mut |message| match message {
             AgentMessage::Session { .. }
             | AgentMessage::Plan(_)
@@ -285,13 +289,26 @@ impl PreparedRun {
             // A Worker holds one tool, and the run answers it: the report goes on the card when
             // the run is recorded.
             AgentMessage::ToolCall { tool, input, reply } => {
-                let answer = match (self.tools.iter().any(|t| t.name() == tool), serde_json::from_str::<serde_json::Value>(&input)) {
-                    (true, Ok(v)) => match v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+                let held = self.tools.iter().find(|t| t.name() == tool);
+                let args = serde_json::from_str::<serde_json::Value>(&input).unwrap_or_default();
+                let text_of = |name: &str| args[name].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
+                let answer = match held {
+                    Some(crate::Tool::ReportProgress) => match text_of("text") {
                         Some(text) => {
-                            worker_reports.push(text.to_string());
+                            worker_reports.push(text);
                             crate::ToolReply { text: "Recorded.".into(), is_error: false }
                         }
                         None => crate::ToolReply { text: "report_progress needs some text.".into(), is_error: true },
+                    },
+                    Some(crate::Tool::AskOrchestrator) => match text_of("question") {
+                        Some(text) => {
+                            worker_questions.push(text);
+                            crate::ToolReply {
+                                text: "Asked. The Orchestrator answers on your Card; carry on with whatever does not depend on the answer.".into(),
+                                is_error: false,
+                            }
+                        }
+                        None => crate::ToolReply { text: "ask_orchestrator needs a question.".into(), is_error: true },
                     },
                     _ => crate::ToolReply { text: format!("{tool} is not one of your tools."), is_error: true },
                 };
@@ -339,6 +356,7 @@ impl PreparedRun {
         report.blocked = blocked;
         report.gate_log = gate_log;
         report.worker_reports = worker_reports;
+        report.worker_questions = worker_questions;
         if self.card_folder.is_none() {
             report.changed_files = self
                 .worktrees
@@ -511,6 +529,13 @@ impl Engine {
         if let Some(feedback) = self.state.proving.get(&card).and_then(|p| p.feedback.clone()) {
             prompt.push_str(&format!("\n\n{feedback}\n"));
         }
+        let answers = self.worker_answers(card);
+        if !answers.is_empty() {
+            prompt.push_str("\n\nThe Orchestrator answered what you asked:\n");
+            for a in &answers {
+                prompt.push_str(&format!("- {a}\n"));
+            }
+        }
         let pending = self.pending_comments(card);
         if !pending.is_empty() {
             prompt.push_str("\n\nComments left on this card since the last run. Act on them:\n");
@@ -528,6 +553,7 @@ impl Engine {
         let tools: Vec<crate::Tool> = if kept_brief.is_some() { crate::Actor::Worker { card }.tools().to_vec() } else { vec![] };
         policy.board_tools = tools.iter().map(|t| t.full_name()).collect();
         let mut next = self.state.clone();
+        Self::mark_answers_delivered(&mut next, card);
         if let Some(g) = next.gates.get_mut(&card) {
             g.notes.clear();
         }
@@ -635,11 +661,14 @@ impl Engine {
         self.ledger_push(&mut next, card, crate::LedgerKind::Build, spent, turns);
         // A Worker that finished (or failed) is news for the Orchestrator.
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
-            next.orchestrator.wake(card, crate::orchestrator::WakeReason::WorkerFinished);
+            self.wake_for(&mut next, format!("Card #{card}: its Worker finished a run."), false);
         }
         let now = self.ports.clock.now_unix();
         for text in &report.worker_reports {
             self.record(&mut next, card, TimelineKind::WorkerReport, format!("The Worker reported: {}", crate::orchestrator::tools::defang(text)));
+        }
+        for text in &report.worker_questions {
+            self.worker_asks(&mut next, card, text);
         }
         for line in &report.gate_log {
             self.record(&mut next, card, TimelineKind::GateBlocked, line.clone());

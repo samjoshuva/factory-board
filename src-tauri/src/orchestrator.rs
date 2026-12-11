@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::{agent_choices, AgentChoice, Command, Event, OrchestratorState, PreparedTurn, ORCHESTRATOR_RUN};
+use factory_board_engine::{agent_choices, AgentChoice, Command, Event, OrchestratorView, PreparedTurn, ORCHESTRATOR_RUN};
 use tauri::{AppHandle, Manager, State};
 
 use crate::claude_runner::ClaudeRunner;
@@ -33,25 +33,23 @@ fn run_turn(app: AppHandle, turn: PreparedTurn) {
         }
         // What arrived during the turn is the next turn's, unless work it started will wake it.
         if !spawned {
-            drive(&app);
+            wake_if_wanted(&app);
         }
     });
 }
 
-/// Start a turn if something is waiting for it and none is running. Safe to call at any time:
-/// the engine allows one turn at a time, and the wakes are kept with the board.
-pub fn drive(app: &AppHandle) {
+/// Wake the Orchestrator when something it should hear about has happened (the founder answered
+/// or commented, a Worker asked) and no turn is running. Cheap to call; does nothing otherwise.
+pub fn wake_if_wanted(app: &AppHandle) {
     let turn = {
         let state = app.state::<AppEngine>();
         let mut engine = state.lock();
-        let orchestrator = &engine.state().orchestrator;
-        if !orchestrator.enabled || orchestrator.working || orchestrator.wakes.is_empty() {
-            return;
+        match (engine.orchestrator_wanted(), engine.state().orchestrator.repo.clone()) {
+            (true, Some(repo)) => engine.prepare_turn(&repo).ok(),
+            _ => None,
         }
-        let Some(repo) = orchestrator.repo.clone() else { return };
-        engine.prepare_turn(&repo)
     };
-    if let Ok(turn) = turn {
+    if let Some(turn) = turn {
         run_turn(app.clone(), turn);
     }
 }
@@ -64,7 +62,7 @@ pub fn set_orchestrator(
     runner: State<Arc<ClaudeRunner>>,
     repo: String,
     enabled: bool,
-) -> Result<OrchestratorState, String> {
+) -> Result<OrchestratorView, String> {
     engine.lock().dispatch(Command::SetOrchestrator { repo: repo.clone(), enabled }).map_err(|e| e.to_string())?;
     if enabled {
         // A turn already running carries on; there is never a second one.
@@ -75,24 +73,24 @@ pub fn set_orchestrator(
     } else {
         runner.stop(ORCHESTRATOR_RUN);
     }
-    Ok(engine.lock().state().orchestrator.clone())
+    Ok(engine.lock().orchestrator_view())
 }
 
 /// Wake it for one turn.
 #[tauri::command(async)]
-pub fn wake_orchestrator(app: AppHandle, engine: State<AppEngine>) -> Result<OrchestratorState, String> {
+pub fn wake_orchestrator(app: AppHandle, engine: State<AppEngine>) -> Result<OrchestratorView, String> {
     let turn = {
         let mut engine = engine.lock();
         let repo = engine.state().orchestrator.repo.clone().ok_or("The Orchestrator is off. Fix: turn it on first.")?;
         engine.prepare_turn(&repo).map_err(|e| e.to_string())?
     };
     run_turn(app, turn);
-    Ok(engine.lock().state().orchestrator.clone())
+    Ok(engine.lock().orchestrator_view())
 }
 
 #[tauri::command(async)]
-pub fn orchestrator_status(engine: State<AppEngine>) -> OrchestratorState {
-    engine.lock().state().orchestrator.clone()
+pub fn orchestrator_status(engine: State<AppEngine>) -> OrchestratorView {
+    engine.lock().orchestrator_view()
 }
 
 /// The agents the Orchestrator can run on, the models each suggests, and whether each is

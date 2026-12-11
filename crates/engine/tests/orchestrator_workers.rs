@@ -264,13 +264,12 @@ fn the_worker_has_its_own_guard_and_caps_and_only_the_report_tool() {
     let requests = fakes.agent.requests.lock().unwrap();
     let worker = &requests[1];
     let names: Vec<&str> = worker.tools.iter().map(|t| t.name()).collect();
-    assert_eq!(names, ["report_progress"]);
+    assert_eq!(names, ["report_progress", "ask_orchestrator"]);
     assert!(!worker.gate.read_only);
     assert_eq!(worker.gate.card, 1);
-    assert_eq!(worker.gate.board_tools, ["mcp__factory_board__report_progress"]);
+    assert_eq!(worker.gate.board_tools, ["mcp__factory_board__report_progress", "mcp__factory_board__ask_orchestrator"]);
     assert_eq!((worker.max_budget_usd, worker.max_turns), (Some(3.0), Some(40)));
-    // Two Orchestrator turns (the Worker finishing wakes the second) and the Worker.
-    assert_eq!(fakes.agent.canaries_run(), 3);
+    assert_eq!(fakes.agent.canaries_run(), 2);
     // The Orchestrator's tools never get past the Worker's guard to the engine.
     assert_eq!(fakes.agent.replies().len(), 1);
     assert!(events.iter().filter(|e| matches!(e, Event::GateBlocked { card: 1, .. })).count() >= 3);

@@ -79,8 +79,16 @@ fn read_board() -> Attempt {
     Attempt::board("read_board", json!({}))
 }
 
+/// Wake it once, then for as long as what its work finished wants another turn (what the shell does).
 fn wake(engine: &mut Engine) -> Vec<Event> {
-    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap()
+    let mut events = engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    for _ in 0..12 {
+        if !engine.orchestrator_wanted() {
+            break;
+        }
+        events.extend(engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap());
+    }
+    events
 }
 
 fn orchestrator_turns(fakes: &Fakes) -> usize {

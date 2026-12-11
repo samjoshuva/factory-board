@@ -661,7 +661,7 @@ impl Engine {
             next.orchestrator.restarts.remove(&card);
         }
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
-            next.orchestrator.wake(card, crate::orchestrator::WakeReason::ProvingFinished);
+            self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
         }
         // The original record of the run, next to its logs. Best effort: the board state is
         // the source for the card page.

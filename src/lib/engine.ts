@@ -37,6 +37,22 @@ export interface MorningReview {
   ready: Card[];
   running: Card[];
   in_review: Card[];
+  /** Questions the Orchestrator asked you that nobody has answered. */
+  questions: Question[];
+}
+
+/** A question on a card: a Worker asks the Orchestrator, the Orchestrator asks you. */
+export interface Question {
+  id: number;
+  card: number;
+  from: "worker" | "orchestrator";
+  to: "orchestrator" | "founder";
+  text: string;
+  asked_at: number;
+  /** A Worker's question the Orchestrator passed on to you. */
+  passed: boolean;
+  answer: string | null;
+  answered_at: number | null;
 }
 
 export type Mover = "founder" | "agent";
@@ -252,6 +268,8 @@ export type TimelineKind =
   | { type: "decision" }
   | { type: "worker_started" }
   | { type: "worker_report" }
+  | { type: "question_asked"; id: number }
+  | { type: "question_answered"; id: number }
   | { type: "later" }
   | { type: "tool_refused"; by: "orchestrator" | { worker: { card: number } }; tool: string }
   | { type: "run_started" }
@@ -515,6 +533,8 @@ export interface CardPage {
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
+  /** Questions asked on this card, oldest first. */
+  questions: Question[];
   carries: Card[];
   pending_approval: PendingApproval | null;
   gated_paths: GatedPath[];
@@ -687,6 +707,9 @@ const tauriEngine = {
     invoke("decide_gate", { card, repo, decision }),
   addComment: (card: number, text: string) =>
     invoke("dispatch", { command: { type: "add_comment", card, text } }),
+  /** Answer a question the Orchestrator asked you; it wakes the Orchestrator. */
+  answerQuestion: (question: number, text: string) =>
+    invoke("dispatch", { command: { type: "answer_question", question, text } }),
   overrideChecklist: (card: number, run: number, item: number, note: string) =>
     invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
@@ -850,6 +873,8 @@ export interface OrchestratorSettings {
   agent: string;
   /** The model chosen for each agent by id. No entry: that agent's default. */
   models: Record<string, string>;
+  /** What its own turns may cost per day (UTC), in dollars. Null: no limit. */
+  daily_limit_usd: number | null;
 }
 
 /** An agent the Orchestrator can run on, as the adapter reports it. */
@@ -862,6 +887,17 @@ export interface AgentChoice {
   signed_in: boolean;
 }
 
+/** Working, waiting for something to wake it, or stopped. */
+export interface OrchestratorStatus {
+  state: "working" | "waiting" | "stopped";
+  /** Why it is stopped and what to do. */
+  reason: string | null;
+  /** Its own spend today, apart from the Workers'. */
+  spend_today_usd: number;
+  spend_total_usd: number;
+  daily_limit_usd: number | null;
+}
+
 /** The Orchestrator's switch and how its last turn went. */
 export interface OrchestratorState {
   /** The agent and model chosen in Settings. App-level; no agent can change it. */
@@ -872,6 +908,7 @@ export interface OrchestratorState {
   /** Why the last turn failed and what to do. */
   failure: string | null;
   last_turn_at: number | null;
+  status: OrchestratorStatus;
 }
 
 export const orchestrator = {
@@ -884,6 +921,13 @@ export const orchestrator = {
   setAgent: async (agent: string): Promise<OrchestratorState> => {
     if (mock) return mock.orchestrator.setAgent(agent);
     await invoke("dispatch", { command: { type: "set_orchestrator_agent", agent } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** Dollars per day for its own turns; null removes the limit. Reaching it stops it until tomorrow. */
+  setLimit: async (usd: number | null): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setLimit(usd);
+    const cents = usd === null ? null : Math.round(usd * 100);
+    await invoke("dispatch", { command: { type: "set_orchestrator_limit", cents } });
     return invoke<OrchestratorState>("orchestrator_status");
   },
   /** An empty model means the agent's own default. */

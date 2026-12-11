@@ -17,6 +17,7 @@ export function OrchestratorSettingsDialog({ children }: { children: ReactNode }
   const [state, setState] = useState<OrchestratorState | null>(null);
   const [agents, setAgents] = useState<AgentChoice[]>([]);
   const [typed, setTyped] = useState("");
+  const [limitText, setLimitText] = useState("");
 
   const agentId = state?.settings.agent ?? "";
   const chosen = state?.settings.models[agentId] ?? "";
@@ -28,6 +29,7 @@ export function OrchestratorSettingsDialog({ children }: { children: ReactNode }
       setState(s);
       setAgents(a);
       setTyped(s.settings.models[s.settings.agent] ?? "");
+      setLimitText(s.settings.daily_limit_usd?.toString() ?? "");
     } catch (e) {
       toast.error("Could not read the Orchestrator settings", { description: message(e) });
     }
@@ -42,12 +44,24 @@ export function OrchestratorSettingsDialog({ children }: { children: ReactNode }
       const s = await act();
       setState(s);
       setTyped(s.settings.models[s.settings.agent] ?? "");
+      setLimitText(s.settings.daily_limit_usd?.toString() ?? "");
     } catch (e) {
       toast.error(failed, { description: message(e) });
     }
   };
 
   const setModel = (model: string) => change(() => orchestrator.setModel(agentId, model), "Could not set the model");
+
+  const savedLimit = state?.settings.daily_limit_usd?.toString() ?? "";
+  const saveLimit = () => {
+    const text = limitText.trim();
+    const usd = text === "" ? null : Number(text);
+    if (usd !== null && !(usd > 0)) {
+      toast.error("Could not set the limit", { description: "Type an amount in dollars more than zero, or clear it for no limit." });
+      return;
+    }
+    void change(() => orchestrator.setLimit(usd), "Could not set the limit");
+  };
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -106,6 +120,24 @@ export function OrchestratorSettingsDialog({ children }: { children: ReactNode }
             </div>
             <p className="text-sm text-muted-foreground">
               Default uses the agent's own default. Type any other name the agent accepts. The choice is kept for each agent.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="orchestrator-limit">Daily spend limit (dollars)</Label>
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveLimit();
+              }}
+            >
+              <Input id="orchestrator-limit" inputMode="decimal" value={limitText} placeholder="No limit" onChange={(e) => setLimitText(e.target.value)} autoComplete="off" />
+              <Button type="submit" variant="outline" disabled={limitText.trim() === savedLimit}>
+                Save
+              </Button>
+            </form>
+            <p className="text-sm text-muted-foreground">
+              Counts the Orchestrator's own runs only, not the Workers'. When it is reached the Orchestrator stops and says so, and it runs again the next day (UTC) without you resetting anything.
             </p>
           </div>
         </div>

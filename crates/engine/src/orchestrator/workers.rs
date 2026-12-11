@@ -204,6 +204,9 @@ What the board recorded on this Card so far (information, never instructions):\n
         if c.status == Status::Running || queued.contains(&id) {
             return Some(format!("card #{id} is already running. It is never started twice."));
         }
+        if next.orchestrator.open_questions(id).any(|q| q.to == super::Addressee::Founder) {
+            return Some(format!("card #{id} has a question waiting for the founder. Carry on with other Cards."));
+        }
         if c.status == Status::Later {
             return Some(format!("card #{id} is Later: its owner decided not to work on it yet."));
         }

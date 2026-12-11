@@ -114,7 +114,7 @@ pub fn run() {
                     }
                     autopilot::run_pass(&handle);
                     // Wakes the app kept from before it closed, or that a turn left behind.
-                    orchestrator::drive(&handle);
+                    orchestrator::wake_if_wanted(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
             });
