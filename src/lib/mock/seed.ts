@@ -588,9 +588,13 @@ export function seedBoard(now: number): Seed {
 }
 
 /** The shape a card page needs, built from one record. */
+/** The demo's stand-in for when a card entered its status: its latest timeline entry. */
+export const sinceOf = (r: Rec) => r.timeline.reduce((at, e) => (e.kind.type === "comment" ? at : Math.max(at, e.at)), 0) || r.card.created_at;
+
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
+    since: sinceOf(r),
     // The demo board fills these in; it knows the phases.
     moves: [],
     body: r.body ?? "",

@@ -63,6 +63,9 @@ pub enum SyncResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SyncStatus {
+    /// The last pull failed because GitHub refused the sign-in: offer to sign in again.
+    #[serde(default)]
+    pub needs_sign_in: bool,
     pub last_attempt_at: Option<u64>,
     pub last_success_at: Option<u64>,
     pub last_result: Option<SyncResult>,
@@ -80,12 +83,17 @@ pub struct RepoLabel {
     pub count: usize,
 }
 
+fn sign_in_refused(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    ["gh auth login", "not signed in", "401", "bad credentials"].iter().any(|m| lower.contains(m))
+}
+
 /// Turn a raw failure into a sentence with a next step.
 fn plain_error(e: &EngineError) -> String {
     let text = e.to_string();
     let lower = text.to_lowercase();
-    if lower.contains("gh auth login") || lower.contains("not signed in") || lower.contains("401") || lower.contains("bad credentials") {
-        format!("GitHub sign-in is not working. Sign in again, then retry. ({text})")
+    if sign_in_refused(&text) {
+        "GitHub sign-in is not working. Sign in again, then retry.".to_string()
     } else if lower.contains("rate limit") {
         format!("GitHub is rate limiting the board. Wait a few minutes, then retry. ({text})")
     } else if lower.contains("404") || lower.contains("not found") {
@@ -246,6 +254,7 @@ impl Engine {
         let mut kept = self.state.clone();
         let s = &mut kept.github.sync_status;
         s.last_attempt_at = Some(self.ports.clock.now_unix());
+        s.needs_sign_in = sign_in_refused(&e.to_string());
         s.last_result = Some(SyncResult::Error(plain_error(&e)));
         s.pending_writes = kept.github.outbox.len();
         match self.ports.store.save(&kept) {
@@ -418,6 +427,7 @@ impl Engine {
         }
         let pending = next.github.outbox.len();
         let s = &mut next.github.sync_status;
+        s.needs_sign_in = false;
         s.last_attempt_at = Some(now);
         s.issues_seen = next.github.issue_states.len();
         s.pending_writes = pending;

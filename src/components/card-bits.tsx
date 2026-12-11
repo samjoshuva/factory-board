@@ -69,13 +69,13 @@ export function StatusDot({ status, className }: { status: Status; className?: s
   );
 }
 
-/** Age as text, escalated by the shared rule. */
-export function Age({ createdAt, className }: { createdAt: number; className?: string }) {
-  const age = ageOf(createdAt);
+/** How long the card has waited where it is, escalated by the shared rule. */
+export function Age({ since, className }: { since: number; className?: string }) {
+  const age = ageOf(since);
   return (
     <span
       className={cn("shrink-0 font-mono text-xs tabular-nums", AGE_TEXT[age.tone], className)}
-      title={age.tone === "neutral" ? "Age of this card" : "Age of this card: it has waited a while"}
+      title={age.tone === "neutral" ? "Time in its current status" : "Time in its current status: it has waited a while"}
     >
       {age.label}
     </span>

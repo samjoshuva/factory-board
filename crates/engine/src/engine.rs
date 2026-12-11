@@ -287,6 +287,8 @@ impl Engine {
             group.push(card.clone());
         }
         let order = &self.state.waiting_order;
+        let listed = [&review.needs_you, &review.failed, &review.inbox_ideas, &review.ready, &review.running, &review.in_review];
+        review.since = listed.iter().flat_map(|g| g.iter()).map(|c| (c.id, self.since_of(c))).collect();
         review.ready.sort_by_key(|c| order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
         review
     }
@@ -326,7 +328,8 @@ impl Engine {
             })
             .collect();
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
-        Kanban { workflow: name, workflows, columns, need_you, conflicts }
+        let since = all().map(|c| (c.id, self.since_of(c))).collect();
+        Kanban { since, workflow: name, workflows, columns, need_you, conflicts }
     }
 
     /// A card's timeline, oldest first.
@@ -357,6 +360,7 @@ impl Engine {
         Ok(CardPage {
             card: c.clone(),
             moves: self.move_options(c),
+            since: self.since_of(c),
             body: body.to_string(),
             issue_url: match &self.state.github.repo {
                 Some(repo) if card < crate::LOCAL_ID_BASE && self.state.github.issues.contains_key(&card) => {
@@ -425,9 +429,27 @@ impl Engine {
     /// Save `next`, then make it the board. A failed save leaves the board as it was.
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
         self.place_cards(&mut next);
+        self.stamp_since(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
         Ok(())
+    }
+
+    /// Note the time for every card whose phase or status is not what it was.
+    fn stamp_since(&self, next: &mut BoardState) {
+        let now = self.ports.clock.now_unix();
+        let old: std::collections::BTreeMap<_, _> = self.state.cards.iter().map(|c| (c.id, (&c.phase, c.waiting, c.status))).collect();
+        for c in &next.cards {
+            if old.get(&c.id) != Some(&(&c.phase, c.waiting, c.status)) {
+                next.since.insert(c.id, now);
+            }
+        }
+        next.since.retain(|id, _| next.cards.iter().any(|c| c.id == *id));
+    }
+
+    /// When the card entered its current phase and status; its creation when never noted.
+    pub(crate) fn since_of(&self, card: &Card) -> u64 {
+        self.state.since.get(&card.id).copied().unwrap_or(card.created_at)
     }
 
     pub(crate) fn record(&self, next: &mut BoardState, card: CardId, kind: TimelineKind, text: impl Into<String>) {

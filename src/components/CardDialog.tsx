@@ -22,6 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { GateNotice } from "@/components/Decisions";
+import { ActionError } from "@/components/ActionError";
 import { IssueText } from "@/components/IssueText";
 import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanPanel } from "@/components/PlanPanel";
@@ -578,7 +579,7 @@ function Fields({ page }: { page: Page }) {
       </div>,
     ],
     ["Status", <StatusDot key="s" status={card.status} />],
-    ["Age", <Age key="a" createdAt={card.created_at} />],
+    ["Waiting", <Age key="a" since={page.since} />],
     ["Created", <span key="c" className="text-sm">{when(card.created_at)}</span>],
   ];
   if (page.criteria.length > 0) rows.push(["Criteria", <span key="cr" className="text-sm tabular-nums">{proved} of {page.criteria.length} proved</span>]);
@@ -669,6 +670,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <PhaseProofPanel page={page} />
         <WaitPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
+        <ActionError cardId={card.id} />
         <IssueText key={card.id} body={page.body} />
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />
@@ -763,7 +765,7 @@ export function CardDialog() {
                     <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{phaseLabel(page.card)}</span>
                     <StatusDot status={page.card.status} />
                     {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
-                    <Age createdAt={page.card.created_at} />
+                    <Age since={page.since} />
                     <GateNotice page={page} />
                     {page.pending_approval && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-status-warning-border bg-status-warning-muted px-2 py-0.5 text-xs text-status-warning-fg">

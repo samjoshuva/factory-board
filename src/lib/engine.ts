@@ -32,6 +32,8 @@ export interface Card {
 }
 
 export interface MorningReview {
+  /** When each listed card entered its current phase and status. */
+  since: Record<number, number>;
   needs_you: Card[];
   failed: Card[];
   inbox_ideas: Card[];
@@ -76,6 +78,8 @@ export interface LabelConflict {
 }
 
 export interface Kanban {
+  /** When each card entered its current phase and status. */
+  since: Record<number, number>;
   /** The Workflow these columns belong to. */
   workflow: string;
   /** Every Workflow the project has, the default first. */
@@ -481,6 +485,8 @@ export interface RunSummary {
 
 export interface CardPage {
   card: Card;
+  /** When the card entered its current phase and status. */
+  since: number;
   /** The phases you can move the card to now, each with the phases the move passes over. */
   moves: MoveOption[];
   /** The issue's text; empty when the card has no issue yet. */
@@ -896,6 +902,8 @@ export const LOCAL_ID_BASE = 1_000_000_000_000;
 export type SyncResult = "unchanged" | { imported: number } | { error: string };
 
 export interface SyncStatus {
+  /** GitHub refused the sign-in on the last pull. */
+  needs_sign_in: boolean;
   last_attempt_at: number | null;
   last_success_at: number | null;
   last_result: SyncResult | null;

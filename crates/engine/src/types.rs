@@ -136,6 +136,10 @@ pub struct BoardState {
     #[serde(default)]
     pub version: u32,
     pub cards: Vec<Card>,
+    /// When each card entered its current phase and status, so waiting is not read as card age.
+    /// Absent for a card unchanged since before this was kept.
+    #[serde(default)]
+    pub since: std::collections::BTreeMap<CardId, u64>,
     /// Each card's Workflow and its phase in it, by name and step type. Derived from the card
     /// and `workflows` on every save; the Workflow a card follows is kept here once it leaves
     /// the Inbox. Boards saved before version 2 are read through it, see `placement.rs`.
@@ -669,6 +673,9 @@ pub struct KanbanColumn {
 /// The Kanban view: Inbox, the Workflow's phases and Done, in order, and how many cards need the founder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kanban {
+    /// When each card entered its current phase and status.
+    #[serde(default)]
+    pub since: std::collections::BTreeMap<CardId, u64>,
     /// The Workflow these columns belong to.
     #[serde(default)]
     pub workflow: String,
@@ -707,6 +714,9 @@ pub struct CardPage {
     pub gated_paths: Vec<GatedPath>,
     /// The card's plan, once one has been drafted.
     pub plan: Option<Plan>,
+    /// When the card entered its current phase and status.
+    #[serde(default)]
+    pub since: u64,
     /// The phases you can move the card to now.
     #[serde(default)]
     pub moves: Vec<MoveOption>,
@@ -929,6 +939,9 @@ pub struct ConfigDraft {
 /// cards and cards that are idle outside Inbox and Ready are not in the queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MorningReview {
+    /// When each listed card entered its current phase and status.
+    #[serde(default)]
+    pub since: std::collections::BTreeMap<CardId, u64>,
     pub needs_you: Vec<Card>,
     pub failed: Vec<Card>,
     pub inbox_ideas: Vec<Card>,

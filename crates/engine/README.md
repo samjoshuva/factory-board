@@ -316,6 +316,9 @@ idle Review cards also show in the Morning review (`in_review`). Tests: `tests/m
 
 ## Card page: criteria, timeline and comments
 
+`BoardState.since` records when each card last changed phase or status (stamped on every save);
+`morning_review`, `kanban` and `card_page` return it, so waiting is not read as card age.
+
 `engine.card_page(card)` returns the card, the `moves` you may make now (each with the phases it
 skips, from the same rule `MoveCard` refuses by), its issue text (`body`) and `issue_url` once it has an
 issue, its numbered criteria (read from the issue body's

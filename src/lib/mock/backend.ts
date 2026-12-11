@@ -37,7 +37,7 @@ import type {
   RunSummary,
 } from "../engine";
 import { createRepos, demoFolderSlug } from "./repos";
-import { pageOf, seedBoard, type Rec } from "./seed";
+import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
 /** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
 async function demoShot(name: string): Promise<number[] | null> {
@@ -611,6 +611,7 @@ export function createMock() {
   const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
   /** A docs card in the wait phase: it waits for a file or a person, and no run starts. */
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
+  const sinceMap = (list: Card[]) => Object.fromEntries(list.map((c) => [c.id, sinceOf(get(c.id))]));
   const review = (): MorningReview => {
     const all = cards();
     const taken = new Set<number>();
@@ -626,7 +627,7 @@ export function createMock() {
     ready.forEach((c) => taken.add(c.id));
     const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
-    return clone({ needs_you, failed, inbox_ideas, ready, running, in_review });
+    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review });
   };
 
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
@@ -1453,6 +1454,7 @@ export function createMock() {
           clone({
             workflow: name,
             workflows: flows,
+            since: sinceMap(mine),
             columns: DOCS_COLUMNS.map((def, i) => ({
               ...def,
               cards: mine.filter((c) => (c.phase === "Done" ? i === DOCS_COLUMNS.length - 1 : c.phase === def.phase)),
@@ -1469,6 +1471,7 @@ export function createMock() {
       const k: Kanban = {
         workflow: name,
         workflows: flows,
+        since: sinceMap(mine),
         columns: defs.map((def, i) => {
           const isBuild = def.place === "building" && def.step !== null;
           const here = mine.filter((c) => (ph(c) === "shipped" ? i === defs.length - 1 : ph(c) !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
@@ -1681,12 +1684,13 @@ export function createMock() {
       ? {
           last_attempt_at: nowSec() - 40,
           last_success_at: nowSec() - 3 * 3600,
-          last_result: { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" },
+          needs_sign_in: true,
+          last_result: { error: "GitHub sign-in is not working. Sign in again, then retry." },
           issues_seen: 54,
           imported_total: 0,
           pending_writes: 2,
         }
-      : { last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
+      : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
   const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter) });
   const pushSync = () => {
     const s = syncSnapshot();
@@ -1709,7 +1713,8 @@ export function createMock() {
       const now = nowSec();
       syncStatus.last_attempt_at = now;
       if (syncFlag === "syncerror") {
-        syncStatus.last_result = { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" };
+        syncStatus.needs_sign_in = true;
+        syncStatus.last_result = { error: "GitHub sign-in is not working. Sign in again, then retry." };
       } else {
         const fresh = remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(syncFilter, i));
         for (const i of fresh) {

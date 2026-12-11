@@ -9,6 +9,7 @@ import { useProof } from "@/components/ProofReview";
 import { verdictLine } from "@/lib/proof";
 import { RowEvidence } from "@/components/RowEvidence";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
+import { ActionError } from "@/components/ActionError";
 import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
 import { GateNotice, MergeConfirm, NoteDecision, SaveToFolderConfirm, SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
@@ -209,6 +210,8 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
 
 export interface ReviewRowProps {
   card: Card;
+  /** When the card entered its current phase and status. */
+  since?: number;
   band: BandKey;
   /** Ready only: position and reorder callbacks. */
   ready?: {
@@ -221,7 +224,7 @@ export interface ReviewRowProps {
 }
 
 /** One dense row: number, kind, title, status with its label, age, and the decision inline. */
-export function ReviewRow({ card, band, ready }: ReviewRowProps) {
+export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
   const [density] = useDensity();
   const compact = density === "compact";
   const { focusedId } = useUi();
@@ -251,6 +254,7 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
         ready?.dropping && "bg-accent",
       )}
     >
+      <ActionError cardId={card.id} className="mx-3 mt-2" />
       <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 px-3", compact ? "py-1.5" : "py-2.5")}>
         {ready && (
           <GripVertical className="size-4 shrink-0 cursor-grab text-muted-foreground" aria-hidden />
@@ -274,7 +278,7 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
           </span>
           {attention && <Hand className="!size-3.5 shrink-0 text-status-warning-fg" aria-hidden />}
           <StatusDot status={card.status} className="w-24" />
-          <Age createdAt={card.created_at} className="w-8 text-right" />
+          <Age since={since ?? card.created_at} className="w-8 text-right" />
         </Button>
         <div className={cn("ml-auto flex flex-wrap items-center justify-end gap-2", ACTIONS_WIDTH[band])}>
           {page && band === "in_review" && <GateNotice page={page} />}

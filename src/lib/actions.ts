@@ -1,11 +1,24 @@
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
+import { setActionFailure } from "@/lib/actionErrors";
 import { useBoard } from "@/lib/board";
 import { engine, type CriterionState, type GateDecision, type ProofKind } from "@/lib/engine";
 import { repoForRun } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) => {
+  const text = e instanceof Error ? e.message : String(e);
+  // GitHub's own words for a dead sign-in say nothing about what to do.
+  return /\b401\b|bad credentials/i.test(text) ? "GitHub refused your sign-in. Sign in again from Connect a repo." : text;
+};
+
+/** A failure on a card: said now, and kept on the card until dismissed or something works. */
+function fail(card: number | null, title: string, description: string) {
+  toast.error(title, { description });
+  if (card !== null) setActionFailure(card, { title, description });
+}
+
+const cleared = (card: number | null) => card !== null && setActionFailure(card, null);
 
 /**
  * Every decision the founder can make, in one place. Each one runs the engine command, then
@@ -17,14 +30,15 @@ export function useActions() {
   const { setConnectOpen } = useUi();
 
   const attempt = useCallback(
-    async (run: () => Promise<unknown>, ok: { title: string; description?: string }, failTitle: string, hint: string) => {
+    async (card: number | null, run: () => Promise<unknown>, ok: { title: string; description?: string }, failTitle: string, hint: string) => {
       try {
         await run();
+        cleared(card);
         toast.success(ok.title, ok.description ? { description: ok.description } : undefined);
         await refresh(true);
         return true;
       } catch (e) {
-        toast.error(failTitle, { description: `${message(e)} ${hint}` });
+        fail(card, failTitle, `${message(e)} ${hint}`);
         await refresh(true);
         return false;
       }
@@ -47,13 +61,14 @@ export function useActions() {
     () => ({
       needRepo,
       approvePlan: (card: number) =>
-        attempt(() => engine.approvePlan(card), { title: `Plan approved for #${card}`, description: "The card is Ready to build." }, `Could not approve the plan for #${card}`, "Nothing changed; try again."),
+        attempt(card, () => engine.approvePlan(card), { title: `Plan approved for #${card}`, description: "The card is Ready to build." }, `Could not approve the plan for #${card}`, "Nothing changed; try again."),
       completeTask: (card: number) =>
-        attempt(() => engine.completeTask(card), { title: `Task done for #${card}`, description: "The card moved on." }, `Could not mark the task done for #${card}`, "Nothing changed; try again."),
+        attempt(card, () => engine.completeTask(card), { title: `Task done for #${card}`, description: "The card moved on." }, `Could not mark the task done for #${card}`, "Nothing changed; try again."),
       startTestCard: (repo: string, workflow: string) =>
-        attempt(() => engine.startTestCard(repo, workflow), { title: `Test Card started for ${workflow}`, description: "It is in the Inbox. Nothing it does is delivered." }, "Could not start a test Card", "Nothing changed; try again."),
+        attempt(null, () => engine.startTestCard(repo, workflow), { title: `Test Card started for ${workflow}`, description: "It is in the Inbox. Nothing it does is delivered." }, "Could not start a test Card", "Nothing changed; try again."),
       setSchedulePaused: (repo: string, workflow: string, paused: boolean) =>
         attempt(
+          null,
           () => engine.setSchedulePaused(repo, workflow, paused),
           paused
             ? { title: `Paused the ${workflow} schedule`, description: "It creates no Cards until you resume it." }
@@ -64,31 +79,31 @@ export function useActions() {
       removeTestCard: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(() => engine.removeTestCard(card, repo), { title: `Removed test Card #${card}`, description: "Its worktree and records are gone." }, `Could not remove test Card #${card}`, "Nothing changed; try again.");
+        return attempt(card, () => engine.removeTestCard(card, repo), { title: `Removed test Card #${card}`, description: "Its worktree and records are gone." }, `Could not remove test Card #${card}`, "Nothing changed; try again.");
       },
       completeWait: (card: number) =>
-        attempt(() => engine.completeWait(card), { title: `Wait ended for #${card}`, description: "The card moved on." }, `Could not end the wait for #${card}`, "Nothing changed; try again."),
+        attempt(card, () => engine.completeWait(card), { title: `Wait ended for #${card}`, description: "The card moved on." }, `Could not end the wait for #${card}`, "Nothing changed; try again."),
       useCurrentWorkflow: (card: number) =>
-        attempt(() => engine.useCurrentWorkflow(card), { title: `Moved #${card} to the newer version`, description: "It follows the current workflow from here." }, `Could not move #${card} to the newer version`, "Nothing changed; try again."),
+        attempt(card, () => engine.useCurrentWorkflow(card), { title: `Moved #${card} to the newer version`, description: "It follows the current workflow from here." }, `Could not move #${card} to the newer version`, "Nothing changed; try again."),
       denyPlan: (card: number, note: string) =>
-        attempt(() => engine.denyPlan(card, note), { title: `Plan sent back for #${card}`, description: "It stays in Planning; the next plan uses your note." }, `Could not send the plan back for #${card}`, "Your note is still in the box; try again."),
+        attempt(card, () => engine.denyPlan(card, note), { title: `Plan sent back for #${card}`, description: "It stays in Planning; the next plan uses your note." }, `Could not send the plan back for #${card}`, "Your note is still in the box; try again."),
       decideGate: async (card: number, decision: GateDecision) => {
         const repo = needRepo();
         if (!repo) return false;
         const title =
           decision.type === "deny" ? `Denied for #${card}` : decision.type === "approve_once" ? `Approved once for #${card}` : `Approved for #${card}`;
         const description = decision.type === "deny" ? "The agent gets your note on its next run." : "The run resumes where it stopped.";
-        return attempt(() => engine.decideGate(card, repo, decision), { title, description }, `Could not record your decision on #${card}`, "The action is still waiting for you; try again.");
+        return attempt(card, () => engine.decideGate(card, repo, decision), { title, description }, `Could not record your decision on #${card}`, "The action is still waiting for you; try again.");
       },
       restoreVersion: async (card: number, version: string) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(() => engine.restoreVersion(card, repo, version), { title: `Restored ${version} on #${card}`, description: "The folder as it was is kept as a version too." }, `Could not restore ${version}`, "The folder was not changed; try again.");
+        return attempt(card, () => engine.restoreVersion(card, repo, version), { title: `Restored ${version} on #${card}`, description: "The folder as it was is kept as a version too." }, `Could not restore ${version}`, "The folder was not changed; try again.");
       },
       sendToReview: (card: number, approveUnproved: boolean) =>
-        attempt(() => engine.sendToReview(card, approveUnproved), { title: `#${card} sent to Review` }, `Could not send #${card} to Review`, "The card stays in Proving."),
+        attempt(card, () => engine.sendToReview(card, approveUnproved), { title: `#${card} sent to Review` }, `Could not send #${card} to Review`, "The card stays in Proving."),
       approveMergeGate: (card: number) =>
-        attempt(() => engine.approveMergeGate(card), { title: "Gated paths approved", description: "You can merge now." }, "Could not approve the gated paths", "Nothing changed; try again."),
+        attempt(card, () => engine.approveMergeGate(card), { title: "Gated paths approved", description: "You can merge now." }, "Could not approve the gated paths", "Nothing changed; try again."),
       merge: async (card: number, pr: number) => {
         const repo = needRepo();
         if (!repo) return false;
@@ -96,17 +111,16 @@ export function useActions() {
           const events = await engine.mergePullRequest(card, repo);
           const refused = events.find((e) => e.type === "merge_refused");
           if (refused) {
-            toast.error(`GitHub refused the merge of #${pr}`, {
-              description: `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`,
-            });
+            fail(card, `GitHub refused the merge of #${pr}`, `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`);
             await refresh(true);
             return false;
           }
+          cleared(card);
           toast.success(`Merged pull request #${pr}`, { description: "Its tickets are Done." });
           await refresh(true);
           return true;
         } catch (e) {
-          toast.error(`Could not merge #${pr}`, { description: `${message(e)} Nothing changed; try again.` });
+          fail(card, `Could not merge #${pr}`, `${message(e)} Nothing changed; try again.`);
           return false;
         }
       },
@@ -118,23 +132,24 @@ export function useActions() {
           const events = await engine.saveToFolder(card, repo, folder, overwrite);
           const held = events.find((e) => e.type === "save_needs_yes");
           if (held) return { existing: held.existing ?? [] };
+          cleared(card);
           toast.success(`Saved #${card} to its folder`, { description: "What was saved, and where, is on the card." });
           await refresh(true);
           return { saved: true };
         } catch (e) {
-          toast.error(`Could not save #${card}`, { description: `${message(e)} Nothing was saved; try again.` });
+          fail(card, `Could not save #${card}`, `${message(e)} Nothing was saved; try again.`);
           return null;
         }
       },
       openPullRequest: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(() => engine.openPullRequest(card, repo), { title: "Draft pull request opened" }, `Could not open the pull request for #${card}`, "Check the repo folder and try again.");
+        return attempt(card, () => engine.openPullRequest(card, repo), { title: "Draft pull request opened" }, `Could not open the pull request for #${card}`, "Check the repo folder and try again.");
       },
       updatePullRequest: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(() => engine.updatePullRequest(card, repo), { title: "Pull request updated" }, "Could not update the pull request", "Try again.");
+        return attempt(card, () => engine.updatePullRequest(card, repo), { title: "Pull request updated" }, "Could not update the pull request", "Try again.");
       },
       runBuilder: async () => {
         const repo = needRepo();
@@ -158,6 +173,7 @@ export function useActions() {
         const repo = needRepo();
         if (!repo) return false;
         return attempt(
+          card,
           () => engine.startRun(card, repo, null, resume),
           { title: resume ? `Resumed #${card}` : `Started #${card}`, description: "Progress shows in Run activity." },
           `Could not ${resume ? "resume" : "start"} #${card}`,
@@ -166,12 +182,13 @@ export function useActions() {
       },
       stopRun: async (card: number) => {
         try {
+          cleared(card);
           if (await engine.stopRun(card)) toast.success(`Stopping #${card}`, { description: "It keeps its work. Resume it from the card." });
           else toast.info(`No agent is running for #${card}`, { description: "It may have just finished." });
           await refresh(true);
           return true;
         } catch (e) {
-          toast.error(`Could not stop #${card}`, { description: `${message(e)} The run is still going; try again.` });
+          fail(card, `Could not stop #${card}`, `${message(e)} The run is still going; try again.`);
           return false;
         }
       },
@@ -182,24 +199,24 @@ export function useActions() {
         try {
           await engine.teardownRun(card, repo);
         } catch (e) {
-          toast.error(`Could not restart #${card}`, { description: `${message(e)} Nothing was deleted.` });
+          fail(card, `Could not restart #${card}`, `${message(e)} Nothing was deleted.`);
           await refresh(true);
           return false;
         }
-        return attempt(() => engine.startRun(card, repo, null, false), { title: `Restarted #${card}`, description: "Progress shows in Run activity." }, `Could not start #${card} again`, "The worktree is gone; press Start the build on the card.");
+        return attempt(card, () => engine.startRun(card, repo, null, false), { title: `Restarted #${card}`, description: "Progress shows in Run activity." }, `Could not start #${card} again`, "The worktree is gone; press Start the build on the card.");
       },
       runRetro: async () => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(() => engine.runRetro(repo, false), { title: "Retro started", description: "Its card appears under Needs you when the report is ready." }, "Could not start the Retro", "Check the repo folder and try again.");
+        return attempt(null, () => engine.runRetro(repo, false), { title: "Retro started", description: "Its card appears under Needs you when the report is ready." }, "Could not start the Retro", "Check the repo folder and try again.");
       },
       planCard: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(() => engine.planCard(card, repo), { title: `Planning started for #${card}` }, `Could not start planning for #${card}`, "Try again.");
+        return attempt(card, () => engine.planCard(card, repo), { title: `Planning started for #${card}` }, `Could not start planning for #${card}`, "Try again.");
       },
       approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
-        attempt(() => engine.approveAsWritten(card, proofKinds), { title: `#${card} is Ready`, description: "It is built from the ticket as written." }, `Could not approve #${card}`, "Try again, or plan it."),
+        attempt(card, () => engine.approveAsWritten(card, proofKinds), { title: `#${card} is Ready`, description: "It is built from the ticket as written." }, `Could not approve #${card}`, "Try again, or plan it."),
       /** One after the other, so Ready keeps the order given. A refusal does not stop the rest. */
       approveManyAsWritten: async (cards: number[]) => {
         const failed: string[] = [];
@@ -217,16 +234,17 @@ export function useActions() {
         return failed.length === 0;
       },
       requestChanges: (card: number, note: string) =>
-        attempt(() => engine.requestChanges(card, note), { title: "Sent back to Building", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
+        attempt(card, () => engine.requestChanges(card, note), { title: "Sent back to Building", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
       setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
-        attempt(() => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for #${card}` }, `Could not set the cap for #${card}`, "Use numbers above zero."),
+        attempt(card, () => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for #${card}` }, `Could not set the cap for #${card}`, "Use numbers above zero."),
       runProving: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(() => engine.runProving(card, repo), { title: `Proving started for #${card}` }, `Could not start proving for #${card}`, "Try again.");
+        return attempt(card, () => engine.runProving(card, repo), { title: `Proving started for #${card}` }, `Could not start proving for #${card}`, "Try again.");
       },
       promote: async (card: number, criteria: string[]) => {
         const ok = await attempt(
+          card,
           () => engine.promoteToTicket(card, criteria),
           { title: `#${card} promoted to a ticket`, description: "It is in Planning." },
           `Could not promote #${card}`,
@@ -243,21 +261,21 @@ export function useActions() {
           });
           return true;
         }
-        await attempt(() => engine.planCard(card, repo), { title: `Drafting a plan for #${card}`, description: "It appears under Needs you when ready." }, `Could not start the plan for #${card}`, "Open the card and press Draft a plan.");
+        await attempt(card, () => engine.planCard(card, repo), { title: `Drafting a plan for #${card}`, description: "It appears under Needs you when ready." }, `Could not start the plan for #${card}`, "Open the card and press Draft a plan.");
         return true;
       },
       comment: (card: number, text: string) =>
-        attempt(() => engine.addComment(card, text), { title: "Comment sent", description: "The agent gets it on its next run." }, "Could not send the comment", "Your text is still in the box; try again."),
+        attempt(card, () => engine.addComment(card, text), { title: "Comment sent", description: "The agent gets it on its next run." }, "Could not send the comment", "Your text is still in the box; try again."),
       overrideChecklist: (card: number, run: number, item: number, note: string) =>
-        attempt(() => engine.overrideChecklist(card, run, item, note), { title: `Checklist item ${item} overridden` }, `Could not override item ${item}`, "Your note is still in the box; try again."),
+        attempt(card, () => engine.overrideChecklist(card, run, item, note), { title: `Checklist item ${item} overridden` }, `Could not override item ${item}`, "Your note is still in the box; try again."),
       setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
-        attempt(() => engine.setCriterion(card, number, state, evidence), { title: `Criterion ${number} saved` }, `Could not update criterion ${number}`, "Try again."),
+        attempt(card, () => engine.setCriterion(card, number, state, evidence), { title: `Criterion ${number} saved` }, `Could not update criterion ${number}`, "Try again."),
       approveProposal: (retro: number, number: number) =>
-        attempt(() => engine.approveProposal(retro, number), { title: `Proposal ${number} approved` }, `Could not approve proposal ${number}`, "Try again."),
+        attempt(retro, () => engine.approveProposal(retro, number), { title: `Proposal ${number} approved` }, `Could not approve proposal ${number}`, "Try again."),
       rejectProposal: (retro: number, number: number) =>
-        attempt(() => engine.rejectProposal(retro, number), { title: `Proposal ${number} rejected` }, `Could not reject proposal ${number}`, "Try again."),
+        attempt(retro, () => engine.rejectProposal(retro, number), { title: `Proposal ${number} rejected` }, `Could not reject proposal ${number}`, "Try again."),
       shipRetro: (retro: number, project: string) =>
-        attempt(() => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not ship the changes", "Try again."),
+        attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not ship the changes", "Try again."),
     }),
     [attempt, needRepo, refresh, setConnectOpen],
   );

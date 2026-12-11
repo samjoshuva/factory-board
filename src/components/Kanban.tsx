@@ -40,7 +40,7 @@ const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string;
 };
 
 /** `waitingAt` is the 1-based place in the start order of a card waiting for its turn. */
-function KanbanCard({ card, compact, waitingAt }: { card: Card; compact: boolean; waitingAt?: number }) {
+function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: number; compact: boolean; waitingAt?: number }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -84,7 +84,7 @@ function KanbanCard({ card, compact, waitingAt }: { card: Card; compact: boolean
               <CardNumber id={card.id} />
               <KindChip kind={card.kind} />
               <span className="flex-1" />
-              <Age createdAt={card.created_at} />
+              <Age since={since ?? card.created_at} />
             </span>
             <span className="line-clamp-2 whitespace-normal">{card.title}</span>
             <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
@@ -321,7 +321,7 @@ export function Kanban() {
                     ) : (
                       <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
                         {col.cards.map((c) => (
-                          <KanbanCard key={c.id} card={c} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} />
+                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} />
                         ))}
                       </ul>
                     )}

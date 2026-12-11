@@ -43,7 +43,7 @@ function SpecRow({ spec }: { spec: SpecProgress }) {
                 </Button>
                 <span className="w-20 text-xs text-muted-foreground">{phaseLabel(c)}</span>
                 <StatusDot status={c.status} className="w-24" />
-                <Age createdAt={c.created_at} className="w-8 text-right" />
+                <Age since={c.created_at} className="w-8 text-right" />
               </li>
             ))}
           </ul>

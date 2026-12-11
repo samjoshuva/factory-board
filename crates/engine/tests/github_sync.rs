@@ -324,3 +324,21 @@ fn closing_an_issue_on_github_moves_its_card_to_done_and_reopening_brings_it_bac
     engine.dispatch(Command::Sync).unwrap();
     assert_eq!(phase(&engine), Phase::inbox());
 }
+
+#[test]
+fn waiting_is_counted_from_the_last_change_not_from_when_the_card_was_made() {
+    let (fakes, mut engine) = connected();
+    engine.dispatch(Command::CaptureIdea { title: "Dark mode".into() }).unwrap();
+    let id = engine.state().cards[0].id;
+
+    // The clock is fixed per start, so "later" is the same board started later.
+    let mut later = Engine::new(fakes.ports(500_000)).unwrap();
+    later.dispatch(Command::PromoteToTicket { card: id, criteria: vec!["It is dark".into()] }).unwrap();
+    assert_eq!(later.card_page(id).unwrap().since, 500_000);
+    assert_eq!(later.kanban().since[&id], 500_000);
+
+    // A change that is not to its phase or status does not reset the wait.
+    let mut latest = Engine::new(fakes.ports(900_000)).unwrap();
+    latest.dispatch(Command::AddComment { card: id, text: "Soon".into() }).unwrap();
+    assert_eq!(latest.card_page(id).unwrap().since, 500_000);
+}

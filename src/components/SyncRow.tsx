@@ -6,6 +6,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBoard } from "@/lib/board";
 import { agoOf } from "@/lib/age";
+import { useUi } from "@/lib/ui";
 import {
   describeSync,
   onSyncSettled,
@@ -64,6 +65,7 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
   const snap = useSyncSnapshot();
   const now = useNow();
   const { refresh } = useBoard();
+  const { setConnectOpen } = useUi();
   const [open, setOpen] = useState(false);
   useEffect(() => onSyncSettled(() => void refresh()), [refresh]);
 
@@ -98,7 +100,18 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
         {!connected && <p className="text-xs text-muted-foreground">{view.detail}</p>}
         {connected && (
           <div className="flex flex-col gap-2">
-            <Button size="sm" variant={view.tone === "failed" ? "default" : "outline"} disabled={busy} onClick={() => void syncNow()}>
+            {s?.needs_sign_in && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setOpen(false);
+                  setConnectOpen(true);
+                }}
+              >
+                Sign in again
+              </Button>
+            )}
+            <Button size="sm" variant={view.tone === "failed" && !s?.needs_sign_in ? "default" : "outline"} disabled={busy} onClick={() => void syncNow()}>
               {busy ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <RefreshCw />}
               {view.tone === "failed" ? "Retry sync" : "Sync now"}
             </Button>
