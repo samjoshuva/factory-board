@@ -173,3 +173,142 @@ fn a_rejected_default_model_says_so() {
     let failure = engine.state().orchestrator.failure.clone().unwrap();
     assert!(failure.starts_with("Claude rejected its default model."), "{failure}");
 }
+
+// ---- Status, its own spend and the daily limit ----
+
+use factory_board_engine::StatusKind as Status;
+
+const DAY: u64 = 86_400;
+
+fn turn_costing(fakes: &Fakes, usd: f64) {
+    // It reads the board once, so the turn counts as having worked.
+    let attempt = Attempt::board("read_board", json!({}));
+    let mut run = ScriptedRun::attempting("s", vec![attempt]);
+    run.messages.push(AgentMessage::Usage { cost_usd: usd, turns: 1 });
+    fakes.agent.scripted.lock().unwrap().push(run);
+}
+
+fn limit(engine: &mut Engine, usd: Option<f64>) {
+    let cents = usd.map(|u| (u * 100.0).round() as u64);
+    engine.dispatch(Command::SetOrchestratorLimit { cents }).unwrap();
+}
+
+#[test]
+fn status_is_waiting_when_on_and_idle_and_stopped_when_off() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    assert_eq!(engine.orchestrator_status().state, Status::Waiting);
+
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
+
+    let status = engine.orchestrator_status();
+    assert_eq!(status.state, Status::Stopped);
+    assert_eq!(status.reason.as_deref(), Some("It is switched off."));
+}
+
+#[test]
+fn status_is_working_during_a_turn() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+
+    let turn = engine.prepare_turn("/repo").unwrap();
+    assert_eq!(engine.orchestrator_status().state, Status::Working);
+    let report = turn.execute(&mut |_| {}, &mut |_| vec![]);
+    engine.finish_turn(report).unwrap();
+    assert_ne!(engine.orchestrator_status().state, Status::Working);
+}
+
+#[test]
+fn a_failed_turn_stops_it_with_the_reason() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    rejects_the_model(&fakes);
+    wake(&mut engine);
+
+    let status = engine.orchestrator_status();
+    assert_eq!(status.state, Status::Stopped);
+    assert!(status.reason.unwrap().contains("rejected its default model"));
+}
+
+#[test]
+fn its_spend_is_counted_apart_from_worker_spend() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    turn_costing(&fakes, 0.25);
+    wake(&mut engine);
+    turn_costing(&fakes, 0.5);
+    wake(&mut engine);
+
+    let status = engine.orchestrator_status();
+    assert_eq!(status.spend_today_usd, 0.75);
+    assert_eq!(status.spend_total_usd, 0.75);
+    assert!(engine.state().runs.values().all(|r| r.cost_usd == 0.0));
+}
+
+#[test]
+fn reaching_the_daily_limit_stops_it_and_says_so() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    limit(&mut engine, Some(1.0));
+    turn_costing(&fakes, 1.5);
+
+    let events = engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::OrchestratorLimitReached { .. })));
+
+    let status = engine.orchestrator_status();
+    assert_eq!(status.state, Status::Stopped);
+    assert!(status.reason.as_deref().unwrap().contains("daily limit of $1.00"), "{status:?}");
+    let runs_before = fakes.agent.requests.lock().unwrap().len();
+    let err = engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap_err();
+    assert!(err.to_string().contains("daily limit"), "{err}");
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), runs_before);
+}
+
+#[test]
+fn a_turn_may_spend_only_what_is_left_of_the_limit() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    limit(&mut engine, Some(1.0));
+    turn_costing(&fakes, 0.4);
+    wake(&mut engine);
+    wake(&mut engine);
+
+    let budgets: Vec<_> = fakes.agent.requests.lock().unwrap().iter().map(|r| r.max_budget_usd).collect();
+    assert_eq!(budgets, [Some(1.0), Some(0.6)]);
+}
+
+#[test]
+fn it_runs_again_the_next_day_and_a_new_limit_applies_at_once() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    limit(&mut engine, Some(1.0));
+    turn_costing(&fakes, 1.0);
+    wake(&mut engine);
+    assert_eq!(engine.orchestrator_status().state, Status::Stopped);
+
+    // Raising the limit clears it.
+    limit(&mut engine, Some(2.0));
+    assert_eq!(engine.orchestrator_status().state, Status::Waiting);
+    limit(&mut engine, Some(1.0));
+    assert_eq!(engine.orchestrator_status().state, Status::Stopped);
+
+    // The next day, after a restart, nothing needs resetting.
+    let mut engine = Engine::new(fakes.ports(100 + DAY)).unwrap();
+    let status = engine.orchestrator_status();
+    assert_eq!((status.state, status.spend_today_usd, status.spend_total_usd), (Status::Waiting, 0.0, 1.0));
+    wake(&mut engine);
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_bad_limit_is_refused_and_no_agent_can_set_it() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    assert!(engine.dispatch(Command::SetOrchestratorLimit { cents: Some(0) }).is_err());
+    limit(&mut engine, None);
+    assert_eq!(engine.state().orchestrator.settings.daily_limit_usd, None);
+
+    let call = Command::ToolCall { actor: Actor::Orchestrator, tool: "set_orchestrator_limit".into(), input: "{}".into() };
+    let events = engine.dispatch(call).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::ToolAnswered { is_error: true, .. })));
+}

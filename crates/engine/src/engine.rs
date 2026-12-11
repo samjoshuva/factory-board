@@ -894,6 +894,7 @@ impl Engine {
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
             Command::SetOrchestratorAgent { agent } => self.set_orchestrator_agent(next, &agent),
+            Command::SetOrchestratorLimit { cents } => self.set_orchestrator_limit(next, cents.map(|c| c as f64 / 100.0)),
             Command::SetOrchestratorModel { agent, model } => self.set_orchestrator_model(next, &agent, &model),
             Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),

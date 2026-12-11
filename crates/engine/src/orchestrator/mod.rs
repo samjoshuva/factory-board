@@ -33,7 +33,7 @@ const TURN_MAX_TURNS: u32 = 30;
 /// Refused calls kept on the board.
 const REFUSALS_KEPT: usize = 20;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrchestratorState {
     /// The agent and model the founder chose.
     #[serde(default)]
@@ -55,6 +55,15 @@ pub struct OrchestratorState {
     /// Board tool calls made in the running turn.
     #[serde(default)]
     pub calls: u32,
+    /// The UTC day (days since 1970) `spend_today_usd` is for.
+    #[serde(default)]
+    pub spend_day: u64,
+    /// What its own turns cost on `spend_day`. Worker spend is on the runs, not here.
+    #[serde(default)]
+    pub spend_today_usd: f64,
+    /// What its own turns have cost in all.
+    #[serde(default)]
+    pub spend_total_usd: f64,
     /// The last tool calls the board refused, oldest first.
     #[serde(default)]
     pub refused: Vec<Refusal>,
@@ -81,6 +90,53 @@ impl OrchestratorState {
     }
 }
 
+/// Whether the Orchestrator is working, waiting for something to wake it, or stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusKind {
+    Working,
+    Waiting,
+    Stopped,
+}
+
+/// What the founder sees of the Orchestrator at a glance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorStatus {
+    pub state: StatusKind,
+    /// Why it is stopped, with what to do. `None` otherwise.
+    pub reason: Option<String>,
+    /// Its own spend today, apart from the Workers'.
+    pub spend_today_usd: f64,
+    pub spend_total_usd: f64,
+    pub daily_limit_usd: Option<f64>,
+}
+
+/// The state with its status, the shape a client reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrchestratorView {
+    #[serde(flatten)]
+    pub state: OrchestratorState,
+    pub status: OrchestratorStatus,
+}
+
+fn dollars(usd: f64) -> String {
+    format!("${usd:.2}")
+}
+
+const SECONDS_PER_DAY: u64 = 86_400;
+
+impl OrchestratorState {
+    fn spent_on(&self, day: u64) -> f64 {
+        if self.spend_day == day { self.spend_today_usd } else { 0.0 }
+    }
+
+    fn limit_reached(&self, day: u64) -> Option<String> {
+        let limit = self.settings.daily_limit_usd?;
+        (self.spent_on(day) >= limit)
+            .then(|| format!("It reached its daily limit of {} and stops until tomorrow. Fix: raise the limit in Settings to carry on today.", dollars(limit)))
+    }
+}
+
 /// A turn that has been checked and marked working, ready to execute.
 pub struct PreparedTurn {
     request: RunRequest,
@@ -96,6 +152,8 @@ pub struct PreparedTurn {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnReport {
     failure: Option<String>,
+    /// What the turn cost, as the agent reported it.
+    cost_usd: f64,
 }
 
 const RETRY: &str = "Fix: check that Claude Code is installed and signed in (run `claude` once in a terminal), then wake it again.";
@@ -112,6 +170,7 @@ impl PreparedTurn {
             Ok(path) => path,
             Err(e) => {
                 return TurnReport {
+                    cost_usd: 0.0,
                     failure: Some(format!(
                         "The Orchestrator did not start: could not check out {} to read ({e}). Fix: check the repo, then wake it again.",
                         self.base_branch
@@ -121,9 +180,9 @@ impl PreparedTurn {
         };
         let mut request = RunRequest { cwd: path.clone(), ..self.request.clone() };
         request.gate.workspace = Some(path.clone());
-        let failure = self.run_agent(&request, emit, call);
+        let (failure, cost_usd) = self.run_agent(&request, emit, call);
         self.worktrees.remove_checkout(&self.repo, &path);
-        TurnReport { failure }
+        TurnReport { failure, cost_usd }
     }
 
     fn run_agent(
@@ -131,6 +190,18 @@ impl PreparedTurn {
         request: &RunRequest,
         emit: &mut dyn FnMut(Event),
         call: &mut dyn FnMut(Command) -> Vec<Event>,
+    ) -> (Option<String>, f64) {
+        let mut cost = 0.0;
+        let failure = self.run_agent_costed(request, emit, call, &mut cost);
+        (failure, cost)
+    }
+
+    fn run_agent_costed(
+        &self,
+        request: &RunRequest,
+        emit: &mut dyn FnMut(Event),
+        call: &mut dyn FnMut(Command) -> Vec<Event>,
+        cost: &mut f64,
     ) -> Option<String> {
         match self.agent.gate_canary(request) {
             Ok(true) => {}
@@ -176,6 +247,9 @@ impl PreparedTurn {
                 self.agent_name
             ));
         }
+        if let Ok(r) = &result {
+            *cost = r.cost_usd;
+        }
         match result {
             Err(e) => Some(format!("The Orchestrator could not run: {e}")),
             Ok(r) => match r.outcome {
@@ -203,6 +277,35 @@ impl Engine {
         Ok(vec![Event::OrchestratorSet { enabled }])
     }
 
+    /// Working, waiting or stopped, with the reason when stopped, and its own spend.
+    pub fn orchestrator_status(&self) -> OrchestratorStatus {
+        let o = &self.state.orchestrator;
+        let day = self.ports.clock.now_unix() / SECONDS_PER_DAY;
+        let (state, reason) = if !o.enabled {
+            (StatusKind::Stopped, Some("It is switched off.".to_string()))
+        } else if o.working {
+            (StatusKind::Working, None)
+        } else if let Some(why) = o.limit_reached(day) {
+            (StatusKind::Stopped, Some(why))
+        } else if let Some(why) = &o.failure {
+            (StatusKind::Stopped, Some(why.clone()))
+        } else {
+            (StatusKind::Waiting, None)
+        };
+        OrchestratorStatus {
+            state,
+            reason,
+            spend_today_usd: o.spent_on(day),
+            spend_total_usd: o.spend_total_usd,
+            daily_limit_usd: o.settings.daily_limit_usd,
+        }
+    }
+
+    /// The state and its status together, for a client.
+    pub fn orchestrator_view(&self) -> OrchestratorView {
+        OrchestratorView { state: self.state.orchestrator.clone(), status: self.orchestrator_status() }
+    }
+
     /// Check a turn may start and mark the Orchestrator working. Saves state.
     pub fn prepare_turn(&mut self, repo: &str) -> Result<PreparedTurn, EngineError> {
         let invalid = |m: &str| EngineError::Invalid(m.into());
@@ -213,6 +316,20 @@ impl Engine {
             return Err(invalid("the Orchestrator is already working. Fix: wait for it to finish."));
         }
         let config = self.project_config(repo)?;
+        let day = self.ports.clock.now_unix() / SECONDS_PER_DAY;
+        if let Some(why) = self.state.orchestrator.limit_reached(day) {
+            return Err(EngineError::Invalid(why));
+        }
+        let remaining = self
+            .state
+            .orchestrator
+            .settings
+            .daily_limit_usd
+            .map(|limit| (limit - self.state.orchestrator.spent_on(day)).max(0.0));
+        let budget = match (config.limits.cost_usd_per_card, remaining) {
+            (Some(cap), Some(left)) => Some(cap.min(left)),
+            (cap, left) => cap.or(left),
+        };
         let agent = &self.state.orchestrator.settings.agent;
         let Some(info) = self.ports.agent.agents().into_iter().find(|a| &a.id == agent) else {
             return Err(EngineError::Invalid(format!(
@@ -230,7 +347,7 @@ impl Engine {
             resume_session: None,
             model: self.state.orchestrator.settings.model().map(String::from),
             max_turns: Some(TURN_MAX_TURNS),
-            max_budget_usd: config.limits.cost_usd_per_card,
+            max_budget_usd: budget,
             use_api_key: config.agent.api_key_switch,
             allowed_env: config.agent.allowed_env.clone(),
             env: vec![("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into())],
@@ -263,10 +380,18 @@ impl Engine {
         });
         state.failure = failure.filter(|_| state.enabled);
         state.working = false;
-        state.last_turn_at = Some(self.ports.clock.now_unix());
+        let now = self.ports.clock.now_unix();
+        state.last_turn_at = Some(now);
+        let day = now / SECONDS_PER_DAY;
+        state.spend_today_usd = state.spent_on(day) + report.cost_usd;
+        state.spend_day = day;
+        state.spend_total_usd += report.cost_usd;
         let failure = state.failure.clone();
+        let limit_hit = state.limit_reached(day).filter(|_| report.cost_usd > 0.0);
         self.commit(next)?;
-        Ok(vec![Event::OrchestratorTurnEnded { failure }])
+        let mut events = vec![Event::OrchestratorTurnEnded { failure }];
+        events.extend(limit_hit.map(|message| Event::OrchestratorLimitReached { message }));
+        Ok(events)
     }
 
     /// All three steps in one go, for `Command::WakeOrchestrator`.
