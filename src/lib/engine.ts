@@ -870,6 +870,8 @@ export interface OrchestratorStatus {
   state: "working" | "waiting" | "stopped";
   /** Why it is stopped and what to do. */
   reason: string | null;
+  /** Whether a wake would start a turn now (a failed turn still allows it). */
+  can_wake: boolean;
   /** Its own spend today, apart from the Workers'. */
   spend_today_usd: number;
   spend_total_usd: number;

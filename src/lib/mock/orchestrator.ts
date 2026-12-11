@@ -33,7 +33,8 @@ export function createOrchestrator(decide: () => void, stuck: () => string[]) {
     else if (state.working) kind = "working";
     else if (limitReached()) [kind, reason] = ["stopped", `It reached its daily limit of $${(limit() as number).toFixed(2)} and stops until tomorrow. Fix: raise the limit in Settings to carry on today.`];
     else if (state.failure) [kind, reason] = ["stopped", state.failure];
-    return { state: kind, reason, spend_today_usd: spentToday, spend_total_usd: spentTotal, daily_limit_usd: limit() };
+    const can_wake = state.enabled && !state.working && !limitReached();
+    return { state: kind, reason, can_wake, spend_today_usd: spentToday, spend_total_usd: spentTotal, daily_limit_usd: limit() };
   };
   const copy = async (): Promise<OrchestratorState> => ({ ...state, messages: [...state.messages], status: status() });
 

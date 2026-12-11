@@ -51,7 +51,7 @@ export function OrchestratorPanel() {
           </Button>
         </OrchestratorSettingsDialog>
         {on && (
-          <Button size="sm" variant="outline" disabled={busy || status?.working || stopped} onClick={wake}>
+          <Button size="sm" variant="outline" disabled={busy || !status?.status.can_wake} onClick={wake}>
             Wake
           </Button>
         )}

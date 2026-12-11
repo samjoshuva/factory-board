@@ -140,6 +140,9 @@ pub struct OrchestratorStatus {
     pub state: StatusKind,
     /// Why it is stopped, with what to do. `None` otherwise.
     pub reason: Option<String>,
+    /// Whether a wake would start a turn now: on, not working and under the daily limit. A failed turn
+    /// still allows it, since waking by hand is the fix it names.
+    pub can_wake: bool,
     /// Its own spend today, apart from the Workers'.
     pub spend_today_usd: f64,
     pub spend_total_usd: f64,
@@ -329,9 +332,11 @@ impl Engine {
         } else {
             (StatusKind::Waiting, None)
         };
+        let can_wake = o.enabled && !o.working && o.limit_reached(day).is_none();
         OrchestratorStatus {
             state,
             reason,
+            can_wake,
             spend_today_usd: o.spent_on(day),
             spend_total_usd: o.spend_total_usd,
             daily_limit_usd: o.settings.daily_limit_usd,

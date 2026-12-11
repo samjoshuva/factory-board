@@ -71,6 +71,8 @@ fn a_failed_turn_keeps_what_the_founder_said_for_the_next_one() {
     engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
 
     assert!(engine.state().orchestrator.failure.is_some());
+    // Stopped, but the founder can wake it by hand: that is what the failure tells them to do.
+    assert!(engine.orchestrator_status().can_wake);
     // It does not wake itself again and again against a failing agent.
     assert!(!engine.orchestrator_wanted());
     turn(&fakes, &mut engine, vec![read_board()]);
