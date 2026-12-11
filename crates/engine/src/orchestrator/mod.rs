@@ -12,12 +12,14 @@
 //! A turn only reads: it works in a throwaway checkout of the base branch under a read-only
 //! guard, which allows the board's tools by exact name and refuses every other connected one.
 
+pub mod lessons;
 pub mod messages;
 pub mod questions;
 pub mod settings;
 pub mod tools;
 pub(crate) mod workers;
 pub use workers::{PreparedWork, WorkReport, Work, WorkerStart};
+pub use lessons::Lesson;
 pub use messages::{MessageFrom, MessageKind, OrchestratorMessage, StuckCard};
 pub use questions::{Addressee, Asker, Question, Wake};
 
@@ -84,6 +86,9 @@ pub struct OrchestratorState {
     /// restart loses none.
     #[serde(default)]
     pub batch: Vec<Wake>,
+    /// What it has learned on Cards, for later turns and briefs. Never removed.
+    #[serde(default)]
+    pub lessons: Vec<Lesson>,
     /// Fresh Workers it has started on a Card because the session was lost, since Proving last
     /// passed. Bounded by the retry limit.
     #[serde(default)]
@@ -373,7 +378,7 @@ impl Engine {
             prompt: format!(
                 "{}{}{}",
                 prompt(),
-                messages::instruction_notes(&self.state.orchestrator.messages),
+                format!("{}{}", messages::instruction_notes(&self.state.orchestrator.messages), lessons::lesson_notes(&self.state.orchestrator.lessons)),
                 questions::wake_notes(&self.state.orchestrator.wakes)
             ),
             cwd: repo.to_string(),
@@ -471,7 +476,7 @@ impl Engine {
 fn prompt() -> String {
     "You are the Orchestrator of this project's board. You direct work and never do it: you can only read.\n\
 First call read_board. Then call read_card on the Cards that matter. For a Ticket with no plan call draft_plan: the founder approves it, never you. Never plan or promote an Idea. \
-Then choose Cards that are waiting to start with an approved plan and call start_worker on each with a brief: \
+Then choose Cards that are waiting, in the founder's order (waiting_order); to start one ahead of an earlier Card give a reason, which is kept on its timeline. If a Card overlaps one that is running, call hold_back on it and start it later. When something you learn would help later Workers, call record_lesson to start with an approved plan and call start_worker on each with a brief: \
 what to do first and why. An issue labelled ready-for-agent with acceptance criteria may be started as written; the project file decides, and a refusal says so. Start only as many as the board allows; a refusal tells you why. Call record_decision on a Card \
 when you leave it alone for a reason worth keeping. \
 A Worker may ask you a question: read_card shows open ones with their numbers. Answer it with answer_worker when the board already knows; \

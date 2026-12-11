@@ -39,6 +39,8 @@ impl Actor {
                 Tool::AnswerWorker,
                 Tool::ReadStuck,
                 Tool::ReplyToFounder,
+                Tool::HoldBack,
+                Tool::RecordLesson,
             ],
             Actor::Worker { .. } => &[Tool::ReportProgress, Tool::AskOrchestrator],
         }
@@ -61,10 +63,12 @@ pub enum Tool {
     AskOrchestrator,
     ReadStuck,
     ReplyToFounder,
+    HoldBack,
+    RecordLesson,
 }
 
 impl Tool {
-    const ALL: [Tool; 14] = [
+    const ALL: [Tool; 16] = [
         Tool::ReadBoard,
         Tool::ReadCard,
         Tool::RecordDecision,
@@ -79,6 +83,8 @@ impl Tool {
         Tool::AskOrchestrator,
         Tool::ReadStuck,
         Tool::ReplyToFounder,
+        Tool::HoldBack,
+        Tool::RecordLesson,
     ];
 
     pub fn name(self) -> &'static str {
@@ -97,6 +103,8 @@ impl Tool {
             Tool::AskOrchestrator => "ask_orchestrator",
             Tool::ReadStuck => "read_stuck",
             Tool::ReplyToFounder => "reply_to_founder",
+            Tool::HoldBack => "hold_back",
+            Tool::RecordLesson => "record_lesson",
         }
     }
 
@@ -124,6 +132,8 @@ impl Tool {
             Tool::AnswerWorker => "Answer a Worker's open question on a Card, when the board already knows the answer. The Worker gets it the next time it runs.",
             Tool::ReadStuck => "Every Card that cannot go on by itself (failed, needing the founder, blocked) with the reason.",
             Tool::ReplyToFounder => "Say something to the founder on the board, such as an answer to what is stuck. It is recorded; they read it when they look.",
+            Tool::HoldBack => "Hold a waiting Card back because it overlaps a Card that is running, so it goes after it. The reason is kept on the Card's timeline. It changes nothing else; start the Card later.",
+            Tool::RecordLesson => "Record a lesson learned on a Card that later Workers and later turns should know, such as a Check that keeps failing for one reason. It is kept on the board and included in later briefs.",
             Tool::AskOrchestrator => "Ask the Orchestrator one question about your Card, such as a choice the plan leaves open. Do not stop for the answer; carry on with what does not depend on it.",
         }
     }
@@ -140,7 +150,7 @@ impl Tool {
             }),
             Tool::StartWorker => json!({
                 "type": "object",
-                "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}},
+                "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}, "reason": {"type": "string", "description": "Why this Card goes before an earlier one in the founder's order. Required only when it does"}},
                 "required": ["card", "brief"]
             }),
             Tool::RunProving | Tool::DraftPlan | Tool::OpenPullRequest => {
@@ -161,6 +171,20 @@ impl Tool {
                 "required": ["text"]
             }),
             Tool::ReadCard => json!({"type": "object", "properties": {"card": card}, "required": ["card"]}),
+            Tool::HoldBack => json!({
+                "type": "object",
+                "properties": {
+                    "card": card,
+                    "behind": {"type": "integer", "description": "The number of the running Card it overlaps"},
+                    "reason": {"type": "string", "description": "What they share, in a sentence"}
+                },
+                "required": ["card", "behind", "reason"]
+            }),
+            Tool::RecordLesson => json!({
+                "type": "object",
+                "properties": {"lesson": {"type": "string"}, "card": {"type": "integer", "description": "The Card it was learned on, if any"}},
+                "required": ["lesson"]
+            }),
             Tool::AskFounder => json!({
                 "type": "object",
                 "properties": {
@@ -263,6 +287,8 @@ impl Engine {
             Some(Tool::AskOrchestrator) => self.ask_orchestrator(next, card, &args),
             Some(Tool::ReadStuck) => Ok(self.read_stuck(next)),
             Some(Tool::ReplyToFounder) => self.reply_to_founder(next, &args),
+            Some(Tool::HoldBack) => self.hold_back(next, card, &args),
+            Some(Tool::RecordLesson) => self.record_lesson(next, &args),
         };
         if held.is_some() && directing {
             next.orchestrator.calls += 1;
