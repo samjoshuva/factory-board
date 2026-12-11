@@ -261,6 +261,17 @@ pub struct CheckResult {
     pub log_tail: String,
 }
 
+/// Why a Proof item or a Proving run failed. A wrong result is the work's (a test fails with the
+/// change, a check fails): it counts toward `[limits] retries`. An environment failure is the
+/// machine's or the project file's (no recipe, a command that cannot start, a service that is
+/// down): rebuilding cannot fix it, so it spends no retry and waits for the founder with the fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClass {
+    Wrong,
+    Environment,
+}
+
 /// One piece of Proof a proof runner produced. `files` are evidence links.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofItem {
@@ -270,6 +281,9 @@ pub struct ProofItem {
     /// What it shows, in plain words (for behaviour proof: the record count).
     pub summary: String,
     pub files: Vec<String>,
+    /// Set when `status` is failed: a wrong result or an environment failure.
+    #[serde(default)]
+    pub failure: Option<FailureClass>,
 }
 
 /// A person's override of a failed checklist item. The score stays as the agent gave it.
@@ -313,6 +327,9 @@ pub struct ProvingRun {
     pub passed: bool,
     /// Plain words on what failed. Set when `passed` is false.
     pub explanation: Option<String>,
+    /// Set when `passed` is false: whether the work or the environment failed.
+    #[serde(default)]
+    pub failure: Option<FailureClass>,
 }
 
 /// Everything the board keeps about a card's Proving.
@@ -614,6 +631,8 @@ pub enum TimelineKind {
     ProofRecorded,
     ProvingPassed,
     ProvingFailed,
+    /// A Proving run stopped by the machine or the project file, not the work: no retry was spent.
+    EnvironmentProblem,
     /// A failed run sent the card back to Building for another try.
     SentBack,
     /// The founder sent the card to review with unproved criteria, on purpose.
@@ -1454,6 +1473,9 @@ pub enum EngineError {
     Agent(String),
     #[error("proof folder: {0}")]
     Proof(String),
+    /// A command could not start, a service is unreachable or a recipe is missing: not the work's fault.
+    #[error("{0}")]
+    Environment(String),
 }
 
 impl Command {

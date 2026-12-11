@@ -24,7 +24,7 @@ use crate::runs::{card_env, command_env, database_name, expand};
 use crate::placement::Stage;
 use crate::{
     BoardState, CardId, CheckResult, CriterionPlan, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
-    Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
+    FailureClass, Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
 };
 
 /// Everything a proof runner may use. Runners never touch engine state.
@@ -155,11 +155,13 @@ impl PreparedProving {
             checklist: vec![],
             passed: true,
             explanation: None,
+            failure: None,
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
         let mut fails_on_base = None;
         let mut could_not_start = None;
+        let mut environment_proof = false;
         let unfinished = self.unfinished_work();
         let not_run = if unfinished.is_some() {
             "Not run: the work is not committed."
@@ -222,6 +224,10 @@ impl PreparedProving {
 
         if why.is_none() && self.project_checks {
             let (items, claimed, failure) = self.prove_all(&env);
+            if failure.is_some() && items.iter().any(|i| i.failure == Some(FailureClass::Environment)) {
+                // Only the machine's own failure ends the run as one; a wrong result alongside it still counts.
+                environment_proof = !items.iter().any(|i| i.failure == Some(FailureClass::Wrong));
+            }
             run.proofs = items;
             proved = claimed;
             why = failure;
@@ -246,6 +252,7 @@ impl PreparedProving {
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
+            run.failure = Some(if could_not_start.is_some() || environment_proof || nothing_to_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
         ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes }
@@ -329,6 +336,7 @@ impl PreparedProving {
                     status: ResultStatus::Skipped,
                     summary: format!("No {} proof runner is installed yet, so nothing was captured.", kind_label(kind)),
                     files: vec![],
+                    failure: None,
                 });
                 continue;
             };
@@ -351,6 +359,7 @@ impl PreparedProving {
                     items.extend(outcome.items);
                 }
                 Err(e) => {
+                    let class = if matches!(e, EngineError::Environment(_)) { FailureClass::Environment } else { FailureClass::Wrong };
                     let summary = e.to_string();
                     failure.get_or_insert_with(|| format!("{} proof could not run: {summary}", kind_label(kind)));
                     items.push(ProofItem {
@@ -359,6 +368,7 @@ impl PreparedProving {
                         status: ResultStatus::Failed,
                         summary,
                         files: vec![],
+                        failure: Some(class),
                     });
                 }
             }
@@ -596,11 +606,19 @@ impl Engine {
                 } else if let Some(check) = &report.could_not_start {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run Proving again. Last failure: {why}"
+                        "Environment problem, no retry spent: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run Proving again. Last failure: {why}"
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
+                    lines.push((TimelineKind::EnvironmentProblem, stopped));
+                } else if run.failure == Some(FailureClass::Environment) {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Environment problem, no retry spent: rebuilding this card cannot fix it, so it waits for you. {why} Then run Proving again."
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::EnvironmentProblem, stopped));
                 } else if let Some(check) = &report.fails_on_base {
                     let base = &prepared.config.repo.base_branch;
                     card_status = Status::NeedsYou;

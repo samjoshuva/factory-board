@@ -48,7 +48,7 @@ const YOU: Type[] = [
 ];
 const AGENT: Type[] = ["decision", "worker_started", "worker_report", "question_asked", "tool_refused", "gate_blocked", "plan_drafted", "run_started", "run_progress", "run_ended", "run_cap_reached", "autopilot"];
 const PROVING: Type[] = ["proving_started", "check_finished", "proof_recorded", "proving_passed", "proving_failed"];
-const PROBLEMS: Type[] = ["proving_failed", "run_cap_reached", "move_refused", "tool_refused", "gate_blocked", "recovered", "merge_refused", "pull_request_warning", "teardown_failed", "save_held", "plan_denied"];
+const PROBLEMS: Type[] = ["proving_failed", "environment_problem", "run_cap_reached", "move_refused", "tool_refused", "gate_blocked", "recovered", "merge_refused", "pull_request_warning", "teardown_failed", "save_held", "plan_denied"];
 
 /** Entries a run takes in while it is open. Anything else stands on its own. */
 const IN_BUILD: Type[] = ["run_progress", "worker_started", "worker_report", "version_kept", "comments_delivered", "run_ended", "run_cap_reached", "recovered"];

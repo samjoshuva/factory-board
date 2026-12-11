@@ -8,14 +8,19 @@
 
 use crate::ports::ScreenshotRequest;
 use crate::proving::{ProofContext, ProofOutcome, ProofRunner};
-use crate::{EngineError, ProofItem, ProofKind, ResultStatus};
+use crate::{EngineError, FailureClass, ProofItem, ProofKind, ResultStatus};
 
 pub const MAX_PAIRS: usize = 8;
 
 pub struct UiProof;
 
 fn item(name: &str, status: ResultStatus, summary: String, files: Vec<String>) -> ProofItem {
-    ProofItem { kind: ProofKind::Ui, name: name.into(), status, summary, files }
+    let failure = (status == ResultStatus::Failed).then_some(FailureClass::Wrong);
+    ProofItem { kind: ProofKind::Ui, name: name.into(), status, summary, files, failure }
+}
+
+fn environment_item(name: &str, summary: String, files: Vec<String>) -> ProofItem {
+    ProofItem { failure: Some(FailureClass::Environment), ..item(name, ResultStatus::Failed, summary, files) }
 }
 
 fn file_slug(name: &str) -> String {
@@ -36,9 +41,8 @@ impl ProofRunner for UiProof {
         let recipes = &ctx.config.proof.screenshot;
         if recipes.is_empty() {
             return Ok(ProofOutcome {
-                items: vec![item(
+                items: vec![environment_item(
                     "screenshots",
-                    ResultStatus::Failed,
                     "The plan asks for UI proof but factory.toml has no [[proof.screenshot]] recipe. Fix: add one with `name`, `url` and `capture`.".into(),
                     vec![],
                 )],
@@ -58,6 +62,7 @@ impl ProofRunner for UiProof {
             let mut files = vec![];
             let mut before_error: Option<String> = None;
             let mut after_error: Option<String> = None;
+            let mut environment = false;
             let mut taken: Vec<&str> = vec![];
             for theme in &recipe.themes {
                 if pairs >= MAX_PAIRS {
@@ -71,9 +76,8 @@ impl ProofRunner for UiProof {
                 continue;
             }
             let Some(command) = recipe.capture.clone() else {
-                items.push(item(
+                items.push(environment_item(
                     name,
-                    ResultStatus::Failed,
                     format!("The recipe \"{name}\" has no `capture` command, so no screenshot can be taken. Fix: add `capture` (for example a Playwright script that writes a PNG to $FACTORY_SHOT_OUT)."),
                     vec![],
                 ));
@@ -97,7 +101,10 @@ impl ProofRunner for UiProof {
                         files.push(ctx.folder.write(&format!("ui/{slug}-before-{theme}.png"), &bytes)?);
                     }
                     Ok(_) => before_error = Some("the capture command did not write a PNG".into()),
-                    Err(e) => before_error = Some(e.to_string()),
+                    Err(e) => {
+                        environment |= matches!(e, EngineError::Environment(_));
+                        before_error = Some(e.to_string());
+                    }
                 }
                 if before_error.is_some() {
                     break;
@@ -109,7 +116,10 @@ impl ProofRunner for UiProof {
                         files.push(ctx.folder.write(&format!("ui/{slug}-after-{theme}.png"), &bytes)?);
                     }
                     Ok(_) => after_error = Some("the capture command did not write a PNG".into()),
-                    Err(e) => after_error = Some(e.to_string()),
+                    Err(e) => {
+                        environment |= matches!(e, EngineError::Environment(_));
+                        after_error = Some(e.to_string());
+                    }
                 }
                 if after_error.is_some() {
                     break;
@@ -117,7 +127,8 @@ impl ProofRunner for UiProof {
             }
             if let Some(e) = after_error {
                 all_passed = false;
-                items.push(item(name, ResultStatus::Failed, format!("The after screenshot could not be taken: {e}"), files));
+                let summary = format!("The after screenshot could not be taken: {e}");
+                items.push(if environment { environment_item(name, summary, files) } else { item(name, ResultStatus::Failed, summary, files) });
             } else if let Some(e) = before_error {
                 // Say so; never invent a before.
                 items.push(item(

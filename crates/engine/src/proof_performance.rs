@@ -10,7 +10,7 @@
 use crate::ports::CommandOutput;
 use crate::proving::{ProofContext, ProofOutcome, ProofRunner};
 use crate::runs::expand;
-use crate::{EngineError, ProofItem, ProofKind, ResultStatus};
+use crate::{EngineError, FailureClass, ProofItem, ProofKind, ResultStatus};
 
 pub struct PerformanceProof;
 
@@ -45,8 +45,12 @@ fn parse_number(output: &str) -> Option<f64> {
 }
 
 fn failed(summary: String, files: Vec<String>) -> ProofOutcome {
+    failed_as(FailureClass::Wrong, summary, files)
+}
+
+fn failed_as(class: FailureClass, summary: String, files: Vec<String>) -> ProofOutcome {
     ProofOutcome {
-        items: vec![ProofItem { kind: ProofKind::Performance, name: NAME.into(), status: ResultStatus::Failed, summary, files }],
+        items: vec![ProofItem { kind: ProofKind::Performance, name: NAME.into(), status: ResultStatus::Failed, summary, files, failure: Some(class) }],
         evidence: vec![],
     }
 }
@@ -92,7 +96,8 @@ impl ProofRunner for PerformanceProof {
 
     fn prove(&self, ctx: &ProofContext) -> Result<ProofOutcome, EngineError> {
         let Some(recipe) = &ctx.config.proof.performance else {
-            return Ok(failed(
+            return Ok(failed_as(
+                FailureClass::Environment,
                 "The plan asks for performance proof but factory.toml has no [proof.performance] section. Fix: add one with `build` (a production build), `run` (prints one number) and `runs`.".into(),
                 vec![],
             ));
@@ -168,6 +173,7 @@ impl ProofRunner for PerformanceProof {
                         num(diff.abs()), num(noise),
                     ),
                     files,
+                    failure: Some(FailureClass::Wrong),
                 }],
                 evidence: vec![],
             });
@@ -180,6 +186,7 @@ impl ProofRunner for PerformanceProof {
                 status: ResultStatus::Passed,
                 summary: format!("{facts} The median is {} {direction}, more than the spread of {}.", num(diff.abs()), num(noise)),
                 files,
+                failure: None,
             }],
             evidence: vec![(None, result_link)],
         })

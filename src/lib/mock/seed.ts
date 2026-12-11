@@ -322,6 +322,25 @@ export function seedBoard(now: number): Seed {
         runs: [
           {
             number: 1,
+            at: ago(0, 6),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [
+              {
+                kind: "ui",
+                name: "Shortcut sheet screenshot",
+                status: "failed",
+                summary: "The after screenshot could not be taken: node: command not found. Fix: install node so the capture command can start, then run Proving again.",
+                files: [],
+                failure: "environment",
+              },
+            ],
+            checklist: [],
+            passed: false,
+            explanation: "UI proof could not run: the capture command could not be started. No retry was spent.",
+            failure: "environment",
+          },
+          {
+            number: 2,
             at: ago(0, 5),
             checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
             proofs: [{ kind: "ui", name: "Shortcut sheet screenshot", status: "passed", summary: "Sheet opens on ? and lists 9 shortcuts.", files: [] }],
@@ -339,6 +358,8 @@ export function seedBoard(now: number): Seed {
       },
       timeline: [
         entry(ago(3, 2), { type: "captured" }, "Captured: Keyboard shortcut sheet"),
+        entry(ago(0, 6), { type: "proving_failed" }, "Proving run 1 failed: UI proof could not run: the capture command could not be started."),
+        entry(ago(0, 6), { type: "environment_problem" }, "Environment problem, no retry spent: install node so the capture command can start, then run Proving again."),
         entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. 2 of 3 criteria are proved; criterion 3 has no evidence yet."),
       ],
     }),

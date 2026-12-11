@@ -192,14 +192,14 @@ impl Drop for SandboxFiles {
 }
 
 fn shell(dir: &str, command: &str, env: &CommandEnv) -> Result<std::process::Output, EngineError> {
-    let failed = |e: std::io::Error| err(format!("could not run `{command}`: {e}"));
+    let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{command}`: {e}."));
     let Some(sandbox) = env.sandbox_for(command) else {
         return in_env("sh", dir, env).arg("-c").arg(command).output().map_err(failed);
     };
     let files = SandboxFiles::new(dir, sandbox)?;
     // Told apart from the command's own failure: a sandbox that cannot start runs nothing.
     let cannot = |why: String| {
-        err(format!(
+        EngineError::Environment(format!(
             "the sandbox could not start, so `{command}` was not run: {why}. Fix: npm install -g @anthropic-ai/sandbox-runtime@0.0.83"
         ))
     };
@@ -213,6 +213,10 @@ fn shell(dir: &str, command: &str, env: &CommandEnv) -> Result<std::process::Out
 /// Run `sh -c` in a folder and return what it printed, whether it passed or not.
 fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
     let out = shell(dir, command, env)?;
+    // The shell's own "command not found": the program is not installed, which no rebuild fixes.
+    if out.status.code() == Some(127) {
+        return Err(EngineError::Environment(format!("`{command}` ended with command not found: {}.", stderr(&out))));
+    }
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     Ok(CommandOutput { success: out.status.success(), output: text })
