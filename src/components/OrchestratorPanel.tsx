@@ -15,7 +15,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function OrchestratorPanel() {
   const { status, busy, set, wake, instruct, askStuck } = useOrchestrator();
   const [text, setText] = useState("");
-  const messages = (status?.messages ?? []).slice(-6);
+  const messages = (status?.messages ?? []).slice(-6).reverse();
   const on = status?.enabled ?? false;
   const stopped = status?.status.state === "stopped";
   const reason = on && stopped ? (status?.status.reason ?? null) : null;

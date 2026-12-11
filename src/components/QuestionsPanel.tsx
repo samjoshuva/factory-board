@@ -38,8 +38,12 @@ function AnswerForm({ question }: { question: Question }) {
   );
 }
 
+const newestFirst = (list: Question[]) => [...list].sort((a, b) => b.asked_at - a.asked_at || b.id - a.id);
+
 /** What is asked on a card: the question waiting for you with its answer box, and the earlier ones. */
-export function QuestionsPanel({ mine, others }: { mine: Question[]; others: Question[] }) {
+export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Question[]; others: Question[] }) {
+  const mine = newestFirst(mineIn);
+  const others = newestFirst(othersIn);
   if (mine.length === 0 && others.length === 0) return null;
   return (
     <section aria-label="Questions" className="flex flex-col gap-3">
@@ -72,7 +76,8 @@ export function QuestionsPanel({ mine, others }: { mine: Question[]; others: Que
 }
 
 /** The Morning review's list of questions waiting for you, each with its card and its answer box. */
-export function QuestionsBand({ questions, title }: { questions: Question[]; title: (card: number) => string }) {
+export function QuestionsBand({ questions: questionsIn, title }: { questions: Question[]; title: (card: number) => string }) {
+  const questions = newestFirst(questionsIn);
   if (questions.length === 0) return null;
   return (
     <section id="band-questions" aria-label="Questions for you" className="scroll-mt-4 rounded-xl border bg-muted p-1">
