@@ -276,6 +276,7 @@ struct FakeWorktreeState {
     measures: Vec<ScriptedMeasure>,
     commits: Option<(String, String)>,
     capture_error: Option<String>,
+    capture_environment_error: Option<String>,
     base_capture_error: Option<String>,
     /// What `branch_state` reports; `None` means clean, one commit ahead.
     branch_state: Option<BranchState>,
@@ -355,10 +356,14 @@ impl FakeWorktrees {
     }
     /// Make a command containing `contains` fail to start at all (a missing program).
     pub fn script_unstartable(&self, contains: &str) {
+        self.script_unstartable_in(false, contains);
+    }
+    /// The same, for the base branch's overlay run (`on_base`) or the worktree run.
+    pub fn script_unstartable_in(&self, on_base: bool, contains: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
             cannot_start: true,
-            on_base: false,
+            on_base,
             success: false,
             output: String::new(),
         });
@@ -412,6 +417,10 @@ impl FakeWorktrees {
     pub fn fail_capture(&self, why: &str) {
         self.inner.lock().unwrap().capture_error = Some(why.into());
     }
+    /// Make every screenshot capture fail as an environment problem (the command could not start).
+    pub fn fail_capture_environment(&self, why: &str) {
+        self.inner.lock().unwrap().capture_environment_error = Some(why.into());
+    }
     /// Make screenshot capture on the base branch fail with this reason.
     pub fn fail_base_capture(&self, why: &str) {
         self.inner.lock().unwrap().base_capture_error = Some(why.into());
@@ -460,7 +469,7 @@ impl Worktrees for FakeWorktrees {
         }
         let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
         if hit.is_some_and(|c| c.cannot_start) {
-            return Err(EngineError::Invalid("no such program".into()));
+            return Err(EngineError::Environment("no such program".into()));
         }
         Ok(match hit {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
@@ -487,6 +496,9 @@ impl Worktrees for FakeWorktrees {
         let mut s = self.inner.lock().unwrap();
         s.commands.push(format!("{worktree} on {base} + [{}]: {command}", overlay.join(", ")));
         let hit = s.checks.iter().rev().find(|c| c.on_base && command.contains(&c.contains));
+        if hit.is_some_and(|c| c.cannot_start) {
+            return Err(EngineError::Environment("no such program".into()));
+        }
         Ok(match hit {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
             None => CommandOutput { success: false, output: "failed".into() },
@@ -549,6 +561,9 @@ impl Worktrees for FakeWorktrees {
         let mut s = self.inner.lock().unwrap();
         let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
         s.commands.push(format!("{worktree} capture{place}: {} {} {} {}", shot.scenario, shot.theme, shot.viewport, shot.role));
+        if let Some(why) = s.capture_environment_error.clone() {
+            return Err(EngineError::Environment(why));
+        }
         let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or_else(|| s.capture_error.clone());
         if let Some(why) = why {
             return Err(EngineError::Invalid(why));

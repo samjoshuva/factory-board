@@ -82,6 +82,7 @@ fn seeded(fakes: &Fakes) {
                 proofs: vec![],
                 passed: false,
                 explanation: Some("Check \"engine\" failed".into()),
+                failure: None,
             }],
             ..Default::default()
         },

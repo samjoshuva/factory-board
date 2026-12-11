@@ -160,7 +160,9 @@ pub struct ProofSection {
 #[serde(deny_unknown_fields)]
 pub struct BehaviourRecipe {
     /// The test command. It runs against the base branch with the card's new test files on top
-    /// (it must fail), then in the card's worktree (it must pass). May use `{db}` and `{card}`.
+    /// (it must fail), then in the card's worktree (it must pass). May use `{db}`, `{card}` and
+    /// `{files}`: the changed files matching `test_paths`, shell-quoted and space separated.
+    /// Without `{files}` the command runs as written.
     pub test: String,
     /// Globs of test files; the card's changed files matching them are the failing-first tests.
     pub test_paths: Vec<String>,
@@ -432,6 +434,12 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
             out.push(problem(
                 locate(text, &["[proof.behaviour]"]),
                 "behaviour proof needs test_paths. Fix: list the globs of your test files, for example [\"tests/**\"].",
+            ));
+        }
+        if b.query.as_deref().is_some_and(|q| q.contains("{files}")) {
+            out.push(problem(
+                locate(text, &["query"]),
+                "{files} only works in `test`, where it stands for the changed test files. Fix: remove it from `query`.",
             ));
         }
         if b.criteria.contains(&0) {

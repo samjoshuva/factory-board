@@ -521,6 +521,28 @@ fn a_run_with_nothing_to_check_waits_for_the_founder_without_a_retry() {
 }
 
 #[test]
+fn an_environment_problem_is_not_retried_and_neither_tool_sends_the_card_round_again() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 1);
+    let mut engine = engine_on(&fakes, &toml(1, ""));
+    orch(&fakes, vec![start(1)]);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("s1", vec![]));
+    fakes.worktrees.script_unstartable("cargo build");
+    orch(&fakes, vec![call("run_proving", 1)]);
+    orch(&fakes, vec![call("run_proving", 1), Attempt::board("resume_worker", json!({"card": 1, "feedback": "Try again."}))]);
+    wake(&mut engine);
+
+    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(engine.state().proving[&1].runs.len(), 1, "no second run");
+    assert_eq!(engine.state().proving[&1].retries_used, 0);
+    assert_eq!(runs_of(&fakes, 1), 1, "no retry");
+    assert!(!refusals(&engine, 1, "run_proving").is_empty());
+    assert!(!refusals(&engine, 1, "resume_worker").is_empty());
+    let stuck = engine.stuck_cards();
+    assert!(stuck.iter().any(|s| s.card == 1 && s.reason.contains("no retry spent")), "{stuck:?}");
+}
+
+#[test]
 fn checks_inherit_only_listed_variables_and_run_sandboxed_unless_named() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);

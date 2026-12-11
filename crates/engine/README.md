@@ -614,7 +614,19 @@ Needs you without a retry.
   `ProofItem`s plus criteria it proved with evidence links) and add it to `proving::builtin_runners()` or call
   `Engine::register_proof_runner`. `ProofContext` gives the worktree, config, env, private database, changed files,
   the `Worktrees` port and the run's `RunFolder`. A kind in the plan with no runner is recorded `Skipped`.
-- Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): the card's changed
+- Failure classes: `FailureClass` is `Wrong` or `Environment`, on each failed `ProofItem.failure` and on the run
+  (`ProvingRun.failure`). A wrong result (a test fails with the change, a check or capture fails, a test passes without the
+  change) counts toward `[limits] retries` as above. An environment failure never does: a missing recipe (UI,
+  behaviour or performance proof asked for with none), a Check or test command that cannot start (a runner returns
+  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start and exit 127), or
+  nothing to run. It leaves the card in Proving as Needs you, `ProvingRecord.stopped` starts "Environment problem, no
+  retry spent:" and carries the fix, and the timeline gets a `TimelineKind::EnvironmentProblem` entry (the run's own
+  `ProvingFailed` entry stays). Because `stopped` is set, the Orchestrator's `run_proving` and `resume_worker` are refused
+  and `read_stuck` shows the reason, so nothing loops; the founder fixes the machine and runs Proving again.
+- Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): `test` may hold
+  `{files}`, which becomes the changed files matching `test_paths`, shell-quoted (single quotes) and space separated, on
+  the base overlay run and in the worktree run alike; without it the command runs as written (the overlay still
+  applies). `{files}` in `query` is a config problem. The card's changed
   test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.

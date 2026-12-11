@@ -9,7 +9,7 @@ import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
-import { engine, type CardPage, type CheckResult, type ChecklistResult, type ResultStatus } from "@/lib/engine";
+import { engine, type CardPage, type CheckResult, type ChecklistResult, type FailureClass, type ResultStatus } from "@/lib/engine";
 
 const TONE: Record<ResultStatus, string> = {
   passed: "bg-status-success-muted text-status-success-fg",
@@ -25,6 +25,21 @@ export function ResultBadge({ status }: { status: ResultStatus }) {
     <Badge variant="outline" className={cn("gap-1 border-transparent capitalize", TONE[status])}>
       <Icon className="size-3" aria-hidden />
       {status}
+    </Badge>
+  );
+}
+
+/** Whether the work or the environment failed. Only shown for a failure that says. */
+export function FailureBadge({ failure }: { failure?: FailureClass | null }) {
+  if (!failure) return null;
+  const environment = failure === "environment";
+  return (
+    <Badge
+      variant="outline"
+      className={cn("border-transparent", environment ? "bg-status-warning-muted text-status-warning-fg" : "bg-muted text-muted-foreground")}
+      title={environment ? "The machine or the project file, not the work. No retry was spent." : "The work did not pass. This spent a retry."}
+    >
+      {environment ? "Environment" : "Wrong result"}
     </Badge>
   );
 }
@@ -208,9 +223,12 @@ export function ProvingPanel({ page }: { page: CardPage }) {
               <span className="inline-flex items-center gap-2 align-middle">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Run {r.number}</span>
               <ResultBadge status={r.passed ? "passed" : "failed"} />
+              {!r.passed && <FailureBadge failure={r.failure} />}
               </span>
             </summary>
-            {r.explanation && <p className="mt-1 text-sm text-status-danger-fg">{r.explanation}</p>}
+            {r.explanation && (
+              <p className={cn("mt-1 text-sm", r.failure === "environment" ? "text-status-warning-fg" : "text-status-danger-fg")}>{r.explanation}</p>
+            )}
             <ul className="divide-y">
               {r.checks.map((c) => (
                 <CheckRow key={c.name} card={card.id} run={r.number} c={c} />
@@ -228,6 +246,7 @@ export function ProvingPanel({ page }: { page: CardPage }) {
                 {r.proofs.map((p) => (
                   <li key={p.name} className="flex flex-wrap items-center gap-2 text-sm">
                     <ResultBadge status={p.status} />
+                    {p.status === "failed" && <FailureBadge failure={p.failure} />}
                     <span className="font-medium">{p.name}</span>
                     <span className="text-muted-foreground">{p.summary}</span>
                     {p.files.some((f) => f.endsWith(".png")) && (

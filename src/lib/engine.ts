@@ -288,6 +288,7 @@ export type TimelineKind =
   | { type: "proof_recorded" }
   | { type: "proving_passed" }
   | { type: "proving_failed" }
+  | { type: "environment_problem" }
   | { type: "sent_back" }
   | { type: "unproved_approved" }
   | { type: "pull_request_opened" }
@@ -316,6 +317,13 @@ export interface CheckResult {
   log_tail: string;
 }
 
+/**
+ * Why a Proof item or a run failed. A wrong result is the work's and spends a retry; an
+ * environment failure (no recipe, a command that cannot start, a service down) is the machine's or
+ * the project file's: no retry is spent and the card waits for you with the fix.
+ */
+export type FailureClass = "wrong" | "environment";
+
 /** One piece of Proof. `files` are evidence links into the local proof folder. */
 export interface ProofItem {
   kind: ProofKind;
@@ -323,6 +331,8 @@ export interface ProofItem {
   status: ResultStatus;
   summary: string;
   files: string[];
+  /** Set when the item failed. */
+  failure?: FailureClass | null;
 }
 
 /** A person's override of a failed checklist item. The score itself is kept. */
@@ -348,6 +358,8 @@ export interface ProvingRun {
   checklist: ChecklistResult[];
   passed: boolean;
   explanation: string | null;
+  /** Set when the run failed. */
+  failure?: FailureClass | null;
 }
 
 export interface ProvingRecord {
