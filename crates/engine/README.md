@@ -365,6 +365,13 @@ Worker is told its answer in the prompt of its next run. An answer, a Worker's q
 turn runs, the shell then calls `prepare_turn` (`wake_if_wanted`), and the wakes go into that turn's prompt, the founder's
 words marked as such and a Worker's as information. Tests: `tests/orchestrator_questions.rs`.
 
+Choosing across the board (`orchestrator/lessons.rs`, `start_worker` in `workers.rs`). It chooses among all eligible Cards up to
+`[limits] concurrency`. `start_worker` refuses a Card while an earlier startable Card in the founder's `waiting_order` waits, unless
+the call passes a `reason`, which is kept as a Decision on the Card's timeline. `hold_back(card, behind, reason)` records on a waiting
+Card that it overlaps a running one (refused when `behind` is not running). `record_lesson(lesson, card?)` stores a lesson in
+`OrchestratorState.lessons` (`orchestrator_lessons()`); the latest 20 go in every later turn's prompt and in every Worker's brief,
+fresh or resumed, so a fresh session sees them. Tests: `tests/orchestrator_board.rs`.
+
 Founder's check with the real command: `docs/orchestrator-manual-check.md`.
 
 ## Manual check with the real command
