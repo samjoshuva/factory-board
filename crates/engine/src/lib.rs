@@ -63,7 +63,7 @@ pub use runs::{PreparedRun, RunReport};
 pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use secrets::{Secret, SecretStatus};
-pub use skills::Skill;
+pub use skills::{PinnedSkill, Skill, SkillTexts};
 pub use workflow_share::{ImportLabelConflict, ImportPhase, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{

@@ -28,6 +28,11 @@ pub struct Placement {
     /// disturb it. None while the card is in the Inbox, which takes the current version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<Workflow>,
+    /// The text of the skills `pinned` names, as they were when the card started: part of the
+    /// version it keeps. Empty in the Inbox and in a board saved before skills were kept; a skill
+    /// missing here is then read from the Project when a run needs it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pinned_skills: crate::skills::SkillTexts,
 }
 
 /// What a card is doing in its phase, by step type. These are the roles the board's behaviour
@@ -390,11 +395,21 @@ impl Engine {
         let placement = state.placements.get(&card.id)?;
         let pinned = placement.pinned.as_ref()?;
         let current = state.workflows.get(&placement.workflow)?;
-        if pinned == current || card.phase.is_inbox() || card.phase.is_done() {
+        let current_skills = state.workflow_skills.get(&placement.workflow).cloned().unwrap_or_default();
+        if (pinned == current && placement.pinned_skills == current_skills) || card.phase.is_inbox() || card.phase.is_done() {
             return None;
         }
         let dest = Self::landing(card, pinned, current);
-        Some(crate::types::WorkflowUpdate { workflow: placement.workflow.clone(), lands_in: dest.phase })
+        let changed_skills = placement
+            .pinned_skills
+            .keys()
+            .chain(current_skills.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter(|n| placement.pinned_skills.get(*n) != current_skills.get(*n))
+            .cloned()
+            .collect();
+        Some(crate::types::WorkflowUpdate { workflow: placement.workflow.clone(), lands_in: dest.phase, changed_skills })
     }
 
     /// Where a card in `old` lands in `new`: the phase of the same name, else the one in the same
@@ -438,12 +453,15 @@ impl Engine {
         let (Some(pinned), Some(current)) = (kept, next.workflows.get(&name).cloned()) else {
             return Err(EngineError::Invalid(format!("card #{card} has no newer Workflow version to move to.")));
         };
-        if pinned == current || found.phase.is_inbox() || found.phase.is_done() {
+        let current_skills = next.workflow_skills.get(&name).cloned().unwrap_or_default();
+        let kept_skills = next.placements.get(&card).map(|p| p.pinned_skills.clone()).unwrap_or_default();
+        if (pinned == current && kept_skills == current_skills) || found.phase.is_inbox() || found.phase.is_done() {
             return Err(EngineError::Invalid(format!("card #{card} already follows the current version of {name}.")));
         }
         let dest = Self::landing(&found, &pinned, &current);
         if let Some(p) = next.placements.get_mut(&card) {
             p.pinned = Some(current);
+            p.pinned_skills = current_skills;
         }
         next.put_card(card, &dest);
         let (from, to) = (found.phase.clone(), dest.phase.clone());
@@ -470,6 +488,15 @@ impl Engine {
         match &file {
             Some(file) if self.project_folder.is_some() || state.workflows.is_empty() => {
                 state.workflows = file.workflows.clone();
+                // The skills' text is part of each version; read only when the Project is known.
+                if let Some(repo) = self.project_folder.as_deref() {
+                    state.workflow_skills = file
+                        .workflows
+                        .iter()
+                        .map(|(name, w)| (name.clone(), self.current_skill_texts(repo, w)))
+                        .filter(|(_, texts)| !texts.is_empty())
+                        .collect();
+                }
             }
             None if state.workflows.is_empty() => {
                 if let Ok(file) = workflow::parse(workflow::DEFAULT_WORKFLOW) {
@@ -494,16 +521,18 @@ impl Engine {
             };
             // A card that has started keeps the version it started with, unless that version no
             // longer holds the safety floor; it then takes the current one.
-            let pinned = if card.phase.is_inbox() {
-                None
+            let kept = state
+                .placements
+                .get(&card.id)
+                .filter(|p| p.workflow == workflow)
+                .filter(|p| p.pinned.as_ref().is_some_and(|w| workflow::holds_floor(&workflow, w)));
+            let (pinned, pinned_skills) = if card.phase.is_inbox() {
+                (None, Default::default())
+            } else if let Some(p) = kept {
+                (p.pinned.clone(), p.pinned_skills.clone())
             } else {
-                state
-                    .placements
-                    .get(&card.id)
-                    .filter(|p| p.workflow == workflow)
-                    .and_then(|p| p.pinned.clone())
-                    .filter(|w| workflow::holds_floor(&workflow, w))
-                    .or_else(|| state.workflows.get(&workflow).cloned())
+                // First time out of the Inbox: take the current version, skills included.
+                (state.workflows.get(&workflow).cloned(), state.workflow_skills.get(&workflow).cloned().unwrap_or_default())
             };
             let step = pinned
                 .as_ref()
@@ -513,7 +542,7 @@ impl Engine {
                 .filter(|_| !card.phase.is_inbox() && !card.phase.is_done());
             placed.insert(
                 card.id,
-                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting, pinned },
+                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting, pinned, pinned_skills },
             );
         }
         state.placements = placed;

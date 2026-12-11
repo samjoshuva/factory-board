@@ -368,7 +368,7 @@ impl Engine {
         if let Some(extra) = &phase.prompt {
             out.push_str(&format!("\n{extra}\n"));
         }
-        let brief = self.skills_brief(repo, &phase.name, &phase.skills)?;
+        let (_, brief) = self.skills_brief_for_card(card, repo, &phase.name, &phase.skills)?;
         if !brief.is_empty() {
             out.push_str(&format!("\n{brief}"));
         }
