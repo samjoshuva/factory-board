@@ -94,7 +94,7 @@ impl PreparedPlan {
                 plan = Some(draft);
                 true
             }
-            AgentMessage::Retro(_) | AgentMessage::Scores(_) | AgentMessage::ToolCall { .. } => true,
+            AgentMessage::Retro(_) | AgentMessage::Scores(_) | AgentMessage::ToolCall { .. } | AgentMessage::ModelRejected => true,
             AgentMessage::GateBlocked { action, approvable, .. } => {
                 if approvable && blocked.is_none() {
                     blocked = Some(action);

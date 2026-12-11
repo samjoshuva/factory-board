@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::ports::{
     CommandEnv,
-    BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
+    AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
     filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenGrant, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
@@ -101,6 +101,9 @@ pub struct FakeAgentRunner {
     pub requests: Mutex<Vec<RunRequest>>,
     canary_broken: Mutex<bool>,
     canaries: Mutex<usize>,
+    /// Agents offered beside "claude", and the status of every agent unless set.
+    extra_agents: Mutex<Vec<AgentInfo>>,
+    statuses: Mutex<BTreeMap<String, AgentStatus>>,
     replies: Mutex<Vec<ToolReply>>,
 }
 
@@ -112,6 +115,15 @@ impl FakeAgentRunner {
     /// Make the guard let the canary through, as a missing or broken hook would.
     pub fn break_canary(&self) {
         *self.canary_broken.lock().unwrap() = true;
+    }
+    /// Offer another agent beside "claude".
+    pub fn offer_agent(&self, id: &str, name: &str, models: &[&str]) {
+        let models = models.iter().map(|m| m.to_string()).collect();
+        self.extra_agents.lock().unwrap().push(AgentInfo { id: id.into(), name: name.into(), models });
+    }
+    /// Say an agent is missing or signed out; by default each is installed and signed in.
+    pub fn set_agent_status(&self, id: &str, installed: bool, signed_in: bool) {
+        self.statuses.lock().unwrap().insert(id.into(), AgentStatus { installed, signed_in });
     }
     /// How many times the pre-run canary ran.
     pub fn canaries_run(&self) -> usize {
@@ -130,6 +142,16 @@ fn describe_attempt(raw: &str) -> String {
 }
 
 impl AgentRunner for FakeAgentRunner {
+    fn agents(&self) -> Vec<AgentInfo> {
+        let claude = AgentInfo { id: "claude".into(), name: "Claude".into(), models: vec!["big".into(), "small".into()] };
+        std::iter::once(claude).chain(self.extra_agents.lock().unwrap().iter().cloned()).collect()
+    }
+
+    fn agent_status(&self, agent: &str) -> AgentStatus {
+        let default = AgentStatus { installed: true, signed_in: true };
+        self.statuses.lock().unwrap().get(agent).copied().unwrap_or(default)
+    }
+
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
         *self.canaries.lock().unwrap() += 1;
         if *self.canary_broken.lock().unwrap() {
@@ -170,7 +192,8 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
                 | AgentMessage::Scores(_)
-                | AgentMessage::ToolCall { .. } => {}
+                | AgentMessage::ToolCall { .. }
+                | AgentMessage::ModelRejected => {}
             }
             if !sink(message) {
                 result.outcome = RunOutcome::Stopped;

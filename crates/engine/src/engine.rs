@@ -883,6 +883,8 @@ impl Engine {
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
             Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
+            Command::SetOrchestratorAgent { agent } => self.set_orchestrator_agent(next, &agent),
+            Command::SetOrchestratorModel { agent, model } => self.set_orchestrator_model(next, &agent, &model),
             Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),

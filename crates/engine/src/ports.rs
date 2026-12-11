@@ -20,6 +20,25 @@ pub trait AgentRunner: Send + Sync {
     /// use, with the same policy. Returns true when it was denied. Anything else (allowed,
     /// guard missing or broken) is an error or false, and the run must not start.
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
+
+    /// The agents this runner can start, with the models it suggests for each. Cheap.
+    fn agents(&self) -> Vec<AgentInfo>;
+
+    /// Whether `agent` is installed and signed in here. May ask the agent's command.
+    fn agent_status(&self, agent: &str) -> AgentStatus;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentInfo {
+    pub id: String,
+    pub name: String,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentStatus {
+    pub installed: bool,
+    pub signed_in: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +88,9 @@ pub enum AgentMessage {
     Scores(Vec<crate::ItemScore>),
     /// The agent called a board tool. The sink leaves the answer in `reply` before returning.
     ToolCall { tool: String, input: String, reply: crate::ReplySlot },
+    /// The agent would not run the model the request asked for (or its default). The run fails
+    /// as usual; this only says why.
+    ModelRejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

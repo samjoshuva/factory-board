@@ -1095,6 +1095,10 @@ pub struct FailRoute {
 pub enum Command {
     /// Turn the Orchestrator on or off for the project (`repo` is the local checkout).
     SetOrchestrator { repo: String, enabled: bool },
+    /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
+    SetOrchestratorAgent { agent: String },
+    /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
+    SetOrchestratorModel { agent: String, model: String },
     /// One Orchestrator turn, blocking.
     WakeOrchestrator { repo: String },
     /// A board tool called by an agent actor; `input` is the call's JSON arguments. Answered by
@@ -1294,6 +1298,7 @@ pub enum Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     OrchestratorSet { enabled: bool },
+    OrchestratorSettingsChanged,
     ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
     OrchestratorTurnEnded { failure: Option<String> },
     CardCaptured { card: Card },

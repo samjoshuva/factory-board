@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::{Command, Event, OrchestratorState, PreparedTurn, ORCHESTRATOR_RUN};
+use factory_board_engine::{agent_choices, AgentChoice, Command, Event, OrchestratorState, PreparedTurn, ORCHESTRATOR_RUN};
 use tauri::{AppHandle, Manager, State};
 
 use crate::claude_runner::ClaudeRunner;
@@ -62,4 +62,11 @@ pub fn wake_orchestrator(app: AppHandle, engine: State<AppEngine>) -> Result<Orc
 #[tauri::command(async)]
 pub fn orchestrator_status(engine: State<AppEngine>) -> OrchestratorState {
     engine.lock().state().orchestrator.clone()
+}
+
+/// The agents the Orchestrator can run on, the models each suggests, and whether each is
+/// installed and signed in. Asks each agent's command, so it never holds the engine.
+#[tauri::command(async)]
+pub fn orchestrator_agents(runner: State<Arc<ClaudeRunner>>) -> Vec<AgentChoice> {
+    agent_choices(runner.inner().as_ref())
 }
