@@ -102,7 +102,7 @@ One change a Retro suggests. It names exactly one target (a rules-file entry, a 
 _Avoid_: Suggestion, recommendation
 
 **Orchestrator**:
-A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. For now it only records on a Card what it would do.
+A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It can start a Worker on a waiting Card with an approved plan.
 _Avoid_: Manager, lead agent, supervisor
 
 **Worker**:

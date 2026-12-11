@@ -49,6 +49,8 @@ pub struct Engine {
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
+    /// Workers the Orchestrator asked for in this turn, started once the caller takes them.
+    pub(crate) workers: std::sync::Mutex<Vec<crate::WorkerStart>>,
 }
 
 impl Engine {
@@ -66,7 +68,7 @@ impl Engine {
             state.github.client_id.clone(),
         ));
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None, workers: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -393,6 +395,7 @@ impl Engine {
                         && r.state != RunState::Running
                         && self.state.project.as_ref().is_none_or(|p| p.git),
                     reason: r.reason.clone(),
+                    brief: r.brief.clone(),
                 }
             }),
             proving: self.state.proving.get(&card).cloned(),
@@ -883,6 +886,7 @@ impl Engine {
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
             Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
+            Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),

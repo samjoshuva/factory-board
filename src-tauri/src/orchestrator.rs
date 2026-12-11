@@ -22,6 +22,17 @@ fn run_turn(app: AppHandle, turn: PreparedTurn) {
         if let Ok(events) = finished {
             publish_all(&app, &events);
         }
+        // The Workers it asked for each run on a thread of their own, then Proving.
+        let (starts, repo) = {
+            let mut engine = app.state::<AppEngine>().lock();
+            (engine.take_workers(), engine.state().orchestrator.repo.clone())
+        };
+        for start in starts {
+            let prepared = app.state::<AppEngine>().lock().prepare_worker(&start);
+            if let (Ok(prepared), Some(repo)) = (prepared, repo.clone()) {
+                crate::jobs::spawn_build(app.clone(), prepared, start.card, repo);
+            }
+        }
     });
 }
 

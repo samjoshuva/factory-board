@@ -76,6 +76,8 @@ pub enum Status {
     NeedsYou,
     Failed,
     Blocked,
+    /// Its owner decided not to work on it yet. Nothing starts it.
+    Later,
 }
 
 /// What kind of card this is. A Spec is a parent issue: it is kept on the board for its
@@ -471,6 +473,9 @@ pub struct RunRecord {
     /// run again before the card moves on.
     #[serde(default)]
     pub rework: bool,
+    /// The Worker's brief; the card's run is a Worker's while this is set.
+    #[serde(default)]
+    pub brief: Option<String>,
 }
 
 /// A changed file that matches a gate pattern from the project file.
@@ -565,6 +570,12 @@ pub struct Criterion {
 pub enum TimelineKind {
     /// What the Orchestrator would do with the card, and why.
     Decision,
+    /// The Orchestrator started a Worker on the card.
+    WorkerStarted,
+    /// A Worker reported progress through its own tool.
+    WorkerReport,
+    /// The card was put in Later, or taken up again.
+    Later,
     /// A board tool call the engine refused.
     ToolRefused { by: crate::Actor, tool: String },
     Moved { from: Phase, to: Phase, by: Mover },
@@ -797,6 +808,9 @@ pub struct RunSummary {
     pub discardable: bool,
     /// Plain words saying why the run ended, when it did not complete.
     pub reason: Option<String>,
+    /// What the Orchestrator told the Worker to do, as the Worker received it. `None` for a run
+    /// the founder started.
+    pub brief: Option<String>,
 }
 
 /// A delivery that saves to a folder, as shown on the card.
@@ -1097,6 +1111,8 @@ pub enum Command {
     SetOrchestrator { repo: String, enabled: bool },
     /// One Orchestrator turn, blocking.
     WakeOrchestrator { repo: String },
+    /// Put a card in or out of Later. Only its owner does this.
+    SetLater { card: CardId, later: bool },
     /// A board tool called by an agent actor; `input` is the call's JSON arguments. Answered by
     /// `Event::ToolAnswered`.
     ToolCall { actor: crate::Actor, tool: String, input: String },

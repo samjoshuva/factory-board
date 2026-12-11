@@ -873,7 +873,7 @@ export function createMock() {
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
       r.card.status = "running";
-      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null };
+      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null };
       r.run = run;
       log(r, { type: "run_started" }, resume ? "Resumed from the stored session." : "Started a fresh run.");
       setTimeout(() => {
@@ -1217,7 +1217,7 @@ export function createMock() {
     cardPage: async (card) => {
       const r = get(card);
       const page: CardPage = pageOf(r);
-      page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null } : null);
+      page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null } : null);
       page.task = taskOf(r.card);
       page.moves = movesOf(r);
       page.waiting_for = waitOf(r.card);
@@ -1229,12 +1229,12 @@ export function createMock() {
       if (r.card.status !== "running") return delay(false);
       const reason = "Stopped. Resume to continue from where it left off.";
       r.card.status = "idle";
-      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason };
+      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason, brief: null };
       log(r, { type: "run_ended" }, `Run ended (Stopped): ${reason}`);
       return delay(true);
     },
     teardownRun: async (card) => {
-      get(card).run = { state: "torn_down", resumable: false, has_worktree: false, discardable: false, reason: null };
+      get(card).run = { state: "torn_down", resumable: false, has_worktree: false, discardable: false, reason: null, brief: null };
       return delay(undefined);
     },
     decideGate: async (card, _repo, decision: GateDecision) => {

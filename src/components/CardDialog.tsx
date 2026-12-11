@@ -87,6 +87,9 @@ const KIND_LABEL: Record<string, string> = {
   teardown_failed: "Teardown failed",
   autopilot: "Autopilot",
   decision: "Orchestrator",
+  worker_started: "Worker",
+  worker_report: "Worker",
+  later: "Later",
   tool_refused: "Refused",
   recovered: "Recovered",
 };
