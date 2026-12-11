@@ -456,11 +456,12 @@ impl Engine {
             if let Some(p) = phase {
                 // The text itself, so every coding agent gets the same content. A missing or
                 // invalid skill stops the run here, before anything is changed.
-                let brief = self.skills_brief(repo, &p.name, &p.skills)?;
+                // The Card's version: an edit to a skill since it started changes nothing here.
+                let (names, brief) = self.skills_brief_for_card(card, repo, &p.name, &p.skills)?;
                 if !brief.is_empty() {
                     prompt.push_str(&format!("\n\n{brief}"));
                 }
-                given_skills = Some(p.skills.clone());
+                given_skills = Some(names);
             }
         }
         if !gates.notes.is_empty() {

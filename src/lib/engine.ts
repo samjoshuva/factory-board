@@ -587,6 +587,8 @@ export interface WorkflowUpdate {
   workflow: string;
   /** The phase the card would land in. */
   lands_in: Phase;
+  /** Skills whose text differs between the card's version and the current one. */
+  changed_skills: string[];
 }
 
 export interface RepoInspection {

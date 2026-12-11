@@ -152,6 +152,10 @@ pub struct BoardState {
     /// so the board needs no file at hand to know what comes after a phase.
     #[serde(default)]
     pub workflows: std::collections::BTreeMap<String, crate::workflow::Workflow>,
+    /// The text of the skills each Workflow's phases name, as the Project had them when last
+    /// read. A Card takes a copy when it leaves the Inbox (`Placement.pinned_skills`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workflow_skills: std::collections::BTreeMap<String, crate::skills::SkillTexts>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
@@ -844,6 +848,9 @@ pub struct WorkflowUpdate {
     pub workflow: String,
     /// The phase the Card would land in.
     pub lands_in: Phase,
+    /// The skills whose text differs between the Card's version and the current one.
+    #[serde(default)]
+    pub changed_skills: Vec<String>,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.

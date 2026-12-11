@@ -368,16 +368,26 @@ function WorkflowUpdateBanner({ page }: { page: Page }) {
   const update = page.workflow_update;
   if (!update) return null;
   const same = update.lands_in === page.card.phase;
+  const skills = update.changed_skills;
+  const running = page.card.status === "running";
   return (
     <section aria-label="Newer workflow version" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
       <p className="text-sm">
-        The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it
+        {skills.length > 0 ? (
+          <>
+            {skills.length === 1 ? "The skill" : "The skills"} {skills.join(", ")} {skills.length === 1 ? "has" : "have"} changed since this card started
+            {" "}in {update.workflow}. It keeps the text it started with until you move it
+          </>
+        ) : (
+          <>The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it</>
+        )}
         {same ? <> and stays in {update.lands_in}.</> : <> and lands in {update.lands_in}.</>}
+        {running && <span className="text-muted-foreground"> Wait for the run to stop first.</span>}
       </p>
       <Button
         size="sm"
         variant="outline"
-        disabled={busy}
+        disabled={busy || running}
         onClick={async () => {
           setBusy(true);
           await actions.useCurrentWorkflow(page.card.id);

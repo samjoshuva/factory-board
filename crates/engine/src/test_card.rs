@@ -51,7 +51,7 @@ impl Engine {
         next.workflows.insert(workflow.to_string(), flow.clone());
         next.placements.insert(
             id,
-            Placement { workflow: workflow.to_string(), phase: Phase::inbox().to_string(), step: None, waiting: false, pinned: None },
+            Placement { workflow: workflow.to_string(), phase: Phase::inbox().to_string(), step: None, waiting: false, pinned: None, pinned_skills: Default::default() },
         );
         next.test_cards.insert(id, TestCard { workflow: workflow.to_string() });
         self.record(next, id, TimelineKind::Captured, format!("Test Card for the {workflow} Workflow. Nothing it does is delivered."));

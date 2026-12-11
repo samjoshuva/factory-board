@@ -141,7 +141,13 @@ its Workflow a Card had when it left the Inbox, which `flow_of` (so `stage_of` a
 started Card. `CardPage.workflow_update` says a newer version exists and the phase the Card would land in (same name,
 else same place and step type, else first of that step type); `UseCurrentWorkflow { card }` moves it (refused while a
 run is going). A pinned version that no longer passes `workflow::holds_floor` is dropped for the current one when
-cards are placed, so an old version cannot loosen the safety floor. Tests: `tests/pinning.rs`. Moving forward into an agent phase
+cards are placed, so an old version cannot loosen the safety floor. The version includes the text of the skills its
+phases name: `BoardState.workflow_skills` holds the current text per Workflow, and a Card copies it into
+`Placement.pinned_skills` when it leaves the Inbox. A run (and a planning run) is given the Card's copy through
+`skills_brief_for_card`, so editing or deleting a skill changes nothing for a started Card; a skill the copy never held
+(missing then) is read from the Project and checked. `WorkflowUpdate.changed_skills` names skills that differ, and
+`UseCurrentWorkflow` moves the copy too. Orchestrator instructions will join `pinned_skills` the same way. Tests:
+`tests/pinning.rs`, `tests/skill_pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 
 A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is the instructions. A card in it is Idle, listed in

@@ -1072,6 +1072,8 @@ export function createMock() {
       const r = get(card);
       const update = r.workflowUpdate;
       if (!update) throw new Error("This card already follows the current version");
+      if (r.card.status === "running")
+        throw new Error(`card #${card} has a run going. Fix: wait for it to stop, then move it to the new version.`);
       const from = r.card.phase;
       r.card.phase = update.lands_in;
       r.workflowUpdate = null;
@@ -1536,6 +1538,16 @@ export function createMock() {
       const refused = skillProblems(text).filter((p) => p.includes("credential") || p.includes("empty"));
       if (refused.length) throw new Error(`the skill "${name}" was not saved: ${refused.join(" ")}`);
       skillFiles.set(name, { content: text, files: current?.files ?? [] });
+      // A started card keeps the skill text it started with; it is offered the new one.
+      if (previous !== null && skillUsers(name).length > 0) {
+        for (const r of recs.values()) {
+          const at = ph(r.card);
+          if (at === "inbox" || at === "shipped") continue;
+          const update = r.workflowUpdate ?? { workflow: "software", lands_in: r.card.phase, changed_skills: [] };
+          if (!update.changed_skills.includes(name)) update.changed_skills = [...update.changed_skills, name].sort();
+          r.workflowUpdate = update;
+        }
+      }
       return delay([{ type: "skill_saved", repo: _repo, name }], 60);
     },
     deleteSkill: async (_repo, name, evenIfUsed) => {
@@ -1557,7 +1569,7 @@ export function createMock() {
         const started = at !== "inbox" && at !== "shipped";
         if (started && nm(at) !== name) {
           retired.set(name, at);
-          r.workflowUpdate = { workflow: "software", lands_in: nm(at) };
+          r.workflowUpdate = { workflow: "software", lands_in: nm(at), changed_skills: r.workflowUpdate?.changed_skills ?? [] };
         } else {
           r.card.phase = nm(at);
         }

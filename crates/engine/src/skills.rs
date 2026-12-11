@@ -29,6 +29,18 @@ pub struct Skill {
     pub used_by: Vec<String>,
 }
 
+/// A skill as a Workflow version holds it: the text and the supporting files, as they were when
+/// a Card started. This is what a Card's run is given, so editing the skill later changes
+/// nothing for it. Orchestrator instructions will be kept the same way, beside these.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedSkill {
+    pub content: String,
+    pub files: Vec<String>,
+}
+
+/// The skills a Workflow version holds, by skill name.
+pub type SkillTexts = std::collections::BTreeMap<String, PinnedSkill>;
+
 fn path_of(name: &str) -> String {
     format!("{SKILLS_DIR}/{name}/{SKILL_FILE}")
 }
@@ -226,26 +238,76 @@ impl Engine {
         out
     }
 
+    /// The skill as the Project has it now, when it can be used; none when missing or invalid.
+    fn read_skill(&self, repo: &str, name: &str) -> Option<PinnedSkill> {
+        if !self.skill_blockers(repo, &[name.to_string()]).is_empty() {
+            return None;
+        }
+        let content = self.ports.repo.read(repo, &path_of(name)).ok().flatten()?;
+        let mut files: Vec<String> = self.ports.repo.list(repo, &format!("{SKILLS_DIR}/{name}")).ok()?.into_iter().filter(|f| f != SKILL_FILE).collect();
+        files.sort();
+        Some(PinnedSkill { content, files })
+    }
+
+    /// The text of every usable skill the phases of a Workflow name, as the Project has it now.
+    /// This is the skills half of a Workflow version; a skill that cannot be used is left out.
+    pub(crate) fn current_skill_texts(&self, repo: &str, workflow: &crate::workflow::Workflow) -> SkillTexts {
+        let mut out = SkillTexts::new();
+        for name in workflow.phases.iter().flat_map(|p| p.skills.iter()) {
+            if !out.contains_key(name) {
+                if let Some(s) = valid_name(name).then(|| self.read_skill(repo, name)).flatten() {
+                    out.insert(name.clone(), s);
+                }
+            }
+        }
+        out
+    }
+
+    /// The same, for a Card: its Workflow version's skill names and text when it has started, so
+    /// an edit made since changes nothing for it; the Project's current skills in the Inbox. A
+    /// skill the version never held (it was missing then) is read from the Project and checked.
+    /// Returns the names the run was given with the text.
+    pub(crate) fn skills_brief_for_card(
+        &self,
+        card: crate::CardId,
+        repo: &str,
+        phase: &str,
+        current_names: &[String],
+    ) -> Result<(Vec<String>, String), EngineError> {
+        let placement = self.state.placements.get(&card).filter(|p| p.pinned.is_some());
+        let names = placement
+            .and_then(|p| p.pinned.as_ref())
+            .and_then(|w| w.phase(phase))
+            .map(|p| p.skills.clone())
+            .unwrap_or_else(|| current_names.to_vec());
+        let none = SkillTexts::new();
+        let kept = placement.map(|p| &p.pinned_skills).unwrap_or(&none);
+        let brief = self.skills_brief_from(repo, phase, &names, kept)?;
+        Ok((names, brief))
+    }
+
     /// The text a run is given for these skills: each SKILL.md in full, and where its supporting
-    /// files are. Refused, naming the skill, when any is missing or invalid.
-    pub(crate) fn skills_brief(&self, repo: &str, phase: &str, names: &[String]) -> Result<String, EngineError> {
+    /// files are, from `kept` when it holds the skill and else from the Project. Refused, naming
+    /// the skill, when any is missing or invalid.
+    fn skills_brief_from(&self, repo: &str, phase: &str, names: &[String], kept: &SkillTexts) -> Result<String, EngineError> {
         if names.is_empty() {
             return Ok(String::new());
         }
-        let blockers = self.skill_blockers(repo, names);
+        let missing: Vec<String> = names.iter().filter(|n| !kept.contains_key(*n)).cloned().collect();
+        let blockers = self.skill_blockers(repo, &missing);
         if !blockers.is_empty() {
             return Err(EngineError::Invalid(format!("the phase \"{phase}\" cannot run: {}", blockers.join(" "))));
         }
         let mut out = String::from("How to do this work. Follow these skills as written:\n");
         for name in names {
-            let content = self.ports.repo.read(repo, &path_of(name))?.unwrap_or_default();
-            out.push_str(&format!("\n## Skill: {name}\n\n{}\n", content.trim()));
-            let dir = format!("{SKILLS_DIR}/{name}");
-            let mut files: Vec<String> = self.ports.repo.list(repo, &dir)?.into_iter().filter(|f| f != SKILL_FILE).collect();
-            files.sort();
-            if !files.is_empty() {
+            let skill = match kept.get(name) {
+                Some(s) => s.clone(),
+                None => self.read_skill(repo, name).unwrap_or_default(),
+            };
+            out.push_str(&format!("\n## Skill: {name}\n\n{}\n", skill.content.trim()));
+            if !skill.files.is_empty() {
                 let root = repo.trim_end_matches('/');
-                let listed: Vec<String> = files.iter().map(|f| format!("{root}/{dir}/{f}")).collect();
+                let listed: Vec<String> = skill.files.iter().map(|f| format!("{root}/{SKILLS_DIR}/{name}/{f}")).collect();
                 out.push_str(&format!("\nFiles of the skill \"{name}\", readable when it refers to them: {}\n", listed.join(", ")));
             }
         }
