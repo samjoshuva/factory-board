@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Settings } from "lucide-react";
 import { OrchestratorSettingsDialog } from "@/components/OrchestratorSettingsDialog";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agoOf } from "@/lib/age";
@@ -11,7 +13,9 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 
 /** The Orchestrator's switch, whether it is working, and why its last turn failed. */
 export function OrchestratorPanel() {
-  const { status, busy, set, wake } = useOrchestrator();
+  const { status, busy, set, wake, instruct, askStuck } = useOrchestrator();
+  const [text, setText] = useState("");
+  const messages = (status?.messages ?? []).slice(-6);
   const on = status?.enabled ?? false;
   const stopped = status?.status.state === "stopped";
   const reason = on && stopped ? (status?.status.reason ?? null) : null;
@@ -52,6 +56,45 @@ export function OrchestratorPanel() {
         )}
       </div>
       {reason && <p className="text-sm">{reason}</p>}
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!text.trim()) return;
+          if (await instruct(text)) setText("");
+        }}
+      >
+        <label htmlFor="orchestrator-instruction" className="sr-only">
+          Instruction for the Orchestrator
+        </label>
+        <Textarea
+          id="orchestrator-instruction"
+          rows={2}
+          placeholder="Tell it how to work, for example: do the login work first. It keeps this in every later turn."
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" size="sm" disabled={busy || !text.trim()}>
+            Send instruction
+          </Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void askStuck()}>
+            What is stuck?
+          </Button>
+        </div>
+      </form>
+      {messages.length > 0 && (
+        <ul aria-label="Messages with the Orchestrator" className="flex flex-col gap-2 text-sm">
+          {messages.map((m) => (
+            <li key={m.id} className="rounded-md border bg-card p-3">
+              <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+                {m.from === "founder" ? (m.kind === "ask" ? "You asked" : "You said") : "Orchestrator"}, {agoOf(m.at)}
+              </p>
+              <p className="mt-1 whitespace-pre-wrap">{m.text}</p>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

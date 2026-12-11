@@ -12,11 +12,13 @@
 //! A turn only reads: it works in a throwaway checkout of the base branch under a read-only
 //! guard, which allows the board's tools by exact name and refuses every other connected one.
 
+pub mod messages;
 pub mod questions;
 pub mod settings;
 pub mod tools;
 pub(crate) mod workers;
 pub use workers::{PreparedWork, WorkReport, Work, WorkerStart};
+pub use messages::{MessageFrom, MessageKind, OrchestratorMessage, StuckCard};
 pub use questions::{Addressee, Asker, Question, Wake};
 
 use std::sync::Arc;
@@ -75,6 +77,9 @@ pub struct OrchestratorState {
     /// What has happened since its last turn that it should hear about.
     #[serde(default)]
     pub wakes: Vec<Wake>,
+    /// What the founder has told it and what it has said back. Never removed.
+    #[serde(default)]
+    pub messages: Vec<OrchestratorMessage>,
     /// What the running turn is handling. Goes back to `wakes` if the app closes mid-turn, so a
     /// restart loses none.
     #[serde(default)]
@@ -365,7 +370,12 @@ impl Engine {
         gate.board_tools = tools.iter().map(|t| t.full_name()).collect();
         let request = RunRequest {
             card: ORCHESTRATOR_RUN,
-            prompt: format!("{}{}", prompt(), questions::wake_notes(&self.state.orchestrator.wakes)),
+            prompt: format!(
+                "{}{}{}",
+                prompt(),
+                messages::instruction_notes(&self.state.orchestrator.messages),
+                questions::wake_notes(&self.state.orchestrator.wakes)
+            ),
             cwd: repo.to_string(),
             resume_session: None,
             model: self.state.orchestrator.settings.model().map(String::from),
@@ -466,7 +476,7 @@ what to do first and why. An issue labelled ready-for-agent with acceptance crit
 when you leave it alone for a reason worth keeping. \
 A Worker may ask you a question: read_card shows open ones with their numbers. Answer it with answer_worker when the board already knows; \
 otherwise pass it on with ask_founder (give its number as about). When you cannot decide something yourself, ask the founder one clear question on the Card with ask_founder; \
-then carry on with other Cards. A Card with a question waiting for the founder is left alone until they answer. When a Worker has finished, read its Card. If its build ended cleanly, call run_proving. If Proving failed, call resume_worker with feedback that names what failed and what to change; \
+then carry on with other Cards. Obey the founder's standing instructions when choosing and ordering Cards. When the founder asks what is stuck, call read_stuck and, if you know more than the board does, tell them with reply_to_founder. A Card with a question waiting for the founder is left alone until they answer. When a Worker has finished, read its Card. If its build ended cleanly, call run_proving. If Proving failed, call resume_worker with feedback that names what failed and what to change; \
 if the Worker's session was lost or went wrong, resume_worker starts a fresh Worker in the same worktree. The board stops rework at the retry limit and then the founder decides: do not work around a refusal. \
 After Proving passes, call open_pull_request; if the project file does not let you it is refused and the Card waits for the founder to send it to review: leave it. \
 You cannot approve, merge, deliver or accept unproved criteria, and a person's task or a wait is never yours to complete. If there is nothing to do, say so.\n\

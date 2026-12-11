@@ -872,6 +872,16 @@ export interface OrchestratorStatus {
   daily_limit_usd: number | null;
 }
 
+/** What you told the Orchestrator and what it said back. */
+export interface OrchestratorMessage {
+  id: number;
+  at: number;
+  from: "founder" | "orchestrator";
+  /** A standing instruction, your question about what is stuck, or an answer. */
+  kind: "instruction" | "ask" | "reply";
+  text: string;
+}
+
 /** The Orchestrator's switch and how its last turn went. */
 export interface OrchestratorState {
   /** The agent and model chosen in Settings. App-level; no agent can change it. */
@@ -882,6 +892,8 @@ export interface OrchestratorState {
   /** Why the last turn failed and what to do. */
   failure: string | null;
   last_turn_at: number | null;
+  /** Recorded messages, oldest first. */
+  messages: OrchestratorMessage[];
   status: OrchestratorStatus;
 }
 
@@ -891,6 +903,18 @@ export const orchestrator = {
   wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
   status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
   agents: (): Promise<AgentChoice[]> => (mock ? mock.orchestrator.agents() : invoke<AgentChoice[]>("orchestrator_agents")),
+  /** A standing instruction. It is recorded, wakes the Orchestrator and holds for every later turn. */
+  instruct: async (text: string): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.instruct(text);
+    await invoke("dispatch", { command: { type: "send_instruction", text } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** Ask what is stuck: the board answers at once with each stuck card and its reason. */
+  askStuck: async (): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.askStuck();
+    await invoke("dispatch", { command: { type: "ask_what_is_stuck" } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
   /** Applies from the Orchestrator's next wake. */
   setAgent: async (agent: string): Promise<OrchestratorState> => {
     if (mock) return mock.orchestrator.setAgent(agent);
