@@ -159,10 +159,34 @@ export function useActions() {
         if (!repo) return false;
         return attempt(
           () => engine.startRun(card, repo, null, resume),
-          { title: resume ? `Resumed #${card}` : `Restarted #${card}`, description: "Progress shows in Run activity." },
-          `Could not ${resume ? "resume" : "restart"} #${card}`,
-          "The card is still Failed; try again.",
+          { title: resume ? `Resumed #${card}` : `Started #${card}`, description: "Progress shows in Run activity." },
+          `Could not ${resume ? "resume" : "start"} #${card}`,
+          "Nothing changed; try again.",
         );
+      },
+      stopRun: async (card: number) => {
+        try {
+          if (await engine.stopRun(card)) toast.success(`Stopping #${card}`, { description: "It keeps its work. Resume it from the card." });
+          else toast.info(`No agent is running for #${card}`, { description: "It may have just finished." });
+          await refresh(true);
+          return true;
+        } catch (e) {
+          toast.error(`Could not stop #${card}`, { description: `${message(e)} The run is still going; try again.` });
+          return false;
+        }
+      },
+      /** Throw away the card's worktree, then build again from the plan. */
+      restartRun: async (card: number) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        try {
+          await engine.teardownRun(card, repo);
+        } catch (e) {
+          toast.error(`Could not restart #${card}`, { description: `${message(e)} Nothing was deleted.` });
+          await refresh(true);
+          return false;
+        }
+        return attempt(() => engine.startRun(card, repo, null, false), { title: `Restarted #${card}`, description: "Progress shows in Run activity." }, `Could not start #${card} again`, "The worktree is gone; press Start the build on the card.");
       },
       runRetro: async () => {
         const repo = needRepo();

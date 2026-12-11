@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, FolderDown, GitMerge, GripVertical, Hand } from "lu
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
 import { GateNotice, MergeConfirm, NoteDecision, SaveToFolderConfirm, SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
@@ -27,7 +28,7 @@ const ACTIONS_WIDTH: Record<BandKey, string> = {
   inbox_ideas: "md:w-[10rem]",
   ready: "md:w-[4.5rem]",
   in_review: "md:w-[17rem]",
-  running: "",
+  running: "md:w-[4.5rem]",
 };
 
 const GATE_WORD: Record<string, string> = {
@@ -56,6 +57,7 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved").length;
     return unproved > 0 ? `Proving passed. ${unproved} ${unproved === 1 ? "criterion is" : "criteria are"} not proved.` : "Proving passed. Ready to send to Review.";
   }
+  if (card.status === "failed" && stage === "building" && page.run?.reason) return page.run.reason;
   if (card.status === "failed") return page.proving?.stopped ?? page.timeline[page.timeline.length - 1]?.text ?? null;
   if (page.pull_request) {
     const pr = page.pull_request;
@@ -171,10 +173,29 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </>
     );
   }
+  if (card.status === "failed" && stage === "building") {
+    // No way on without deleting something: the card explains it and offers the restart.
+    const direct = !page.run?.has_worktree || page.run.resumable || page.timeline.some((e) => e.kind.type === "recovered");
+    if (direct) return <BuildRecovery page={page} primaryOnly />;
+  }
+  if (card.status === "failed" && stage === "planning") {
+    return (
+      <Button size="sm" disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
+        Plan again
+      </Button>
+    );
+  }
   if (card.kind === "ticket" && stage === "review" && !page.pull_request) {
     return (
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.openPullRequest(card.id))}>
         Open draft pull request
+      </Button>
+    );
+  }
+  if (card.status === "failed") {
+    return (
+      <Button size="sm" variant="outline" aria-label={`Open #${card.id} to see why it failed`} onClick={() => openCard(card.id)}>
+        See why
       </Button>
     );
   }
@@ -249,6 +270,7 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
           {page && band === "in_review" && <GateNotice page={page} />}
           {decides && !page && <Skeleton className="h-8 w-36" />}
           {page && decides && <Decisions card={card} page={page} onDeny={() => setDenying(true)} />}
+          {band === "running" && stage === "building" && <StopRunButton cardId={card.id} />}
           {inboxIdea && (
             <Button size="sm" variant="outline" onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
               Promote to ticket

@@ -18,6 +18,7 @@ import { PlanPanel } from "@/components/PlanPanel";
 import { ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
+import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
 import { phaseLabel, useBoard, type Stage } from "@/lib/board";
@@ -147,17 +148,8 @@ function RecoveryBanner({ page }: { page: Page }) {
   let body: React.ReactNode;
   let buttons: React.ReactNode = null;
   if (stage === "building") {
-    body = "The app closed while the agent was building. Nothing was lost: the work and the agent's session are saved. Resume continues where it stopped; Restart starts the build again from the plan.";
-    buttons = (
-      <>
-        <Button size="sm" disabled={busy} onClick={() => void run(() => actions.startRun(card.id, true))}>
-          <Play /> Resume
-        </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.startRun(card.id, false))}>
-          <RotateCcw /> Restart the build
-        </Button>
-      </>
-    );
+    body = "The app closed while the agent was building. Nothing was lost: the work is saved. Resume continues where it stopped; Restart starts the build again from the plan.";
+    buttons = <BuildRecovery page={page} />;
   } else if (stage === "proving") {
     body = "The app closed while the Checks ran. Nothing was lost. Proving has no session to resume, so run it again; the earlier results stay on the card.";
     buttons = (
@@ -185,6 +177,61 @@ function RecoveryBanner({ page }: { page: Page }) {
         </div>
       </div>
       {buttons && <div className="flex flex-wrap gap-2 pl-7">{buttons}</div>}
+    </section>
+  );
+}
+
+/** A run that failed or that you stopped: why, and the ways on. */
+function RunBanner({ page }: { page: Page }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const { card, run } = page;
+  const stage = useBoard().stage(card);
+  const stopped = stage === "building" && run?.state === "stopped" && card.status === "idle" && !card.waiting;
+  const failed = card.status === "failed" && !isRecovered(page);
+  if (!stopped && !failed) return null;
+  const last = [...page.timeline].reverse().find((e) => e.kind.type !== "comment" && e.kind.type !== "autopilot");
+  const reason = stopped
+    ? "The work and the agent's session are kept."
+    : ((stage === "building" ? run?.reason : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The timeline below has what happened.");
+  return (
+    <section
+      aria-label={stopped ? "Run stopped" : "Run failed"}
+      className={cn("flex flex-col gap-3 rounded-lg border px-4 py-3", stopped ? "bg-muted" : "border-status-danger-border bg-status-danger-muted")}
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        <h3 className="text-sm font-medium">{stopped ? "You stopped this run" : "This run failed"}</h3>
+        <p className="whitespace-pre-wrap break-words text-sm">{reason}</p>
+      </div>
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {stage === "building" && <BuildRecovery page={page} />}
+        {failed && stage === "planning" && (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await actions.planCard(card.id);
+              setBusy(false);
+            }}
+          >
+            <RotateCcw aria-hidden /> Plan again
+          </Button>
+        )}
+        {failed && stage === "proving" && (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await actions.runProving(card.id);
+              setBusy(false);
+            }}
+          >
+            <RotateCcw aria-hidden /> Run proving again
+          </Button>
+        )}
+      </div>
     </section>
   );
 }
@@ -521,6 +568,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
     <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
       <div className="flex min-w-0 flex-col gap-6">
         {isRecovered(page) && <RecoveryBanner page={page} />}
+        <RunBanner page={page} />
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
         <TestCardBanner page={page} />
@@ -614,6 +662,8 @@ export function CardDialog() {
   const id = route.card;
   const shown = trail.length > 0 ? trail[trail.length - 1] : id;
   const { page } = useCardPage(shown);
+  const board = useBoard();
+  const stage = page ? board.stage(page.card) : null;
 
   return (
     <Dialog open={id !== null} onOpenChange={(open) => !open && closeCard()}>
@@ -640,6 +690,7 @@ export function CardDialog() {
                     <KindChip kind={page.card.kind} />
                     <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{phaseLabel(page.card)}</span>
                     <StatusDot status={page.card.status} />
+                    {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
                     <Age createdAt={page.card.created_at} />
                     <GateNotice page={page} />
                     {page.pending_approval && (

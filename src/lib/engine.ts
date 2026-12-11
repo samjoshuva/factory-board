@@ -465,6 +465,15 @@ export interface RetroRecord {
   }[];
 }
 
+/** Where a card's own agent run stands, and what can be done with it. */
+export interface RunSummary {
+  state: "running" | "completed" | "stopped" | "cap_reached" | "failed" | "torn_down" | "needs_approval";
+  resumable: boolean;
+  has_worktree: boolean;
+  discardable: boolean;
+  reason: string | null;
+}
+
 export interface CardPage {
   card: Card;
   criteria: Criterion[];
@@ -475,6 +484,7 @@ export interface CardPage {
   gated_paths: GatedPath[];
   plan: Plan | null;
   proving: ProvingRecord | null;
+  run: RunSummary | null;
   pull_request: PullRequest | null;
   /** Review card: every gated path has your approval for merging (true when nothing is gated). */
   merge_gate_approved: boolean;
@@ -570,6 +580,10 @@ const tauriEngine = {
    */
   startRun: (card: number, repo: string, prompt: string | null, resume: boolean) =>
     invoke("start_run", { card, repo, prompt, resume }),
+  /** Ask a running agent to stop. False when no agent process is running for the card. */
+  stopRun: (card: number) => invoke<boolean>("stop_run", { card }),
+  /** Delete the card's worktree and private database. Commits on its branch are kept. */
+  teardownRun: (card: number, repo: string) => invoke("teardown_run", { card, repo }),
   /** Run the planning agent in the repo checkout (background). Progress arrives on `run-event`. */
   planCard: (card: number, repo: string) => invoke("plan_card", { card, repo }),
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),

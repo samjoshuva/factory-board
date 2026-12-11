@@ -286,7 +286,7 @@ and similar plus the config's `allowed_env`, and finds its own login through `HO
 variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) are stripped, except
 that `api_key_switch = true` passes `ANTHROPIC_API_KEY` from the board's own environment. The
 `stop_run` command sends SIGINT; the run ends as Stopped. The worktree adapter uses `git worktree` and
-`sh -c`. Tauri commands: `start_run(card, repo, prompt, resume)` (events on `run-event`), `stop_run(card)`.
+`sh -c`. Tauri commands: `start_run(card, repo, prompt, resume)` (events on `run-event`), `stop_run(card)`, `teardown_run(card, repo)`. `CardPage.run` says whether the card's run can be resumed or its worktree torn down; the UI offers Stop, Resume and Restart from it.
 The child runs in the default permission mode with `--settings <file>` holding the gate hook (next section).
 
 ### Manual check with the real command

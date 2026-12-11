@@ -15,6 +15,7 @@ import type {
   TimelineEntry,
   TimelineKind,
   WorkflowUpdate,
+  RunSummary,
 } from "../engine";
 
 /** Everything the demo backend keeps about one card. */
@@ -42,6 +43,8 @@ export interface Rec {
   versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
+  /** The card's agent run, for the demo's resume and restart. */
+  run?: RunSummary | null;
 }
 
 export interface Seed {
@@ -368,6 +371,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(17, "ticket", "building", "failed", "Update the proof folder path after the rename", ago(6, 1)), {
       parent: 19,
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found." },
       criteria: [crit(1, "Proof is written under proof/<card>/run-<n>/")],
       plan: {
         summary: "Move the proof root constant and migrate existing folders.",
@@ -380,13 +384,14 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(6, 1), { type: "captured" }, "Captured: Update the proof folder path after the rename"),
         entry(ago(2, 3), { type: "run_started" }, "Building started in worktree card-17."),
-        entry(ago(2, 2), { type: "run_cap_reached" }, "The run reached its turn cap before finishing. Nothing was merged."),
+        entry(ago(2, 2), { type: "run_ended" }, "The agent failed: the test command was not found."),
       ],
     }),
   );
 
   recs.push(
     rec(card(20, "ticket", "building", "failed", "Cache the board snapshot between refreshes", ago(3, 6)), {
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The app closed while this ran; resume or retry." },
       criteria: [crit(1, "A refresh with no changes does not rebuild the snapshot")],
       plan: {
         summary: "Keep the last snapshot keyed by the board version and reuse it when the version is unchanged.",
@@ -555,6 +560,7 @@ export function pageOf(r: Rec): CardPage {
     gated_paths: r.gated,
     plan: r.plan,
     proving: r.proving,
+    run: r.run ?? null,
     pull_request: r.pr,
     merge_gate_approved: r.gated.length === 0 || r.gateApproved,
     retro: r.retro,

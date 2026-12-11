@@ -173,6 +173,7 @@ pub fn run() {
             commands::runs::run_builder,
             commands::runs::decide_gate,
             commands::runs::stop_run,
+            commands::runs::teardown_run,
             autopilot::set_autopilot,
             autopilot::autopilot_status,
             sync::sync_status,
