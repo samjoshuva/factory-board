@@ -22,19 +22,38 @@ fn run_turn(app: AppHandle, turn: PreparedTurn) {
         if let Ok(events) = finished {
             publish_all(&app, &events);
         }
-        // The Workers it asked for each run on a thread of their own, then Proving.
-        let (starts, repo) = {
-            let state = app.state::<AppEngine>();
-            let mut engine = state.lock();
-            (engine.take_workers(), engine.state().orchestrator.repo.clone())
-        };
+        // The work it asked for each runs on a thread of its own; each ending wakes it again.
+        let starts = app.state::<AppEngine>().lock().take_workers();
+        let spawned = !starts.is_empty();
         for start in starts {
             let prepared = app.state::<AppEngine>().lock().prepare_worker(&start);
-            if let (Ok(prepared), Some(repo)) = (prepared, repo.clone()) {
-                crate::jobs::spawn_build(app.clone(), prepared, start.card, repo);
+            if let Ok(prepared) = prepared {
+                crate::jobs::spawn_work(app.clone(), prepared);
             }
         }
+        // What arrived during the turn is the next turn's, unless work it started will wake it.
+        if !spawned {
+            drive(&app);
+        }
     });
+}
+
+/// Start a turn if something is waiting for it and none is running. Safe to call at any time:
+/// the engine allows one turn at a time, and the wakes are kept with the board.
+pub fn drive(app: &AppHandle) {
+    let turn = {
+        let state = app.state::<AppEngine>();
+        let mut engine = state.lock();
+        let orchestrator = &engine.state().orchestrator;
+        if !orchestrator.enabled || orchestrator.working || orchestrator.wakes.is_empty() {
+            return;
+        }
+        let Some(repo) = orchestrator.repo.clone() else { return };
+        engine.prepare_turn(&repo)
+    };
+    if let Ok(turn) = turn {
+        run_turn(app.clone(), turn);
+    }
 }
 
 /// Turn the Orchestrator on or off (`repo` is the local checkout). On wakes it once; off stops it.

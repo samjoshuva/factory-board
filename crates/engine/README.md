@@ -332,6 +332,24 @@ run, not from the arguments), and is told the brief plus the plan and the Card's
 run keeps it and its tool, a run the founder starts has neither. Later is `Status::Later`, set by
 `Command::SetLater`; nothing starts a Later Card. Tests: `tests/orchestrator_workers.rs`.
 
+Judging a Worker's result (`orchestrator/workers.rs`, `orchestrator/mod.rs`). A Worker's run ending
+(`finish_run`) and Proving ending (`finish_proving`) each add a `Wake` to `orchestrator.wakes`, which is kept
+with the board. A turn takes all of them as its batch (`orchestrator.batch`), so events arriving together or
+during a turn are handled by one later turn, never one turn each, and one turn runs at a time. A batch cut
+short by the app closing goes back to `wakes` on the next start, and a Worker run lost to a close adds a
+`SessionLost` wake. Two more tools: `run_proving(card)` (a cleanly built Card; refused when it already
+passed or Proving stopped it for the founder) and `resume_worker(card, feedback, fresh?)` (a Card Proving
+sent back, or whose run failed or stopped). A failed Check's own text goes to the resumed Worker with the
+Orchestrator's feedback. When the session is lost, failed, or `fresh` is true, a new session starts in the
+same worktree with a brief built from the Card's timeline; those replacements are bounded by
+`[limits] retries` (`orchestrator.restarts`). Rework stops where Proving stops it (the Card is Needs you with
+`ProvingRecord.stopped`); both tools are refused then. `take_workers` returns `WorkerStart { card, phase,
+work }` (`Work::Start`, `Resume`, `Fresh`, `Prove`) and drops, with a note on the Card, anything for a Card the
+founder has moved or put in Later since: the founder's move wins. `prepare_worker` gives a `PreparedWork`;
+finish it with `finish_work`. `WakeOrchestrator` chains turns while wakes are pending (bounded). The shell
+calls `orchestrator::drive` after each piece of work and on its 30 second clock. Approve, merge, deliver and
+accept-unproved are not tools, so they are refused like any other name. Tests: `tests/orchestrator_rework.rs`.
+
 Founder's check with the real command: `docs/orchestrator-manual-check.md`.
 
 ## Manual check with the real command

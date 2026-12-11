@@ -138,7 +138,7 @@ fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_boar
     assert!(fakes.worktrees.open_checkouts().is_empty());
     assert_eq!(fakes.agent.canaries_run(), 1);
     let names: Vec<&str> = run.tools.iter().map(|t| t.name()).collect();
-    assert_eq!(names, ["read_board", "read_card", "record_decision", "start_worker"]);
+    assert_eq!(names, ["read_board", "read_card", "record_decision", "start_worker", "run_proving", "resume_worker"]);
 }
 
 #[test]

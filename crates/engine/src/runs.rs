@@ -442,6 +442,11 @@ impl Engine {
                 Some(run) if found.waiting => {
                     resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
                 }
+                // The Orchestrator replaces a Worker whose session is lost or went wrong: a new
+                // session in the same worktree.
+                Some(run) if brief.is_some() => {
+                    resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
+                }
                 // The app closed before the agent had a session: carry on in the same worktree.
                 Some(run) if run.session_id.is_none() && run.reason.as_deref() == Some(crate::recovery::RECOVERED_TEXT) => {
                     resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
@@ -628,6 +633,10 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::RunProgress, line.clone());
         }
         self.ledger_push(&mut next, card, crate::LedgerKind::Build, spent, turns);
+        // A Worker that finished (or failed) is news for the Orchestrator.
+        if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+            next.orchestrator.wake(card, crate::orchestrator::WakeReason::WorkerFinished);
+        }
         let now = self.ports.clock.now_unix();
         for text in &report.worker_reports {
             self.record(&mut next, card, TimelineKind::WorkerReport, format!("The Worker reported: {}", crate::orchestrator::tools::defang(text)));

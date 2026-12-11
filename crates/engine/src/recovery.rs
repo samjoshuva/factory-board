@@ -93,10 +93,14 @@ impl Engine {
             return Ok(());
         }
         if turn_lost {
+            next.orchestrator.return_batch();
             next.orchestrator.working = false;
             next.orchestrator.failure = Some("The app closed while the Orchestrator was working. Fix: wake it again.".into());
         }
         for card in lost {
+            if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+                next.orchestrator.wake(card, crate::orchestrator::WakeReason::SessionLost);
+            }
             if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                 c.status = Status::Failed;
             }

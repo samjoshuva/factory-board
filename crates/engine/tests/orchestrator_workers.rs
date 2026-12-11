@@ -269,7 +269,8 @@ fn the_worker_has_its_own_guard_and_caps_and_only_the_report_tool() {
     assert_eq!(worker.gate.card, 1);
     assert_eq!(worker.gate.board_tools, ["mcp__factory_board__report_progress"]);
     assert_eq!((worker.max_budget_usd, worker.max_turns), (Some(3.0), Some(40)));
-    assert_eq!(fakes.agent.canaries_run(), 2);
+    // Two Orchestrator turns (the Worker finishing wakes the second) and the Worker.
+    assert_eq!(fakes.agent.canaries_run(), 3);
     // The Orchestrator's tools never get past the Worker's guard to the engine.
     assert_eq!(fakes.agent.replies().len(), 1);
     assert!(events.iter().filter(|e| matches!(e, Event::GateBlocked { card: 1, .. })).count() >= 3);

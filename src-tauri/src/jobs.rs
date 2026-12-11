@@ -1,7 +1,7 @@
 //! Long work in the background. Every job has the engine's three steps: prepare (under the
 //! lock, by the caller), execute (without it), record (under it again).
 
-use factory_board_engine::{Engine, EngineError, Event, PreparedProving, PreparedRun};
+use factory_board_engine::{Engine, EngineError, Event, PreparedProving, PreparedRun, PreparedWork};
 use tauri::{AppHandle, Manager};
 
 use crate::host::{publish, publish_all, AppEngine};
@@ -36,8 +36,32 @@ pub fn spawn<J: Send + 'static, R: 'static>(
 pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: String) {
     std::thread::spawn(move || {
         if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_some() {
-            prove_and_rebuild(&app, card, &repo, None);
+            // A Worker's result is the Orchestrator's to judge: it was woken by the run ending.
+            if directed(&app, card) {
+                crate::orchestrator::drive(&app);
+            } else {
+                prove_and_rebuild(&app, card, &repo, None);
+            }
         }
+    });
+}
+
+/// The card's run is a Worker's and the Orchestrator is on.
+fn directed(app: &AppHandle, card: u64) -> bool {
+    let state = app.state::<AppEngine>();
+    let engine = state.lock();
+    engine.state().orchestrator.enabled && engine.state().runs.get(&card).is_some_and(|r| r.brief.is_some())
+}
+
+/// Work the Orchestrator asked for (a Worker's run or Proving), then wake it for the result.
+pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
+    std::thread::spawn(move || {
+        let report = prepared.execute(&mut |e| publish(&app, &e));
+        let finished = app.state::<AppEngine>().lock().finish_work(&prepared, report);
+        if let Ok(events) = finished {
+            publish_all(&app, &events);
+        }
+        crate::orchestrator::drive(&app);
     });
 }
 
