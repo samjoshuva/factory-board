@@ -29,6 +29,17 @@ pub enum Gate {
 /// merge; no project file can turn this off.
 pub const RULE_FILES: [&str; 2] = [crate::config::CONFIG_FILE, crate::workflow::WORKFLOW_FILE];
 
+/// Folders whose every file steers an agent: skills today. A change under one is gated like a
+/// rule file, so an agent cannot quietly rewrite its own instructions. Add the Orchestrator's
+/// instruction folder here when it exists.
+pub const RULE_DIRS: [&str; 1] = [crate::skills::SKILLS_DIR];
+
+/// Whether `path` (relative to the repo root) is a rule file or sits under a rule folder.
+pub fn is_rule_path(path: &str) -> bool {
+    let path = path.trim_start_matches("./");
+    RULE_FILES.contains(&path) || RULE_DIRS.iter().any(|d| path.strip_prefix(d).is_some_and(|rest| rest.starts_with('/')))
+}
+
 impl Gate {
     pub fn label(self) -> &'static str {
         match self {
