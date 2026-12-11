@@ -13,6 +13,7 @@ pub mod config;
 mod connect;
 mod engine;
 mod merge;
+pub mod orchestrator;
 mod phase_commands;
 mod save_delivery;
 mod workflow_share;
@@ -42,6 +43,8 @@ mod types;
 mod workflow_edit;
 
 pub use engine::{Engine, Ports};
+pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
+pub use orchestrator::{OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
 pub use templates::{TemplateAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};

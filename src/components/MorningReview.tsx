@@ -7,6 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Activity } from "lucide-react";
 import { AutopilotSwitch, AutopilotTray } from "@/components/AutopilotPanel";
+import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { CaptureBox } from "@/components/CaptureBox";
 import { ErrorState } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
@@ -142,6 +143,7 @@ export function MorningReview() {
           </div>
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
+            <OrchestratorPanel />
             <AutopilotTray />
             {BANDS.map((band) => {
               const cards = review[band.key];

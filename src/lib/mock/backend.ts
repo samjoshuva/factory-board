@@ -36,6 +36,7 @@ import type {
   TimelineKind,
   RunSummary,
 } from "../engine";
+import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
@@ -1765,11 +1766,17 @@ export function createMock() {
   };
   const repos = createRepos(flag, () => authVia !== "signed_out");
 
+  const orchestrator = createOrchestrator(() => {
+    const r = [...recs.values()].find((c) => c.card.phase === "Inbox" && c.card.kind === "ticket") ?? [...recs.values()][0];
+    if (r) log(r, { type: "decision" }, "The Orchestrator would: draft a plan for this Ticket. Why: it has criteria and nothing blocks it.");
+  });
+
   return {
     engine,
     sync,
     githubAuth,
     repos,
+    orchestrator,
     autopilot: {
       set: async (repo: string, enabled: boolean): Promise<AutopilotStatus> => {
         if (enabled && !repo.trim()) throw new Error("Connect a repo first: autopilot needs its factory.toml.");

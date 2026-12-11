@@ -233,6 +233,8 @@ export type TimelineKind =
   | { type: "comment" }
   | { type: "criterion_updated" }
   | { type: "comments_delivered" }
+  | { type: "decision" }
+  | { type: "tool_refused"; by: "orchestrator"; tool: string }
   | { type: "run_started" }
   | { type: "run_progress" }
   | { type: "run_ended" }
@@ -813,6 +815,23 @@ export const autopilot = {
     mock ? mock.autopilot.set(repo, enabled) : invoke<AutopilotStatus>("set_autopilot", { repo, enabled }),
   status: (): Promise<AutopilotStatus> => (mock ? mock.autopilot.status() : invoke<AutopilotStatus>("autopilot_status")),
 };
+/** The Orchestrator's switch and how its last turn went. */
+export interface OrchestratorState {
+  enabled: boolean;
+  repo: string | null;
+  working: boolean;
+  /** Why the last turn failed and what to do. */
+  failure: string | null;
+  last_turn_at: number | null;
+}
+
+export const orchestrator = {
+  set: (repo: string, enabled: boolean): Promise<OrchestratorState> =>
+    mock ? mock.orchestrator.set(repo, enabled) : invoke<OrchestratorState>("set_orchestrator", { repo, enabled }),
+  wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
+  status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
+};
+
 export const activity = (): Promise<Activity> => (mock ? mock.activity() : invoke<Activity>("activity"));
 
 /** A card newly needs the founder: from the engine's `needs_you` run-event (or the demo's simulation). */

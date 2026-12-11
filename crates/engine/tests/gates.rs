@@ -719,3 +719,53 @@ fn ordinary_work_in_the_worktree_is_not_refused() {
     assert_eq!(in_worktree("Write", serde_json::json!({"file_path": "/work/card-7/src/lib.rs"})), Verdict::Allow);
     assert_eq!(in_worktree("Edit", serde_json::json!({"file_path": "src/lib.rs"})), Verdict::Allow);
 }
+
+fn call(name: &str, input: serde_json::Value) -> String {
+    serde_json::json!({"tool_name": name, "tool_input": input}).to_string()
+}
+
+fn holding_board_tools(read_only: bool) -> GatePolicy {
+    GatePolicy { read_only, board_tools: vec!["mcp__factory_board__read_board".into()], ..Default::default() }
+}
+
+#[test]
+fn a_run_may_call_exactly_the_board_tools_its_actor_holds() {
+    for read_only in [true, false] {
+        let policy = holding_board_tools(read_only);
+        assert_eq!(guard(&policy, &call("mcp__factory_board__read_board", serde_json::json!({}))), Verdict::Allow);
+        let other = guard(&policy, &call("mcp__factory_board__start_worker", serde_json::json!({})));
+        assert!(matches!(other, Verdict::Deny { .. }), "{other:?}");
+    }
+}
+
+#[test]
+fn another_connected_tool_is_still_not_allowed_beside_the_board_tools() {
+    let working = guard(&holding_board_tools(false), &call("mcp__mail__send_message", serde_json::json!({})));
+    assert!(matches!(working, Verdict::Ask { .. }), "{working:?}");
+    let reading = guard(&holding_board_tools(true), &call("mcp__mail__send_message", serde_json::json!({})));
+    assert!(matches!(reading, Verdict::Deny { .. }), "{reading:?}");
+}
+
+#[test]
+fn a_projects_tool_list_cannot_grant_a_board_tool() {
+    let policy = GatePolicy { tools: vec!["factory_board".into()], ..Default::default() };
+    let verdict = guard(&policy, &call("mcp__factory_board__read_board", serde_json::json!({})));
+    assert!(matches!(verdict, Verdict::Deny { .. }), "{verdict:?}");
+}
+
+#[test]
+fn loading_a_tools_description_is_not_a_change() {
+    let verdict = guard(&holding_board_tools(true), &call("ToolSearch", serde_json::json!({"query": "board"})));
+    assert_eq!(verdict, Verdict::Allow);
+}
+
+#[test]
+fn no_run_may_reach_the_boards_tool_socket_or_gate_files() {
+    for attempt in [
+        call("Bash", serde_json::json!({"command": "nc -U /var/folders/x/T/fb-tools-12-1.sock"})),
+        call("Read", serde_json::json!({"file_path": "/var/folders/x/T/factory-board-gates/orchestrator/mcp.json"})),
+    ] {
+        let verdict = guard(&GatePolicy::default(), &attempt);
+        assert!(matches!(verdict, Verdict::Deny { .. }), "{verdict:?}");
+    }
+}

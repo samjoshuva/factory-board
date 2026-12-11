@@ -605,6 +605,9 @@ impl Engine {
                 return self.ship_blocking(retro, &repo, emit);
             }
             Command::Sync => return self.sync_command(emit),
+            Command::WakeOrchestrator { repo } => {
+                return self.turn_blocking(&repo, emit);
+            }
             _ => {}
         }
         let mut next = self.state.clone();
@@ -876,8 +879,11 @@ impl Engine {
             | Command::ShipApprovedProposals { .. }
             | Command::AutopilotTick { .. }
             | Command::Sync
+            | Command::WakeOrchestrator { .. }
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
             Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
+            Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
+            Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),

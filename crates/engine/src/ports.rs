@@ -44,6 +44,8 @@ pub struct RunRequest {
     /// What the guard enforces for this run: gates, the card's database and branch, and the
     /// founder's decisions so far.
     pub gate: GatePolicy,
+    /// The board tools this run is offered. Empty: none, and the runner starts no server for them.
+    pub tools: Vec<crate::Tool>,
 }
 
 /// Something the agent did, as it happens.
@@ -65,6 +67,8 @@ pub enum AgentMessage {
     Retro(crate::RetroDraft),
     /// A checklist scoring run's verdict on each item.
     Scores(Vec<crate::ItemScore>),
+    /// The agent called a board tool. The sink leaves the answer in `reply` before returning.
+    ToolCall { tool: String, input: String, reply: crate::ReplySlot },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

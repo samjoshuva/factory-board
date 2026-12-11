@@ -502,6 +502,7 @@ impl Engine {
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(card, &database_name(card)),
             gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+            tools: vec![],
         };
         Ok((phase.project_checks, Some(ChecklistJob { items, request, agent: self.ports.agent.clone() })))
     }

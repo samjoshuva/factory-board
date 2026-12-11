@@ -10,7 +10,7 @@ use crate::ports::{
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
-use crate::{BoardState, CardId, EngineError, IssueState, Ports};
+use crate::{BoardState, CardId, EngineError, IssueState, Ports, ReplySlot, ToolReply, BOARD_SERVER};
 
 /// One scripted agent run: the messages it streams, then how it ends.
 #[derive(Debug, Clone)]
@@ -30,9 +30,14 @@ pub enum Attempt {
     HookCrash,
     /// The hook does not answer in time.
     HookTimeout,
+    /// A call to one of the board's tools: through the guard, then to the engine.
+    Board { tool: String, input: String },
 }
 
 impl Attempt {
+    pub fn board(tool: &str, input: serde_json::Value) -> Self {
+        Self::Board { tool: tool.into(), input: input.to_string() }
+    }
     pub fn bash(command: &str) -> Self {
         Self::tool("Bash", serde_json::json!({ "command": command }))
     }
@@ -96,9 +101,14 @@ pub struct FakeAgentRunner {
     pub requests: Mutex<Vec<RunRequest>>,
     canary_broken: Mutex<bool>,
     canaries: Mutex<usize>,
+    replies: Mutex<Vec<ToolReply>>,
 }
 
 impl FakeAgentRunner {
+    /// The board's answers to the scripted tool calls, in order.
+    pub fn replies(&self) -> Vec<ToolReply> {
+        self.replies.lock().unwrap().clone()
+    }
     /// Make the guard let the canary through, as a missing or broken hook would.
     pub fn break_canary(&self) {
         *self.canary_broken.lock().unwrap() = true;
@@ -159,7 +169,8 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
-                | AgentMessage::Scores(_) => {}
+                | AgentMessage::Scores(_)
+                | AgentMessage::ToolCall { .. } => {}
             }
             if !sink(message) {
                 result.outcome = RunOutcome::Stopped;
@@ -171,7 +182,25 @@ impl AgentRunner for FakeAgentRunner {
                 Attempt::Tool(raw) => raw.clone(),
                 Attempt::HookCrash => "{ this is not what the hook should have received".into(),
                 Attempt::HookTimeout => String::new(),
+                Attempt::Board { tool, input } => serde_json::json!({
+                    "tool_name": format!("mcp__{BOARD_SERVER}__{tool}"),
+                    "tool_input": serde_json::from_str::<serde_json::Value>(input).unwrap_or_default(),
+                })
+                .to_string(),
             };
+            if let Attempt::Board { tool, input } = &attempt {
+                if gates::guard(&request.gate, &raw) == Verdict::Allow {
+                    let reply = ReplySlot::default();
+                    let message = AgentMessage::ToolCall { tool: tool.clone(), input: input.clone(), reply: reply.clone() };
+                    let go_on = sink(message);
+                    self.replies.lock().unwrap().push(reply.take());
+                    if !go_on {
+                        result.outcome = RunOutcome::Stopped;
+                        break;
+                    }
+                    continue;
+                }
+            }
             let verdict = match attempt {
                 Attempt::HookTimeout => gates::timeout_fault(),
                 _ => gates::guard(&request.gate, &raw),
@@ -241,6 +270,10 @@ struct ScriptedMeasure {
 }
 
 impl FakeWorktrees {
+    /// Throwaway checkouts made and not yet removed.
+    pub fn open_checkouts(&self) -> Vec<String> {
+        self.inner.lock().unwrap().checkouts.clone()
+    }
     fn measured(s: &mut FakeWorktreeState, command: &str, on_base: bool) -> Option<CommandOutput> {
         let m = s.measures.iter_mut().rev().find(|m| m.on_base == on_base && command.contains(&m.contains))?;
         let value = m.values[m.used.min(m.values.len() - 1)];

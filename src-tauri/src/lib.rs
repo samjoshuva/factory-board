@@ -2,6 +2,7 @@
 //! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, `autopilot`).
 
 mod autopilot;
+pub mod board_mcp;
 mod claude_runner;
 mod clone;
 mod commands;
@@ -15,6 +16,7 @@ mod jobs;
 mod keychain;
 mod local_repos;
 mod oauth_http;
+mod orchestrator;
 mod proof_folder;
 mod repo_files;
 mod schedules;
@@ -177,6 +179,9 @@ pub fn run() {
             commands::runs::teardown_run,
             autopilot::set_autopilot,
             autopilot::autopilot_status,
+            orchestrator::set_orchestrator,
+            orchestrator::wake_orchestrator,
+            orchestrator::orchestrator_status,
             sync::sync_status,
             sync::sync_now,
             sync::repo_labels,

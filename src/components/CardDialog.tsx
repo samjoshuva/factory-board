@@ -86,6 +86,8 @@ const KIND_LABEL: Record<string, string> = {
   caps_changed: "Cap changed",
   teardown_failed: "Teardown failed",
   autopilot: "Autopilot",
+  decision: "Orchestrator",
+  tool_refused: "Refused",
   recovered: "Recovered",
 };
 
@@ -181,10 +183,13 @@ function CriterionRow({ cardId, c, judging }: { cardId: number; c: Criterion; ju
   );
 }
 
+/** Entries that comment on a card without saying how its work went. */
+const isNote = (type: string) => ["comment", "autopilot", "decision", "tool_refused"].includes(type);
+
 /** A card cut off by a crash or a quit: the engine marked it Failed and recorded `recovered`. */
 function isRecovered(page: Page): boolean {
   if (page.card.status !== "failed") return false;
-  const last = [...page.timeline].reverse().find((e) => e.kind.type !== "comment" && e.kind.type !== "autopilot");
+  const last = [...page.timeline].reverse().find((e) => !isNote(e.kind.type));
   return last?.kind.type === "recovered";
 }
 
@@ -244,7 +249,7 @@ function RunBanner({ page }: { page: Page }) {
   const stopped = stage === "building" && run?.state === "stopped" && card.status === "idle" && !card.waiting;
   const failed = card.status === "failed" && !isRecovered(page);
   if (!stopped && !failed) return null;
-  const last = [...page.timeline].reverse().find((e) => e.kind.type !== "comment" && e.kind.type !== "autopilot");
+  const last = [...page.timeline].reverse().find((e) => !isNote(e.kind.type));
   const reason = stopped
     ? "The work and the agent's session are kept."
     : ((stage === "building" ? run?.reason : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The timeline below has what happened.");

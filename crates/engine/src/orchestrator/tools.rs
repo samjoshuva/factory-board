@@ -1,0 +1,239 @@
+//! The board's own tools: the only way an agent acts on the board. An actor holds a fixed set of
+//! them, and every call comes in through [`Command::ToolCall`](crate::Command::ToolCall), so
+//! anything that is not a [`Tool`] (approve, merge, change a setting) is refused by construction.
+
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::gates::BLOCK_MARKER;
+use crate::{BoardState, CardKind, Engine, EngineError, Event, TimelineKind};
+
+/// The name the board's tools are served under: `mcp__factory_board__<tool>`.
+pub const BOARD_SERVER: &str = "factory_board";
+
+/// Who is calling a board tool. Never taken from the call's own arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Actor {
+    Orchestrator,
+}
+
+impl Actor {
+    /// The tools this actor holds. Nothing else is offered to it or accepted from it.
+    pub fn tools(self) -> &'static [Tool] {
+        match self {
+            Actor::Orchestrator => &[Tool::ReadBoard, Tool::ReadCard, Tool::RecordDecision],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    ReadBoard,
+    ReadCard,
+    RecordDecision,
+}
+
+impl Tool {
+    const ALL: [Tool; 3] = [Tool::ReadBoard, Tool::ReadCard, Tool::RecordDecision];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::ReadBoard => "read_board",
+            Tool::ReadCard => "read_card",
+            Tool::RecordDecision => "record_decision",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Tool> {
+        Self::ALL.into_iter().find(|t| t.name() == name)
+    }
+
+    /// The name the agent command and the guard see.
+    pub fn full_name(self) -> String {
+        format!("mcp__{BOARD_SERVER}__{}", self.name())
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Tool::ReadBoard => "Every open Card with its phase, status and blockers, and the order of those waiting.",
+            Tool::ReadCard => "One Card: its text, acceptance criteria, plan and recent timeline.",
+            Tool::RecordDecision => "Record on a Card what you would do next and why. It changes nothing else.",
+        }
+    }
+
+    /// The JSON schema of the tool's arguments.
+    pub fn input_schema(self) -> Value {
+        let card = json!({"type": "integer", "description": "The Card's number"});
+        match self {
+            Tool::ReadBoard => json!({"type": "object", "properties": {}}),
+            Tool::ReadCard => json!({"type": "object", "properties": {"card": card}, "required": ["card"]}),
+            Tool::RecordDecision => json!({
+                "type": "object",
+                "properties": {"card": card, "decision": {"type": "string"}, "reason": {"type": "string"}},
+                "required": ["card", "decision", "reason"]
+            }),
+        }
+    }
+}
+
+/// The board's answer to one tool call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolReply {
+    pub text: String,
+    pub is_error: bool,
+}
+
+/// Where the engine leaves its answer for the runner that is waiting on the call.
+#[derive(Debug, Clone, Default)]
+pub struct ReplySlot(Arc<Mutex<Option<ToolReply>>>);
+
+impl ReplySlot {
+    pub fn set(&self, reply: ToolReply) {
+        *self.0.lock().unwrap() = Some(reply);
+    }
+    /// The answer; a call nobody answered is an error, never a silent success.
+    pub fn take(&self) -> ToolReply {
+        self.0.lock().unwrap().take().unwrap_or_else(|| ToolReply {
+            text: "This run holds no board tools.".into(),
+            is_error: true,
+        })
+    }
+}
+
+impl PartialEq for ReplySlot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Text from the board must never read as the guard's own block message, which the runner picks
+/// out of tool results: a stranger's issue could otherwise raise a forged approval request.
+fn defang(text: &str) -> String {
+    text.replace(BLOCK_MARKER, &BLOCK_MARKER.replace(':', " :"))
+}
+
+/// Timeline entries `read_card` returns.
+const RECENT: usize = 20;
+
+impl Engine {
+    /// One board tool call. A refusal is not an error: the reason goes back to the caller and is
+    /// kept on the board.
+    pub(crate) fn tool_call(&self, next: &mut BoardState, actor: Actor, tool: &str, input: &str) -> Vec<Event> {
+        let args: Value = serde_json::from_str(input).unwrap_or(Value::Null);
+        let card = args["card"].as_u64().filter(|id| next.cards.iter().any(|c| c.id == *id));
+        let held = Tool::from_name(tool).filter(|t| actor.tools().contains(t));
+        let answer = match held {
+            None => Err(format!(
+                "{tool} is not one of your tools, so nothing happened. Approving, merging, delivering and changing settings are the founder's."
+            )),
+            Some(_) if !next.orchestrator.enabled => Err("The founder turned the Orchestrator off. Stop now.".into()),
+            Some(_) if !next.orchestrator.working => Err("No Orchestrator turn is running.".into()),
+            Some(Tool::ReadBoard) => Ok(read_board(next)),
+            Some(Tool::ReadCard) => match card {
+                Some(id) => self.read_card(next, id).map_err(|e| e.to_string()),
+                None => Err(no_such_card(&args)),
+            },
+            Some(Tool::RecordDecision) => self.record_decision(next, card, &args),
+        };
+        if held.is_some() {
+            next.orchestrator.calls += 1;
+        }
+        let is_error = answer.is_err();
+        let text = match answer {
+            Ok(text) => text,
+            Err(reason) => {
+                self.refuse(next, actor, tool, card, &reason);
+                reason
+            }
+        };
+        vec![Event::ToolAnswered { actor, tool: tool.into(), text: defang(&text), is_error }]
+    }
+
+    fn refuse(&self, next: &mut BoardState, actor: Actor, tool: &str, card: Option<u64>, reason: &str) {
+        let tool = defang(tool);
+        if let Some(card) = card {
+            let text = format!("The Orchestrator was refused {tool}: {reason}");
+            self.record(next, card, TimelineKind::ToolRefused { by: actor, tool: tool.clone() }, text);
+        }
+        next.orchestrator.keep_refusal(self.ports.clock.now_unix(), tool, reason.to_string());
+    }
+
+    fn read_card(&self, state: &BoardState, id: u64) -> Result<String, EngineError> {
+        let card = state.cards.iter().find(|c| c.id == id).ok_or_else(|| Self::no_card(id))?;
+        let meta = state.github.issues.get(&id);
+        let body = meta.map(|m| m.body.as_str()).unwrap_or("");
+        let progress = state.criteria.get(&id);
+        let criteria: Vec<Value> = crate::engine::parse_criteria(body)
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let number = i as u32 + 1;
+                let proof = progress.and_then(|p| p.get(&number)).map(|p| p.state).unwrap_or_default();
+                json!({"number": number, "text": text, "state": proof})
+            })
+            .collect();
+        let timeline = state.timelines.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        let recent: Vec<Value> = timeline
+            .iter()
+            .skip(timeline.len().saturating_sub(RECENT))
+            .map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text}))
+            .collect();
+        let plan = state.plans.get(&id).map(|p| json!({"state": p.state, "summary": p.summary}));
+        Ok(json!({
+            "card": card_line(state, card),
+            "body": body,
+            "criteria": criteria,
+            "plan": plan,
+            "recent_timeline": recent,
+        })
+        .to_string())
+    }
+
+    fn record_decision(&self, next: &mut BoardState, card: Option<u64>, args: &Value) -> Result<String, String> {
+        let card = card.ok_or_else(|| no_such_card(args))?;
+        let field = |name: &str| {
+            args[name]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| defang(s.trim_end_matches('.')))
+                .ok_or_else(|| format!("record_decision needs a {name}."))
+        };
+        let (decision, reason) = (field("decision")?, field("reason")?);
+        self.record(next, card, TimelineKind::Decision, format!("The Orchestrator would: {decision}. Why: {reason}"));
+        Ok(format!("Recorded on card #{card}."))
+    }
+}
+
+fn no_such_card(args: &Value) -> String {
+    match args["card"].as_u64() {
+        Some(id) => format!("There is no card #{id} on the board. Call read_board for the numbers."),
+        None => "This tool needs a card number.".into(),
+    }
+}
+
+fn card_line(state: &BoardState, c: &crate::Card) -> Value {
+    json!({
+        "number": c.id,
+        "title": c.title,
+        "kind": c.kind,
+        "phase": c.phase,
+        "waiting_to_start": c.waiting,
+        "status": c.status,
+        "has_open_blocker": crate::plans::has_open_blocker(state, c.id),
+        "issue_closed": crate::plans::issue_closed(state, c.id),
+    })
+}
+
+fn read_board(state: &BoardState) -> String {
+    let cards: Vec<Value> = state
+        .cards
+        .iter()
+        .filter(|c| c.kind != CardKind::Spec && !c.phase.is_done())
+        .map(|c| card_line(state, c))
+        .collect();
+    json!({"cards": cards, "waiting_order": state.waiting_order}).to_string()
+}

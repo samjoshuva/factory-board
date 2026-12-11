@@ -289,7 +289,25 @@ that `api_key_switch = true` passes `ANTHROPIC_API_KEY` from the board's own env
 `sh -c`. Tauri commands: `start_run(card, repo, prompt, resume)` (events on `run-event`), `stop_run(card)`, `teardown_run(card, repo)`. `CardPage.run` says whether the card's run can be resumed or its worktree torn down; the UI offers Stop, Resume and Restart from it.
 The child runs in the default permission mode with `--settings <file>` holding the gate hook (next section).
 
-### Manual check with the real command
+### Orchestrator
+
+`src/orchestrator/`. A switch of its own (`SetOrchestrator`), off by default, beside Autopilot
+until it replaces it. One turn is `prepare_turn`, `PreparedTurn::execute` (no engine held) and
+`finish_turn`; `WakeOrchestrator` does all three. It is woken by turning it on or by hand, and a
+turn left running by a crash is reported on the next start.
+
+The run is read-only in a throwaway checkout of the base branch, with the canary first. It is
+offered `read_board`, `read_card` and `record_decision` as a local MCP server (`factory_board`).
+Each call reaches the engine as `Command::ToolCall { actor, tool, input }`, answered by
+`Event::ToolAnswered`; a runner reports one as `AgentMessage::ToolCall` and waits for the sink to
+fill its reply. `Actor::tools()` is the allow-list: anything else is refused, recorded on the
+Card's timeline and in `orchestrator.refused`. The guard allows a run's own board tools by exact
+name (`GatePolicy::board_tools`) and no other under that server name. Replies have the guard's
+block marker removed, and the runner reads a block only from an error result.
+
+Founder's check with the real command: `docs/orchestrator-manual-check.md`.
+
+## Manual check with the real command
 
 Not run in tests or CI; needs a signed-in `claude`.
 

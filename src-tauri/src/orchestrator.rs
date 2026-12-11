@@ -1,0 +1,65 @@
+//! The shell's side of the Orchestrator: the switch, and one turn run without holding the engine.
+
+use std::sync::Arc;
+
+use factory_board_engine::{Command, Event, OrchestratorState, PreparedTurn, ORCHESTRATOR_RUN};
+use tauri::{AppHandle, Manager, State};
+
+use crate::claude_runner::ClaudeRunner;
+use crate::host::{publish, publish_all, AppEngine};
+
+/// Run a prepared turn on its own thread. Each tool call takes the engine only to answer it.
+fn run_turn(app: AppHandle, turn: PreparedTurn) {
+    std::thread::spawn(move || {
+        let report = turn.execute(&mut |e| publish(&app, &e), &mut |command| {
+            let events = app.state::<AppEngine>().lock().dispatch(command).unwrap_or_default();
+            for e in events.iter().filter(|e| !matches!(e, Event::ToolAnswered { .. })) {
+                publish(&app, e);
+            }
+            events
+        });
+        let finished = app.state::<AppEngine>().lock().finish_turn(report);
+        if let Ok(events) = finished {
+            publish_all(&app, &events);
+        }
+    });
+}
+
+/// Turn the Orchestrator on or off (`repo` is the local checkout). On wakes it once; off stops it.
+#[tauri::command(async)]
+pub fn set_orchestrator(
+    app: AppHandle,
+    engine: State<AppEngine>,
+    runner: State<Arc<ClaudeRunner>>,
+    repo: String,
+    enabled: bool,
+) -> Result<OrchestratorState, String> {
+    engine.lock().dispatch(Command::SetOrchestrator { repo: repo.clone(), enabled }).map_err(|e| e.to_string())?;
+    if enabled {
+        // A turn already running carries on; there is never a second one.
+        let turn = engine.lock().prepare_turn(&repo);
+        if let Ok(turn) = turn {
+            run_turn(app, turn);
+        }
+    } else {
+        runner.stop(ORCHESTRATOR_RUN);
+    }
+    Ok(engine.lock().state().orchestrator.clone())
+}
+
+/// Wake it for one turn.
+#[tauri::command(async)]
+pub fn wake_orchestrator(app: AppHandle, engine: State<AppEngine>) -> Result<OrchestratorState, String> {
+    let turn = {
+        let mut engine = engine.lock();
+        let repo = engine.state().orchestrator.repo.clone().ok_or("The Orchestrator is off. Fix: turn it on first.")?;
+        engine.prepare_turn(&repo).map_err(|e| e.to_string())?
+    };
+    run_turn(app, turn);
+    Ok(engine.lock().state().orchestrator.clone())
+}
+
+#[tauri::command(async)]
+pub fn orchestrator_status(engine: State<AppEngine>) -> OrchestratorState {
+    engine.lock().state().orchestrator.clone()
+}

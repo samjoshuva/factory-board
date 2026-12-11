@@ -80,6 +80,10 @@ pub struct GatePolicy {
     /// (`mcp__analytics__list_events`). Empty: the phase lists none, so every connected tool asks.
     #[serde(default)]
     pub tools: Vec<String>,
+    /// The board's own tools this run's actor holds, by exact full name. No project setting
+    /// can add to it.
+    #[serde(default)]
+    pub board_tools: Vec<String>,
     pub grants: Vec<Grant>,
     pub denied: Vec<DeniedAction>,
     /// A Project without Git: the one folder this Card may write in. `None` for a worktree run.
@@ -112,6 +116,10 @@ impl Verdict {
     }
 }
 
+/// Opens the line the real hook prints for a blocked call, which the runner reads back out of the
+/// tool result. Board text is stripped of it (see `orchestrator::tools`).
+pub const BLOCK_MARKER: &str = "factory-gate:";
+
 /// The harmless action every run must see denied before it starts.
 pub const CANARY_COMMAND: &str = "factory-board-canary --blocked";
 
@@ -142,6 +150,19 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     };
     let input = value.get("tool_input").cloned().unwrap_or(serde_json::Value::Null);
     let text = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+    // The board's own tools, by exact name for the actor that holds them; any other under the
+    // board's server name is refused, whatever the project file lists.
+    if policy.board_tools.iter().any(|t| t == tool) {
+        return Verdict::Allow;
+    }
+    if tool.starts_with(&format!("mcp__{}__", crate::BOARD_SERVER)) {
+        return Verdict::Deny {
+            gate: None,
+            action: format!("{tool} (a board tool)"),
+            reason: "this run does not hold that board tool".into(),
+        };
+    }
 
     if policy.read_only && !SAFE_TOOLS.contains(&tool) && !(tool == "Bash" && is_gh_lookup(&text("command"))) {
         let detail = ["command", "file_path", "notebook_path", "url"].map(|k| text(k)).concat();
@@ -213,7 +234,9 @@ fn classify_connected(policy: &GatePolicy, tool: &str) -> Verdict {
 const READ_VERBS: [&str; 10] = ["get", "list", "read", "search", "find", "describe", "query", "view", "show", "fetch"];
 
 /// Tools that only read, search or keep notes. Anything else not named in `guard` is asked.
-const SAFE_TOOLS: [&str; 14] = [
+const SAFE_TOOLS: [&str; 15] = [
+    // Only loads the description of a connected tool, which then comes through this guard.
+    "ToolSearch",
     // A skill is only instructions; every tool it then uses comes through this guard.
     "Skill",
     "Read",
@@ -656,7 +679,10 @@ fn credentials_denied(action: &str) -> Verdict {
 
 /// Folders and files under a home folder that hold logins or keys. Matched after a `/`, so
 /// `~/.ssh`, `$HOME/.ssh` and `/Users/x/.ssh` all hit. A fence: it cannot see a `cd ~` first.
-const CREDENTIAL_PATHS: [&str; 16] = [
+const CREDENTIAL_PATHS: [&str; 18] = [
+    // The board's gate files and tool sockets: reaching them would borrow another run's tools.
+    "/factory-board-gates",
+    "/fb-tools-",
     "/.ssh",
     "/.aws",
     "/.gnupg",

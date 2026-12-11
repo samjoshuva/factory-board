@@ -203,6 +203,9 @@ pub struct BoardState {
     /// Autopilot: the project-level switch and what the last passes did.
     #[serde(default)]
     pub autopilot: crate::autopilot::AutopilotState,
+    /// The Orchestrator: its switch and how its last turn went. See `orchestrator/`.
+    #[serde(default)]
+    pub orchestrator: crate::orchestrator::OrchestratorState,
     /// Per-card caps the founder set, used instead of the project file's.
     #[serde(default)]
     pub cap_overrides: std::collections::BTreeMap<CardId, CapOverride>,
@@ -560,6 +563,10 @@ pub struct Criterion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TimelineKind {
+    /// What the Orchestrator would do with the card, and why.
+    Decision,
+    /// A board tool call the engine refused.
+    ToolRefused { by: crate::Actor, tool: String },
     Moved { from: Phase, to: Phase, by: Mover },
     /// A person marked their task in `phase` done; the card moved on.
     TaskDone { phase: Phase },
@@ -1086,6 +1093,13 @@ pub struct FailRoute {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    /// Turn the Orchestrator on or off for the project (`repo` is the local checkout).
+    SetOrchestrator { repo: String, enabled: bool },
+    /// One Orchestrator turn, blocking.
+    WakeOrchestrator { repo: String },
+    /// A board tool called by an agent actor; `input` is the call's JSON arguments. Answered by
+    /// `Event::ToolAnswered`.
+    ToolCall { actor: crate::Actor, tool: String, input: String },
     /// Capture a thought as an Idea card (creates the GitHub issue).
     CaptureIdea { title: String },
     /// Connect a repo (`owner/name`) through the existing `gh` login.
@@ -1279,6 +1293,9 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    OrchestratorSet { enabled: bool },
+    ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
+    OrchestratorTurnEnded { failure: Option<String> },
     CardCaptured { card: Card },
     RepoConnected { repo: String },
     FolderConnected { folder: String, git: bool },
@@ -1423,7 +1440,9 @@ impl Command {
             | Command::Tick { repo }
             | Command::ShipApprovedProposals { repo, .. }
             | Command::SetAutopilot { repo, .. }
-            | Command::AutopilotTick { repo } => Some(repo),
+            | Command::AutopilotTick { repo }
+            | Command::SetOrchestrator { repo, .. }
+            | Command::WakeOrchestrator { repo } => Some(repo),
             _ => None,
         }
     }

@@ -101,6 +101,18 @@ _Avoid_: Review, post-mortem
 One change a Retro suggests. It names exactly one target (a rules-file entry, a project setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
 _Avoid_: Suggestion, recommendation
 
+**Orchestrator**:
+A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. For now it only records on a Card what it would do.
+_Avoid_: Manager, lead agent, supervisor
+
+**Worker**:
+The agent session that does one Card's work, in that Card's own worktree or folder.
+_Avoid_: Subagent, child agent
+
+**Brief**:
+What the Orchestrator writes for a Worker when it starts it: the goal, the approved plan, the criteria and what was learned from other Cards.
+_Avoid_: Prompt, instructions
+
 **Autopilot**:
 A project-level switch, off by default. While on, the board does the steps agents and the board may already do (plan, build, prove, open the draft pull request) and stops at every Gate. The project file may let it do two more: take an issue labelled ready-for-agent as written, and open the draft pull request when Proving passes without waiting to be told. Merging is never its. Each step is on the card's timeline with who did it and why.
 _Avoid_: Auto mode, automation

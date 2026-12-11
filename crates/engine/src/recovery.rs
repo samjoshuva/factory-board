@@ -88,8 +88,13 @@ impl Engine {
             })
             .map(|c| c.id)
             .collect();
-        if lost.is_empty() {
+        let turn_lost = next.orchestrator.working;
+        if lost.is_empty() && !turn_lost {
             return Ok(());
+        }
+        if turn_lost {
+            next.orchestrator.working = false;
+            next.orchestrator.failure = Some("The app closed while the Orchestrator was working. Fix: wake it again.".into());
         }
         for card in lost {
             if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {

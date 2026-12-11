@@ -82,6 +82,7 @@ pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::C
         auth_paths: config.gates.auth_paths.clone(),
         outward_allow: config.gates.outward_allow.clone(),
         tools: vec![],
+        board_tools: vec![],
         grants: gates.grants.clone(),
         denied: gates.denied.clone(),
         card_folder: None,
@@ -239,6 +240,7 @@ impl PreparedRun {
                 env
             },
             gate,
+            tools: vec![],
         };
 
         // The canary: a harmless action that must be denied before every run. If it is not,
@@ -269,7 +271,11 @@ impl PreparedRun {
         let mut blocked: Option<PendingApproval> = None;
         let mut gate_log: Vec<String> = vec![];
         let result = self.agent.run(&request, &mut |message| match message {
-            AgentMessage::Session { .. } | AgentMessage::Plan(_) | AgentMessage::Retro(_) | AgentMessage::Scores(_) => true,
+            AgentMessage::Session { .. }
+            | AgentMessage::Plan(_)
+            | AgentMessage::Retro(_)
+            | AgentMessage::Scores(_)
+            | AgentMessage::ToolCall { .. } => true,
             AgentMessage::Progress { text } => {
                 progress.push(text.clone());
                 emit(Event::RunProgress { card, text });
