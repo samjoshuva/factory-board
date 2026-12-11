@@ -855,3 +855,7 @@ renames it) or a label in use (unless `without_labels`) is refused with nothing 
 (`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by Workflow,
 phase and exact command, so an import never inherits an approval, not even one left by a Workflow once called the same. Tests:
 `tests/workflow_share.rs`.
+
+## Orchestrator settings
+
+`OrchestratorState.settings` holds the Orchestrator's agent and a model per agent (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent` and `Command::SetOrchestratorModel`, which are not board tools, so no agent can change them. The Workers' model still comes from the project file. A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the UI holds no model list. A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.

@@ -1,0 +1,97 @@
+//! The founder's choice of the Orchestrator's agent and model. App-level: kept with the board's
+//! state, never read from a project or Workflow file, and set only by commands that are not
+//! board tools, so no agent can change it. Workers keep the project file's `[agent]`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ports::AgentRunner;
+use crate::{BoardState, Engine, EngineError, Event};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OrchestratorSettings {
+    /// The id of the agent it runs on, from the adapter's list.
+    pub agent: String,
+    /// The model chosen for each agent. No entry: that agent's own default.
+    pub models: BTreeMap<String, String>,
+}
+
+impl Default for OrchestratorSettings {
+    fn default() -> Self {
+        Self { agent: "claude".into(), models: BTreeMap::new() }
+    }
+}
+
+impl OrchestratorSettings {
+    /// The model the next wake asks for. `None`: the agent's default.
+    pub fn model(&self) -> Option<&str> {
+        self.models.get(&self.agent).map(String::as_str)
+    }
+}
+
+/// One agent the Orchestrator can run on, as Settings shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentChoice {
+    pub id: String,
+    pub name: String,
+    /// Models the adapter suggests. Any other name may be typed.
+    pub models: Vec<String>,
+    pub installed: bool,
+    pub signed_in: bool,
+}
+
+/// Ask the adapter what it offers. It may be slow (it asks each agent's command), so a client
+/// does not hold the engine across it.
+pub fn agent_choices(runner: &dyn AgentRunner) -> Vec<AgentChoice> {
+    runner
+        .agents()
+        .into_iter()
+        .map(|a| {
+            let status = runner.agent_status(&a.id);
+            AgentChoice { id: a.id, name: a.name, models: a.models, installed: status.installed, signed_in: status.signed_in }
+        })
+        .collect()
+}
+
+impl Engine {
+    pub fn agent_choices(&self) -> Vec<AgentChoice> {
+        agent_choices(self.ports.agent.as_ref())
+    }
+
+    fn known_agent(&self, agent: &str) -> Result<(), EngineError> {
+        if self.ports.agent.agents().iter().any(|a| a.id == agent) {
+            return Ok(());
+        }
+        Err(EngineError::Invalid(format!("the board cannot run an agent called {agent}. Fix: pick one listed in Settings.")))
+    }
+
+    pub(crate) fn set_orchestrator_agent(&mut self, next: &mut BoardState, agent: &str) -> Result<Vec<Event>, EngineError> {
+        self.known_agent(agent)?;
+        next.orchestrator.settings.agent = agent.into();
+        Ok(vec![Event::OrchestratorSettingsChanged])
+    }
+
+    pub(crate) fn set_orchestrator_model(
+        &mut self,
+        next: &mut BoardState,
+        agent: &str,
+        model: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        self.known_agent(agent)?;
+        let model = model.trim();
+        // It goes on the agent's command line, where a leading dash would read as another option.
+        if model.starts_with('-') || model.contains(char::is_whitespace) {
+            return Err(EngineError::Invalid(format!(
+                "\"{model}\" is not a model name. Fix: type the name as the agent spells it, with no spaces."
+            )));
+        }
+        let models = &mut next.orchestrator.settings.models;
+        match model {
+            "" => models.remove(agent),
+            _ => models.insert(agent.into(), model.into()),
+        };
+        Ok(vec![Event::OrchestratorSettingsChanged])
+    }
+}

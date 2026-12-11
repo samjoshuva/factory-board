@@ -19,7 +19,7 @@ use crate::board_mcp::{self, Bridge};
 use crate::gate_hook;
 
 use factory_board_engine::ports::{
-    AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult,
+    AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult,
 };
 use factory_board_engine::{CardId, EngineError, ReplySlot, ToolReply};
 use serde_json::Value;
@@ -285,7 +285,43 @@ fn own_exe() -> Result<std::path::PathBuf, EngineError> {
     std::env::current_exe().map_err(|e| EngineError::Agent(format!("could not find the board's own program: {e}")))
 }
 
+/// Whether a failed run's text says the command would not use the model it was given.
+pub fn says_model_rejected(reason: &str) -> bool {
+    let r = reason.to_lowercase();
+    r.contains("issue with the selected model")
+        || (r.contains("model") && (r.contains("may not exist") || r.contains("not_found") || r.contains("404")))
+}
+
+/// Models offered in Settings as suggestions. Any other name may be typed.
+const SUGGESTED_MODELS: &[&str] = &["opus", "sonnet", "haiku"];
+
 impl AgentRunner for ClaudeRunner {
+    fn agents(&self) -> Vec<AgentInfo> {
+        vec![AgentInfo {
+            id: "claude".into(),
+            name: "Claude".into(),
+            models: SUGGESTED_MODELS.iter().map(|m| m.to_string()).collect(),
+        }]
+    }
+
+    fn agent_status(&self, agent: &str) -> AgentStatus {
+        if agent != "claude" {
+            return AgentStatus { installed: false, signed_in: false };
+        }
+        let output = Command::new("claude").args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+        match output {
+            Err(_) => AgentStatus { installed: false, signed_in: false },
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let signed_in = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|v| v.get("loggedIn").and_then(Value::as_bool))
+                    .unwrap_or(false);
+                AgentStatus { installed: true, signed_in }
+            }
+        }
+    }
+
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
         let exe = own_exe()?;
         gate_hook::write_gate_files(&gate_hook::gate_dir(request.card), &request.gate, &exe)?;
@@ -389,6 +425,9 @@ impl AgentRunner for ClaudeRunner {
                     if !sink(AgentMessage::Usage { cost_usd, turns }) && !stopped_by_sink {
                         stopped_by_sink = true;
                     }
+                    if matches!(&outcome, RunOutcome::Failed { reason } if says_model_rejected(reason)) {
+                        sink(AgentMessage::ModelRejected);
+                    }
                     final_result = Some((outcome, cost_usd, turns));
                 }
                 Parsed::Ignored => {}
@@ -445,6 +484,13 @@ mod tests {
             gate: Default::default(),
             tools: vec![],
         }
+    }
+
+    #[test]
+    fn a_rejected_model_is_told_from_other_failures() {
+        assert!(says_model_rejected("There's an issue with the selected model (opsu). It may not exist or you may not have access to it."));
+        assert!(says_model_rejected("API Error: 404 {\"type\":\"not_found_error\",\"message\":\"model: opsu\"}"));
+        assert!(!says_model_rejected("the command ended with error_during_execution"));
     }
 
     #[test]

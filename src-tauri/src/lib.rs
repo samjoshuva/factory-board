@@ -182,6 +182,7 @@ pub fn run() {
             orchestrator::set_orchestrator,
             orchestrator::wake_orchestrator,
             orchestrator::orchestrator_status,
+            orchestrator::orchestrator_agents,
             sync::sync_status,
             sync::sync_now,
             sync::repo_labels,

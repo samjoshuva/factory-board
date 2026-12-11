@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::{Command, Event, OrchestratorState, PreparedTurn, ORCHESTRATOR_RUN};
+use factory_board_engine::{agent_choices, AgentChoice, Command, Event, OrchestratorState, PreparedTurn, ORCHESTRATOR_RUN};
 use tauri::{AppHandle, Manager, State};
 
 use crate::claude_runner::ClaudeRunner;
@@ -24,7 +24,8 @@ fn run_turn(app: AppHandle, turn: PreparedTurn) {
         }
         // The Workers it asked for each run on a thread of their own, then Proving.
         let (starts, repo) = {
-            let mut engine = app.state::<AppEngine>().lock();
+            let state = app.state::<AppEngine>();
+            let mut engine = state.lock();
             (engine.take_workers(), engine.state().orchestrator.repo.clone())
         };
         for start in starts {
@@ -73,4 +74,11 @@ pub fn wake_orchestrator(app: AppHandle, engine: State<AppEngine>) -> Result<Orc
 #[tauri::command(async)]
 pub fn orchestrator_status(engine: State<AppEngine>) -> OrchestratorState {
     engine.lock().state().orchestrator.clone()
+}
+
+/// The agents the Orchestrator can run on, the models each suggests, and whether each is
+/// installed and signed in. Asks each agent's command, so it never holds the engine.
+#[tauri::command(async)]
+pub fn orchestrator_agents(runner: State<Arc<ClaudeRunner>>) -> Vec<AgentChoice> {
+    agent_choices(runner.inner().as_ref())
 }
