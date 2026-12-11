@@ -434,6 +434,10 @@ pub trait RepoFiles: Send + Sync {
     /// File names directly inside a folder; empty when the folder is missing.
     fn list(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError>;
     fn write(&self, repo: &str, path: &str, text: &str) -> Result<(), EngineError>;
+    /// Folder names directly inside a folder; empty when the folder is missing.
+    fn list_dirs(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError>;
+    /// Delete a folder and everything in it. Nothing there is fine.
+    fn remove_dir(&self, repo: &str, path: &str) -> Result<(), EngineError>;
 }
 
 /// Durable board state.
