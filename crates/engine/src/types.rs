@@ -707,6 +707,9 @@ pub struct CardPage {
     pub gated_paths: Vec<GatedPath>,
     /// The card's plan, once one has been drafted.
     pub plan: Option<Plan>,
+    /// The phases you can move the card to now.
+    #[serde(default)]
+    pub moves: Vec<MoveOption>,
     /// The issue's text as the board holds it; empty when the card has no issue yet.
     #[serde(default)]
     pub body: String,
@@ -752,6 +755,14 @@ pub struct CardPage {
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
+}
+
+/// A phase the card can be moved to, and what the move passes over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveOption {
+    pub phase: Phase,
+    /// Phases between here and there that the card would not go through.
+    pub skips: Vec<String>,
 }
 
 /// What the card offers after a run: whether it can be resumed or its worktree thrown away.

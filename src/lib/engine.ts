@@ -465,6 +465,11 @@ export interface RetroRecord {
   }[];
 }
 
+export interface MoveOption {
+  phase: Phase;
+  skips: string[];
+}
+
 /** Where a card's own agent run stands, and what can be done with it. */
 export interface RunSummary {
   state: "running" | "completed" | "stopped" | "cap_reached" | "failed" | "torn_down" | "needs_approval";
@@ -476,6 +481,8 @@ export interface RunSummary {
 
 export interface CardPage {
   card: Card;
+  /** The phases you can move the card to now, each with the phases the move passes over. */
+  moves: MoveOption[];
   /** The issue's text; empty when the card has no issue yet. */
   body: string;
   issue_url: string | null;

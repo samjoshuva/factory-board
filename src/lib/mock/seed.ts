@@ -591,6 +591,8 @@ export function seedBoard(now: number): Seed {
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
+    // The demo board fills these in; it knows the phases.
+    moves: [],
     body: r.body ?? "",
     issue_url: r.card.id > 0 && r.card.kind !== "review" ? `https://github.com/acme/factory-demo/issues/${r.card.id}` : null,
     criteria: r.criteria,

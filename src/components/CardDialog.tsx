@@ -2,6 +2,15 @@ import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -27,7 +36,7 @@ import { phaseLabel, useBoard, type Stage } from "@/lib/board";
 import { cardLink, closeCard, useRoute } from "@/lib/route";
 import { useCardPage } from "@/lib/useCardPage";
 import { cn } from "@/lib/utils";
-import type { CardPage as Page, Criterion, CriterionState, Phase, TimelineEntry } from "@/lib/engine";
+import type { CardPage as Page, Criterion, CriterionState, MoveOption, Phase, TimelineEntry } from "@/lib/engine";
 
 const STATES: { value: CriterionState; label: string; tone: string }[] = [
   { value: "pending", label: "Pending", tone: "bg-muted text-muted-foreground" },
@@ -84,47 +93,89 @@ const heading = "font-mono text-xs uppercase tracking-widest text-muted-foregrou
 const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const isLink = (text: string) => /^https?:\/\//.test(text);
 
-function CriterionRow({ cardId, c }: { cardId: number; c: Criterion }) {
+/**
+ * One criterion and its verdict. Read-only until you ask to change it, and only offered while
+ * the work is being judged (Proving or Review). Proved needs evidence, as the engine requires.
+ */
+function CriterionRow({ cardId, c, judging }: { cardId: number; c: Criterion; judging: boolean }) {
   const actions = useActions();
+  const [editing, setEditing] = useState(false);
+  const [state, setState] = useState(c.state);
   const [evidence, setEvidence] = useState(c.evidence ?? "");
-  useEffect(() => setEvidence(c.evidence ?? ""), [c.evidence]);
+  const [busy, setBusy] = useState(false);
   const tone = STATES.find((s) => s.value === c.state)?.tone ?? "";
+  const missing = state === "proved" && !evidence.trim();
+  const edit = () => {
+    setState(c.state);
+    setEvidence(c.evidence ?? "");
+    setEditing(true);
+  };
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (missing || busy) return;
+    setBusy(true);
+    const ok = await actions.setCriterion(cardId, c.number, state, evidence.trim() || null);
+    setBusy(false);
+    if (ok) setEditing(false);
+  };
   return (
     <li className="flex flex-col gap-2 py-3">
       <div className="flex items-start gap-2 text-sm">
         <span className="font-mono text-xs tabular-nums text-muted-foreground">{c.number}.</span>
-        <span className="flex-1">{c.text}</span>
+        <span className="min-w-0 flex-1 break-words">{c.text}</span>
         <Badge variant="outline" className={cn("border-transparent", tone)}>
           {STATES.find((s) => s.value === c.state)?.label}
         </Badge>
       </div>
-      <div className="flex flex-wrap items-center gap-2 pl-5">
-        <Select value={c.state} onValueChange={(v) => void actions.setCriterion(cardId, c.number, v as CriterionState, evidence || null)}>
-          <SelectTrigger aria-label={`State of criterion ${c.number}`} className="h-8 w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {STATES.map((s) => (
-              <SelectItem key={s.value} value={s.value}>
-                {s.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Input
-          aria-label={`Evidence link for criterion ${c.number}`}
-          placeholder="Evidence link"
-          value={evidence}
-          className="h-8 min-w-0 flex-1"
-          onChange={(e) => setEvidence(e.target.value)}
-          onBlur={() => evidence !== (c.evidence ?? "") && void actions.setCriterion(cardId, c.number, c.state, evidence || null)}
-        />
-        {c.evidence && isLink(c.evidence) && (
-          <a href={c.evidence} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline underline-offset-4">
-            Open evidence <ExternalLink className="size-3" aria-hidden />
-          </a>
-        )}
-      </div>
+      {editing ? (
+        <form onSubmit={save} className="flex flex-col gap-2 pl-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={state} onValueChange={(v) => setState(v as CriterionState)}>
+              <SelectTrigger aria-label={`Verdict for criterion ${c.number}`} className="h-8 w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STATES.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Input
+              aria-label={`Evidence link for criterion ${c.number}`}
+              placeholder="Evidence link"
+              value={evidence}
+              className="h-8 min-w-0 flex-1"
+              onChange={(e) => setEvidence(e.target.value)}
+            />
+          </div>
+          {missing && <p className="text-xs text-muted-foreground">Proved needs a link to the proof: a check log, a screenshot or a metric.</p>}
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={missing || busy}>
+              Save verdict
+            </Button>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        (judging || (c.evidence && isLink(c.evidence))) && (
+          <div className="flex flex-wrap items-center gap-3 pl-5">
+            {judging && (
+              <Button size="sm" variant="outline" aria-label={`Change the verdict of criterion ${c.number}`} onClick={edit}>
+                Change verdict
+              </Button>
+            )}
+            {c.evidence && isLink(c.evidence) && (
+              <a href={c.evidence} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 py-1 text-sm underline underline-offset-4">
+                Open evidence <ExternalLink className="size-3" aria-hidden />
+              </a>
+            )}
+          </div>
+        )
+      )}
     </li>
   );
 }
@@ -492,25 +543,39 @@ function PromoteIdea({ page }: { page: Page }) {
 function Fields({ page }: { page: Page }) {
   const { card } = page;
   const board = useBoard();
-  // The phases of the board's Workflow, and the card's own when it is in one of another.
-  const phases = [...new Set([...(board.kanban?.columns.map((c) => c.phase) ?? []), card.phase])];
+  // Only the moves the engine would make; one that passes over phases or ends the card asks first.
+  const [asking, setAsking] = useState<MoveOption | null>(null);
+  const pick = (phase: string) => {
+    const option = page.moves.find((m) => m.phase === phase);
+    if (!option) return;
+    if (option.skips.length > 0 || phase === "Done") setAsking(option);
+    else void board.move(card.id, phase);
+  };
   const proved = page.criteria.filter((c) => c.state === "proved" || c.state === "not_applicable").length;
   const rows: [string, React.ReactNode][] = [
     ["Kind", <KindChip key="k" kind={card.kind} />],
     [
       "Phase",
-      <Select key="p" value={card.phase} onValueChange={(v) => void board.move(card.id, v)}>
-        <SelectTrigger aria-label="Phase" className="h-8 w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {phases.map((p) => (
-            <SelectItem key={p} value={p}>
-              {p}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>,
+      <div key="p" className="flex flex-col gap-1">
+        <Select value={card.phase} onValueChange={pick} disabled={page.moves.length === 0}>
+          <SelectTrigger aria-label="Phase" className="h-8 w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {/* The phase it is in, so the field can show it. */}
+            {[card.phase, ...page.moves.map((m) => m.phase)].map((p) => (
+              <SelectItem key={p} value={p}>
+                {p}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {page.moves.length === 0 && (
+          <p className="text-xs text-muted-foreground">
+            {card.status === "running" ? "Stop the run to move this card." : "It cannot be moved from here."}
+          </p>
+        )}
+      </div>,
     ],
     ["Status", <StatusDot key="s" status={card.status} />],
     ["Age", <Age key="a" createdAt={card.created_at} />],
@@ -529,6 +594,31 @@ function Fields({ page }: { page: Page }) {
           </div>
         ))}
       </dl>
+      <AlertDialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Move #{card.id} to {asking?.phase}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {asking && asking.skips.length > 0
+                ? `The card skips ${asking.skips.join(", ")}. Nothing in ${asking.skips.length === 1 ? "that phase" : "those phases"} runs for it.`
+                : "The card is finished and leaves the Workflow."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
+            <Button
+              onClick={() => {
+                if (asking) void board.move(card.id, asking.phase);
+                setAsking(null);
+              }}
+            >
+              Move to {asking?.phase}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </aside>
   );
 }
@@ -608,7 +698,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
             ) : (
               <ul className="divide-y">
                 {page.criteria.map((c) => (
-                  <CriterionRow key={c.number} cardId={card.id} c={c} />
+                  <CriterionRow key={`${card.id}-${c.number}`} cardId={card.id} c={c} judging={stage === "proving" || stage === "review"} />
                 ))}
               </ul>
             )}

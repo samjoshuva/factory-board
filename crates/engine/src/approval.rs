@@ -6,7 +6,7 @@
 
 use crate::placement::{Dest, Stage};
 use crate::workflow::StepType;
-use crate::{BoardState, Card, Engine};
+use crate::{BoardState, Card, Engine, MoveOption, Mover, Phase, PlanState, Status};
 
 /// What a move needs a person for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,71 @@ impl Engine {
         } else {
             None
         }
+    }
+
+    /// Why this move is refused, or None when the board makes it. A delivery's own commands are
+    /// run by the move itself and may still refuse it.
+    pub(crate) fn move_refusal(&self, state: &BoardState, card: &Card, dest: &Dest, by: Mover) -> Option<String> {
+        if card.status == Status::Running {
+            return Some(crate::engine::running_refusal(card.id));
+        }
+        if by == Mover::Agent {
+            return self.agent_refusal(state, card, dest);
+        }
+        let hold = self.hold_between(state, card, dest);
+        let has_pr = crate::pr::pull_request_of(state, card.id).is_some();
+        // A test Card delivers nothing, so there is nothing to protect.
+        if hold == Some(Hold::Delivery) && state.test_cards.contains_key(&card.id) {
+            return None;
+        }
+        if hold == Some(Hold::Delivery) && self.saves_to_folder(state, card) {
+            return Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string());
+        }
+        if hold == Some(Hold::Delivery) && has_pr {
+            return Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string());
+        }
+        if hold == Some(Hold::PlanApproval) && !state.plans.get(&card.id).is_some_and(|p| p.state == PlanState::Approved) {
+            return Some(format!(
+                "{} to {} is the plan approval gate: approve the plan on the card (or plan it first)",
+                self.phase_label(&card.phase),
+                self.phase_label(&dest.phase)
+            ));
+        }
+        let unproved = crate::proving::unproved_criteria(state, card.id);
+        if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
+            return Some(format!(
+                "Criteria {} are not proved. Fix: prove them with evidence, mark them not applicable, or use Send to review with explicit approval of the unproved criteria.",
+                unproved.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        None
+    }
+
+    /// The phases you can move this card to now, each with the phases the move would pass over.
+    pub(crate) fn move_options(&self, card: &Card) -> Vec<MoveOption> {
+        let defs = self.column_defs_for(&self.flow_name_of(card.id));
+        let here = defs.iter().position(|d| d.name == card.phase.as_str());
+        let held = self.label_conflict(card.id).is_some();
+        let passed = |d: &crate::placement::ColumnDef| d.step != Some(StepType::Deliver);
+        defs.iter()
+            .enumerate()
+            .filter(|(i, d)| Some(*i) != here && passed(d))
+            .filter_map(|(i, d)| {
+                let to = Phase::new(d.name.clone());
+                if held && !to.is_inbox() {
+                    return None;
+                }
+                let dest = self.state.dest_named(card, &to)?;
+                if self.move_refusal(&self.state, card, &dest, Mover::Founder).is_some() {
+                    return None;
+                }
+                let skips = match here {
+                    Some(from) if from + 1 < i => defs[from + 1..i].iter().filter(|d| passed(d)).map(|d| d.name.clone()).collect(),
+                    _ => vec![],
+                };
+                Some(MoveOption { phase: to, skips })
+            })
+            .collect()
     }
 
     /// Why an agent may not make this move, or None if it may. An agent moves a card to the next

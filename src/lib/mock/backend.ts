@@ -535,6 +535,19 @@ export function createMock() {
     readyOrder = readyOrder.filter((id) => id !== r.card.id);
     if (at === "ready") readyOrder.push(r.card.id);
   };
+  /** The engine's rule, roughly: no moves while running, no passing the plan gate, merge not move. */
+  const movesOf = (r: Rec) => {
+    if (r.card.status === "running") return [];
+    const places: Place[] = ORDER.filter((p) => p !== "ready");
+    const here = places.indexOf(ph(r.card) === "ready" ? "building" : ph(r.card));
+    return places.flatMap((place, i) => {
+      if (i === here) return [];
+      if (ph(r.card) === "planning" && place === "building" && r.plan?.state !== "approved") return [];
+      if (place === "shipped" && (r.pr || r.savesToFolder)) return [];
+      const skips = here >= 0 && i > here + 1 ? places.slice(here + 1, i).map((p) => nm(p)) : [];
+      return [{ phase: place === "shipped" ? "Done" : nm(place), skips }];
+    });
+  };
   const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting"> & { phase: Place }, over: Partial<Rec> = {}, fixedId?: number): Rec => {
     const id = fixedId ?? nextId++;
     const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec() };
@@ -1195,6 +1208,7 @@ export function createMock() {
       const page: CardPage = pageOf(r);
       page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null } : null);
       page.task = taskOf(r.card);
+      page.moves = movesOf(r);
       page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       return delay(clone(page), 110);

@@ -332,3 +332,21 @@ fn the_builder_leaves_cards_outside_ready_alone() {
     assert!(started(&events).is_empty());
     assert!(!events.iter().any(|e| matches!(e, Event::BuilderPicked { .. })));
 }
+
+fn moves(e: &Engine, id: CardId) -> Vec<(String, Vec<String>)> {
+    e.card_page(id).unwrap().moves.into_iter().map(|m| (m.phase.to_string(), m.skips)).collect()
+}
+
+#[test]
+fn the_card_page_lists_only_the_moves_you_may_make_and_what_each_passes_over() {
+    let (_f, engine) = planned(&[ProofKind::Performance], &[1]);
+    let offered = moves(&engine, 1);
+    // The plan approval gate is not offered as a move.
+    assert!(!offered.iter().any(|(to, _)| to == "Building"), "{offered:?}");
+    assert!(offered.iter().any(|(to, skips)| to == "Proving" && skips == &["Building"]), "{offered:?}");
+    assert!(offered.iter().any(|(to, skips)| to == "Inbox" && skips.is_empty()), "{offered:?}");
+
+    for (to, _) in offered {
+        assert_ne!(to, "Planning", "the card is already there");
+    }
+}

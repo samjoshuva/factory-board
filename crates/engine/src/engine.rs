@@ -356,6 +356,7 @@ impl Engine {
             .unwrap_or_default();
         Ok(CardPage {
             card: c.clone(),
+            moves: self.move_options(c),
             body: body.to_string(),
             issue_url: match &self.state.github.repo {
                 Some(repo) if card < crate::LOCAL_ID_BASE && self.state.github.issues.contains_key(&card) => {
@@ -647,9 +648,7 @@ impl Engine {
                     return Err(EngineError::Invalid(reason));
                 }
                 let at = self.ports.clock.now_unix();
-                let unproved = crate::proving::unproved_criteria(next, card);
                 let has_pr = crate::pr::pull_request_of(next, card).is_some();
-                let plan_approved = next.plans.get(&card).is_some_and(|p| p.state == PlanState::Approved);
                 let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
                     return Err(EngineError::Invalid(format!("card #{card} is not on the board")));
                 };
@@ -675,30 +674,7 @@ impl Engine {
                 } else {
                     None
                 };
-                let refusal = if c.status == Status::Running {
-                    Some(running_refusal(card))
-                } else if by == Mover::Agent {
-                    self.agent_refusal(next, &c, &dest)
-                } else if hold == Some(Hold::Delivery) && self.saves_to_folder(next, &c) {
-                    Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string())
-                } else if hold == Some(Hold::Delivery) && has_pr {
-                    Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string())
-                } else if delivery.is_some() {
-                    delivery
-                } else if hold == Some(Hold::PlanApproval) && !plan_approved {
-                    Some(format!(
-                        "{} to {} is the plan approval gate: approve the plan on the card (or plan it first)",
-                        self.phase_label(&from),
-                        self.phase_label(&dest.phase)
-                    ))
-                } else if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
-                    Some(format!(
-                        "Criteria {} are not proved. Fix: prove them with evidence, mark them not applicable, or use Send to review with explicit approval of the unproved criteria.",
-                        unproved.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
-                    ))
-                } else {
-                    None
-                };
+                let refusal = self.move_refusal(next, &c, &dest, by).or(delivery);
                 let to = dest.phase.clone();
                 if let Some(reason) = refusal {
                     next.timelines.entry(card).or_default().push(TimelineEntry {
@@ -1247,6 +1223,6 @@ pub(crate) fn parse_criteria(body: &str) -> Vec<String> {
 }
 
 /// Why a card cannot be moved while something runs on it.
-fn running_refusal(card: CardId) -> String {
+pub(crate) fn running_refusal(card: CardId) -> String {
     format!("card #{card} has a run going. Fix: stop it or wait for it to end, then move it.")
 }
