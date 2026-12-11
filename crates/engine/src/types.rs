@@ -1113,6 +1113,8 @@ pub enum Command {
     SetOrchestratorAgent { agent: String },
     /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
     SetOrchestratorModel { agent: String, model: String },
+    /// What its own turns may cost per day; `None` removes the limit. The founder's only.
+    SetOrchestratorLimit { cents: Option<u64> },
     /// One Orchestrator turn, blocking.
     WakeOrchestrator { repo: String },
     /// Put a card in or out of Later. Only its owner does this.
@@ -1325,6 +1327,8 @@ pub enum Event {
     OrchestratorSettingsChanged,
     ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
     OrchestratorTurnEnded { failure: Option<String> },
+    /// Its spend today reached the daily limit; it runs again tomorrow.
+    OrchestratorLimitReached { message: String },
     CardCaptured { card: Card },
     RepoConnected { repo: String },
     FolderConnected { folder: String, git: bool },
