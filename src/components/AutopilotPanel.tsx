@@ -91,7 +91,7 @@ export function AutopilotTray() {
   return (
     <Tray aria-label="Autopilot">
       <TrayHeader>
-        <span>Autopilot {status.enabled ? "is on" : "is off"}</span>
+        <h2>Autopilot {status.enabled ? "is on" : "is off"}</h2>
         <span>{status.last_tick_at ? `Last pass ${agoOf(status.last_tick_at)}` : status.enabled ? "First pass soon" : ""}</span>
       </TrayHeader>
       <Card className="grid divide-y overflow-hidden md:grid-cols-3 md:divide-x md:divide-y-0">

@@ -88,13 +88,13 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (page.pending_approval) {
     return (
       <>
-        <Button size="sm" variant="outline" aria-label={`Approve once for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_once" }))}>
+        <Button size="sm" variant="outline" data-key="approve" aria-label={`Approve once for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_once" }))}>
           Approve once
         </Button>
         <Button size="sm" variant="ghost" aria-label={`Approve #${card.id} for this card`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_for_card" }))}>
           For this card
         </Button>
-        <Button size="sm" variant="ghost" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
+        <Button size="sm" variant="ghost" data-key="deny" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
           Deny with a note
         </Button>
       </>
@@ -103,10 +103,10 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (page.plan?.state === "proposed" && stage === "planning") {
     return (
       <>
-        <Button size="sm" variant="outline" aria-label={page.plan.split?.length ? `Create these tickets for #${card.id}` : `Approve plan for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
+        <Button size="sm" variant="outline" data-key="approve" aria-label={page.plan.split?.length ? `Create these tickets for #${card.id}` : `Approve plan for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
           {page.plan.split?.length ? "Create these tickets" : "Approve plan"}
         </Button>
-        <Button size="sm" variant="ghost" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
+        <Button size="sm" variant="ghost" data-key="deny" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
           Deny with a note
         </Button>
       </>
@@ -261,7 +261,7 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
           onClick={() => openCard(card.id)}
           aria-label={`Open #${card.id}: ${card.title}`}
           className={cn(
-            "h-auto min-w-0 flex-1 justify-start gap-3 rounded-md p-0 text-left font-normal hover:bg-transparent hover:underline",
+            "h-auto min-h-6 min-w-0 flex-1 justify-start gap-3 rounded-md p-0 text-left font-normal hover:bg-transparent hover:underline",
             // A decision row keeps its title readable: its buttons wrap below before it is cut short.
             band === "needs_you" ? "basis-[34rem]" : "basis-[22rem]",
           )}
@@ -281,7 +281,7 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
           {page && decides && <Decisions card={card} page={page} onDeny={() => setDenying(true)} />}
           {band === "running" && stage === "building" && <StopRunButton cardId={card.id} />}
           {inboxIdea && (
-            <Button size="sm" variant="outline" aria-label={`Promote to ticket, #${card.id}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
+            <Button size="sm" variant="outline" data-key="promote" aria-label={`Promote to ticket, #${card.id}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
               Promote to ticket
             </Button>
           )}

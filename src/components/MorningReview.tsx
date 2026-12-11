@@ -101,7 +101,7 @@ export function MorningReview() {
                 <Button
                   variant="link"
                   onClick={() => jump(band)}
-                  className="h-auto gap-1.5 p-0 align-baseline text-sm font-normal text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+                  className="h-auto min-h-6 gap-1.5 p-0 align-baseline text-sm font-normal text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
                 >
                   <span className={cn("size-2 rounded-full", band.dot)} aria-hidden />
                   {band.clause(n)}
@@ -149,7 +149,7 @@ export function MorningReview() {
               if (cards.length === 0) {
                 return (
                   <div key={band.key} id={`band-${band.key}`} className="flex items-center gap-3 px-3 text-sm text-muted-foreground">
-                    <span className="w-24 font-mono text-xs uppercase tracking-widest">{band.label}</span>
+                    <h2 className="w-24 font-mono text-xs uppercase tracking-widest">{band.label}</h2>
                     <span>{band.empty}</span>
                   </div>
                 );
@@ -158,7 +158,7 @@ export function MorningReview() {
               return (
                 <Tray key={band.key} id={`band-${band.key}`} className="scroll-mt-4">
                   <TrayHeader>
-                    <span>{band.label}</span>
+                    <h2>{band.label}</h2>
                     <span className="flex items-center gap-3">
                       {isReady && (
                         <Button size="sm" variant="outline" className="h-7 font-sans normal-case tracking-normal" onClick={() => void actions.runBuilder()}>

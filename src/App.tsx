@@ -12,6 +12,7 @@ import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
 import { SpecsView } from "@/components/SpecsView";
 import { WorkflowProblem } from "@/components/WorkflowProblem";
+import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { AppTooltipProvider } from "@/components/ui/tooltip";
 import { AutopilotProvider } from "@/lib/autopilot";
@@ -43,9 +44,17 @@ function Shell() {
   // Pages swap at once: no transition wrapper around the view.
   return (
     <div className="flex h-screen bg-canvas text-foreground">
+      {/* A button, not an anchor: the address holds the route. */}
+      <Button
+        variant="outline"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50"
+        onClick={() => document.getElementById("main")?.focus()}
+      >
+        Skip to content
+      </Button>
       <Sidebar />
       <div className="flex min-w-0 flex-1 gap-2 py-2 pr-2">
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
+        <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
           <WorkflowProblem />
           {view === "review" && <MorningReview />}
           {view === "kanban" && <Kanban />}

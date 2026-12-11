@@ -106,9 +106,12 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       const i = focused.current === null ? -1 : ids.indexOf(focused.current);
       const next = ids[Math.min(ids.length - 1, Math.max(0, i + delta))];
       setFocusedId(next);
-      requestAnimationFrame(() =>
-        document.querySelector(`[data-card-row="${next}"]`)?.scrollIntoView({ block: "nearest" }),
-      );
+      // Focus moves with the selection, so a screen reader and Tab follow it.
+      requestAnimationFrame(() => {
+        const row = document.querySelector(`[data-card-row="${next}"]`);
+        row?.scrollIntoView({ block: "nearest" });
+        row?.querySelector<HTMLElement>('button[aria-label^="Open "]')?.focus({ preventScroll: true });
+      });
     };
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -130,6 +133,16 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       chord = 0;
+      // Decide on the selected row: only where that row offers the action, and never on key repeat.
+      const decision: Record<string, string> = { y: "approve", d: "deny", p: "promote" };
+      if (decision[key] && focused.current !== null) {
+        const button = document.querySelector<HTMLButtonElement>(`[data-card-row="${focused.current}"] [data-key="${decision[key]}"]`);
+        if (button) {
+          e.preventDefault();
+          if (!e.repeat) button.click();
+        }
+        return;
+      }
       switch (key) {
         case "g":
           chord = Date.now();
@@ -166,6 +179,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
           break;
         case "Escape":
           setFocusedId(null);
+          (document.activeElement as HTMLElement | null)?.blur();
           break;
       }
     };

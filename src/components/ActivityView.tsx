@@ -41,7 +41,7 @@ function Figures({ data }: { data: Activity }) {
   return (
     <Tray aria-label="Spend and quality">
       <TrayHeader>
-        <span>Spend and quality</span>
+        <h2>Spend and quality</h2>
         <span>US dollars</span>
       </TrayHeader>
       <Card>
@@ -77,7 +77,7 @@ function RunsChart({ data }: { data: Activity }) {
   return (
     <Tray aria-label="Runs per day">
       <TrayHeader>
-        <span>Runs per day</span>
+        <h2>Runs per day</h2>
         <span className="flex items-center gap-4 normal-case tracking-normal">
           <span className="flex items-center gap-1.5">
             <span className="size-2.5 rounded-sm bg-primary" aria-hidden />
@@ -110,7 +110,7 @@ function RunsChart({ data }: { data: Activity }) {
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <div tabIndex={0} role="img" aria-label={text} className="flex min-h-0 flex-1 flex-col items-center justify-end gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            <span className={cn("font-mono text-xs tabular-nums", n === 0 ? "text-muted-foreground/60" : "text-foreground")}>{n}</span>
+                            <span className={cn("font-mono text-xs tabular-nums", n === 0 ? "text-muted-foreground" : "text-foreground")}>{n}</span>
                             <div className="flex w-full max-w-8 flex-col-reverse justify-start gap-px" style={{ height: `${(n / max) * 78}%` }}>
                               {d.agent_runs > 0 && <span className="min-h-1 rounded-t-sm bg-primary" style={{ flexGrow: d.agent_runs }} />}
                               {d.proving_runs > 0 && <span className="min-h-1 rounded-t-sm bg-status-info" style={{ flexGrow: d.proving_runs }} />}
@@ -144,7 +144,7 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
   return (
     <Tray aria-label="Spend by card">
       <TrayHeader>
-        <span>Spend by card</span>
+        <h2>Spend by card</h2>
         <span>{rows.length}</span>
       </TrayHeader>
       {rows.length === 0 ? (
@@ -174,7 +174,7 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
                         <CardNumber id={c.card} />
                       </TableCell>
                       <TableCell className="max-w-0 w-full min-w-48">
-                        <Button variant="link" onClick={() => openCard(c.card)} className="h-auto max-w-full justify-start p-0 text-left text-sm font-medium text-foreground">
+                        <Button variant="link" onClick={() => openCard(c.card)} className="h-auto min-h-6 max-w-full justify-start p-0 text-left text-sm font-medium text-foreground">
                           <span className="truncate">{c.title}</span>
                         </Button>
                       </TableCell>
@@ -199,7 +199,7 @@ function SpendTable({ cards }: { cards: CardActivity[] }) {
                 <li key={c.card} className="flex flex-col gap-1 rounded-lg border bg-card p-3 shadow-card">
                   <span className="flex items-baseline gap-2">
                     <CardNumber id={c.card} />
-                    <Button variant="link" onClick={() => openCard(c.card)} className="h-auto min-w-0 justify-start p-0 text-left text-sm font-medium text-foreground">
+                    <Button variant="link" onClick={() => openCard(c.card)} className="h-auto min-h-6 min-w-0 justify-start p-0 text-left text-sm font-medium text-foreground">
                       <span className="truncate">{c.title}</span>
                     </Button>
                   </span>
@@ -229,7 +229,7 @@ function RunningNow({ data }: { data: Activity }) {
   return (
     <Tray aria-label="Running now">
       <TrayHeader>
-        <span>Running now</span>
+        <h2>Running now</h2>
         <span>{data.running.length}</span>
       </TrayHeader>
       <Card>
@@ -243,7 +243,7 @@ function RunningNow({ data }: { data: Activity }) {
                 <li key={r.card} className="flex flex-col gap-1.5 p-4">
                   <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <CardNumber id={r.card} />
-                    <Button variant="link" onClick={() => openCard(r.card)} className="h-auto min-w-0 justify-start p-0 text-left text-sm font-medium text-foreground">
+                    <Button variant="link" onClick={() => openCard(r.card)} className="h-auto min-h-6 min-w-0 justify-start p-0 text-left text-sm font-medium text-foreground">
                       <span className="truncate">{r.title}</span>
                     </Button>
                     <StatusDot status="running" />
