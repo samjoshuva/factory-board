@@ -349,7 +349,7 @@ Orchestrator's feedback. When the session is lost, failed, or `fresh` is true, a
 same worktree with a brief built from the Card's timeline; those replacements are bounded by
 `[limits] retries` (`orchestrator.restarts`). Rework stops where Proving stops it (the Card is Needs you with
 `ProvingRecord.stopped`); both tools are refused then. `take_workers` returns `WorkerStart { card, phase,
-work }` (`Work::Start`, `Resume`, `Fresh`, `Prove`) and drops, with a note on the Card, anything for a Card the
+work }` (`Work::Start`, `Resume`, `Fresh`, `Prove`, `Plan`, `OpenPr`, `UpdatePr`, `Advance`) and drops, with a note on the Card, anything for a Card the
 founder has moved or put in Later since: the founder's move wins. `prepare_worker` gives a `PreparedWork`;
 finish it with `finish_work`. `WakeOrchestrator` chains turns while wakes are pending (bounded). The shell
 calls `wake_if_wanted` after each piece of work and on its 30 second clock. Approve, merge, deliver and
@@ -743,7 +743,23 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   build and the phase after Proving is an approval followed by a delivery with `pull_request = true`. It queues the
   send to review and the draft pull request; the board does both (push and `gh` call, never the agent) when the
   caller takes the queue. Unproved criteria are not approved for the founder and the timeline names them. Without the
-  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`).
+  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`), but only when the next phase is a gate; otherwise the card stays Idle for `advance_card`.
+- `update_pull_request(card)`: after a rework (`RequestChanges`), the same guards as `open_pull_request` (the setting, Proving
+  passed on the current build, the next phase an approval before a `pull_request` delivery), for a Card that already has a
+  pull request (either the Ticket or the Review card). It queues `Work::UpdatePr`: the card goes back to review and the board
+  pushes and rewrites the body (`finish_update_pr`). Also allowed for a Card already in review whose pull request is stale
+  (`pr::is_stale`). Refused for a merged pull request. Never merges or approves.
+- `advance_card(card)`: Proving passed on the current build and the phase after Proving is not a gate. Refused whenever the
+  engine's own agent-move rule (`move_refusal` with `Mover::Agent`) refuses: an approval, a person's task, a wait, a
+  delivery or Done. It queues `Work::Advance`, which is `MoveCard` by `Mover::Agent`, so a gate can never be crossed. The move
+  wakes the Orchestrator so it can start a Worker in the new phase.
+- The pull request has the same three steps as a run, so the engine is not held across the push: `prepare_open_pr` /
+  `prepare_update_pr` check and build the body (`PreparedPr`), `PreparedPr::execute` merges grouped branches, pushes and calls
+  `gh` using only the ports, and `finish_open_pr` / `finish_update_pr` record the answer. `Command::OpenPullRequest` and
+  `UpdatePullRequest` run the three in one go; the Orchestrator's `Work::OpenPr` and `Work::UpdatePr` go through
+  `prepare_worker`, `PreparedWork::execute` and `finish_work`, so the shell holds the engine only to prepare and to finish.
+  A failure leaves the card in Proving as Needs you with the reason. `Tool::all()` lists every tool; the shell's server
+  offers exactly the names the engine gives an actor (tested in `src-tauri/src/board_mcp.rs`).
 - `start_worker` on an Inbox or Planning Ticket (never an Idea) labelled `ready-for-agent` with acceptance criteria and no open
   blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`.
 

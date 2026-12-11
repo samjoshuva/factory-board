@@ -106,7 +106,7 @@ One change a Retro suggests. It names exactly one target (a rules-file entry, a 
 _Avoid_: Suggestion, recommendation
 
 **Orchestrator**:
-A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, and opens the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
+A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, moves a proved Card on only along an edge that is not a gate, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
 _Avoid_: Manager, lead agent, supervisor
 
 **Worker**:

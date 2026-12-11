@@ -224,4 +224,53 @@ mod tests {
         assert_eq!(server["command"], "/Apps/Factory");
         assert_eq!(server["args"], json!(["--board-tools", "/t/s.sock", "read_board,read_card"]));
     }
+
+    /// Every tool the engine gives an actor is offered by the server exactly as the agent command
+    /// starts it (names from the config's args, parsed with `Tool::from_name`), and a call to each
+    /// one reaches the board. A tool the engine adds but the server drops would silently vanish.
+    #[test]
+    fn every_engine_tool_round_trips_through_the_servers_tool_list() {
+        use factory_board_engine::Actor;
+
+        let held: Vec<(&str, &[Tool])> = vec![
+            ("orchestrator", Actor::Orchestrator.tools()),
+            ("worker", Actor::Worker { card: 1 }.tools()),
+        ];
+        let mut seen: Vec<Tool> = vec![];
+        for (who, tools) in held {
+            let config = mcp_config(Path::new("/Apps/Factory"), Path::new("/t/s.sock"), tools);
+            let names = config["mcpServers"]["factory_board"]["args"][2].as_str().unwrap().to_string();
+            let parsed: Vec<Tool> = names.split(',').filter_map(Tool::from_name).collect();
+            assert_eq!(parsed, tools, "{who}: a tool name did not parse back");
+
+            let list = handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, &parsed, &mut |_, _| ToolReply::default());
+            let list: Value = serde_json::from_str(&list.unwrap()).unwrap();
+            let listed: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+            assert_eq!(listed, tools.iter().map(|t| t.name()).collect::<Vec<_>>(), "{who}");
+            for t in list["result"]["tools"].as_array().unwrap() {
+                assert!(!t["description"].as_str().unwrap().is_empty());
+                assert_eq!(t["inputSchema"]["type"], "object");
+            }
+
+            for tool in tools {
+                let line = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool.name(),"arguments":{}}}).to_string();
+                let answer = handle(&line, &parsed, &mut |name, _| ToolReply { text: name.to_string(), is_error: false });
+                let answer: Value = serde_json::from_str(&answer.unwrap()).unwrap();
+                assert_eq!(answer["result"]["content"][0]["text"], tool.name(), "{who}");
+                assert_eq!(Tool::from_name(tool.name()), Some(*tool));
+            }
+            seen.extend(tools);
+        }
+        // Every tool the engine defines is held by someone, so none is left unoffered.
+        for tool in Tool::all() {
+            assert!(seen.contains(tool), "{} is held by no actor", tool.name());
+        }
+        for name in [
+            "read_board", "read_card", "record_decision", "start_worker", "draft_plan", "run_proving", "resume_worker",
+            "open_pull_request", "update_pull_request", "advance_card", "ask_founder", "answer_worker", "read_stuck",
+            "reply_to_founder", "hold_back", "record_lesson", "report_progress", "ask_orchestrator",
+        ] {
+            assert!(Tool::from_name(name).is_some_and(|t| seen.contains(&t)), "{name} is not offered");
+        }
+    }
 }

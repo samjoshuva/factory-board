@@ -24,6 +24,23 @@ criteria and no plan.
 If the panel says the turn "ended without reading the board", the tool server or the guard's
 allow did not work headless. Part 2 shows which.
 
+## Pull request and moving on (with `[autopilot] open_pull_request = true`)
+
+Use a Ticket whose Proving passes, in a repo with a connected GitHub remote.
+
+1. Wake. After Proving passes, the Orchestrator calls `open_pull_request`: the Card moves to Review and a
+   draft pull request appears on GitHub. The app stays responsive while the push runs (scroll, open another
+   Card). It is a draft; nothing is merged.
+2. On the pull request, ask for changes (the app's Request changes). The Worker reworks the Card and
+   Proving passes again; the Orchestrator calls `update_pull_request`. The same pull request shows the new
+   commits and body, the Card is back in Review, and the pull request is still a draft and not merged.
+3. Remove `open_pull_request` from the project file and repeat step 2: `update_pull_request` is refused on
+   the Card's timeline and the Card waits as Needs you.
+4. In a Workflow with an agent phase between Proving and Review, a proved Card is moved there by the
+   Orchestrator (`advance_card`, Decision on the timeline). Where the next phase is Review, the Orchestrator
+   leaves the Card for you (a refusal at most).
+5. Disconnect the network and repeat step 1: the Card stays in Proving as Needs you, with the reason.
+
 ## 2. The same command by hand
 
 After one turn in the app, its guard files are still in `$TMPDIR/factory-board-gates/orchestrator`
