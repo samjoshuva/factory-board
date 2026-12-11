@@ -45,6 +45,10 @@ _Avoid_: Preset, boilerplate
 One of the kinds of work a Workflow's phases are built from: agent run, checks and proof, approval, deliver, a person's task or a wait.
 _Avoid_: Node, action
 
+**Skill**:
+A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission.
+_Avoid_: Prompt, plugin, slash command
+
 **Source**:
 A system Cards come from and report back to, such as GitHub or dpaperwork.
 _Avoid_: Integration, tracker

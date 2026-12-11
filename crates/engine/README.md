@@ -251,6 +251,21 @@ come with it, and a command whose job starts a service or uses a CI expression i
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
 
+## Skills
+
+A skill is a folder `.claude/skills/<name>/` with a `SKILL.md` (front matter `name` and `description`, then the
+instructions), read and written through the `RepoFiles` adapter (`list_dirs` and `remove_dir` were added to it), so a
+Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with `fakes.repo`).
+
+- `engine.skills(repo) -> Vec<Skill>`: name, description, whole content, supporting files, `problems` and `used_by`
+  (the `workflow / phase` entries whose `skill` names it). Problems: folder without SKILL.md, no name, no description,
+  empty content, credential-like content. A problem never repeats the text it found, only the line number and kind.
+- `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
+- `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
+  changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.
+- `DeleteSkill { repo, name, even_if_used }` removes the folder; refused while a phase uses it, naming the phases, unless
+  `even_if_used`. Event `SkillDeleted`.
+
 ## Agent runs
 
 `StartRun { card, repo, prompt }`, `ResumeRun { card, repo }` and `TeardownRun { card, repo }`
