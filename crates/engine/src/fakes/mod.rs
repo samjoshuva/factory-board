@@ -1084,6 +1084,24 @@ impl RepoFiles for FakeRepoFiles {
         self.put(path, text);
         Ok(())
     }
+    fn list_dirs(&self, _repo: &str, dir: &str) -> Result<Vec<String>, EngineError> {
+        let prefix = format!("{dir}/");
+        let mut out: Vec<String> = self
+            .files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .filter_map(|rest| rest.split_once('/').map(|(d, _)| d.to_string()))
+            .collect();
+        out.dedup();
+        Ok(out)
+    }
+    fn remove_dir(&self, _repo: &str, path: &str) -> Result<(), EngineError> {
+        let prefix = format!("{path}/");
+        self.files.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
+        Ok(())
+    }
 }
 
 /// Pretend project folders. Every folder is a Git repository unless `set_folder` says otherwise;

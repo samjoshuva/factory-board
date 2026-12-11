@@ -14,6 +14,7 @@ import { FileCog,
   Play,
   Plug,
   RefreshCw,
+  BookOpenText,
   Repeat2,
   Rows3,
   type LucideIcon,
@@ -44,6 +45,7 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
   { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
+  { view: "skills", label: "Skills", icon: BookOpenText, keys: "g l" },
 ];
 
 /** Cmd+K: search cards by number or title, jump to views, run quick actions. */

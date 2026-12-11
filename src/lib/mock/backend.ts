@@ -19,6 +19,7 @@ import type {
   PhaseSummary,
   PhaseCommands,
   SecretStatus,
+  Skill,
   WorkflowOutline,
   WorkflowImportPreview,
   WorkflowTemplate,
@@ -109,6 +110,68 @@ export function createMock() {
 
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
+
+  // --- Skills: folders with a SKILL.md, kept in the Project ---
+  const skillFiles = new Map<string, { content: string; files: string[] }>(
+    empty
+      ? []
+      : [
+          [
+            "review-diff",
+            {
+              content:
+                "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\n# Review a diff\n\nRead the **acceptance criteria** first, then the diff.\n\n## What to check\n\n- Every criterion has a test that fails without the change\n- No file outside the card's scope is touched\n- Names match `GLOSSARY.md`\n\n## Output\n\n1. A verdict: ship or rework\n2. One line per problem, with the file and the line\n\n```\nverdict: rework\nsrc/lib/age.ts:12 rounds down, the criterion says up\n```\n",
+              files: ["checklist.md"],
+            },
+          ],
+          [
+            "write-article",
+            {
+              content:
+                "---\nname: write-article\ndescription: Write a search-friendly article from a brief\n---\n\n# Write an article\n\nStart from the brief. Keep paragraphs short.\n\n- One idea per paragraph\n- Plain words\n",
+              files: [],
+            },
+          ],
+          ["legacy-notes", { content: "---\nname: legacy-notes\n---\n\nOld notes copied in by hand.\n", files: [] }],
+        ],
+  );
+  const skillName = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+  const frontMatter = (text: string) => {
+    const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text.replace(/^\uFEFF/, ""));
+    const get = (k: string) => m?.[1].split("\n").map((l) => /^(\w+):\s*(.*)$/.exec(l.trim())).find((x) => x?.[1] === k)?.[2].replace(/^["']|["']$/g, "").trim() ?? "";
+    return { name: get("name"), description: get("description"), body: m ? m[2] : text };
+  };
+  /** The same checks the engine makes: a missing name or description, empty content, credential-like text. The message never repeats the text. */
+  const skillProblems = (text: string): string[] => {
+    const f = frontMatter(text);
+    const out: string[] = [];
+    if (!f.name) out.push("it has no name. Fix: add name: to the front matter at the top of SKILL.md.");
+    if (!f.description) out.push("it has no description. Fix: add description: to the front matter, saying when to use it.");
+    if (!f.body.trim()) out.push("its content is empty. Fix: write the instructions below the front matter.");
+    const secret = /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)/;
+    const at = text.split("\n").findIndex((l) => secret.test(l));
+    if (at >= 0)
+      out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a skill.`);
+    return out;
+  };
+  /** `workflow / phase` for each phase of the default file naming `skill = "..."`. */
+  const skillUsers = (name: string): string[] => {
+    const users: string[] = [];
+    let wf = "";
+    let phase = "";
+    for (const raw of (workflowFile ?? "").split("\n")) {
+      const line = raw.trim();
+      const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+      if (head) {
+        wf = head[1];
+        phase = "";
+      }
+      const kv = /^(\w+)\s*=\s*"(.*)"$/.exec(line);
+      if (kv?.[1] === "name") phase = kv[2];
+      if (kv?.[1] === "skill" && kv[2].replace(/^\//, "") === name) users.push(`${wf} / ${phase}`);
+    }
+    return users;
+  };
 
   /** The default Workflow's phases (name and step) read from its text, the way the engine reads the file. */
   const workflowPhases = (): { name: string; step: StepType }[] => {
@@ -1431,6 +1494,42 @@ export function createMock() {
       workflowFile = `${(workflowFile ?? defaultWorkflowFull()).trimEnd()}\n\n${body.trim()}\n`;
       return delay([{ type: "workflow_imported", repo: _repo, workflow: target }], 60);
     },
+    skills: async () =>
+      delay(
+        [...skillFiles.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, v]): Skill => ({
+            name,
+            description: frontMatter(v.content).description,
+            content: v.content,
+            files: v.files,
+            problems: skillProblems(v.content),
+            used_by: skillUsers(name),
+          })),
+        70,
+      ),
+    saveSkill: async (_repo, name, text, previous) => {
+      if (!skillName.test(name))
+        throw new Error(`"${name}" is not a usable skill name. Fix: use lowercase letters, digits, - and _ (up to 64), for example "write-article".`);
+      const current = skillFiles.get(name);
+      if (previous === null && current)
+        throw new Error(`a skill named "${name}" already exists in this project. Fix: choose another name, or edit that one; nothing was changed.`);
+      if (previous !== null && current?.content !== previous)
+        throw new Error(`the skill "${name}" changed on disk since you opened it. Fix: reload it, then make your edit again.`);
+      const refused = skillProblems(text).filter((p) => p.includes("credential") || p.includes("empty"));
+      if (refused.length) throw new Error(`the skill "${name}" was not saved: ${refused.join(" ")}`);
+      skillFiles.set(name, { content: text, files: current?.files ?? [] });
+      return delay([{ type: "skill_saved", repo: _repo, name }], 60);
+    },
+    deleteSkill: async (_repo, name, evenIfUsed) => {
+      if (!skillFiles.has(name)) throw new Error(`this project has no skill "${name}". Fix: reload the Skills page.`);
+      const users = skillUsers(name);
+      if (users.length && !evenIfUsed)
+        throw new Error(`the skill "${name}" is used by ${users.join(", ")}. Fix: change those phases first, or delete it anyway; nothing was changed.`);
+      skillFiles.delete(name);
+      return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
+    },
+    openSkillFolder: async () => delay(undefined, 40),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
       // A card that has started keeps the version it started with: it holds its old phase name and

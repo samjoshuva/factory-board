@@ -11,6 +11,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
       { keys: ["g", "s"], text: "Specs" },
       { keys: ["g", "a"], text: "Activity" },
       { keys: ["g", "t"], text: "Retro" },
+      { keys: ["g", "l"], text: "Skills" },
     ],
   },
   {

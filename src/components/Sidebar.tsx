@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
  
+  BookOpenText,
   Repeat2,
   Search,
   Sun,
@@ -45,7 +46,13 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { view: "activity", label: "Activity", icon: ChartColumnBig, shortcut: "g a" },
     ],
   },
-  { label: "Improve", items: [{ view: "retro", label: "Retro", icon: Repeat2, shortcut: "g t" }] },
+  {
+    label: "Improve",
+    items: [
+      { view: "retro", label: "Retro", icon: Repeat2, shortcut: "g t" },
+      { view: "skills", label: "Skills", icon: BookOpenText, shortcut: "g l" },
+    ],
+  },
 ];
 
 function NeedPill({ n, className }: { n: number; className?: string }) {
