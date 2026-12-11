@@ -275,7 +275,8 @@ impl PreparedRun {
             | AgentMessage::Plan(_)
             | AgentMessage::Retro(_)
             | AgentMessage::Scores(_)
-            | AgentMessage::ToolCall { .. } => true,
+            | AgentMessage::ToolCall { .. }
+            | AgentMessage::ModelRejected => true,
             AgentMessage::Progress { text } => {
                 progress.push(text.clone());
                 emit(Event::RunProgress { card, text });

@@ -1,3 +1,5 @@
+import { Settings } from "lucide-react";
+import { OrchestratorSettingsDialog } from "@/components/OrchestratorSettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -28,8 +30,14 @@ export function OrchestratorPanel() {
         <span aria-live="polite" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
           {on ? state : "Off"}
         </span>
+        <OrchestratorSettingsDialog>
+          <Button size="sm" variant="ghost" className="ml-auto" aria-label="Orchestrator settings">
+            <Settings className="h-4 w-4" aria-hidden />
+            Settings
+          </Button>
+        </OrchestratorSettingsDialog>
         {on && (
-          <Button size="sm" variant="outline" className="ml-auto" disabled={busy || status?.working} onClick={wake}>
+          <Button size="sm" variant="outline" disabled={busy || status?.working} onClick={wake}>
             Wake
           </Button>
         )}

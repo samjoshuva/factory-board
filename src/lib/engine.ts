@@ -815,8 +815,26 @@ export const autopilot = {
     mock ? mock.autopilot.set(repo, enabled) : invoke<AutopilotStatus>("set_autopilot", { repo, enabled }),
   status: (): Promise<AutopilotStatus> => (mock ? mock.autopilot.status() : invoke<AutopilotStatus>("autopilot_status")),
 };
+export interface OrchestratorSettings {
+  agent: string;
+  /** The model chosen for each agent by id. No entry: that agent's default. */
+  models: Record<string, string>;
+}
+
+/** An agent the Orchestrator can run on, as the adapter reports it. */
+export interface AgentChoice {
+  id: string;
+  name: string;
+  /** Models the adapter suggests. Any other name may be typed. */
+  models: string[];
+  installed: boolean;
+  signed_in: boolean;
+}
+
 /** The Orchestrator's switch and how its last turn went. */
 export interface OrchestratorState {
+  /** The agent and model chosen in Settings. App-level; no agent can change it. */
+  settings: OrchestratorSettings;
   enabled: boolean;
   repo: string | null;
   working: boolean;
@@ -830,6 +848,19 @@ export const orchestrator = {
     mock ? mock.orchestrator.set(repo, enabled) : invoke<OrchestratorState>("set_orchestrator", { repo, enabled }),
   wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
   status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
+  agents: (): Promise<AgentChoice[]> => (mock ? mock.orchestrator.agents() : invoke<AgentChoice[]>("orchestrator_agents")),
+  /** Applies from the Orchestrator's next wake. */
+  setAgent: async (agent: string): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setAgent(agent);
+    await invoke("dispatch", { command: { type: "set_orchestrator_agent", agent } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** An empty model means the agent's own default. */
+  setModel: async (agent: string, model: string): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setModel(agent, model);
+    await invoke("dispatch", { command: { type: "set_orchestrator_model", agent, model } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
 };
 
 export const activity = (): Promise<Activity> => (mock ? mock.activity() : invoke<Activity>("activity"));

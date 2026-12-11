@@ -10,6 +10,7 @@
 //! A turn only reads: it works in a throwaway checkout of the base branch under a read-only
 //! guard, which allows the board's tools by exact name and refuses every other connected one.
 
+pub mod settings;
 pub mod tools;
 
 use std::sync::Arc;
@@ -30,6 +31,9 @@ const REFUSALS_KEPT: usize = 20;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrchestratorState {
+    /// The agent and model the founder chose.
+    #[serde(default)]
+    pub settings: settings::OrchestratorSettings,
     /// The switch, off until the founder turns it on.
     #[serde(default)]
     pub enabled: bool,
@@ -70,6 +74,8 @@ impl OrchestratorState {
 /// A turn that has been checked and marked working, ready to execute.
 pub struct PreparedTurn {
     request: RunRequest,
+    /// What the founder knows the chosen agent as.
+    agent_name: String,
     repo: String,
     base_branch: String,
     agent: Arc<dyn AgentRunner>,
@@ -129,6 +135,7 @@ impl PreparedTurn {
             }
         }
         let card = ORCHESTRATOR_RUN;
+        let mut model_rejected = false;
         let result = self.agent.run(request, &mut |message| {
             match message {
                 AgentMessage::ToolCall { tool, input, reply } => {
@@ -139,6 +146,7 @@ impl PreparedTurn {
                         }
                     }
                 }
+                AgentMessage::ModelRejected => model_rejected = true,
                 AgentMessage::Progress { text } => emit(Event::RunProgress { card, text }),
                 // A turn can never be approved into doing more: what the guard stops stays stopped.
                 AgentMessage::GateBlocked { gate, action, reason, .. } => {
@@ -148,6 +156,16 @@ impl PreparedTurn {
             }
             true
         });
+        if model_rejected {
+            let model = match &request.model {
+                Some(model) => format!("the model \"{model}\""),
+                None => "its default model".into(),
+            };
+            return Some(format!(
+                "{} rejected {model}. Fix: pick another in Settings, under Orchestrator, Model, then wake it again.",
+                self.agent_name
+            ));
+        }
         match result {
             Err(e) => Some(format!("The Orchestrator could not run: {e}")),
             Ok(r) => match r.outcome {
@@ -185,6 +203,12 @@ impl Engine {
             return Err(invalid("the Orchestrator is already working. Fix: wait for it to finish."));
         }
         let config = self.project_config(repo)?;
+        let agent = &self.state.orchestrator.settings.agent;
+        let Some(info) = self.ports.agent.agents().into_iter().find(|a| &a.id == agent) else {
+            return Err(EngineError::Invalid(format!(
+                "the Orchestrator is set to run on {agent}, which the board cannot run. Fix: pick an agent in Settings."
+            )));
+        };
         let tools = Actor::Orchestrator.tools();
         let mut gate = gate_policy(ORCHESTRATOR_RUN, &config, &CardGates::default());
         gate.read_only = true;
@@ -194,7 +218,7 @@ impl Engine {
             prompt: prompt(),
             cwd: repo.to_string(),
             resume_session: None,
-            model: config.agent.model.clone(),
+            model: self.state.orchestrator.settings.model().map(String::from),
             max_turns: Some(TURN_MAX_TURNS),
             max_budget_usd: config.limits.cost_usd_per_card,
             use_api_key: config.agent.api_key_switch,
@@ -209,6 +233,7 @@ impl Engine {
         self.commit(next)?;
         Ok(PreparedTurn {
             request,
+            agent_name: info.name,
             repo: repo.to_string(),
             base_branch: config.repo.base_branch,
             agent: self.ports.agent.clone(),
