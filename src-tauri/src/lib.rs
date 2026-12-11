@@ -2,6 +2,7 @@
 //! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, the Orchestrator's wakes).
 
 pub mod board_mcp;
+mod browser;
 mod claude_runner;
 mod clone;
 mod commands;
@@ -82,6 +83,10 @@ pub fn run() {
             let runner = Arc::new(ClaudeRunner::default());
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
+            // Downloaded once into the app data folder; Settings shows and installs it.
+            let chrome = Arc::new(browser::ChromeBrowser::new(&dir));
+            ports.browser = chrome.clone();
+            app.manage(chrome);
             ports.folders = Arc::new(card_folders::FsCardFolders);
             // Proof lives in the app data folder, never in a project repo.
             ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
@@ -170,6 +175,8 @@ pub fn run() {
             commands::github::github_login_cancel,
             commands::github::github_sign_out,
             commands::github::set_github_client_id,
+            commands::browser::browser_status,
+            commands::browser::install_browser,
             commands::runs::start_run,
             commands::runs::plan_card,
             commands::runs::run_retro,

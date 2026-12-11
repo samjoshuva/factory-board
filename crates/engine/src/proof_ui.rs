@@ -6,11 +6,15 @@
 //! run's proof folder under `ui/`. A base that cannot be captured is reported, never replaced by
 //! an invented before. At most [`MAX_PAIRS`] before-and-after pairs are taken per Ticket.
 
-use crate::ports::ScreenshotRequest;
+use crate::config::ScreenshotRecipe;
+use crate::ports::{BrowserShot, LoginRequest, ScreenshotRequest};
+use crate::proof_behaviour::shell_quote;
 use crate::proving::{ProofContext, ProofOutcome, ProofRunner};
 use crate::{EngineError, FailureClass, ProofItem, ProofKind, ResultStatus};
 
 pub const MAX_PAIRS: usize = 8;
+/// How long the board waits for `ready_url` when the recipe does not say.
+const DEFAULT_READY_SECS: u64 = 60;
 
 pub struct UiProof;
 
@@ -30,6 +34,81 @@ fn file_slug(name: &str) -> String {
 
 fn is_png(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+/// What one served or captured round gave: the PNGs made so far, and why it stopped early.
+type Shots = (Vec<(String, Vec<u8>)>, Option<EngineError>);
+
+/// Take `themes` of one recipe, on the base branch or in the worktree. A custom `capture`
+/// command is run once per theme as it always was; otherwise the app is served once and the
+/// board's browser opens it per theme.
+fn take(ctx: &ProofContext, recipe: &ScreenshotRecipe, base: Option<&str>, themes: &[&str]) -> Shots {
+    let mut shots: Vec<(String, Vec<u8>)> = vec![];
+    if let Some(command) = &recipe.capture {
+        for theme in themes {
+            let request = ScreenshotRequest {
+                scenario: recipe.name.clone(),
+                url: recipe.url.clone(),
+                serve: recipe.serve.clone(),
+                seed: recipe.seed.clone(),
+                command: command.clone(),
+                viewport: recipe.viewport.clone(),
+                theme: (*theme).into(),
+                role: recipe.role.clone(),
+            };
+            match ctx.worktrees.capture_screenshot(ctx.worktree, base, &request, ctx.env) {
+                Ok(bytes) if is_png(&bytes) => shots.push(((*theme).into(), bytes)),
+                Ok(_) => return (shots, Some(EngineError::Invalid("the capture command did not write a PNG".into()))),
+                Err(e) => return (shots, Some(e)),
+            }
+        }
+        return (shots, None);
+    }
+    let sql: Vec<&str> = recipe.login.iter().filter_map(|s| s.sql.as_deref()).collect();
+    let login: Vec<LoginRequest> = recipe
+        .login
+        .iter()
+        .filter_map(|s| {
+            s.request.as_ref().map(|url| LoginRequest { method: s.method.clone().unwrap_or_else(|| "POST".into()), url: url.clone(), body: s.body.clone() })
+        })
+        .collect();
+    let ready = recipe.ready_url.as_deref().unwrap_or_default();
+    let serve = recipe.serve.as_deref().unwrap_or("true");
+    let mut stopped = None;
+    let served = ctx.worktrees.with_served_app(
+        ctx.worktree,
+        base,
+        serve,
+        ready,
+        recipe.ready_timeout_secs.unwrap_or(DEFAULT_READY_SECS),
+        ctx.env,
+        &mut |dir| {
+            for statement in &sql {
+                let command = format!("psql {{db}} -v ON_ERROR_STOP=1 -c {}", shell_quote(statement));
+                let command = crate::runs::expand(&command, ctx.card, ctx.database);
+                let out = ctx.worktrees.run_check(dir, &command, ctx.env)?;
+                if !out.success {
+                    return Err(EngineError::Invalid(format!("a login step failed: {}", out.output.lines().last().unwrap_or("").trim())));
+                }
+            }
+            for theme in themes {
+                let shot = BrowserShot { url: recipe.url.clone(), viewport: recipe.viewport.clone(), theme: (*theme).into(), login: login.clone() };
+                match ctx.browser.capture(&shot) {
+                    Ok(bytes) if is_png(&bytes) => shots.push(((*theme).into(), bytes)),
+                    Ok(_) => {
+                        stopped = Some(EngineError::Invalid("the browser did not return a PNG".into()));
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        stopped = Some(e);
+                        return Ok(());
+                    }
+                }
+            }
+            Ok(())
+        },
+    );
+    (shots, served.err().or(stopped))
 }
 
 impl ProofRunner for UiProof {
@@ -75,54 +154,34 @@ impl ProofRunner for UiProof {
             if taken.is_empty() {
                 continue;
             }
-            let Some(command) = recipe.capture.clone() else {
+            let browser_path = recipe.capture.is_none() && recipe.ready_url.is_some();
+            if recipe.capture.is_none() && !browser_path {
                 items.push(environment_item(
                     name,
-                    format!("The recipe \"{name}\" has no `capture` command, so no screenshot can be taken. Fix: add `capture` (for example a Playwright script that writes a PNG to $FACTORY_SHOT_OUT)."),
+                    format!("The recipe \"{name}\" has neither a `capture` command nor `serve` with `ready_url`, so no screenshot can be taken. Fix: add `serve` and `ready_url` (the board's browser takes the shot), or a `capture` command that writes a PNG to $FACTORY_SHOT_OUT."),
                     vec![],
                 ));
                 all_passed = false;
                 continue;
-            };
-            let request = |theme: &str| ScreenshotRequest {
-                scenario: name.clone(),
-                url: recipe.url.clone(),
-                serve: recipe.serve.clone(),
-                seed: recipe.seed.clone(),
-                command: command.clone(),
-                viewport: recipe.viewport.clone(),
-                theme: theme.into(),
-                role: recipe.role.clone(),
-            };
-            // Before: on the base branch, before anything of the card is in play.
-            for theme in &taken {
-                match ctx.worktrees.capture_screenshot(ctx.worktree, Some(base), &request(theme), ctx.env) {
-                    Ok(bytes) if is_png(&bytes) => {
-                        files.push(ctx.folder.write(&format!("ui/{slug}-before-{theme}.png"), &bytes)?);
-                    }
-                    Ok(_) => before_error = Some("the capture command did not write a PNG".into()),
-                    Err(e) => {
-                        environment |= matches!(e, EngineError::Environment(_));
-                        before_error = Some(e.to_string());
-                    }
-                }
-                if before_error.is_some() {
-                    break;
-                }
             }
-            for theme in &taken {
-                match ctx.worktrees.capture_screenshot(ctx.worktree, None, &request(theme), ctx.env) {
-                    Ok(bytes) if is_png(&bytes) => {
-                        files.push(ctx.folder.write(&format!("ui/{slug}-after-{theme}.png"), &bytes)?);
-                    }
-                    Ok(_) => after_error = Some("the capture command did not write a PNG".into()),
-                    Err(e) => {
-                        environment |= matches!(e, EngineError::Environment(_));
-                        after_error = Some(e.to_string());
-                    }
+            if browser_path && !ctx.browser.status().installed {
+                items.push(environment_item(
+                    name,
+                    "The board's browser is not installed. Fix: Install the browser in Settings, then run Proving again.".into(),
+                    vec![],
+                ));
+                all_passed = false;
+                continue;
+            }
+            // Before: on the base branch, before anything of the card is in play.
+            for (place, base_branch, kind) in [("before", Some(base), &mut before_error), ("after", None, &mut after_error)] {
+                let (shots, error) = take(ctx, recipe, base_branch, &taken);
+                for (theme, bytes) in shots {
+                    files.push(ctx.folder.write(&format!("ui/{slug}-{place}-{theme}.png"), &bytes)?);
                 }
-                if after_error.is_some() {
-                    break;
+                if let Some(e) = error {
+                    environment |= matches!(e, EngineError::Environment(_));
+                    *kind = Some(e.to_string());
                 }
             }
             if let Some(e) = after_error {

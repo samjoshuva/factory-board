@@ -681,13 +681,28 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
   and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
   rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
   `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.
-- UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, `capture`, optional `serve`, `seed`, `viewport`
-  (default phone width 390x844), `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before
-  image on a throwaway checkout of the base branch and an after image in the worktree, via `Worktrees::capture_screenshot`
-  (the real adapter runs the recipe's `capture` command with `FACTORY_SHOT_OUT`, `_URL`, `_VIEWPORT`, `_THEME`, `_ROLE`,
-  `_SERVE`, `_SEED`; no Playwright dependency in the app). PNG only, no video, at most 8 before-and-after pairs per
-  Ticket (extras are ignored with a note item). A base that cannot be captured makes the item `Skipped` with the reason;
-  no before is invented. A failing after capture fails the proof. Files: `ui/<name>-<before|after>-<theme>.png`.
+- UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, optional `viewport` (default phone width 390x844),
+  `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before image on a throwaway checkout
+  of the base branch and an after image in the worktree. Two ways to take it, chosen by the recipe:
+  - `capture`: the recipe's own command, run by `Worktrees::capture_screenshot` (the real adapter sets
+    `FACTORY_SHOT_OUT`, `_URL`, `_VIEWPORT`, `_THEME`, `_ROLE`, `_SERVE`, `_SEED`). Unchanged, the escape hatch.
+  - no `capture`, but `serve` and `ready_url`: the board's own browser (`Browser` port, fake `FakeBrowser`). For each
+    place (base, then worktree) `Worktrees::with_served_app` starts `serve` through the sandboxed command path in its
+    own process group, waits until `ready_url` answers (`ready_timeout_secs`, default 60), calls back, and stops the
+    group on every path. A server that cannot start or never answers is `EngineError::Environment` with a Fix. In the
+    callback the engine runs each login `sql` step once (`psql {db} -v ON_ERROR_STOP=1 -c '<sql>'` through
+    `run_check`, so sandboxed), then `Browser::capture` per theme with the login `request` steps (method POST unless
+    named, JSON `body`; the browser keeps the cookies). The theme is the `prefers-color-scheme` media feature.
+  - `login` is a list of `[[proof.screenshot.login]]` steps, each `sql` or `request`, sql steps before requests.
+    Config refuses a `url`, `ready_url` or login request that is not `http://localhost` or `http://127.0.0.1`, a
+    `serve` without `ready_url`, invalid JSON bodies and steps that are not exactly one of the two.
+  - A browser that is not installed is an environment failure (`Install the browser in Settings`) found before
+    anything is started. The shell's `ChromeBrowser` (`src-tauri/src/browser.rs`) downloads Chrome for Testing into
+    `<app data>/browser/` and drives it over the DevTools protocol (Tauri commands `browser_status`, `install_browser`,
+    event `browser-status`); its calls are untested, see `docs/proof-manual-check.md`.
+  - PNG only, no video, at most 8 before-and-after pairs per Ticket (extras are ignored with a note item). A base that
+    cannot be captured makes the item `Skipped` with the reason; no before is invented. A failing after capture fails
+    the proof. Files: `ui/<name>-<before|after>-<theme>.png`.
 
 ## Merge from the board
 

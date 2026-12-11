@@ -5,11 +5,58 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { orchestrator, type AgentChoice, type OrchestratorState } from "@/lib/engine";
+import { Download, Loader2 } from "lucide-react";
+import { browser, onBrowserStatus, orchestrator, type AgentChoice, type BrowserInfo, type OrchestratorState } from "@/lib/engine";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const agentState = (a: AgentChoice) => (!a.installed ? "Not installed" : !a.signed_in ? "Not signed in" : "Installed and signed in");
+
+/** The browser the board takes screenshots with: whether it is there, and the one-time download. */
+function BrowserSection() {
+  const [info, setInfo] = useState<BrowserInfo | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    browser.status().then((s) => live && setInfo(s), () => {});
+    const off = onBrowserStatus((s) => live && setInfo(s));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+
+  const install = async () => {
+    try {
+      setInfo(await browser.install());
+    } catch (e) {
+      toast.error("Could not start the download", { description: message(e) });
+    }
+  };
+
+  const state = !info ? "Checking" : info.installing ? "Downloading" : info.installed ? `Installed ${info.version ?? ""}`.trim() : "Not installed";
+  return (
+    <div className="flex flex-col gap-2 border-t pt-4">
+      <Label>Screenshot browser</Label>
+      <div className="flex items-center justify-between gap-2">
+        <p aria-live="polite" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+          {state}
+        </p>
+        {info && !info.installed && (
+          <Button size="sm" variant="outline" disabled={info.installing} onClick={() => void install()}>
+            {info.installing ? <Loader2 className="animate-spin" /> : <Download />}
+            Install
+          </Button>
+        )}
+      </div>
+      {info?.error && <p className="text-sm text-destructive">{info.error}</p>}
+      <p className="text-sm text-muted-foreground">
+        Proof screenshots are taken by a headless Chrome for Testing that the board downloads once (about 150 MB) into its own data folder. It opens only localhost pages that a project's recipe names.
+        {info?.installed && info.path ? ` Kept at ${info.path}.` : ""}
+      </p>
+    </div>
+  );
+}
 
 /** App-level settings for the Orchestrator: which agent it runs on and which model. Workers are not affected. */
 export function OrchestratorSettingsDialog({ children }: { children: ReactNode }) {
@@ -140,6 +187,7 @@ export function OrchestratorSettingsDialog({ children }: { children: ReactNode }
               Counts the Orchestrator's own runs only, not the Workers'. When it is reached the Orchestrator stops and says so, and it runs again the next day (UTC) without you resetting anything.
             </p>
           </div>
+          <BrowserSection />
         </div>
       </DialogContent>
     </Dialog>

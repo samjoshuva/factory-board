@@ -29,6 +29,7 @@ command = "pnpm build"
 name = "morning-review"
 serve = "pnpm dev"
 url = "http://localhost:1420"
+ready_url = "http://localhost:1420"
 
 [gates]
 # This repo has no database; there is nothing to gate yet.

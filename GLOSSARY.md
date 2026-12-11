@@ -89,6 +89,10 @@ _Avoid_: Proof type
 The before-and-after screenshots or metrics that show what a ticket changed.
 _Avoid_: Evidence, results
 
+**Board browser**:
+The headless Chrome for Testing the board downloads once into its own data folder and uses to take UI proof screenshots when a recipe names `serve` and `ready_url` instead of a `capture` command. It opens only localhost pages. Settings shows whether it is installed.
+_Avoid_: Playwright, capture script
+
 **Canary**:
 A harmless test action put through the guard before every run. It must be denied, or the run does not start.
 _Avoid_: Smoke test
