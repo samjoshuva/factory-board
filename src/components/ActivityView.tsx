@@ -56,10 +56,10 @@ function Figures({ data }: { data: Activity }) {
             note="Checks passed over passed or failed"
           />
           <Stat
-            name="Inbox to Shipped"
+            name="Inbox to Done"
             value={data.avg_inbox_to_shipped_secs === null ? null : spanOf(data.avg_inbox_to_shipped_secs)}
-            why="No idea or ticket has shipped yet, so there is no average to show."
-            note="Average, capture to Shipped"
+            why="No idea or ticket is Done yet, so there is no average to show."
+            note="Average, capture to Done"
           />
         </dl>
       </Card>

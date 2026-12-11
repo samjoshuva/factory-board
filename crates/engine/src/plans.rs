@@ -309,7 +309,7 @@ impl Engine {
                     let others: Vec<String> =
                         plan.pr_group.iter().filter(|g| **g != card).map(|g| format!("#{g}")).collect();
                     format!(
-                        "Plan drafted. Proof: {}. Ships in one pull request with: {}.",
+                        "Plan drafted. Proof: {}. One pull request with: {}.",
                         labels.join(", "),
                         if others.is_empty() { "nothing else (alone)".to_string() } else { others.join(", ") }
                     )

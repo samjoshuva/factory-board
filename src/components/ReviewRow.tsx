@@ -139,8 +139,8 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (stage === "proving" && card.status === "failed") {
     return (
-      <Button size="sm" variant="outline" aria-label={`Run proving again on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
-        Run proving again
+      <Button size="sm" variant="outline" aria-label={`Run Proving again on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
+        Run Proving again
       </Button>
     );
   }
@@ -302,9 +302,9 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
         <div className="px-3 pb-3 pl-[3.75rem]">
           <NoteDecision
             id={`deny-note-${card.id}`}
-            label={page.pending_approval ? "Say no, and tell the agent why" : "Send the plan back with a note"}
+            label={page.pending_approval ? "Why deny this action?" : "Why deny this plan?"}
             placeholder={page.pending_approval ? "For example: use the local mock instead" : "For example: split the migration into its own ticket"}
-            confirm={page.pending_approval ? "Deny" : "Deny plan"}
+            confirm="Deny"
             onSubmit={async (note) => {
               const ok = page.pending_approval
                 ? await actions.decideGate(card.id, { type: "deny", note })

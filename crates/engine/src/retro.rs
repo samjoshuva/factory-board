@@ -110,7 +110,7 @@ impl MetricKind {
         match self {
             Self::GateBlocks => "gate blocks",
             Self::MoveRefusals => "refused moves",
-            Self::ProvingFailures => "failed proving runs",
+            Self::ProvingFailures => "failed Proving runs",
             Self::Reworks => "sends back to Building",
             Self::MergeRefusals => "refused merges",
             Self::PullRequestWarnings => "pull request warnings",
@@ -420,11 +420,11 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
                 }
                 for c in run.checks.iter().filter(|c| c.status == crate::ResultStatus::Failed) {
                     *check_fails.entry(c.name.clone()).or_default() += 1;
-                    lines.push(format!("Check \"{}\" failed in proving run {}", c.name, run.number));
+                    lines.push(format!("Check \"{}\" failed in Proving run {}", c.name, run.number));
                 }
             }
             if let Some(stopped) = &record.stopped {
-                lines.push(format!("proving stopped: {stopped}"));
+                lines.push(format!("Proving stopped: {stopped}"));
             }
         }
         if !lines.is_empty() {
@@ -436,7 +436,7 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
     }
 
     let mut numbers = vec![
-        ("Cards shipped", shipped.to_string()),
+        ("Cards done", shipped.to_string()),
         ("Pull requests merged", merged.to_string()),
         ("Merges refused by GitHub", merge_refusals.to_string()),
         ("Reworks after review", reworks.to_string()),

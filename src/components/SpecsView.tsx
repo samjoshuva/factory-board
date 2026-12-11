@@ -27,7 +27,7 @@ function SpecRow({ spec }: { spec: SpecProgress }) {
         <div className="flex w-full items-center gap-3 sm:w-72">
           <Progress value={spec.shipped} max={Math.max(spec.total, 1)} aria-label={`${spec.title} progress`} className="flex-1" />
           <span className="w-28 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
-            {spec.shipped} of {spec.total} shipped
+            {spec.shipped} of {spec.total} done
           </span>
         </div>
         <span className="w-10 text-right font-mono text-xs tabular-nums text-muted-foreground">{done ? "Done" : `${pct}%`}</span>

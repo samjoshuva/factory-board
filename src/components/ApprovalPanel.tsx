@@ -61,7 +61,7 @@ export function ApprovalPanel({ cardId, pending }: { cardId: number; pending: Pe
       {denying && (
         <NoteDecision
           id={`deny-${cardId}`}
-          label="Say no, and tell the agent why"
+          label="Why deny this action?"
           placeholder="For example: use the local mock instead"
           confirm="Deny"
           onSubmit={async (note) => {

@@ -80,7 +80,7 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
             id={`changes-${card.id}`}
             label="What should change? New review comments on GitHub are included."
             placeholder="For example: handle the empty list"
-            confirm="Send back to Building"
+            confirm="Request changes"
             onSubmit={async (note) => {
               const ok = await actions.requestChanges(card.id, note);
               if (ok) setChanging(false);

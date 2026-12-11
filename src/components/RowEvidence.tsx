@@ -28,7 +28,7 @@ function PlanSummary({ cardId, plan }: { cardId: number; plan: Plan }) {
       ) : (
         <p className="text-xs text-muted-foreground">
           Proof: {plan.proof_kinds.map((k) => PROOF_LABEL[k]).join(", ") || "none"}.{" "}
-          {others.length === 0 ? "Ships in its own pull request." : `Ships in one pull request with ${others.map((id) => `#${id}`).join(", ")}.`}
+          {others.length === 0 ? "Gets its own pull request." : `Shares one pull request with ${others.map((id) => `#${id}`).join(", ")}.`}
         </p>
       )}
       {recipes.length > 0 && (

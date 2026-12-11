@@ -86,7 +86,7 @@ export function useActions() {
       useCurrentWorkflow: (card: number) =>
         attempt(card, () => engine.useCurrentWorkflow(card), { title: `Moved #${card} to the newer version`, description: "It follows the current workflow from here." }, `Could not move #${card} to the newer version`, "Nothing changed; try again."),
       denyPlan: (card: number, note: string) =>
-        attempt(card, () => engine.denyPlan(card, note), { title: `Plan sent back for #${card}`, description: "It stays in Planning; the next plan uses your note." }, `Could not send the plan back for #${card}`, "Your note is still in the box; try again."),
+        attempt(card, () => engine.denyPlan(card, note), { title: `Plan denied for #${card}`, description: "It stays in Planning; the next plan uses your note." }, `Could not deny the plan for #${card}`, "Your note is still in the box; try again."),
       decideGate: async (card: number, decision: GateDecision) => {
         const repo = needRepo();
         if (!repo) return false;
@@ -234,13 +234,13 @@ export function useActions() {
         return failed.length === 0;
       },
       requestChanges: (card: number, note: string) =>
-        attempt(card, () => engine.requestChanges(card, note), { title: "Sent back to Building", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
+        attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
       setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
         attempt(card, () => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for #${card}` }, `Could not set the cap for #${card}`, "Use numbers above zero."),
       runProving: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(card, () => engine.runProving(card, repo), { title: `Proving started for #${card}` }, `Could not start proving for #${card}`, "Try again.");
+        return attempt(card, () => engine.runProving(card, repo), { title: `Proving started for #${card}` }, `Could not start Proving for #${card}`, "Try again.");
       },
       promote: async (card: number, criteria: string[]) => {
         const ok = await attempt(
@@ -275,7 +275,7 @@ export function useActions() {
       rejectProposal: (retro: number, number: number) =>
         attempt(retro, () => engine.rejectProposal(retro, number), { title: `Proposal ${number} rejected` }, `Could not reject proposal ${number}`, "Try again."),
       shipRetro: (retro: number, project: string) =>
-        attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not ship the changes", "Try again."),
+        attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not make the changes", "Try again."),
     }),
     [attempt, needRepo, refresh, setConnectOpen],
   );

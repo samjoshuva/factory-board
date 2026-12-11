@@ -243,7 +243,7 @@ export function RetroPanel({ page, onOpenCard }: { page: CardPage; onOpenCard: (
       {projects.map((project) => (
         <div key={project} className="flex flex-wrap items-center gap-2 border-t pt-3">
           <Button size="sm" disabled={busy} onClick={() => void decide(() => actions.shipRetro(card.id, project))}>
-            Ship approved changes
+            Make approved changes
           </Button>
           <span className="text-sm text-muted-foreground">
             One pull request for {project}. An agent makes the changes in a worktree, then the card goes through Proving

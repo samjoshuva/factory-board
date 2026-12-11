@@ -462,9 +462,9 @@ export function seedBoard(now: number): Seed {
     at: ago(16),
     repo: "/Users/demo/factory-demo",
     report:
-      "Fourteen cards shipped in the fortnight. Two needed a second proving run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
+      "Fourteen cards reached Done in the fortnight. Two needed a second Proving run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
     numbers: [
-      { label: "Shipped", value: "14" },
+      { label: "Done", value: "14" },
       { label: "Reworked", value: "2" },
       { label: "Failed runs", value: "1" },
       { label: "Median age in Review", value: "1.4 days" },
@@ -502,9 +502,9 @@ export function seedBoard(now: number): Seed {
     at: ago(0, 3),
     repo: "/Users/demo/factory-demo",
     report:
-      "Eleven cards shipped, three failed a run and one was stopped by a gate. Most cost came from two tickets that asked the agent to touch migrations without a plan note. Rework is down against the last Retro.",
+      "Eleven cards reached Done, three failed a run and one was stopped by a gate. Most cost came from two tickets that asked the agent to touch migrations without a plan note. Rework is down against the last Retro.",
     numbers: [
-      { label: "Shipped", value: "11" },
+      { label: "Done", value: "11" },
       { label: "Reworked", value: "3" },
       { label: "Failed runs", value: "3" },
       { label: "Gate stops", value: "1" },

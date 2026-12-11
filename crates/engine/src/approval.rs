@@ -61,7 +61,7 @@ impl Engine {
             return Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string());
         }
         if hold == Some(Hold::Delivery) && has_pr {
-            return Some("Shipping happens by merging the pull request. Fix: use Merge on the Review card.".to_string());
+            return Some("Merging the pull request is what finishes this card. Fix: use Merge on the Review card.".to_string());
         }
         if hold == Some(Hold::PlanApproval) && !state.plans.get(&card.id).is_some_and(|p| p.state == PlanState::Approved) {
             return Some(format!(

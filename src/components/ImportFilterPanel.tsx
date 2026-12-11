@@ -161,7 +161,7 @@ export function ImportFilterPanel() {
         <div className="flex items-center justify-between gap-3 border-t pt-3">
           <Label htmlFor="imp-closed" className="flex flex-col gap-0.5 font-normal">
             <span className="font-medium">Include closed issues</span>
-            <span className="text-xs text-muted-foreground">They arrive as Shipped.</span>
+            <span className="text-xs text-muted-foreground">They arrive as Done.</span>
           </Label>
           <Switch id="imp-closed" checked={includeClosed} onCheckedChange={setIncludeClosed} />
         </div>

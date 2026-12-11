@@ -66,13 +66,13 @@ const KIND_LABEL: Record<string, string> = {
   gate_decision: "Decision",
   plan_drafted: "Plan",
   plan_approved: "Plan approved",
-  plan_denied: "Plan sent back",
+  plan_denied: "Plan denied",
   proving_started: "Proving",
   check_finished: "Check",
   proof_recorded: "Proof",
   proving_passed: "Proving passed",
   proving_failed: "Proving failed",
-  sent_back: "Sent back",
+  sent_back: "Changes requested",
   unproved_approved: "Approved unproved",
   pull_request_opened: "PR opened",
   pull_request_updated: "PR updated",
@@ -282,7 +282,7 @@ function RunBanner({ page }: { page: Page }) {
               setBusy(false);
             }}
           >
-            <RotateCcw aria-hidden /> Run proving again
+            <RotateCcw aria-hidden /> Run Proving again
           </Button>
         )}
       </div>

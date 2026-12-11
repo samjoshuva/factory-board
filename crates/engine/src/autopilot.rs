@@ -691,11 +691,11 @@ impl Engine {
                 .map(|t| format!("#{t}"))
                 .collect();
             return Some(if waiting.is_empty() { e.to_string() } else {
-                format!("waiting for {} to reach Review: it ships in the same pull request", waiting.join(", "))
+                format!("waiting for {} to reach Review: it shares a pull request", waiting.join(", "))
             });
         }
         if tickets.iter().any(|t| crate::pr::pull_request_of(&self.state, *t).is_some()) {
-            return Some("a ticket in its group already ships in a pull request".into());
+            return Some("a ticket in its group is already in a pull request".into());
         }
         let ready = self.state.runs.get(&card).is_some_and(|r| r.worktree.is_some() && r.branch.is_some());
         (!ready).then(|| "it has no worktree and branch to push".to_string())
@@ -936,7 +936,7 @@ impl Engine {
                 Some("an Idea: promote it to a Ticket with acceptance criteria when you want it worked on".into())
             }
             Stage::Inbox if c.kind == CardKind::Ticket && state.flow_of(c).is_some_and(|f| f.plan_phase().is_none()) => {
-                Some("this workflow has no planning phase: move it into the first phase when you want it worked on".into())
+                Some("this workflow has no Planning phase: move it into the first phase when you want it worked on".into())
             }
             Stage::Inbox | Stage::Plan => {
                 if tries("plan") > 0 {
@@ -981,11 +981,11 @@ impl Engine {
                     if state.runs.get(&c.id).and_then(|r| r.worktree.as_ref()).is_none() {
                         "it has no worktree to prove in: build it first".to_string()
                     } else {
-                        format!("proving not started yet; {slot_words}")
+                        format!("Proving not started yet; {slot_words}")
                     }
                 }
                 ProvingNeed::Passed => "Proving passed; sending it to review is yours".into(),
-                ProvingNeed::Failed => "the last Proving run failed: move it back to Building or run proving again".into(),
+                ProvingNeed::Failed => "the last Proving run failed: move it back to Building or run Proving again".into(),
             }),
             Stage::Review => Some(match crate::pr::pull_request_of(state, c.id) {
                 Some(pr) => format!("pull request #{} is open: merging or sending it back is yours", pr.number),
