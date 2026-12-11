@@ -110,7 +110,8 @@ impl Engine {
     }
 
     pub(crate) fn wake_for(&self, next: &mut BoardState, text: String, founder: bool) {
-        if next.orchestrator.enabled {
+        // The same news twice in one batch is one wake.
+        if next.orchestrator.enabled && !next.orchestrator.wakes.iter().any(|w| w.text == text && w.founder == founder) {
             next.orchestrator.wakes.push(Wake { at: self.ports.clock.now_unix(), text, founder });
         }
     }
