@@ -587,7 +587,7 @@ impl Engine {
                 .changed_files
                 .iter()
                 .filter_map(|f| {
-                    let gate = if gates::RULE_FILES.contains(&f.as_str()) {
+                    let gate = if gates::is_rule_path(f) {
                         Gate::RuleChange
                     } else if cfg.migration_paths.iter().chain(&cfg.auth_paths).any(|p| gates::glob_match(p, f)) {
                         Gate::MigrationOrAuth

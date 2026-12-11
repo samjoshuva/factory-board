@@ -117,8 +117,8 @@ claim is refused too, never decided by name order.
 The app shows `workflow_problem(repo)` before a run needs the file, and edits it through `workflow_source`,
 `workflow_text_problems` and `SaveWorkflow`, which writes only a file the board can run.
 
-A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a gated path (`Gate::RuleChange`),
-so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+A diff that changes `factory.toml`, `workflow.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/`; add the Orchestrator's instruction folder there) is a gated path (`Gate::RuleChange`),
+so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. The guard also refuses a run's writes to `.claude/` (skills included) with or without Git; the founder's own edits in the app go through `SaveSkill` and need no approval. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
 ## Phases and placements (`placement.rs`)
 

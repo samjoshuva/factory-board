@@ -405,6 +405,55 @@ fn a_change_to_the_boards_rule_files_is_always_gated() {
 }
 
 #[test]
+fn a_change_to_a_skill_is_gated_like_the_rule_files() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    fakes.worktrees.set_changed_files(&[".claude/skills/write-article/SKILL.md", ".claude/skills/write-article/notes/tone.md", "docs/.claude/skills/x/SKILL.md", "src/skills.rs"]);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+
+    engine.dispatch(start()).unwrap();
+
+    let badge = engine.card_page(7).unwrap().gated_paths;
+    let paths: Vec<_> = badge.iter().map(|g| (g.gate, g.path.as_str())).collect();
+    assert_eq!(
+        paths,
+        vec![(Gate::RuleChange, ".claude/skills/write-article/SKILL.md"), (Gate::RuleChange, ".claude/skills/write-article/notes/tone.md")]
+    );
+}
+
+#[test]
+fn a_skill_change_cannot_be_switched_off_by_the_project() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    fakes.repo.put("factory.toml", &FACTORY_TOML.replace("db/migrations/**", "").replace("\"src/auth/**\", \"**/permissions.rs\"", ""));
+    fakes.worktrees.set_changed_files(&[".claude/skills/a/SKILL.md"]);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+
+    engine.dispatch(start()).unwrap();
+
+    assert_eq!(engine.card_page(7).unwrap().gated_paths.len(), 1);
+}
+
+#[test]
+fn in_a_project_without_git_a_run_may_not_write_a_skill() {
+    let policy = GatePolicy {
+        card: 1,
+        workspace: Some("/notes/.cards/card-1".into()),
+        card_folder: Some("/notes/.cards/card-1".into()),
+        cards_root: Some("/notes/.cards".into()),
+        ..Default::default()
+    };
+    let call = |tool: &str, input: serde_json::Value| guard(&policy, &serde_json::json!({"tool_name": tool, "tool_input": input}).to_string());
+    for path in ["/notes/.claude/skills/write/SKILL.md", ".claude/skills/write/SKILL.md", "/notes/.cards/card-1/.claude/skills/write/SKILL.md"] {
+        assert!(matches!(call("Write", serde_json::json!({"file_path": path})), Verdict::Deny { .. }), "{path}");
+    }
+    for command in ["echo x > .claude/skills/write/SKILL.md", "cp a.md /notes/.claude/skills/write/SKILL.md", "sed -i '' 's/a/b/' .claude/skills/write/SKILL.md"] {
+        assert!(matches!(call("Bash", serde_json::json!({"command": command})), Verdict::Deny { .. }), "{command}");
+    }
+    assert_eq!(call("Write", serde_json::json!({"file_path": "/notes/.cards/card-1/post.md"})), Verdict::Allow);
+}
+
+#[test]
 fn a_card_that_touches_nothing_gated_has_no_badge() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
