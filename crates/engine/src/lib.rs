@@ -53,7 +53,7 @@ pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
 };
 pub use placement::{Placement, BOARD_VERSION};
-pub use pr::PullRequest;
+pub use pr::{PrReport, PreparedPr, PullRequest};
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
 pub use proof_performance::PerformanceProof;

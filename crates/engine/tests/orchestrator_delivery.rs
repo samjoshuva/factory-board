@@ -265,6 +265,188 @@ fn a_card_the_founder_moves_back_is_reworked_by_the_same_worker_before_it_moves_
     assert!(requests[1].prompt.contains("Handle the empty board too."));
 }
 
+#[test]
+fn the_push_and_the_gh_call_happen_between_prepare_and_finish_without_the_engine() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    delivered(&fakes, &mut engine, vec![read_board()]);
+    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::Idle));
+
+    orch(&fakes, vec![call("open_pull_request", 7)]);
+    let turn = engine.prepare_turn("/repo").unwrap();
+    let report = turn.execute(&mut |_| {}, &mut |command| engine.dispatch(command).unwrap_or_default());
+    engine.finish_turn(report).unwrap();
+    let starts = engine.take_workers();
+    assert_eq!(starts.len(), 1);
+
+    // Preparing checks and writes the body; nothing is pushed and the board is untouched.
+    let prepared = engine.prepare_worker(&starts[0]).unwrap();
+    assert!(fakes.github.pushes().is_empty() && fakes.github.pull_requests().is_empty());
+    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::Idle));
+
+    // Executing needs no engine: the push and the pull request are made, the board still is not.
+    let report = prepared.execute(&mut |_| {});
+    assert_eq!(fakes.github.pushes().len(), 1);
+    assert_eq!(fakes.github.pull_requests().len(), 1);
+    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::Idle));
+    assert!(engine.state().pull_requests.is_empty());
+
+    engine.finish_work(&prepared, report).unwrap();
+    assert_eq!(at(&engine, 7), (Phase::new("Review"), Status::Idle));
+    assert_eq!(engine.state().pull_requests.len(), 1);
+}
+
+#[test]
+fn a_push_that_fails_leaves_the_card_in_proving_waiting_for_the_founder() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    delivered(&fakes, &mut engine, vec![read_board()]);
+    fakes.github.fail_push(true);
+
+    orch(&fakes, vec![call("open_pull_request", 7)]);
+    wake(&mut engine);
+
+    assert_eq!(at(&engine, 7), (Phase::new("Proving"), Status::NeedsYou));
+    assert!(engine.timeline(7).iter().any(|e| e.text.contains("could not send the pull request")));
+}
+
+/// Open the pull request, then the founder asks for changes and the Worker reworks the Card; the
+/// Orchestrator proves it again. Leaves the Card in Proving with Proving passed on the new build.
+fn reworked(fakes: &Fakes, engine: &mut Engine) -> u64 {
+    delivered(fakes, engine, vec![call("open_pull_request", 7)]);
+    let review = engine.state().cards.iter().find(|c| c.kind == CardKind::Review).unwrap().id;
+    engine.dispatch(Command::RequestChanges { card: review, note: "Add a header row.".into() }).unwrap();
+    orch(fakes, vec![Attempt::board("resume_worker", json!({"card": 7, "feedback": "Add a header row."}))]);
+    worker(fakes, "s1");
+    orch(fakes, vec![read_board(), call("run_proving", 7)]);
+    review
+}
+
+#[test]
+fn after_a_rework_it_updates_the_open_pull_request_where_the_project_allows_it() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    let review = reworked(&fakes, &mut engine);
+    orch(&fakes, vec![call("update_pull_request", 7)]);
+    wake(&mut engine);
+
+    assert_eq!(fakes.github.pull_requests().len(), 1);
+    assert_eq!(fakes.github.pull_request(review).edits, 1);
+    assert_eq!(fakes.github.pushes().len(), 2, "the rework is pushed again");
+    assert_eq!(at(&engine, 7), (Phase::new("Review"), Status::Idle));
+    assert!(engine.timeline(7).iter().any(|e| e.kind == TimelineKind::PullRequestUpdated));
+    assert!(refusals(&engine, 7, "update_pull_request").is_empty());
+    // It is not merged or approved for the founder.
+    assert!(!fakes.github.pull_request(review).merged);
+}
+
+#[test]
+fn it_does_not_update_a_pull_request_the_project_file_keeps_for_the_founder() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    let review = reworked(&fakes, &mut engine);
+    // The founder takes the permission back before the Orchestrator acts.
+    fakes.repo.put("factory.toml", &toml(1, ""));
+    orch(&fakes, vec![call("update_pull_request", 7)]);
+    wake(&mut engine);
+
+    assert_eq!(fakes.github.pull_request(review).edits, 0);
+    assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
+    assert!(!refusals(&engine, 7, "update_pull_request").is_empty());
+}
+
+#[test]
+fn it_does_not_update_before_proving_passed_on_the_new_build() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    delivered(&fakes, &mut engine, vec![call("open_pull_request", 7)]);
+    let review = engine.state().cards.iter().find(|c| c.kind == CardKind::Review).unwrap().id;
+    engine.dispatch(Command::RequestChanges { card: review, note: "Add a header row.".into() }).unwrap();
+    orch(&fakes, vec![call("update_pull_request", 7)]);
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+
+    assert_eq!(fakes.github.pull_request(review).edits, 0);
+    assert!(!refusals(&engine, 7, "update_pull_request").is_empty());
+}
+
+const POLISH_FLOW: &str = r#"
+version = 1
+default = "software"
+
+[workflows.software]
+agent = "claude"
+
+[[workflows.software.phases]]
+name = "Building"
+step = "agent"
+
+[[workflows.software.phases]]
+name = "Proving"
+step = "checks"
+project_checks = true
+on_fail = { back_to = "Building" }
+
+[[workflows.software.phases]]
+name = "Polish"
+step = "agent"
+
+[[workflows.software.phases]]
+name = "Review"
+step = "approval"
+
+[[workflows.software.phases]]
+name = "Merge"
+step = "deliver"
+pull_request = true
+"#;
+
+#[test]
+fn after_proving_it_advances_a_card_along_an_agent_edge_when_the_next_phase_is_not_a_gate() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    fakes.repo.put("workflow.toml", POLISH_FLOW);
+    let mut engine = engine_on(&fakes, &toml(1, ""));
+
+    delivered(&fakes, &mut engine, vec![call("advance_card", 7)]);
+
+    assert_eq!(at(&engine, 7).0, Phase::new("Polish"));
+    assert!(refusals(&engine, 7, "advance_card").is_empty());
+    assert!(engine.timeline(7).iter().any(|e| matches!(&e.kind, TimelineKind::Moved { by: factory_board_engine::Mover::Agent, .. })));
+    assert!(fakes.github.pull_requests().is_empty());
+}
+
+#[test]
+fn it_never_advances_a_card_across_a_gate() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+
+    delivered(&fakes, &mut engine, vec![call("advance_card", 7)]);
+
+    assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
+    assert!(!refusals(&engine, 7, "advance_card").is_empty());
+}
+
+#[test]
+fn it_does_not_advance_a_card_whose_proving_has_not_passed() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    fakes.repo.put("workflow.toml", POLISH_FLOW);
+    let mut engine = engine_on(&fakes, &toml(1, ""));
+    orch(&fakes, vec![start(7)]);
+    worker(&fakes, "s1");
+    orch(&fakes, vec![call("advance_card", 7)]);
+    wake(&mut engine);
+
+    assert_ne!(at(&engine, 7).0, Phase::new("Polish"));
+    assert!(!refusals(&engine, 7, "advance_card").is_empty());
+}
+
 fn ready_issue(fakes: &Fakes, id: u64, body: &str) {
     ready_issue_of(fakes, id, body, CardKind::Ticket);
 }

@@ -35,6 +35,8 @@ impl Actor {
                 Tool::RunProving,
                 Tool::ResumeWorker,
                 Tool::OpenPullRequest,
+                Tool::UpdatePullRequest,
+                Tool::AdvanceCard,
                 Tool::AskFounder,
                 Tool::AnswerWorker,
                 Tool::ReadStuck,
@@ -57,6 +59,8 @@ pub enum Tool {
     RunProving,
     ResumeWorker,
     OpenPullRequest,
+    UpdatePullRequest,
+    AdvanceCard,
     ReportProgress,
     AskFounder,
     AnswerWorker,
@@ -68,7 +72,12 @@ pub enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 16] = [
+    /// Every tool the board offers, whoever holds it.
+    pub fn all() -> &'static [Tool] {
+        &Self::ALL
+    }
+
+    const ALL: [Tool; 18] = [
         Tool::ReadBoard,
         Tool::ReadCard,
         Tool::RecordDecision,
@@ -77,6 +86,8 @@ impl Tool {
         Tool::RunProving,
         Tool::ResumeWorker,
         Tool::OpenPullRequest,
+        Tool::UpdatePullRequest,
+        Tool::AdvanceCard,
         Tool::ReportProgress,
         Tool::AskFounder,
         Tool::AnswerWorker,
@@ -95,6 +106,8 @@ impl Tool {
             Tool::StartWorker => "start_worker",
             Tool::DraftPlan => "draft_plan",
             Tool::OpenPullRequest => "open_pull_request",
+            Tool::UpdatePullRequest => "update_pull_request",
+            Tool::AdvanceCard => "advance_card",
             Tool::RunProving => "run_proving",
             Tool::ResumeWorker => "resume_worker",
             Tool::ReportProgress => "report_progress",
@@ -125,6 +138,8 @@ impl Tool {
             Tool::StartWorker => "Start a Worker on one waiting Card with a brief: what to do and why. Refused, with the reason, for a Card that is blocked, Later, running, without an approved plan or over a cap, or when the concurrency limit is full.",
             Tool::DraftPlan => "Draft a plan for a Ticket that has none, for the founder to approve. Never approves it. Refused, with the reason, for an Idea (the founder decides what becomes a Ticket), a Card that already has a plan, is blocked, Later, closed or running, or when the concurrency limit is full.",
             Tool::OpenPullRequest => "Open the draft pull request for a Card whose Proving passed. Refused, with the reason, unless the project file lets the Orchestrator do it ([autopilot] open_pull_request); otherwise the Card waits for the founder to send it to review. It never merges.",
+            Tool::UpdatePullRequest => "After a rework, bring a Card's open draft pull request up to date: pushes the new commits and rewrites its body, sending the Card back to review. Same guards as open_pull_request: refused, with the reason, unless the project file lets the Orchestrator ([autopilot] open_pull_request) and Proving passed on the Card's current build. It never merges or approves.",
+            Tool::AdvanceCard => "Move a Card whose Proving passed on to the next phase, when that phase is not a gate (an agent edge). Refused, with the reason, across a gate or an approval, for Proving that has not passed, or for a Card that is blocked, Later or running: moving it past a gate is the founder's.",
             Tool::RunProving => "Run Proving (the project's Checks) on a Card whose Worker finished its build cleanly. Refused, with the reason, for a Card that is not built, already passed, or that Proving stopped for the founder.",
             Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed and what to change. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
@@ -153,7 +168,7 @@ impl Tool {
                 "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}, "reason": {"type": "string", "description": "Why this Card goes before an earlier one in the founder's order. Required only when it does"}},
                 "required": ["card", "brief"]
             }),
-            Tool::RunProving | Tool::DraftPlan | Tool::OpenPullRequest => {
+            Tool::RunProving | Tool::DraftPlan | Tool::OpenPullRequest | Tool::UpdatePullRequest | Tool::AdvanceCard => {
                 json!({"type": "object", "properties": {"card": card}, "required": ["card"]})
             }
             Tool::ResumeWorker => json!({
@@ -279,6 +294,8 @@ impl Engine {
             Some(Tool::StartWorker) => self.start_worker(next, card, &args),
             Some(Tool::DraftPlan) => self.draft_plan(next, card, &args),
             Some(Tool::OpenPullRequest) => self.open_pull_request_tool(next, card, &args),
+            Some(Tool::UpdatePullRequest) => self.update_pull_request_tool(next, card, &args),
+            Some(Tool::AdvanceCard) => self.advance_card_tool(next, card, &args),
             Some(Tool::RunProving) => self.run_proving(next, card, &args),
             Some(Tool::ResumeWorker) => self.resume_worker(next, card, &args),
             Some(Tool::ReportProgress) => self.report_progress(next, card, &args),

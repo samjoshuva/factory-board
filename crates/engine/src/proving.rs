@@ -663,7 +663,12 @@ impl Engine {
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
             // Where the project file does not let the Orchestrator open the pull request, a pass
             // ends here: the card waits as ready to send to review, and that is the founder's call.
-            if run.passed && next.orchestrator.enabled && !prepared.config.autopilot.open_pull_request {
+            let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
+                let to = next.next_dest(c);
+                to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval)
+            });
+            // A next phase that is not a gate is the Orchestrator's to move on (advance_card).
+            if run.passed && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
                 let open = unproved_criteria(&next, card);
                 let text = if open.is_empty() {
                     "Proving passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
