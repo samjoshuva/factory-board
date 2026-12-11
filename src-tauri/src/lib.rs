@@ -155,6 +155,7 @@ pub fn run() {
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,
+            commands::project::open_link,
             commands::github::list_repos,
             commands::github::find_local_clones,
             commands::github::clone_repo,
