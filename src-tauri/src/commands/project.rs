@@ -134,6 +134,38 @@ pub fn open_in_browser(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Open a link on a card (a pull request, an issue, evidence) in the default browser. Web
+/// addresses only: no `file:`, no app schemes. The URL is one argument, never a shell line.
+#[tauri::command(async)]
+pub fn open_link(url: String) -> Result<(), String> {
+    if !is_web_link(&url) {
+        return Err("Only http and https links can be opened.".into());
+    }
+    let status = std::process::Command::new("open").arg(&url).status().map_err(|e| format!("could not open the browser ({e})"))?;
+    if !status.success() {
+        return Err("the browser did not open".into());
+    }
+    Ok(())
+}
+
+fn is_web_link(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::is_web_link;
+
+    #[test]
+    fn only_web_addresses_open() {
+        assert!(is_web_link("https://github.com/o/r/pull/1"));
+        assert!(is_web_link("http://localhost:3000/shot.png"));
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "x-apple.systempreferences:", "-a Calculator", "/Applications"] {
+            assert!(!is_web_link(url), "{url}");
+        }
+    }
+}
+
 #[tauri::command(async)]
 pub fn export_workflow(engine: State<AppEngine>, folder: String, workflow: String) -> Result<String, String> {
     engine.lock().export_workflow(folder.trim(), &workflow).map_err(|e| e.to_string())

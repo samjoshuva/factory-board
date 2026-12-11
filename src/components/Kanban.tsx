@@ -1,18 +1,19 @@
 import { useMemo, useState } from "react";
-import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BuildAsWritten } from "@/components/BuildAsWritten";
+import { ImportHint } from "@/components/SyncRow";
 import { Button } from "@/components/ui/button";
 import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
 import { useBoard } from "@/lib/board";
 import { openCard } from "@/lib/route";
 import { prefetchCardPage } from "@/lib/useCardPage";
 import { useDensity, type Density } from "@/lib/prefs";
-import { useQueue, useUi } from "@/lib/ui";
+import { focusCapture, useQueue, useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 import type { Card, CardKind, KanbanColumn, Status, StepType } from "@/lib/engine";
 
@@ -40,7 +41,7 @@ const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string;
 };
 
 /** `waitingAt` is the 1-based place in the start order of a card waiting for its turn. */
-function KanbanCard({ card, compact, waitingAt }: { card: Card; compact: boolean; waitingAt?: number }) {
+function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: number; compact: boolean; waitingAt?: number }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -57,8 +58,8 @@ function KanbanCard({ card, compact, waitingAt }: { card: Card; compact: boolean
       }}
       className={cn(
         "cursor-grab rounded-md border bg-card text-sm text-card-foreground shadow-card active:cursor-grabbing",
-        attention && "border-l-4 border-status-warning",
-        card.status === "failed" && "border-l-4 border-status-danger",
+        attention && "border-status-warning-border",
+        card.status === "failed" && "border-status-danger-border",
         focusedId === card.id && "ring-2 ring-ring",
       )}
     >
@@ -80,13 +81,13 @@ function KanbanCard({ card, compact, waitingAt }: { card: Card; compact: boolean
           </>
         ) : (
           <>
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <CardNumber id={card.id} />
               <KindChip kind={card.kind} />
               <span className="flex-1" />
-              <Age createdAt={card.created_at} />
+              <Age since={since ?? card.created_at} />
             </span>
-            <span className="line-clamp-2 whitespace-normal">{card.title}</span>
+            <span className="line-clamp-3 whitespace-normal break-words">{card.title}</span>
             <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
               {attention || card.status === "failed" ? <Icon className="!size-3" aria-hidden /> : null}
               {attention || card.status === "failed" ? s.label : <StatusDot status={card.status} />}
@@ -169,32 +170,41 @@ export function Kanban() {
             className="h-8 w-40 pl-8 lg:w-52"
           />
         </div>
-        <Select value={kind} onValueChange={(v) => setKind(v as CardKind | "all")}>
-          <SelectTrigger aria-label="Filter by kind" className="h-8 w-28 lg:w-32">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All kinds</SelectItem>
-            {(Object.keys(KIND_META) as CardKind[]).map((k) => (
-              <SelectItem key={k} value={k}>
-                {KIND_META[k].label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={status} onValueChange={(v) => setStatus(v as Status | "all")}>
-          <SelectTrigger aria-label="Filter by status" className="h-8 w-32 lg:w-36">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            {(Object.keys(STATUS_META) as Status[]).map((s) => (
-              <SelectItem key={s} value={s}>
-                {STATUS_META[s].label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="sm" variant={kind !== "all" || status !== "all" ? "secondary" : "outline"}>
+              <ListFilter aria-hidden /> Filter{kind !== "all" || status !== "all" ? ` (${[kind, status].filter((v) => v !== "all").length})` : ""}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" aria-label="Filter cards" className="flex w-52 flex-col gap-2">
+            <Select value={kind} onValueChange={(v) => setKind(v as CardKind | "all")}>
+              <SelectTrigger aria-label="Filter by kind" className="h-8 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All kinds</SelectItem>
+                {(Object.keys(KIND_META) as CardKind[]).map((k) => (
+                  <SelectItem key={k} value={k}>
+                    {KIND_META[k].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={status} onValueChange={(v) => setStatus(v as Status | "all")}>
+              <SelectTrigger aria-label="Filter by status" className="h-8 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {(Object.keys(STATUS_META) as Status[]).map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {STATUS_META[s].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </PopoverContent>
+        </Popover>
         {filtering && (
           <IconButton
             label="Clear filters"
@@ -208,7 +218,6 @@ export function Kanban() {
           </IconButton>
         )}
         <span className="flex-1" />
-        <BuildAsWritten />
         <span
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs tabular-nums",
@@ -263,8 +272,17 @@ export function Kanban() {
           ))}
           <span className="sr-only">Loading the board. It appears in a moment.</span>
         </div>
+      ) : total === 0 && !filtering ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+          <div className="flex flex-col gap-1">
+            <h2 className="font-medium">No cards yet</h2>
+            <p className="max-w-[45ch] text-sm text-muted-foreground">Capture an idea in one line. It starts in the Inbox, and you promote it when it is worth building.</p>
+          </div>
+          <Button onClick={focusCapture}>Capture an idea</Button>
+          <ImportHint />
+        </div>
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+        <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto p-4">
           {columns.map((col, index) => {
             const kindMeta = KIND[columnKind(col, index === columns.length - 1)];
             const KindIcon = kindMeta.icon;
@@ -284,9 +302,9 @@ export function Kanban() {
                 }}
                 onDrop={(e) => drop(e, index)}
                 className={cn(
-                  "flex shrink-0 flex-col rounded-lg border",
+                  "flex flex-col rounded-lg border",
                   kindMeta.column,
-                  rail ? "w-11 items-center gap-2 py-2" : cn("p-2", compact ? "w-56" : "w-64"),
+                  rail ? "w-11 shrink-0 items-center gap-2 py-2" : cn("min-w-36 flex-1 p-2", compact ? "max-w-56" : "max-w-64"),
                   over === index && "ring-2 ring-ring",
                 )}
               >
@@ -321,7 +339,7 @@ export function Kanban() {
                     ) : (
                       <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
                         {col.cards.map((c) => (
-                          <KanbanCard key={c.id} card={c} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} />
+                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} />
                         ))}
                       </ul>
                     )}

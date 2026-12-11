@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { NoteList, useProof } from "@/components/ProofReview";
 import { useActions } from "@/lib/actions";
 import { isDemo, repos as reposApi, type CardPage, type Criterion } from "@/lib/engine";
 
@@ -27,6 +28,8 @@ export function MergeConfirm({
 }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
+  // Read only while the question is open; rows keep this mounted.
+  const { verdict, loading } = useProof(page, open);
   const pr = page.pull_request;
   if (!pr) return null;
   const tickets = pr.tickets.length;
@@ -37,14 +40,26 @@ export function MergeConfirm({
           <AlertDialogTitle>Merge pull request #{pr.number}?</AlertDialogTitle>
           <AlertDialogDescription>
             This merges {pr.branch} into {pr.base} using the merge method in the project file, and moves #
-            {page.card.id} and {tickets === 1 ? "its ticket" : `its ${tickets} tickets`} to Shipped. The board cannot
+            {page.card.id} and {tickets === 1 ? "its ticket" : `its ${tickets} tickets`} to Done.{pr.draft ? " The pull request is a draft and is marked ready first." : ""} The board cannot
             undo a merge. GitHub branch protection still applies and may refuse it.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {loading ? (
+          <p role="status" className="text-sm text-muted-foreground">Reading the proof.</p>
+        ) : page.carries.length === 0 ? (
+          <p className="text-sm text-status-warning-fg">No tickets are listed on this card, so there is no proof to show.</p>
+        ) : verdict.gaps.length > 0 ? (
+          <div className="max-h-48 overflow-auto rounded-md border border-status-warning-border bg-status-warning-muted p-3">
+            <p className="mb-1 text-sm font-medium text-status-warning-fg">You would merge with these gaps:</p>
+            <NoteList notes={verdict.gaps} />
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">The proof has no gaps.</p>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
           <Button
-            disabled={busy}
+            disabled={busy || loading}
             onClick={async () => {
               setBusy(true);
               const ok = await actions.merge(page.card.id, pr.number);

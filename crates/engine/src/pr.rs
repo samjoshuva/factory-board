@@ -259,7 +259,7 @@ fn render_body(tickets: &[TicketFacts], images: &[(CardId, Vec<(String, String, 
                 CriterionState::Pending | CriterionState::Unproved => {
                     let word = if *state == CriterionState::Pending { "not proved" } else { "unproved" };
                     let approval = if t.approved_unproved.contains(n) {
-                        "approved by the founder to ship unproved"
+                        "approved by the founder to merge unproved"
                     } else {
                         "NOT approved by the founder"
                     };
@@ -420,7 +420,7 @@ impl Engine {
                 .ok_or_else(|| EngineError::Invalid(format!("card #{t} is not on the board")))?;
             if state.stage_of(card) != Stage::Review {
                 return Err(EngineError::Invalid(format!(
-                    "card #{t} is in {}, not in review, and it ships in this pull request. Fix: finish proving it and send it to review first.",
+                    "card #{t} is in {}, not in review, and it is part of this pull request. Fix: finish proving it and send it to review first.",
                     card.phase
                 )));
             }
@@ -464,7 +464,7 @@ impl Engine {
         for t in tickets.iter().filter(|t| **t != lead) {
             let branch = state.runs.get(t).and_then(|r| r.branch.clone()).ok_or_else(|| {
                 EngineError::Invalid(format!(
-                    "card #{t} ships in this pull request but has no branch, so its code cannot be included. Fix: build it first."
+                    "card #{t} is part of this pull request but has no branch, so its code cannot be included. Fix: build it first."
                 ))
             })?;
             self.ports.worktrees.merge_branch(worktree, &branch)?;
@@ -488,7 +488,7 @@ impl Engine {
         Self::require_in_review(next, &tickets)?;
         for t in &tickets {
             if let Some(pr) = pull_request_of(next, *t) {
-                return Err(EngineError::Invalid(format!("card #{t} already ships in pull request #{}", pr.number)));
+                return Err(EngineError::Invalid(format!("card #{t} is already in pull request #{}", pr.number)));
             }
         }
         let run = next.runs.get(&card).filter(|r| r.worktree.is_some() && r.branch.is_some()).ok_or_else(|| {

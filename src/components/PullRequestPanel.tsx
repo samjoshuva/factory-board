@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { GitMerge, GitPullRequestDraft, ShieldAlert } from "lucide-react";
+import { FolderDown, GitMerge, GitPullRequestDraft, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MergeConfirm, NoteDecision } from "@/components/Decisions";
+import { MergeConfirm, NoteDecision, SaveToFolderConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import type { CardPage } from "@/lib/engine";
@@ -28,6 +28,8 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
   const canMerge = card.kind === "review" && stage === "review" && !!pr;
   const gated = page.gated_paths.length > 0;
 
+  // A folder delivery never opens a pull request; it is saved instead, as on the row.
+  if (!pr && stage === "review" && page.save_delivery) return <SaveDeliveryPanel page={page} />;
   if (!pr && !(card.kind === "ticket" && stage === "review")) return null;
   return (
     <section aria-label="Pull request" className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-card">
@@ -78,7 +80,7 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
             id={`changes-${card.id}`}
             label="What should change? New review comments on GitHub are included."
             placeholder="For example: handle the empty list"
-            confirm="Send back to Building"
+            confirm="Request changes"
             onSubmit={async (note) => {
               const ok = await actions.requestChanges(card.id, note);
               if (ok) setChanging(false);
@@ -112,6 +114,59 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
         </div>
       )}
       <MergeConfirm open={confirm} onOpenChange={setConfirm} page={page} />
+    </section>
+  );
+}
+
+function SaveDeliveryPanel({ page }: { page: CardPage }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const gated = page.gated_paths.length > 0 && !page.merge_gate_approved;
+  return (
+    <section aria-label="Delivery" className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-card">
+      <h3 className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
+        <FolderDown className="size-4" aria-hidden />
+        Delivery
+      </h3>
+      <p className="break-words text-sm text-muted-foreground">
+        This card is delivered by saving its files to a folder.
+        {page.save_delivery?.folder ? ` Last chosen: ${page.save_delivery.folder}` : ""}
+      </p>
+      {gated && (
+        <div className="flex flex-col gap-1 text-sm">
+          <p className="flex items-center gap-2 text-status-warning-fg">
+            <ShieldAlert className="size-4" aria-hidden />
+            Touches gated paths: needs your approval before it can be saved.
+          </p>
+          <ul className="break-all font-mono text-xs text-muted-foreground">
+            {page.gated_paths.map((g) => (
+              <li key={g.path}>{g.path}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div>
+        {gated ? (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await actions.approveMergeGate(page.card.id);
+              setBusy(false);
+            }}
+          >
+            Approve gated paths
+          </Button>
+        ) : (
+          <Button size="sm" onClick={() => setOpen(true)}>
+            <FolderDown aria-hidden />
+            Save to folder
+          </Button>
+        )}
+      </div>
+      <SaveToFolderConfirm open={open} onOpenChange={setOpen} page={page} />
     </section>
   );
 }

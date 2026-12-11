@@ -7,7 +7,8 @@ function Toaster({ theme, ...props }: ToasterProps) {
   return (
     <Sonner
       theme={theme}
-      position="bottom-right"
+      // Centred, so it never sits on the row actions and buttons along the right edge.
+      position="bottom-center"
       className="toaster group"
       toastOptions={{
         classNames: {

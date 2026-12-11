@@ -34,9 +34,40 @@ import type {
   SyncStatus,
   TimelineEntry,
   TimelineKind,
+  RunSummary,
 } from "../engine";
 import { createRepos, demoFolderSlug } from "./repos";
-import { pageOf, seedBoard, type Rec } from "./seed";
+import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
+
+/** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
+async function demoShot(name: string): Promise<number[] | null> {
+  if (!name.endsWith(".png")) return null;
+  const dark = name.includes("-dark");
+  const after = name.includes("-after-");
+  const narrow = name.includes("narrow");
+  const canvas = document.createElement("canvas");
+  canvas.width = narrow ? 390 : 1280;
+  canvas.height = narrow ? 700 : 800;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const ink = dark ? "white" : "black";
+  ctx.fillStyle = dark ? "black" : "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = ink;
+  ctx.globalAlpha = 0.08;
+  ctx.fillRect(0, 0, canvas.width, 64);
+  ctx.globalAlpha = 1;
+  ctx.font = "600 28px sans-serif";
+  ctx.fillText("Specs", 32, 120);
+  ctx.font = "22px sans-serif";
+  ctx.fillText(after ? "Nothing to ship yet." : "No data.", 32, 220);
+  if (after) {
+    ctx.fillText("Capture an idea to start.", 32, 256);
+    ctx.fillRect(32, 290, 180, 48);
+  }
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  return blob ? [...new Uint8Array(await blob.arrayBuffer())] : null;
+}
 
 /** What the demo's board logic calls a card's place; the phase names come from the Workflow, a waiting card is "ready". */
 type Place = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
@@ -504,6 +535,19 @@ export function createMock() {
     readyOrder = readyOrder.filter((id) => id !== r.card.id);
     if (at === "ready") readyOrder.push(r.card.id);
   };
+  /** The engine's rule, roughly: no moves while running, no passing the plan gate, merge not move. */
+  const movesOf = (r: Rec) => {
+    if (r.card.status === "running") return [];
+    const places: Place[] = ORDER.filter((p) => p !== "ready");
+    const here = places.indexOf(ph(r.card) === "ready" ? "building" : ph(r.card));
+    return places.flatMap((place, i) => {
+      if (i === here) return [];
+      if (ph(r.card) === "planning" && place === "building" && r.plan?.state !== "approved") return [];
+      if (place === "shipped" && (r.pr || r.savesToFolder)) return [];
+      const skips = here >= 0 && i > here + 1 ? places.slice(here + 1, i).map((p) => nm(p)) : [];
+      return [{ phase: place === "shipped" ? "Done" : nm(place), skips }];
+    });
+  };
   const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting"> & { phase: Place }, over: Partial<Rec> = {}, fixedId?: number): Rec => {
     const id = fixedId ?? nextId++;
     const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec() };
@@ -567,8 +611,10 @@ export function createMock() {
   const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
   /** A docs card in the wait phase: it waits for a file or a person, and no run starts. */
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
+  const sinceMap = (list: Card[]) => Object.fromEntries(list.map((c) => [c.id, sinceOf(get(c.id))]));
   const review = (): MorningReview => {
-    const all = cards();
+    // Specs are rollups, not cards on the board.
+      const all = cards().filter((c) => c.kind !== "spec");
     const taken = new Set<number>();
     const pick = (test: (c: Card) => boolean) => {
       const list = all.filter((c) => !taken.has(c.id) && test(c));
@@ -582,7 +628,7 @@ export function createMock() {
     ready.forEach((c) => taken.add(c.id));
     const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
-    return clone({ needs_you, failed, inbox_ideas, ready, running, in_review });
+    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review });
   };
 
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
@@ -815,6 +861,8 @@ export function createMock() {
       spend: { today: sum(led.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(led) },
       cards: cardsAct,
       runs_per_day,
+      checks_passed: results.filter((c) => c.status === "passed").length,
+      checks_run: results.length,
       check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
       avg_inbox_to_shipped_secs: spans.length === 0 ? null : spans.reduce((n, x) => n + x, 0) / spans.length,
     });
@@ -824,8 +872,13 @@ export function createMock() {
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
       r.card.status = "running";
+      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null };
+      r.run = run;
       log(r, { type: "run_started" }, resume ? "Resumed from the stored session." : "Started a fresh run.");
       setTimeout(() => {
+        // Stopped or restarted since: this run's ending no longer happens.
+        if (r.run !== run) return;
+        r.run = { ...run, state: "completed", discardable: true };
         ledger.push({ card, at: nowSec(), kind: "build", cost: 0.35, turns: 13, secs: 4 });
         log(r, { type: "run_ended" }, "The build finished cleanly.");
         if (folderDemo) {
@@ -872,6 +925,12 @@ export function createMock() {
       const p = get(retro).retro?.proposals.find((x) => x.number === number);
       if (!p) throw new Error(`Proposal ${number} is not on Retro #${retro}`);
       p.state = "rejected";
+      return delay(undefined);
+    },
+    reopenProposal: async (retro, number) => {
+      const p = get(retro).retro?.proposals.find((x) => x.number === number);
+      if (!p || p.state === "proposed" || p.change !== null || p.idea !== null) throw new Error("That decision cannot be taken back");
+      p.state = "proposed";
       return delay(undefined);
     },
     shipRetroChanges: async (retro, repo) => {
@@ -1152,15 +1211,30 @@ export function createMock() {
       place(r, "shipped", "idle");
       return delay([{ type: "saved_to_folder", files }]);
     },
-    proofBytes: async () => delay(null, 10),
+    proofBytes: async (_card, _run, name) => delay(await demoShot(name), 10),
     proofText: async (_card, _run, name) => delay(`$ ${name}\n(demo data: the full log is not stored)`, 10),
     cardPage: async (card) => {
       const r = get(card);
       const page: CardPage = pageOf(r);
+      page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null } : null);
       page.task = taskOf(r.card);
+      page.moves = movesOf(r);
       page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       return delay(clone(page), 110);
+    },
+    stopRun: async (card) => {
+      const r = get(card);
+      if (r.card.status !== "running") return delay(false);
+      const reason = "Stopped. Resume to continue from where it left off.";
+      r.card.status = "idle";
+      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason };
+      log(r, { type: "run_ended" }, `Run ended (Stopped): ${reason}`);
+      return delay(true);
+    },
+    teardownRun: async (card) => {
+      get(card).run = { state: "torn_down", resumable: false, has_worktree: false, discardable: false, reason: null };
+      return delay(undefined);
     },
     decideGate: async (card, _repo, decision: GateDecision) => {
       const r = get(card);
@@ -1381,7 +1455,8 @@ export function createMock() {
     kanban: async (workflow) => {
       const flows = demoWorkflows ? ["software", "docs"] : ["software"];
       const name = workflow && flows.includes(workflow) ? workflow : "software";
-      const all = cards();
+      // Specs are rollups, not cards on the board.
+      const all = cards().filter((c) => c.kind !== "spec");
       const mine = all.filter((c) => conflictCards.has(c.id) || docsCards.has(c.id) === (name === "docs"));
       const conflicts = [...conflictCards].map((card) => ({ card, reason: CONFLICT_REASON }));
       if (name === "docs") {
@@ -1389,6 +1464,7 @@ export function createMock() {
           clone({
             workflow: name,
             workflows: flows,
+            since: sinceMap(mine),
             columns: DOCS_COLUMNS.map((def, i) => ({
               ...def,
               cards: mine.filter((c) => (c.phase === "Done" ? i === DOCS_COLUMNS.length - 1 : c.phase === def.phase)),
@@ -1405,6 +1481,7 @@ export function createMock() {
       const k: Kanban = {
         workflow: name,
         workflows: flows,
+        since: sinceMap(mine),
         columns: defs.map((def, i) => {
           const isBuild = def.place === "building" && def.step !== null;
           const here = mine.filter((c) => (ph(c) === "shipped" ? i === defs.length - 1 : ph(c) !== "ready" && i !== defs.length - 1 && c.phase === def.phase));
@@ -1501,7 +1578,7 @@ export function createMock() {
     captureIdea: async (title) => {
       const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" });
       log(r, { type: "captured" }, `Captured: ${r.card.title}`);
-      return delay(undefined, 150);
+      return delay([{ type: "card_captured", card: { id: r.card.id } }], 150);
     },
     connectRepo: async () => delay(undefined),
     connectFolder: async (folder) => {
@@ -1617,12 +1694,13 @@ export function createMock() {
       ? {
           last_attempt_at: nowSec() - 40,
           last_success_at: nowSec() - 3 * 3600,
-          last_result: { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" },
+          needs_sign_in: true,
+          last_result: { error: "GitHub sign-in is not working. Sign in again, then retry." },
           issues_seen: 54,
           imported_total: 0,
           pending_writes: 2,
         }
-      : { last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
+      : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
   const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter) });
   const pushSync = () => {
     const s = syncSnapshot();
@@ -1645,7 +1723,8 @@ export function createMock() {
       const now = nowSec();
       syncStatus.last_attempt_at = now;
       if (syncFlag === "syncerror") {
-        syncStatus.last_result = { error: "GitHub sign-in is not working. Sign in again, then retry. (HTTP 401: Bad credentials)" };
+        syncStatus.needs_sign_in = true;
+        syncStatus.last_result = { error: "GitHub sign-in is not working. Sign in again, then retry." };
       } else {
         const fresh = remoteIssues.filter((i) => !importedNumbers.has(i.number) && picks(syncFilter, i));
         for (const i of fresh) {

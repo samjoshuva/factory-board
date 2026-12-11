@@ -586,3 +586,20 @@ fn the_retro_block_is_parsed_from_the_agent_text_like_the_plan() {
     assert!(parse_retro("no block here").is_none());
     assert!(parse_retro("```factory-retro\nnot json\n```").is_none());
 }
+
+#[test]
+fn a_rejected_proposal_can_be_taken_back() {
+    let fakes = Fakes::new();
+    seeded(&fakes);
+    script(&fakes, "r", vec![draft("Drop the lint Check", ProposalTarget::Check { name: "lint".into() }, &[1, 4], 2)]);
+    let mut engine = engine_at(&fakes, T0);
+    let retro = run_now(&mut engine);
+    engine.dispatch(Command::RejectProposal { retro, number: 1 }).unwrap();
+
+    engine.dispatch(Command::ReopenProposal { retro, number: 1 }).unwrap();
+
+    assert_eq!(engine.state().retros[&retro].proposals[0].state, ProposalState::Proposed);
+    assert!(engine.state().rejected_proposals.is_empty());
+    assert!(engine.morning_review().needs_you.iter().any(|c| c.id == retro), "it waits for you again");
+    assert!(engine.dispatch(Command::ReopenProposal { retro, number: 1 }).is_err(), "nothing to take back");
+}

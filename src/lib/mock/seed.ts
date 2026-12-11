@@ -15,6 +15,7 @@ import type {
   TimelineEntry,
   TimelineKind,
   WorkflowUpdate,
+  RunSummary,
 } from "../engine";
 
 /** Everything the demo backend keeps about one card. */
@@ -42,6 +43,10 @@ export interface Rec {
   versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
+  /** The issue's text, for the demo. */
+  body?: string;
+  /** The card's agent run, for the demo's resume and restart. */
+  run?: RunSummary | null;
 }
 
 export interface Seed {
@@ -125,6 +130,7 @@ export function seedBoard(now: number): Seed {
   );
   recs.push(
     rec(card(5, "ticket", "planning", "needs_you", "Connect-repo step with a draft preview", ago(6)), {
+      body: "Setting up a project means writing factory.toml by hand, and people stop there.\n\nAdd a Connect step after the welcome screen. The founder types the folder, sees a draft of the file with notes on what was guessed, and nothing is written until they approve.\n\nOut of scope:\n- cloning a repo from the app\n- editing the draft in place",
       parent: 3,
       criteria: [
         crit(1, "The step shows the drafted project file before anything is written"),
@@ -210,6 +216,7 @@ export function seedBoard(now: number): Seed {
   );
   recs.push(
     rec(card(8, "ticket", "building", "needs_you", "Add a rate limit to the webhook endpoint", ago(2, 1)), {
+      body: "One noisy key can slow every other webhook.\n\nLimit each key to 60 requests a minute and answer 429 above that. Say so in the README.",
       parent: 19,
       criteria: [crit(1, "More than 60 requests a minute from one key get a 429"), crit(2, "The limit is documented in the README")],
       plan: {
@@ -327,6 +334,41 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(13, "ticket", "review", "idle", "Empty-state copy for the Specs page", ago(2, 8)), {
       parent: 3,
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 10),
+            checks: [
+              { name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" },
+              { name: "test", command: "pnpm test", status: "passed", log: "", log_tail: "" },
+              { name: "e2e", command: "pnpm e2e", status: "skipped", log: "", log_tail: "No browser is installed on this machine." },
+            ],
+            proofs: [
+              {
+                kind: "ui",
+                name: "specs empty",
+                status: "passed",
+                summary: "Before and after, light and dark at 1280x800 as founder.",
+                files: ["light", "dark"].flatMap((t) => [`proof/13/run-1/ui/specs-empty-before-${t}.png`, `proof/13/run-1/ui/specs-empty-after-${t}.png`]),
+              },
+              {
+                kind: "ui",
+                name: "specs narrow",
+                status: "skipped",
+                summary: "The before screenshot could not be captured on main: the page did not load. Only after images are stored.",
+                files: ["proof/13/run-1/ui/specs-narrow-after-light.png"],
+              },
+            ],
+            checklist: [],
+            passed: true,
+            explanation: null,
+          },
+        ],
+        retries_used: 0,
+        stopped: null,
+        approved_unproved: [],
+      },
       proofFiles: [
         { phase: "Building", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
         { phase: "Building", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },
@@ -368,6 +410,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(17, "ticket", "building", "failed", "Update the proof folder path after the rename", ago(6, 1)), {
       parent: 19,
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found." },
       criteria: [crit(1, "Proof is written under proof/<card>/run-<n>/")],
       plan: {
         summary: "Move the proof root constant and migrate existing folders.",
@@ -380,13 +423,14 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(6, 1), { type: "captured" }, "Captured: Update the proof folder path after the rename"),
         entry(ago(2, 3), { type: "run_started" }, "Building started in worktree card-17."),
-        entry(ago(2, 2), { type: "run_cap_reached" }, "The run reached its turn cap before finishing. Nothing was merged."),
+        entry(ago(2, 2), { type: "run_ended" }, "The agent failed: the test command was not found."),
       ],
     }),
   );
 
   recs.push(
     rec(card(20, "ticket", "building", "failed", "Cache the board snapshot between refreshes", ago(3, 6)), {
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The app closed while this ran; resume or retry." },
       criteria: [crit(1, "A refresh with no changes does not rebuild the snapshot")],
       plan: {
         summary: "Keep the last snapshot keyed by the board version and reuse it when the version is unchanged.",
@@ -418,9 +462,9 @@ export function seedBoard(now: number): Seed {
     at: ago(16),
     repo: "/Users/demo/factory-demo",
     report:
-      "Fourteen cards shipped in the fortnight. Two needed a second proving run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
+      "Fourteen cards reached Done in the fortnight. Two needed a second Proving run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
     numbers: [
-      { label: "Shipped", value: "14" },
+      { label: "Done", value: "14" },
       { label: "Reworked", value: "2" },
       { label: "Failed runs", value: "1" },
       { label: "Median age in Review", value: "1.4 days" },
@@ -458,9 +502,9 @@ export function seedBoard(now: number): Seed {
     at: ago(0, 3),
     repo: "/Users/demo/factory-demo",
     report:
-      "Eleven cards shipped, three failed a run and one was stopped by a gate. Most cost came from two tickets that asked the agent to touch migrations without a plan note. Rework is down against the last Retro.",
+      "Eleven cards reached Done, three failed a run and one was stopped by a gate. Most cost came from two tickets that asked the agent to touch migrations without a plan note. Rework is down against the last Retro.",
     numbers: [
-      { label: "Shipped", value: "11" },
+      { label: "Done", value: "11" },
       { label: "Reworked", value: "3" },
       { label: "Failed runs", value: "3" },
       { label: "Gate stops", value: "1" },
@@ -544,9 +588,17 @@ export function seedBoard(now: number): Seed {
 }
 
 /** The shape a card page needs, built from one record. */
+/** The demo's stand-in for when a card entered its status: its latest timeline entry. */
+export const sinceOf = (r: Rec) => r.timeline.reduce((at, e) => (e.kind.type === "comment" ? at : Math.max(at, e.at)), 0) || r.card.created_at;
+
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
+    since: sinceOf(r),
+    // The demo board fills these in; it knows the phases.
+    moves: [],
+    body: r.body ?? "",
+    issue_url: r.card.id > 0 && r.card.kind !== "review" ? `https://github.com/acme/factory-demo/issues/${r.card.id}` : null,
     criteria: r.criteria,
     timeline: r.timeline,
     pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),
@@ -555,6 +607,7 @@ export function pageOf(r: Rec): CardPage {
     gated_paths: r.gated,
     plan: r.plan,
     proving: r.proving,
+    run: r.run ?? null,
     pull_request: r.pr,
     merge_gate_approved: r.gated.length === 0 || r.gateApproved,
     retro: r.retro,

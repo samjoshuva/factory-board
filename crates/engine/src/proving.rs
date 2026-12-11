@@ -269,7 +269,7 @@ impl PreparedProving {
         }
         (state.commits_ahead == 0).then(|| {
             format!(
-                "The branch has no commits beyond {}, so there is nothing to ship. Make the change and commit it.",
+                "The branch has no commits beyond {}, so there is nothing to deliver. Make the change and commit it.",
                 self.config.repo.base_branch
             )
         })
@@ -587,7 +587,7 @@ impl Engine {
                 if report.nothing_to_run {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to factory.toml, then run proving again."
+                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to factory.toml, then run Proving again."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -595,7 +595,7 @@ impl Engine {
                 } else if let Some(check) = &report.could_not_start {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run proving again. Last failure: {why}"
+                        "Stopped without a retry: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run Proving again. Last failure: {why}"
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -604,7 +604,7 @@ impl Engine {
                     let base = &prepared.config.repo.base_branch;
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run proving again. If this card is meant to fix that Check, move it back to {back_name}."
+                        "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run Proving again. If this card is meant to fix that Check, move it back to {back_name}."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -623,7 +623,7 @@ impl Engine {
                 } else {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped: proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in factory.toml, or run proving again.",
+                        "Stopped: Proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in factory.toml, or run Proving again.",
                         record.runs.len()
                     );
                     record.stopped = Some(stopped.clone());

@@ -138,6 +138,14 @@ function ProposalRow({
           Captured as Idea <CardLink id={p.idea} onOpenCard={onOpenCard} />
         </p>
       )}
+      {p.state !== "proposed" && p.change === null && p.idea === null && (
+        <p className="flex flex-wrap items-center gap-2 pl-5 text-xs text-muted-foreground">
+          {p.state === "rejected" ? "It will not be proposed again." : "Not made yet."}
+          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Undo the decision on proposal ${rank}`} onClick={() => onDecide(() => actions.reopenProposal(retro, p.number))}>
+            Undo
+          </Button>
+        </p>
+      )}
       {p.state === "proposed" && (
         <div className="flex gap-2 pl-5">
           <Button size="sm" disabled={busy} onClick={() => onDecide(() => actions.approveProposal(retro, p.number))}>
@@ -243,7 +251,7 @@ export function RetroPanel({ page, onOpenCard }: { page: CardPage; onOpenCard: (
       {projects.map((project) => (
         <div key={project} className="flex flex-wrap items-center gap-2 border-t pt-3">
           <Button size="sm" disabled={busy} onClick={() => void decide(() => actions.shipRetro(card.id, project))}>
-            Ship approved changes
+            Make approved changes
           </Button>
           <span className="text-sm text-muted-foreground">
             One pull request for {project}. An agent makes the changes in a worktree, then the card goes through Proving

@@ -105,7 +105,7 @@ export function ConnectRepo() {
 
   return (
     <Dialog open={connectOpen} onOpenChange={setConnectOpen}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto [&_li]:max-w-[68ch] [&_p]:max-w-[68ch]">
         <DialogHeader>
           <DialogTitle>Connect a repo</DialogTitle>
           <DialogDescription>
@@ -139,7 +139,7 @@ export function ConnectRepo() {
         {showPicker && (
           <section aria-labelledby="repo-step" className="flex flex-col gap-3">
             <h3 id="repo-step" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-              Step 2 · Choose a repo
+              Repo
             </h3>
             {selected ? (
               <div className="flex items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">

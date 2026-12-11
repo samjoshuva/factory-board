@@ -100,6 +100,12 @@ pub fn decide_gate(
     Ok(())
 }
 
+/// Delete a card's worktree and private database, so a build can start again from the plan.
+#[tauri::command(async)]
+pub fn teardown_run(engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
+    engine.lock().dispatch(Command::TeardownRun { card, repo }).map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Stop a running card's agent cleanly. It can be resumed from its stored session.
 #[tauri::command]
 pub fn stop_run(runner: State<Arc<ClaudeRunner>>, card: u64) -> bool {

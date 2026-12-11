@@ -16,10 +16,10 @@
   --secondary: #f0efed;
   --secondary-foreground: #1a1a1a;
   --muted: #f1f0ee;
-  --muted-foreground: #74716c;
+  --muted-foreground: #66635e;
   --accent: #e8e7e4;
   --accent-foreground: #1a1a1a;
-  --destructive: #d9431e;
+  --destructive: #c93b18;
   --destructive-foreground: #ffffff;
   /* Stamp — oxblood. Used ONLY for document-state Stamps (Sent, Accepted,
      Signed, Won). Never a button fill or a link. */

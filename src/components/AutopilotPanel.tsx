@@ -1,5 +1,6 @@
-import { Bot } from "lucide-react";
+import { Bot, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -7,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { CardNumber, ErrorState } from "@/components/card-bits";
 import { agoOf } from "@/lib/age";
 import { useAutopilot } from "@/lib/autopilot";
+import { usePref } from "@/lib/prefs";
 import { openCard } from "@/lib/route";
 import type { AutopilotHeld } from "@/lib/engine";
 
@@ -66,6 +68,7 @@ function CardLine({ item, tail }: { item: AutopilotHeld; tail?: string }) {
 /** What autopilot did lately, what waits on the founder, and what it left alone and why. */
 export function AutopilotTray() {
   const { status, error, reload } = useAutopilot();
+  const [note, setNote] = usePref<"shown" | "hidden">("factory-board.autopilot-note", "shown", ["shown", "hidden"]);
   if (error && !status) return <ErrorState message={`${error}. Nothing was changed; try again.`} onRetry={() => void reload()} />;
   if (!status) {
     return (
@@ -77,6 +80,7 @@ export function AutopilotTray() {
   }
   const recent = [...status.did].sort((a, b) => b.at - a.at);
   const quiet = !status.enabled && recent.length === 0;
+  if (quiet && note === "hidden") return null;
   if (quiet) {
     return (
       <div className="flex items-start gap-3 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground">
@@ -84,6 +88,9 @@ export function AutopilotTray() {
         <p>
           Autopilot is off. Turn it on to let the board build Ready cards, prove finished builds and draft plans while you are away. It stops at every decision that is yours.
         </p>
+        <IconButton dense label="Dismiss" accessibleName="Dismiss the Autopilot note" className="ml-auto" onClick={() => setNote("hidden")}>
+          <X />
+        </IconButton>
       </div>
     );
   }
@@ -91,7 +98,7 @@ export function AutopilotTray() {
   return (
     <Tray aria-label="Autopilot">
       <TrayHeader>
-        <span>Autopilot {status.enabled ? "is on" : "is off"}</span>
+        <h2>Autopilot {status.enabled ? "is on" : "is off"}</h2>
         <span>{status.last_tick_at ? `Last pass ${agoOf(status.last_tick_at)}` : status.enabled ? "First pass soon" : ""}</span>
       </TrayHeader>
       <Card className="grid divide-y overflow-hidden md:grid-cols-3 md:divide-x md:divide-y-0">

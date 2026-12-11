@@ -196,7 +196,7 @@ fn the_body_has_six_fixed_sections_in_order() {
     assert!(body.contains("**morning-review** (UI): passed. Before and after of the review screen"));
     assert!(body.contains("![morning-review (before.png)](https://github.com/user-attachments/assets/ticket-7-ui-before.png)"), "{body}");
     assert!(body.contains("https://github.com/user-attachments/assets/ticket-8-ui-after.png"));
-    // Gates: nothing gated here, but the founder's approval to ship unproved is recorded.
+    // Gates: nothing gated here, but the founder's approval to merge unproved is recorded.
     assert!(body.contains("PR ready for review: the founder approved unproved criteria 2"));
     // Earlier runs: the section is always there and collapsed.
     assert!(body.contains("<details>\n<summary>Earlier runs (0)</summary>"));
@@ -216,7 +216,7 @@ fn an_unproved_criterion_is_bold_with_the_founders_approval_recorded() {
         "- [x] 1. Export writes a file (proved; evidence: `proof/card-7/run-1/ui/after.png`)"
     ), "{tickets_section}");
     assert!(tickets_section.contains(
-        "- [ ] **2. Export is listed on the page (not proved; approved by the founder to ship unproved)**"
+        "- [ ] **2. Export is listed on the page (not proved; approved by the founder to merge unproved)**"
     ), "{tickets_section}");
     // The proved criterion of the other Ticket is not bold.
     assert!(tickets_section.contains("- [x] 1. Import reads a file (proved;"));

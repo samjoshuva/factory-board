@@ -110,6 +110,9 @@ pub struct SpecProgress {
     pub title: String,
     pub shipped: usize,
     pub total: usize,
+    /// The Spec's Tickets, in board order.
+    #[serde(default)]
+    pub children: Vec<Card>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +139,10 @@ pub struct BoardState {
     #[serde(default)]
     pub version: u32,
     pub cards: Vec<Card>,
+    /// When each card entered its current phase and status, so waiting is not read as card age.
+    /// Absent for a card unchanged since before this was kept.
+    #[serde(default)]
+    pub since: std::collections::BTreeMap<CardId, u64>,
     /// Each card's Workflow and its phase in it, by name and step type. Derived from the card
     /// and `workflows` on every save; the Workflow a card follows is kept here once it leaves
     /// the Inbox. Boards saved before version 2 are read through it, see `placement.rs`.
@@ -669,6 +676,9 @@ pub struct KanbanColumn {
 /// The Kanban view: Inbox, the Workflow's phases and Done, in order, and how many cards need the founder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kanban {
+    /// When each card entered its current phase and status.
+    #[serde(default)]
+    pub since: std::collections::BTreeMap<CardId, u64>,
     /// The Workflow these columns belong to.
     #[serde(default)]
     pub workflow: String,
@@ -707,6 +717,18 @@ pub struct CardPage {
     pub gated_paths: Vec<GatedPath>,
     /// The card's plan, once one has been drafted.
     pub plan: Option<Plan>,
+    /// When the card entered its current phase and status.
+    #[serde(default)]
+    pub since: u64,
+    /// The phases you can move the card to now.
+    #[serde(default)]
+    pub moves: Vec<MoveOption>,
+    /// The issue's text as the board holds it; empty when the card has no issue yet.
+    #[serde(default)]
+    pub body: String,
+    /// The card's issue on GitHub, once it has one.
+    #[serde(default)]
+    pub issue_url: Option<String>,
     /// Where the card's own agent run stands, once it has had one.
     #[serde(default)]
     pub run: Option<RunSummary>,
@@ -746,6 +768,14 @@ pub struct CardPage {
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
+}
+
+/// A phase the card can be moved to, and what the move passes over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveOption {
+    pub phase: Phase,
+    /// Phases between here and there that the card would not go through.
+    pub skips: Vec<String>,
 }
 
 /// What the card offers after a run: whether it can be resumed or its worktree thrown away.
@@ -912,6 +942,9 @@ pub struct ConfigDraft {
 /// cards and cards that are idle outside Inbox and Ready are not in the queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MorningReview {
+    /// When each listed card entered its current phase and status.
+    #[serde(default)]
+    pub since: std::collections::BTreeMap<CardId, u64>,
     pub needs_you: Vec<Card>,
     pub failed: Vec<Card>,
     pub inbox_ideas: Vec<Card>,
@@ -1218,6 +1251,8 @@ pub enum Command {
     ApproveProposal { retro: CardId, number: u32 },
     /// Reject one proposal of a Retro. It is remembered and not proposed again.
     RejectProposal { retro: CardId, number: u32 },
+    /// Take back a decision on a proposal, while nothing has been made from it.
+    ReopenProposal { retro: CardId, number: u32 },
     /// Ship the approved proposals for one project: one card carries the change, an agent run
     /// in a worktree makes it, then it goes through Proving and one pull request like any card.
     ShipApprovedProposals { retro: CardId, repo: String },

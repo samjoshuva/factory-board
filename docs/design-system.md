@@ -28,11 +28,11 @@ Defined once in `tokens.css` (hex values; the preset's `withAlpha` keeps `/opaci
 | `--muted` / `--secondary` | `#f1f0ee` / `#f0efed` | `#181818` / `#222222` | Tray fill, quiet fills |
 | `--accent` | `#e8e7e4` | `#262626` | hover fills, active pill tab |
 | `--foreground` | `#1a1a1a` | `#ededed` | text |
-| `--muted-foreground` | `#74716c` | `#8f8f8f` | secondary text, mono labels |
+| `--muted-foreground` | `#66635e` | `#8f8f8f` | secondary text, mono labels |
 | `--primary` | `#1a1a1a`, text `#ffffff` | `#f5f5f5`, text `#111111` | primary buttons (they invert in dark), active marks |
 | `--border` / `--input` | `#e5e4e1` / `#dedcd8` | `#2a2a2a` / `#303030` | hairlines |
 | `--ring` / `--link` | foreground | foreground | focus ring; links (underline, not a new hue) |
-| `--destructive` | `#d9431e` | `#ff6b4a` (coral) | destructive buttons, unread badges |
+| `--destructive` | `#c93b18` | `#ff6b4a` (coral) | destructive buttons, unread badges |
 | `--stamp` | `#7a1f2b` | `#e08a93` | **Stamps only** |
 | `--radius` | `0.875rem` | | cards and panels; inputs and buttons one step smaller |
 | `--shadow-card` (`shadow-card`) | hairline lift | `0 1px 2px` black | `Card`, tables, rails, white outline buttons and the floating panel. Never stack it on a card inside a card. |

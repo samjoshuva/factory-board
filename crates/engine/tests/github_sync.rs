@@ -93,6 +93,29 @@ fn an_issue_labelled_inbox_becomes_an_idea_and_the_label_is_removed() {
 }
 
 #[test]
+fn a_card_page_carries_its_issue_text_and_link() {
+    let (fakes, mut engine) = connected();
+    let n = fakes.github.file_issue("From my phone", "The header wraps on a narrow screen.", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+
+    let page = engine.card_page(n).unwrap();
+
+    assert_eq!(page.body, "The header wraps on a narrow screen.");
+    assert_eq!(page.issue_url.as_deref(), Some(format!("https://github.com/{REPO}/issues/{n}").as_str()));
+}
+
+#[test]
+fn a_card_without_an_issue_has_no_text_and_no_link() {
+    let mut engine = Engine::new(Fakes::new().ports(1)).unwrap();
+    engine.dispatch(Command::CaptureIdea { title: "Dark mode".into() }).unwrap();
+    let id = engine.state().cards[0].id;
+
+    let page = engine.card_page(id).unwrap();
+
+    assert_eq!((page.body.as_str(), page.issue_url), ("", None));
+}
+
+#[test]
 fn issues_without_the_inbox_label_are_not_imported() {
     let (fakes, mut engine) = connected();
     fakes.github.file_issue("Not an idea", "", &["bug"]);
@@ -300,4 +323,22 @@ fn closing_an_issue_on_github_moves_its_card_to_done_and_reopening_brings_it_bac
     fakes.github.set_issue_state(id, IssueState::Open);
     engine.dispatch(Command::Sync).unwrap();
     assert_eq!(phase(&engine), Phase::inbox());
+}
+
+#[test]
+fn waiting_is_counted_from_the_last_change_not_from_when_the_card_was_made() {
+    let (fakes, mut engine) = connected();
+    engine.dispatch(Command::CaptureIdea { title: "Dark mode".into() }).unwrap();
+    let id = engine.state().cards[0].id;
+
+    // The clock is fixed per start, so "later" is the same board started later.
+    let mut later = Engine::new(fakes.ports(500_000)).unwrap();
+    later.dispatch(Command::PromoteToTicket { card: id, criteria: vec!["It is dark".into()] }).unwrap();
+    assert_eq!(later.card_page(id).unwrap().since, 500_000);
+    assert_eq!(later.kanban().since[&id], 500_000);
+
+    // A change that is not to its phase or status does not reset the wait.
+    let mut latest = Engine::new(fakes.ports(900_000)).unwrap();
+    latest.dispatch(Command::AddComment { card: id, text: "Soon".into() }).unwrap();
+    assert_eq!(latest.card_page(id).unwrap().since, 500_000);
 }

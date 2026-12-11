@@ -445,6 +445,10 @@ pub trait Store: Send + Sync {
 /// Time source, so tests are deterministic.
 pub trait Clock: Send + Sync {
     fn now_unix(&self) -> u64;
+    /// Seconds the founder's clock is ahead of UTC, so a day is their day.
+    fn utc_offset_secs(&self) -> i64 {
+        0
+    }
 }
 
 /// Where proof is kept: locally, per card and per run (a Proving attempt), outside the project

@@ -25,20 +25,20 @@ interface Band {
   /** Summary clause, e.g. "need you". */
   clause: (n: number) => string;
   dot: string;
-  footer?: (cards: CardData[]) => string;
+  footer?: (cards: CardData[], since: Record<number, number>) => string;
 }
 
-const oldest = (cards: CardData[]) => {
-  const first = [...cards].sort((a, b) => a.created_at - b.created_at)[0];
-  return first ? ageOf(first.created_at).label : "";
+const oldest = (cards: CardData[], since: Record<number, number>) => {
+  const times = cards.map((c) => since[c.id] ?? c.created_at);
+  return times.length > 0 ? ageOf(Math.min(...times)).label : "";
 };
 
 const BANDS: Band[] = [
-  { key: "needs_you", label: "Needs you", empty: "Nothing is waiting on you.", clause: (n) => `${n} ${n === 1 ? "needs" : "need"} you`, dot: "bg-status-warning", footer: (c) => `Oldest waiting ${oldest(c)}` },
-  { key: "failed", label: "Failed", empty: "Nothing has failed.", clause: (n) => `${n} failed`, dot: "bg-status-danger", footer: (c) => `Oldest ${oldest(c)}` },
-  { key: "inbox_ideas", label: "Inbox ideas", empty: "No ideas in the inbox.", clause: (n) => `${n} ${n === 1 ? "idea" : "ideas"}`, dot: "bg-muted-foreground", footer: (c) => `Oldest ${oldest(c)}` },
+  { key: "needs_you", label: "Needs you", empty: "Nothing is waiting on you.", clause: (n) => `${n} ${n === 1 ? "needs" : "need"} you`, dot: "bg-status-warning", footer: (c, since) => `Oldest waiting ${oldest(c, since)}` },
+  { key: "failed", label: "Failed", empty: "Nothing has failed.", clause: (n) => `${n} failed`, dot: "bg-status-danger", footer: (c, since) => `Oldest ${oldest(c, since)}` },
+  { key: "inbox_ideas", label: "Inbox ideas", empty: "No ideas in the inbox.", clause: (n) => `${n} ${n === 1 ? "idea" : "ideas"}`, dot: "bg-muted-foreground", footer: (c, since) => `Oldest ${oldest(c, since)}` },
   { key: "ready", label: "Ready", empty: "Nothing is ready to build.", clause: (n) => `${n} ready`, dot: "bg-muted-foreground", footer: () => "Top card builds first. Drag rows or use the arrows" },
-  { key: "in_review", label: "In review", empty: "Nothing is waiting for review.", clause: (n) => `${n} in review`, dot: "bg-muted-foreground", footer: (c) => `Oldest ${oldest(c)}` },
+  { key: "in_review", label: "In review", empty: "Nothing is waiting for review.", clause: (n) => `${n} in review`, dot: "bg-muted-foreground", footer: (c, since) => `Oldest ${oldest(c, since)}` },
   { key: "running", label: "Running", empty: "Nothing is running.", clause: (n) => `${n} running`, dot: "bg-status-info", footer: () => "Live progress is in Run activity" },
 ];
 
@@ -101,7 +101,7 @@ export function MorningReview() {
                 <Button
                   variant="link"
                   onClick={() => jump(band)}
-                  className="h-auto gap-1.5 p-0 align-baseline text-sm font-normal text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+                  className="h-auto min-h-6 gap-1.5 p-0 align-baseline text-sm font-normal text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
                 >
                   <span className={cn("size-2 rounded-full", band.dot)} aria-hidden />
                   {band.clause(n)}
@@ -112,7 +112,6 @@ export function MorningReview() {
             ))
           )}
         </div>
-        <BuildAsWritten />
         <AutopilotSwitch />
         <CaptureBox className="w-full sm:w-72" />
         <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
@@ -149,8 +148,9 @@ export function MorningReview() {
               if (cards.length === 0) {
                 return (
                   <div key={band.key} id={`band-${band.key}`} className="flex items-center gap-3 px-3 text-sm text-muted-foreground">
-                    <span className="w-24 font-mono text-xs uppercase tracking-widest">{band.label}</span>
+                    <h2 className="w-24 font-mono text-xs uppercase tracking-widest">{band.label}</h2>
                     <span>{band.empty}</span>
+                    {band.key === "ready" && <BuildAsWritten />}
                   </div>
                 );
               }
@@ -158,8 +158,9 @@ export function MorningReview() {
               return (
                 <Tray key={band.key} id={`band-${band.key}`} className="scroll-mt-4">
                   <TrayHeader>
-                    <span>{band.label}</span>
+                    <h2>{band.label}</h2>
                     <span className="flex items-center gap-3">
+                      {isReady && <BuildAsWritten />}
                       {isReady && (
                         <Button size="sm" variant="outline" className="h-7 font-sans normal-case tracking-normal" onClick={() => void actions.runBuilder()}>
                           <Hammer /> Run builder
@@ -174,6 +175,7 @@ export function MorningReview() {
                         <ReviewRow
                           key={c.id}
                           card={c}
+                          since={review.since[c.id]}
                           band={band.key}
                           ready={
                             isReady
@@ -213,7 +215,7 @@ export function MorningReview() {
                       ))}
                     </ul>
                   </Card>
-                  {band.footer && <TrayFooter>{band.footer(cards)}</TrayFooter>}
+                  {band.footer && <TrayFooter>{band.footer(cards, review.since)}</TrayFooter>}
                 </Tray>
               );
             })}

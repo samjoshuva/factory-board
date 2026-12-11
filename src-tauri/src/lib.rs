@@ -155,6 +155,7 @@ pub fn run() {
             commands::project::default_clone_parent,
             commands::project::choose_folder,
             commands::project::open_in_browser,
+            commands::project::open_link,
             commands::github::list_repos,
             commands::github::find_local_clones,
             commands::github::clone_repo,
@@ -173,6 +174,7 @@ pub fn run() {
             commands::runs::run_builder,
             commands::runs::decide_gate,
             commands::runs::stop_run,
+            commands::runs::teardown_run,
             autopilot::set_autopilot,
             autopilot::autopilot_status,
             sync::sync_status,
@@ -193,6 +195,22 @@ impl factory_board_engine::ports::Clock for SystemClock {
             .map(|d| d.as_secs())
             .unwrap_or(0)
     }
+
+    fn utc_offset_secs(&self) -> i64 {
+        std::process::Command::new("date")
+            .arg("+%z")
+            .output()
+            .ok()
+            .and_then(|o| parse_offset(String::from_utf8_lossy(&o.stdout).trim()))
+            .unwrap_or(0)
+    }
+}
+
+/// `+0530` as seconds.
+fn parse_offset(z: &str) -> Option<i64> {
+    let n: i64 = z.get(1..)?.parse().ok()?;
+    let secs = (n / 100) * 3600 + (n % 100) * 60;
+    Some(if z.starts_with('-') { -secs } else { secs })
 }
 
 #[cfg(test)]

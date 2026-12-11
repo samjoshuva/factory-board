@@ -8,7 +8,7 @@ import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import type { CardPage as Page, ProofKind } from "@/lib/engine";
 
-const PROOF_LABEL: Record<ProofKind, string> = {
+export const PROOF_LABEL: Record<ProofKind, string> = {
   ui: "UI",
   performance: "Performance",
   behaviour_or_data: "Behaviour or data",
@@ -71,7 +71,7 @@ export function PlanPanel({ page }: { page: Page }) {
             )}
           >
             {plan.state === "proposed" && <Hand className="size-3" aria-hidden />}
-            {plan.state === "proposed" ? "Waiting for you" : plan.state === "approved" ? "Approved" : "Sent back"}
+            {plan.state === "proposed" ? "Waiting for you" : plan.state === "approved" ? "Approved" : "Denied"}
           </Badge>
         )}
       </div>
@@ -124,8 +124,8 @@ export function PlanPanel({ page }: { page: Page }) {
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Pull request grouping</h4>
               <p className="text-sm">
                 {others.length === 0
-                  ? "Ships in its own pull request."
-                  : `Ships in one pull request with ${others.map((id) => `#${id}`).join(", ")}.`}
+                  ? "Gets its own pull request."
+                  : `Shares one pull request with ${others.map((id) => `#${id}`).join(", ")}.`}
               </p>
             </div>
           </div>
@@ -162,9 +162,9 @@ export function PlanPanel({ page }: { page: Page }) {
           {denying && (
             <NoteDecision
               id={`plan-deny-${card.id}`}
-              label="Send it back with a note"
+              label="Why deny this plan?"
               placeholder="For example: split the migration into its own ticket"
-              confirm="Deny plan"
+              confirm="Deny"
               onSubmit={async (note) => {
                 const ok = await actions.denyPlan(card.id, note);
                 if (ok) setDenying(false);
@@ -207,7 +207,7 @@ export function PlanPanel({ page }: { page: Page }) {
               </Button>
             ))}
             <Button size="sm" variant={waiting ? "outline" : "default"} disabled={busy} onClick={() => void run(() => actions.approveAsWritten(card.id, asWritten))}>
-              Build as written
+              {asWritten.length === 0 ? "Build as written, no Proof" : "Build as written"}
             </Button>
           </div>
         </div>

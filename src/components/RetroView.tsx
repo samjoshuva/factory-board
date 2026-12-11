@@ -52,7 +52,7 @@ export function RetroView() {
           <div className="mx-auto flex max-w-[1200px] flex-col gap-6 lg:flex-row">
             <Tray className="shrink-0 lg:w-64 lg:self-start">
               <TrayHeader>
-                <span>History</span>
+                <h2>History</h2>
                 <span>{retros.length}</span>
               </TrayHeader>
               <ul className="flex flex-col gap-1 rounded-lg border bg-card p-1 max-lg:flex-row max-lg:flex-wrap" aria-label="Retro history">

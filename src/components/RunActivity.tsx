@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Missing } from "@/components/ActivityView";
+import { StopRunButton } from "@/components/RunRecovery";
 import { CardNumber } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";
 import { spanOf, usd } from "@/lib/age";
@@ -19,6 +20,7 @@ const clock = (at: number) => new Date(at * 1000).toLocaleTimeString(undefined, 
 
 function RunItem({ card, running, spent }: { card: Card; running: RunningCard | undefined; spent: CardActivity | undefined }) {
   const { page } = useCardPage(card.id, { pollMs: 4000 });
+  const stage = useBoard().stage(card);
   const lines: TimelineEntry[] = page ? page.timeline.filter((e) => RUN_KINDS.has(e.kind.type)) : [];
   const shown = lines.slice(-4);
   const startedAt = running?.started_at ?? [...lines].reverse().find((e) => e.kind.type === "run_started")?.at ?? null;
@@ -52,17 +54,20 @@ function RunItem({ card, running, spent }: { card: Card; running: RunningCard | 
           ))}
         </ol>
       )}
-      <p className="font-mono text-xs tabular-nums text-muted-foreground">
-        {spent ? `${usd(spent.cost_usd)} · ${spent.turns} turns on finished runs` : "No finished runs on this card yet"}
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-mono text-xs tabular-nums text-muted-foreground">
+          {spent ? `${usd(spent.cost_usd)} · ${spent.turns} turns on finished runs` : "No finished runs on this card yet"}
+        </p>
+        {stage === "building" && <StopRunButton cardId={card.id} />}
+      </div>
     </li>
   );
 }
 
 /**
  * Run activity: the cards running now, each with the last lines of its run record and what its
- * finished runs cost, from the engine's activity figures. The engine has no per-run turn cap to
- * show, and no stop command in the UI, so there is no cap or Stop button.
+ * finished runs cost, from the engine's activity figures. A build can be stopped here; the engine
+ * has no per-run turn cap to show.
  */
 export function RunActivity() {
   const { cards, kanban } = useBoard();
@@ -72,7 +77,7 @@ export function RunActivity() {
   const running = cards.filter((c) => c.status === "running");
   const ready = kanban?.columns.reduce((n, c) => n + c.waiting.length, 0) ?? 0;
   return (
-    <aside aria-label="Run activity" className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl border bg-background shadow-card md:flex">
+    <aside aria-label="Run activity" className="fixed inset-y-2 right-2 z-40 flex w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border bg-background shadow-lg min-[1200px]:static min-[1200px]:shrink-0 min-[1200px]:shadow-card">
       <header className="flex items-center gap-2 border-b px-4 py-3">
         <h2 className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Run activity</h2>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">{running.length}</span>
@@ -104,7 +109,7 @@ export function RunActivity() {
       <footer className="flex items-center gap-2 border-t px-4 py-2 font-mono text-xs tabular-nums text-muted-foreground">
         {data ? (
           <>
-            <span>Today {usd(data.spend.today)}</span>
+            <span>Finished today {usd(data.spend.today)}</span>
             <span aria-hidden>·</span>
             <span>Week {usd(data.spend.this_week)}</span>
           </>

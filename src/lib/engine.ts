@@ -13,11 +13,8 @@ export interface SpecProgress {
   title: string;
   shipped: number;
   total: number;
-  /**
-   * The Spec's child tickets. Optional: the engine reports progress only, so this is filled by the
-   * demo backend and shown when present; otherwise the row offers a link to the board.
-   */
-  children?: Card[];
+  /** The Spec's Tickets, in board order. */
+  children: Card[];
 }
 
 export interface Card {
@@ -32,6 +29,8 @@ export interface Card {
 }
 
 export interface MorningReview {
+  /** When each listed card entered its current phase and status. */
+  since: Record<number, number>;
   needs_you: Card[];
   failed: Card[];
   inbox_ideas: Card[];
@@ -42,7 +41,7 @@ export interface MorningReview {
 
 export type Mover = "founder" | "agent";
 
-type EngineEvent = { type: string; reason?: string };
+type EngineEvent = { type: string; reason?: string; card?: { id: number } };
 
 /** The engine answers a refused move with an event, not an error: say why in plain words. */
 function refusal(events: EngineEvent[]): void {
@@ -76,6 +75,8 @@ export interface LabelConflict {
 }
 
 export interface Kanban {
+  /** When each card entered its current phase and status. */
+  since: Record<number, number>;
   /** The Workflow these columns belong to. */
   workflow: string;
   /** Every Workflow the project has, the default first. */
@@ -465,8 +466,29 @@ export interface RetroRecord {
   }[];
 }
 
+export interface MoveOption {
+  phase: Phase;
+  skips: string[];
+}
+
+/** Where a card's own agent run stands, and what can be done with it. */
+export interface RunSummary {
+  state: "running" | "completed" | "stopped" | "cap_reached" | "failed" | "torn_down" | "needs_approval";
+  resumable: boolean;
+  has_worktree: boolean;
+  discardable: boolean;
+  reason: string | null;
+}
+
 export interface CardPage {
   card: Card;
+  /** When the card entered its current phase and status. */
+  since: number;
+  /** The phases you can move the card to now, each with the phases the move passes over. */
+  moves: MoveOption[];
+  /** The issue's text; empty when the card has no issue yet. */
+  body: string;
+  issue_url: string | null;
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
@@ -475,6 +497,7 @@ export interface CardPage {
   gated_paths: GatedPath[];
   plan: Plan | null;
   proving: ProvingRecord | null;
+  run: RunSummary | null;
   pull_request: PullRequest | null;
   /** Review card: every gated path has your approval for merging (true when nothing is gated). */
   merge_gate_approved: boolean;
@@ -562,6 +585,8 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "approve_proposal", retro, number } }),
   rejectProposal: (retro: number, number: number) =>
     invoke("dispatch", { command: { type: "reject_proposal", retro, number } }),
+  /** Take back a decision on a proposal, while nothing has been made from it. */
+  reopenProposal: (retro: number, number: number) => invoke("dispatch", { command: { type: "reopen_proposal", retro, number } }),
   /** Make the approved changes for one project (background): one card, one pull request. */
   shipRetroChanges: (retro: number, repo: string) => invoke("ship_retro_changes", { retro, repo }),
   /**
@@ -570,6 +595,10 @@ const tauriEngine = {
    */
   startRun: (card: number, repo: string, prompt: string | null, resume: boolean) =>
     invoke("start_run", { card, repo, prompt, resume }),
+  /** Ask a running agent to stop. False when no agent process is running for the card. */
+  stopRun: (card: number) => invoke<boolean>("stop_run", { card }),
+  /** Delete the card's worktree and private database. Commits on its branch are kept. */
+  teardownRun: (card: number, repo: string) => invoke("teardown_run", { card, repo }),
   /** Run the planning agent in the repo checkout (background). Progress arrives on `run-event`. */
   planCard: (card: number, repo: string) => invoke("plan_card", { card, repo }),
   approvePlan: (card: number) => invoke("dispatch", { command: { type: "approve_plan", card } }),
@@ -709,7 +738,7 @@ const tauriEngine = {
   asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
-  captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
+  captureIdea: (title: string) => invoke<EngineEvent[]>("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
   /** Connect any folder as the Project, Git or not. Without Git each card works in its own folder beside it (`<folder>-cards/card-<n>`). */
   connectFolder: (folder: string) => invoke("dispatch", { command: { type: "connect_folder", folder } }),
@@ -773,6 +802,8 @@ export interface Activity {
   cards: CardActivity[];
   runs_per_day: { day: string; agent_runs: number; proving_runs: number }[];
   check_pass_rate: number | null;
+  checks_passed: number;
+  checks_run: number;
   avg_inbox_to_shipped_secs: number | null;
 }
 
@@ -872,6 +903,8 @@ export const LOCAL_ID_BASE = 1_000_000_000_000;
 export type SyncResult = "unchanged" | { imported: number } | { error: string };
 
 export interface SyncStatus {
+  /** GitHub refused the sign-in on the last pull. */
+  needs_sign_in: boolean;
   last_attempt_at: number | null;
   last_success_at: number | null;
   last_result: SyncResult | null;

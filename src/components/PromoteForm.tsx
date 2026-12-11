@@ -66,7 +66,7 @@ export function PromoteForm({
       <Textarea
         id={`${idPrefix}-criteria`}
         rows={Math.min(Math.max(lines.length + 1, 3), 8)}
-        placeholder={loading ? "Looking for criteria in the issue..." : "The toggle switches the theme\nThe choice survives a restart"}
+        placeholder={loading ? "Looking for criteria in the issue..." : "For example: the toggle switches the theme\nFor example: the choice survives a restart"}
         value={text}
         onChange={(e) => {
           touched.current = true;

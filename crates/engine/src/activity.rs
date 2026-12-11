@@ -50,7 +50,7 @@ pub struct RunningCard {
     pub progress: Vec<String>,
 }
 
-/// Spend in US dollars. Today is the UTC day of the clock; this week is the last seven UTC
+/// Spend in US dollars. Days are the founder's own; this week is the last seven
 /// days including today. Spend from before the ledger existed counts in `total` only.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Spend {
@@ -80,7 +80,7 @@ pub struct CardActivity {
     pub phase_secs: Vec<PhaseTime>,
 }
 
-/// Runs on one UTC day.
+/// Runs on one day, by the founder's clock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayActivity {
     /// `YYYY-MM-DD`.
@@ -101,6 +101,11 @@ pub struct Activity {
     /// Checks passed over checks passed or failed, all Proving runs; `None` before any ran.
     /// Skipped Checks do not count.
     pub check_pass_rate: Option<f64>,
+    /// The counts behind the rate.
+    #[serde(default)]
+    pub checks_passed: u32,
+    #[serde(default)]
+    pub checks_run: u32,
     /// Average seconds from capture to Shipped over Ideas and Tickets that shipped.
     pub avg_inbox_to_shipped_secs: Option<u64>,
 }
@@ -187,7 +192,9 @@ impl Engine {
     pub fn activity(&self) -> Activity {
         let state = &self.state;
         let now = self.ports.clock.now_unix();
-        let today = now / DAY;
+        let offset = self.ports.clock.utc_offset_secs();
+        let day_of = |at: u64| (at as i64 + offset).max(0) as u64 / DAY;
+        let today = day_of(now);
         let week_start = today.saturating_sub(6);
         let cards = || state.cards.iter().filter(|c| c.kind != CardKind::Spec && !state.test_cards.contains_key(&c.id));
 
@@ -214,7 +221,7 @@ impl Engine {
 
         let mut spend = Spend { today: 0.0, this_week: 0.0, total: 0.0 };
         for e in state.ledger.iter().filter(|e| !state.test_cards.contains_key(&e.card)) {
-            let day = e.at / DAY;
+            let day = day_of(e.at);
             if day == today {
                 spend.today += e.cost_usd;
             }
@@ -262,13 +269,13 @@ impl Engine {
                 let day = today.saturating_sub(DAYS_SHOWN - 1 - i);
                 DayActivity {
                     day: day_label(day),
-                    agent_runs: state.ledger.iter().filter(|e| e.at / DAY == day && !state.test_cards.contains_key(&e.card)).count() as u32,
+                    agent_runs: state.ledger.iter().filter(|e| day_of(e.at) == day && !state.test_cards.contains_key(&e.card)).count() as u32,
                     proving_runs: state
                         .proving
                         .iter()
                         .filter(|(id, _)| !state.test_cards.contains_key(id))
                         .flat_map(|(_, p)| p.runs.iter())
-                        .filter(|r| r.at / DAY == day)
+                        .filter(|r| day_of(r.at) == day)
                         .count() as u32,
                 }
             })
@@ -291,6 +298,6 @@ impl Engine {
         let avg_inbox_to_shipped_secs =
             (!durations.is_empty()).then(|| durations.iter().sum::<u64>() / durations.len() as u64);
 
-        Activity { running, spend, cards: per_card, runs_per_day, check_pass_rate, avg_inbox_to_shipped_secs }
+        Activity { running, spend, cards: per_card, runs_per_day, check_pass_rate, checks_passed: passed, checks_run: passed + failed, avg_inbox_to_shipped_secs }
     }
 }
