@@ -1890,7 +1890,13 @@ export function createMock() {
       questions.push({ id: 1, card: ticket.card.id, from: "orchestrator", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
       log(ticket, { type: "question_asked", id: 1 }, `The Orchestrator asked the founder: ${text}`);
     }
-  });
+  }, () =>
+    [...recs.values()]
+      .filter((r) => r.card.kind !== "spec" && (r.card.status === "failed" || r.card.status === "needs_you"))
+      .map((r) => {
+        const last = [...r.timeline].reverse()[0]?.text ?? "See its timeline.";
+        return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
+      }));
 
   return {
     engine,

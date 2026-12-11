@@ -38,8 +38,10 @@ export function useOrchestrator() {
       try {
         setStatus(await act());
         await refresh(true);
+        return true;
       } catch (e) {
         toast.error(failed, { description: message(e) });
+        return false;
       } finally {
         setBusy(false);
       }
@@ -62,5 +64,8 @@ export function useOrchestrator() {
 
   const wake = useCallback(() => void run(orchestrator.wake, "Could not wake the Orchestrator"), [run]);
 
-  return { status, busy, set, wake };
+  const instruct = useCallback((text: string) => run(() => orchestrator.instruct(text), "Could not send the instruction"), [run]);
+  const askStuck = useCallback(() => run(orchestrator.askStuck, "Could not ask what is stuck"), [run]);
+
+  return { status, busy, set, wake, instruct, askStuck };
 }

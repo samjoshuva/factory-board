@@ -67,7 +67,7 @@ pub struct Wake {
 
 const MESSAGE_CLOSE: &str = "</message>";
 
-fn in_message(text: &str) -> String {
+pub(super) fn in_message(text: &str) -> String {
     format!("<message>\n{}\n{MESSAGE_CLOSE}", text.replace(MESSAGE_CLOSE, "<\\/message>"))
 }
 

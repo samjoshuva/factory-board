@@ -1129,6 +1129,11 @@ pub enum Command {
     WakeOrchestrator { repo: String },
     /// The founder answers a question the Orchestrator asked on a Card. Wakes the Orchestrator.
     AnswerQuestion { question: u64, text: String },
+    /// The founder gives the Orchestrator a standing instruction. Recorded, wakes it and goes into
+    /// every later turn.
+    SendInstruction { text: String },
+    /// The founder asks what is stuck. The board answers at once and the Orchestrator is woken.
+    AskWhatIsStuck,
     /// Put a card in or out of Later. Only its owner does this.
     SetLater { card: CardId, later: bool },
     /// A board tool called by an agent actor; `input` is the call's JSON arguments. Answered by
@@ -1338,6 +1343,9 @@ pub enum Event {
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
+    InstructionRecorded,
+    /// Each Card that cannot go on by itself, with its reason.
+    StuckReported { stuck: Vec<crate::StuckCard> },
     ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
     OrchestratorTurnEnded { failure: Option<String> },
     /// Its spend today reached the daily limit; it runs again tomorrow.

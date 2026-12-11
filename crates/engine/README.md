@@ -332,6 +332,12 @@ run, not from the arguments), and is told the brief plus the plan and the Card's
 run keeps it and its tool, a run the founder starts has neither. Later is `Status::Later`, set by
 `Command::SetLater`; nothing starts a Later Card. Tests: `tests/orchestrator_workers.rs`.
 
+Messages (`orchestrator/messages.rs`). `Command::SendInstruction` records a standing instruction, wakes the Orchestrator and puts
+every instruction (latest 20) in each later turn's prompt, so a fresh session honours it too; it is kept while the Orchestrator is
+off. `Command::AskWhatIsStuck` records the question and answers at once from the board (`Event::StuckReported`, `stuck_cards()`:
+Failed, NeedsYou and blocked Cards with the reason), and wakes it. The Orchestrator holds `read_stuck` and `reply_to_founder`;
+its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). These are recorded messages, not a chat.
+
 Questions (`orchestrator/questions.rs`). The Orchestrator holds `ask_founder` (one open question per Card; `about` passes
 on a Worker's question) and `answer_worker`; a Worker holds `ask_orchestrator`, recorded when its run ends. Questions live in
 `OrchestratorState.questions` and show in `card_page.questions` and `morning_review.questions` (those waiting for the

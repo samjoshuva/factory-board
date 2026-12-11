@@ -33,6 +33,8 @@ impl Actor {
                 Tool::StartWorker,
                 Tool::AskFounder,
                 Tool::AnswerWorker,
+                Tool::ReadStuck,
+                Tool::ReplyToFounder,
             ],
             Actor::Worker { .. } => &[Tool::ReportProgress, Tool::AskOrchestrator],
         }
@@ -49,10 +51,12 @@ pub enum Tool {
     AskFounder,
     AnswerWorker,
     AskOrchestrator,
+    ReadStuck,
+    ReplyToFounder,
 }
 
 impl Tool {
-    const ALL: [Tool; 8] = [
+    const ALL: [Tool; 10] = [
         Tool::ReadBoard,
         Tool::ReadCard,
         Tool::RecordDecision,
@@ -61,6 +65,8 @@ impl Tool {
         Tool::AskFounder,
         Tool::AnswerWorker,
         Tool::AskOrchestrator,
+        Tool::ReadStuck,
+        Tool::ReplyToFounder,
     ];
 
     pub fn name(self) -> &'static str {
@@ -73,6 +79,8 @@ impl Tool {
             Tool::AskFounder => "ask_founder",
             Tool::AnswerWorker => "answer_worker",
             Tool::AskOrchestrator => "ask_orchestrator",
+            Tool::ReadStuck => "read_stuck",
+            Tool::ReplyToFounder => "reply_to_founder",
         }
     }
 
@@ -94,6 +102,8 @@ impl Tool {
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
             Tool::AskFounder => "Ask the founder one clear question on a Card when you cannot decide. It shows on the Card and in the Morning review; their answer wakes you. Other Cards carry on meanwhile. Pass `about` to hand on a Worker's question.",
             Tool::AnswerWorker => "Answer a Worker's open question on a Card, when the board already knows the answer. The Worker gets it the next time it runs.",
+            Tool::ReadStuck => "Every Card that cannot go on by itself (failed, needing the founder, blocked) with the reason.",
+            Tool::ReplyToFounder => "Say something to the founder on the board, such as an answer to what is stuck. It is recorded; they read it when they look.",
             Tool::AskOrchestrator => "Ask the Orchestrator one question about your Card, such as a choice the plan leaves open. Do not stop for the answer; carry on with what does not depend on it.",
         }
     }
@@ -102,7 +112,12 @@ impl Tool {
     pub fn input_schema(self) -> Value {
         let card = json!({"type": "integer", "description": "The Card's number"});
         match self {
-            Tool::ReadBoard => json!({"type": "object", "properties": {}}),
+            Tool::ReadBoard | Tool::ReadStuck => json!({"type": "object", "properties": {}}),
+            Tool::ReplyToFounder => json!({
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "What to tell the founder"}},
+                "required": ["text"]
+            }),
             Tool::StartWorker => json!({
                 "type": "object",
                 "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}},
@@ -210,6 +225,8 @@ impl Engine {
             Some(Tool::AskFounder) => self.ask_founder(next, card, &args),
             Some(Tool::AnswerWorker) => self.answer_worker(next, card, &args),
             Some(Tool::AskOrchestrator) => self.ask_orchestrator(next, card, &args),
+            Some(Tool::ReadStuck) => Ok(self.read_stuck(next)),
+            Some(Tool::ReplyToFounder) => self.reply_to_founder(next, &args),
         };
         if held.is_some() && directing {
             next.orchestrator.calls += 1;
