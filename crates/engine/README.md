@@ -305,6 +305,18 @@ Card's timeline and in `orchestrator.refused`. The guard allows a run's own boar
 name (`GatePolicy::board_tools`) and no other under that server name. Replies have the guard's
 block marker removed, and the runner reads a block only from an error result.
 
+Workers (`orchestrator/workers.rs`). `start_worker(card, brief)` checks the request and queues it; the
+caller takes the queue (`take_workers`) after the turn and starts each as an ordinary run
+(`prepare_worker`, then `PreparedRun::execute` and `finish_run`; the shell uses `spawn_build`, so Proving
+follows). It is refused, with the reason on the Card's timeline and in the reply, for a Card that is
+running or already queued, Later, blocked, closed, not waiting, outside an agent phase, without an approved
+plan, over a cost or turn cap, or when `[limits] concurrency` is full. The run keeps its own guard, caps,
+canary and approvals, is offered only `report_progress` (`Actor::Worker { card }`; the Card comes from the
+run, not from the arguments), and is told the brief plus the plan and the Card's text, which sits in a
+`<card-text>` block marked as information. `RunSummary.brief` shows the prompt it started with; a resumed
+run keeps it and its tool, a run the founder starts has neither. Later is `Status::Later`, set by
+`Command::SetLater`; nothing starts a Later Card. Tests: `tests/orchestrator_workers.rs`.
+
 Founder's check with the real command: `docs/orchestrator-manual-check.md`.
 
 ## Manual check with the real command

@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Circle,
+  Clock,
   Hand,
   Lightbulb,
   Lock,
@@ -30,6 +31,7 @@ export const STATUS_META: Record<Status, { label: string; icon: LucideIcon; dot:
   needs_you: { label: "Needs you", icon: Hand, dot: "bg-status-warning", text: "text-status-warning-fg" },
   failed: { label: "Failed", icon: AlertTriangle, dot: "bg-status-danger", text: "text-status-danger-fg" },
   blocked: { label: "Blocked", icon: Lock, dot: "bg-muted-foreground", text: "text-muted-foreground" },
+  later: { label: "Later", icon: Clock, dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
 /** `#12` for an issue, `L-3` for a card that exists only on this board, `new` before it has an id. */

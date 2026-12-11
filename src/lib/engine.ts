@@ -4,7 +4,7 @@ import { createMock } from "./mock/backend";
 
 /** The name of one of a Workflow's phases, or "Inbox" before the first and "Done" after the last. */
 export type Phase = string;
-export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
+export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked" | "later";
 
 export type CardKind = "idea" | "ticket" | "spec" | "review" | "retro";
 
@@ -234,7 +234,10 @@ export type TimelineKind =
   | { type: "criterion_updated" }
   | { type: "comments_delivered" }
   | { type: "decision" }
-  | { type: "tool_refused"; by: "orchestrator"; tool: string }
+  | { type: "worker_started" }
+  | { type: "worker_report" }
+  | { type: "later" }
+  | { type: "tool_refused"; by: "orchestrator" | { worker: { card: number } }; tool: string }
   | { type: "run_started" }
   | { type: "run_progress" }
   | { type: "run_ended" }
@@ -480,6 +483,8 @@ export interface RunSummary {
   has_worktree: boolean;
   discardable: boolean;
   reason: string | null;
+  /** What the Orchestrator told the Worker to do; null for a run you started. */
+  brief: string | null;
 }
 
 export interface CardPage {

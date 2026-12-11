@@ -410,7 +410,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(17, "ticket", "building", "failed", "Update the proof folder path after the rename", ago(6, 1)), {
       parent: 19,
-      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found." },
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found.", brief: null },
       criteria: [crit(1, "Proof is written under proof/<card>/run-<n>/")],
       plan: {
         summary: "Move the proof root constant and migrate existing folders.",
@@ -430,7 +430,7 @@ export function seedBoard(now: number): Seed {
 
   recs.push(
     rec(card(20, "ticket", "building", "failed", "Cache the board snapshot between refreshes", ago(3, 6)), {
-      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The app closed while this ran; resume or retry." },
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The app closed while this ran; resume or retry.", brief: null },
       criteria: [crit(1, "A refresh with no changes does not rebuild the snapshot")],
       plan: {
         summary: "Keep the last snapshot keyed by the board version and reuse it when the version is unchanged.",
