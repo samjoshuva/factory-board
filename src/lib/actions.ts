@@ -234,7 +234,7 @@ export function useActions() {
         return failed.length === 0;
       },
       requestChanges: (card: number, note: string) =>
-        attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
+        attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested", description: "Resume the build, or let the Orchestrator do it." }, "Could not request changes", "Try again."),
       setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
         attempt(card, () => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for #${card}` }, `Could not set the cap for #${card}`, "Use numbers above zero."),
       runProving: async (card: number) => {

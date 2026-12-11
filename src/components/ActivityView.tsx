@@ -92,7 +92,7 @@ function RunsChart({ data }: { data: Activity }) {
       <Card className="p-4">
         {total === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            No runs in the last 14 days. Run the builder from Morning review, or turn on Autopilot; each run is counted here.
+            No runs in the last 14 days. Run the builder from Morning review, or turn on the Orchestrator; each run is counted here.
           </p>
         ) : (
           <>
@@ -234,7 +234,7 @@ function RunningNow({ data }: { data: Activity }) {
       </TrayHeader>
       <Card>
         {data.running.length === 0 ? (
-          <p className="p-4 text-sm text-muted-foreground">Nothing is running. Run the builder from Morning review, or turn on Autopilot to start Ready cards for you.</p>
+          <p className="p-4 text-sm text-muted-foreground">Nothing is running. Run the builder from Morning review, or turn on the Orchestrator to start Ready cards for you.</p>
         ) : (
           <ul className="divide-y">
             {data.running.map((r) => {

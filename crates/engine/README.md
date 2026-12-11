@@ -147,14 +147,14 @@ queues the card, backward does not; delivering is only reached through an approv
 A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is the instructions. A card in it is Idle, listed in
 `morning_review().needs_you` and counted in `Kanban.need_you`, and `CardPage.task` carries the phase and instructions. Only
 `CompleteTask { card }` (a person) moves it on, recording `TimelineKind::TaskDone`; the agent's moves out of it are refused and
-Autopilot lists it as held, never completing it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
+The Orchestrator never completes it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
 
 An `approval` phase may carry a `prompt`: the question for the person who approves. `CardPage.approval_question` carries it and the card dialog shows it above the evidence files. It changes nothing about who decides: the approval still waits for a person.
 
 A Workflow file refuses a `prompt`, `commands` entry or `checklist` that looks like a credential (a known token prefix with a long key, an AWS key id, a private-key header); the message never repeats the value. A check whose command cannot start (a missing program) stops the Card as Needs you without spending a retry, since rebuilding cannot fix it. Tests: `tests/workflow_hardening.rs`, `tests/proving.rs`.
 
 A `wait` phase (`Stage::Wait`) waits for something from outside; `prompt` says what and the optional `file` (a plain name inside the
-Card's folder, never `..` or absolute) ends it when it appears. No run starts; the agent's moves out are refused and Autopilot lists it
+Card's folder, never `..` or absolute) ends it when it appears. No run starts; the agent's moves out are refused and the Orchestrator leaves it
 as held. `CardPage.waiting_for` and `KanbanColumn.waiting_for` show what is waited for. `CompleteWait { card }` (a person) ends it;
 `CheckWaits` (the shell dispatches it after each sync pass) asks the `CardFolders` port `has_file(card_folder(project, id), file)` and
 moves on each card whose file is there. Both record `TimelineKind::WaitEnded`. Tests: `tests/wait_step.rs` (`fakes.folders.add_file`).
@@ -306,8 +306,7 @@ The child runs in the default permission mode with `--settings <file>` holding t
 
 ### Orchestrator
 
-`src/orchestrator/`. A switch of its own (`SetOrchestrator`), off by default, beside Autopilot
-until it replaces it. One turn is `prepare_turn`, `PreparedTurn::execute` (no engine held) and
+`src/orchestrator/`. The Project's switch (`SetOrchestrator`), off by default; it replaced Autopilot. One turn is `prepare_turn`, `PreparedTurn::execute` (no engine held) and
 `finish_turn`; `WakeOrchestrator` does all three. It is woken by turning it on or by hand, and a
 turn left running by a crash is reported on the next start.
 
@@ -385,7 +384,7 @@ Not run in tests or CI; needs a signed-in `claude`.
 
 `MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
 it lands idle. No one can move a card that is running. Moving a card back into a build phase marks its run for
-rework (`RunRecord.rework`), so Autopilot resumes the agent before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
+rework (`RunRecord.rework`), so the Orchestrator resumes the Worker before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
 the next phase, or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
 phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
@@ -640,7 +639,7 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
 - `RequestChanges { card, note }` gathers the pull request's new review comments (`GitHub::pr_comments`, only from
   owners, members and collaborators, since the text goes into the agent's prompt) and the founder's note, and moves
   the lead Ticket back to Building with them. It resumes the same session. After the founder sends it to review
-  again, `UpdatePullRequest` (or Autopilot) pushes; until then merging is refused.
+  again, `UpdatePullRequest` (the founder's) pushes; until then merging is refused.
 - Credentials: the agent never gets the board's `gh` login (`pr::BOARD_GH_ENV` is stripped from `allowed_env`,
   `GH_CONFIG_DIR` is pinned to a nonexistent folder) and merge is never allowed. See
   `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
@@ -707,77 +706,41 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
   (evidence: the change's card plus the incident cards, which must pass the same evidence rule, else `Inconclusive`) joins the
   new Retro's proposals and ships through the same path. Each change is judged once. A change that has not shipped is not judged.
 
-## Autopilot
+## Autopilot (replaced by the Orchestrator)
 
-Autopilot takes no step on a card whose GitHub issue is closed. The next sync moves that card to Done; reopening the issue puts it back in Inbox.
+Autopilot's fixed list of steps is gone. The Project's switch is now the Orchestrator's (`SetOrchestrator`, off by
+default); `[limits] autopilot` in the project file is still read so older files load, but it no longer starts
+anything. The Orchestrator is described under Orchestrator above; tests are `tests/orchestrator_delivery.rs`
+(delivery, plans, as-written issues, a person's task and a wait) beside `tests/orchestrator*.rs`.
 
-`autopilot.rs`; tests in `tests/autopilot.rs`. Autopilot is a project-level switch, off by default, kept in
-`BoardState.autopilot` (`enabled`, the local `repo` the shell ticks, `last_tick_at`, `recent` actions, `held`, `tries`).
-`SetAutopilot { repo, enabled }` sets it (turning it on needs a readable `factory.toml`). `[limits] autopilot = true`
-in the project file is only the default while the switch was never used (`AutopilotStatus.from_config`); a non-boolean
-value is a plain config error naming the setting. `AutopilotTick { repo }` does nothing when it is off.
+What it may do, as board tools (`Command::ToolCall`), and what each refuses:
 
-One pass does, in this order, only what agents and the board may already do:
-
-- update the pull request of a rework the founder has sent to Review again;
-- open the draft pull request for a Ticket the founder has sent to Review (`OpenPullRequest`; the group rules of the
-  pull request section apply, so it waits for the other Tickets of the group to reach Review);
-- Proving cards: when the current build has not been proved yet (the last move into Proving is newer than the last
-  Proving result on the timeline), run Proving; when the last run passed, stop: the card stays in Proving, status
-  Needs you, reason "ready to send to review" (or, with criteria still pending or unproved, that they are not proved);
-- Building cards that are idle: moved back there by the founder (`RunRecord.rework`), resume the agent; sent back from Proving with a failure text and a stored session, resume the agent
-  (`prepare_run` resume, so the failure reaches the prompt once); a clean finished build moves Building to Proving (the
-  agent edge, through `MoveCard` by `Mover::Agent`);
-- Ready cards in the founder's order with no open blocker: start the build (the builder's rules);
-- Tickets in Planning with no plan (or a denied one) get a plan drafted (`PlanCard`); an Inbox Ticket goes to Planning
-  first (agent edge). Ideas are never touched (the founder promotes them).
-
-Before all of that, a card whose run, planning or Proving the app lost by closing (`TimelineKind::Recovered`) is put
-back to work, at most three times per card. A build resumes its session, or starts again in the same worktree when it
-closed before the agent had one.
-
-A Proving card stopped for the founder is proved again, once, when the project's check commands no longer match the
-ones its last run used (a broken Check was edited). Nothing is rebuilt for that.
-
-Two settings in the project file, both off by default, let it go further:
+- `draft_plan(card)`: a Ticket in Planning, or in Inbox when the Workflow plans first, with no plan (or a denied
+  one). An Inbox Ticket is moved to Planning as an agent edge first. The plan is `Proposed`; approving it is the
+  founder's, and the approval wakes the Orchestrator. Refused for an Idea (never promoted), a card that has a
+  plan, is blocked, Later, closed, running or has a question waiting for the founder, and over the concurrency limit.
+- `start_worker`, `run_proving`, `resume_worker` as before. A founder's move back (`RunRecord.rework`) and a
+  request for changes wake it and let `resume_worker` send the same Worker back.
+- `open_pull_request(card)`: refused unless `[autopilot] open_pull_request = true`, Proving passed on the current
+  build and the phase after Proving is an approval followed by a delivery with `pull_request = true`. It queues the
+  send to review and the draft pull request; the board does both (push and `gh` call, never the agent) when the
+  caller takes the queue. Unproved criteria are not approved for the founder and the timeline names them. Without the
+  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`).
+- `start_worker` on an Inbox or Planning issue labelled `ready-for-agent` with acceptance criteria and no open
+  blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`.
 
 ```toml
 [autopilot]
 build_ready_issues = true  # an issue labelled ready-for-agent with acceptance criteria is built as written
-open_pull_request = true   # when Proving passes, send to review and open the draft pull request
+open_pull_request = true   # when Proving passes, the Orchestrator may send to review and open the draft pull request
 ```
 
-`build_ready_issues` takes an Inbox card as `ApproveAsWritten` would, with the move and the timeline saying the board
-did it. `open_pull_request` applies only where the approval phase is followed by a delivery with `pull_request = true`;
-unproved criteria are not approved for the founder and the pull request lists them. The approval phase itself and the
-merge stay the founder's.
-
-It never approves a plan, merges, approves a gate or outward action, moves a card back, or retries a run that failed
-on its own. Without `open_pull_request` it never sends to review. Slots: `[limits] concurrency` minus Running cards in Building and Proving (planning has its own, the same
-size). Retries are the existing `[limits] retries`; they are what stops a failing card, and the pass never repeats a
-step for a card (a card gets each step at most once per pass), so it cannot loop. A step that errors is counted per card
-and step; after three tries autopilot gives up, writes why on the timeline and leaves the card Needs you.
-A second tick with nothing new changes nothing but `last_tick_at`.
-
-Every step is a `TimelineKind::Autopilot` entry ("Autopilot moved this to Proving because the build finished
-cleanly") and an `Event::AutopilotActed { card, action, text }`; a pass ends with `Event::AutopilotTicked { did }`.
-`SetAutopilot` answers `Event::AutopilotSet { enabled }`.
-
-`engine.autopilot_status()` returns `AutopilotStatus`: `enabled`, `from_config`, `repo`, `last_tick_at`, `did` (the last
-20 actions), `waiting_on_you` (cards Needs you or Failed now, with why, live) and `held` (cards the last pass left alone,
-each with a plain reason: waiting for a free slot, blocked until #N closes, an Idea to promote, its plan waits for you,
-you stopped the run, a pull request is open and merging is yours, ...). Entries for cards that moved on are dropped.
-
-Stepwise form (what the shell uses, so the engine is never held during a run): `autopilot_begin(repo) -> AutopilotPass`,
-then `autopilot_next(&mut pass)` until `None` (each `AutopilotWork` is `execute`d off the engine, then
-`autopilot_finish_work(&work, report)`; `pass.take_events()` has the events of what autopilot did in place),
-then `autopilot_end(pass)`. `autopilot_target()` says which checkout to tick (on, and known). The dispatch form runs all
-of that blocking. Opening the pull request is a push and a `gh` call made inside `autopilot_next`.
-
-Shell: a background thread runs a pass every 30 seconds (the first three seconds after start) when autopilot is on,
-and again whenever a piece of work ends so a build flows on to Proving; a flag stops two passes overlapping. Tauri
-commands `set_autopilot(repo, enabled)` and `autopilot_status()`; the shell emits `autopilot-status` after a pass and
-forwards engine events on `run-event`.
+Turning the switch off stops it at once: its tool calls are refused and work it queued but had not started is
+dropped (`take_workers`). It never completes a person's task or a wait, approves, merges, passes a gate or approves
+unproved criteria. Every decision is a `Decision` entry on the card's timeline. Two things Autopilot did are not
+carried over: it did not need a wake to re-prove a card after a broken Check was edited (the founder runs Proving
+again), and it moved a passed card on by itself where the next phase was not a gate (the founder sends it on).
+Autopilot takes no step on a card whose GitHub issue is closed; the next sync moves that card to Done.
 
 ## Activity
 
@@ -808,7 +771,7 @@ no pending approval is recovered. Recovery is saved at once, so it happens once.
 `Event::NeedsYou { card, reason }` is emitted once when a card newly enters Needs you or Failed (an approval, a plan to
 approve, a failed run, proving out of retries, ready to send to review, a crash recovery), whatever caused it. It is
 added to the events of whichever call caused it (`dispatch`, `finish_run`, `finish_proving`, `finish_plan`,
-`finish_retro`, the autopilot steps); the engine remembers in memory which cards it has announced, so a restart does not
+`finish_retro`, the Orchestrator's steps); the engine remembers in memory which cards it has announced, so a restart does not
 repeat old ones, and `Engine::needs_you_events()` returns those not yet announced (cards recovery just failed). The
 shell's `publish` forwards every event on `run-event` and raises a native macOS notification for `needs_you` through
 `tauri-plugin-notification` (capability `notification:default`). Unverified: that macOS shows the notification from an
@@ -819,7 +782,7 @@ unsigned dev build and that the user has granted permission.
 `[agent] build_skill = "plugin:skill"` in `factory.toml` makes every new build start with that
 slash command (it must be installed on the machine running the board). A resumed run does not
 repeat it. A Proving failure that sends a card back resumes the build with the failure text
-(`prepare_rebuild`), until the retry limit; Autopilot does the same on its ticks.
+(`prepare_rebuild`), until the retry limit; the Orchestrator does the same when woken.
 
 ## Base branch
 
@@ -852,7 +815,7 @@ approved the exact text: `Command::ApproveCommands { repo, workflow, phase, comm
 `BoardState.command_approvals` (by Workflow name, phase name and command; an approval saved before Workflows were named has none and applies to nothing until approved again), and is refused when `workflow.toml` no longer lists
 exactly those commands. A new or changed command is unapproved again. `Engine::command_approvals(repo)` lists every
 phase's commands with `approved`, so the app shows the exact text. A checks phase's commands run after the project's
-checks (`prepare_proving` refuses the run, naming the unapproved ones; autopilot leaves the card as Needs you), show up as
+checks (`prepare_proving` refuses the run, naming the unapproved ones; the card is left as Needs you), show up as
 Checks named by their command, and a failure sends the card back like any failed check. A deliver phase's commands run
 when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
 reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase

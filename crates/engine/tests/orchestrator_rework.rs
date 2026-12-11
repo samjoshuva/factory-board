@@ -132,7 +132,8 @@ fn a_finished_worker_wakes_it_and_it_runs_proving_which_then_wakes_it_again() {
     let proving = engine.state().proving.get(&1).expect("Proving ran");
     assert_eq!(proving.runs.len(), 1);
     assert!(proving.runs[0].passed);
-    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::Idle));
+    // The project file does not let it open the pull request, so a pass waits for the founder.
+    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
     assert!(engine.state().orchestrator.wakes.is_empty());
     assert_eq!(engine.state().orchestrator.failure, None);
 }

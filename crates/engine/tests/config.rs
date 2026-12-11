@@ -238,7 +238,7 @@ fn a_behaviour_proof_recipe_is_read_and_one_without_test_paths_is_refused_with_t
 }
 
 #[test]
-fn the_autopilot_default_is_optional_and_must_be_true_or_false() {
+fn the_old_autopilot_default_is_still_read_but_must_be_true_or_false() {
     let (_f, engine) = engine_with(&[("factory.toml", VALID)]);
     assert_eq!(engine.project_config(REPO).unwrap().limits.autopilot, None);
 

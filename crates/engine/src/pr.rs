@@ -665,6 +665,7 @@ impl Engine {
             text.push_str(&format!(". {} comment(s) from people without write access were not passed on", other.len()));
         }
         self.record(next, pr.number, TimelineKind::ChangesRequested, text.clone());
+        self.wake_for(next, format!("The founder asked for changes on card #{}: {text}", pr.lead), true);
         self.record(next, pr.lead, TimelineKind::ChangesRequested, text);
         self.record(
             next,

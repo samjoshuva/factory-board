@@ -202,9 +202,6 @@ pub struct BoardState {
     /// When the last Retro card was created; the next is due two weeks later.
     #[serde(default)]
     pub last_retro_at: Option<u64>,
-    /// Autopilot: the project-level switch and what the last passes did.
-    #[serde(default)]
-    pub autopilot: crate::autopilot::AutopilotState,
     /// The Orchestrator: its switch and how its last turn went. See `orchestrator/`.
     #[serde(default)]
     pub orchestrator: crate::orchestrator::OrchestratorState,
@@ -645,7 +642,7 @@ pub enum TimelineKind {
     CapsChanged,
     /// A worktree could not be torn down after a merge.
     TeardownFailed,
-    /// Autopilot did something board-owned and non-gate (the text says what and why).
+    /// Written by the old Autopilot; kept so boards saved with it still load. Nothing writes it now.
     Autopilot,
     /// The app closed while this card ran; the board put it right at the next start.
     Recovered,
@@ -1317,13 +1314,6 @@ pub enum Command {
     /// Ship the approved proposals for one project: one card carries the change, an agent run
     /// in a worktree makes it, then it goes through Proving and one pull request like any card.
     ShipApprovedProposals { retro: CardId, repo: String },
-    /// Turn autopilot on or off for the project. `repo` is the local checkout (the shell ticks
-    /// this one). Never crosses a founder gate; see the README's Autopilot section.
-    SetAutopilot { repo: String, enabled: bool },
-    /// One autopilot pass (the shell calls this every 30 seconds while it is on). Does nothing
-    /// when autopilot is off. Blocks until the work it starts ends; the shell uses
-    /// `Engine::autopilot_next` instead so the board stays usable.
-    AutopilotTick { repo: String },
     /// Start Sign in with GitHub (OAuth Device Flow): ask GitHub for a one-time code.
     StartGithubLogin,
     /// Poll the sign-in once. On approval the token goes to the token store, never to the board.
@@ -1435,12 +1425,6 @@ pub enum Event {
     ProposalDecided { retro: CardId, number: u32, approved: bool },
     /// The approved changes of a Retro are being made on this card.
     RetroChangesStarted { retro: CardId, ticket: CardId },
-    /// Autopilot was turned on or off.
-    AutopilotSet { enabled: bool },
-    /// Autopilot did one thing for a card (`action` is a short key, `text` says what and why).
-    AutopilotActed { card: CardId, action: String, text: String },
-    /// An autopilot pass ended: how many things it did.
-    AutopilotTicked { did: usize },
     /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
     NeedsYou { card: CardId, reason: String },
     /// A sign-in started: the code to type on GitHub.
@@ -1498,8 +1482,6 @@ impl Command {
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }
             | Command::ShipApprovedProposals { repo, .. }
-            | Command::SetAutopilot { repo, .. }
-            | Command::AutopilotTick { repo }
             | Command::SetOrchestrator { repo, .. }
             | Command::WakeOrchestrator { repo } => Some(repo),
             _ => None,

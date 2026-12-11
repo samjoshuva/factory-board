@@ -8,7 +8,6 @@
 mod activity;
 mod approval;
 pub mod auth;
-mod autopilot;
 pub mod config;
 mod connect;
 mod engine;
@@ -52,9 +51,6 @@ pub use templates::{TemplateAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
-};
-pub use autopilot::{
-    AutopilotAction, AutopilotHeld, AutopilotPass, AutopilotReport, AutopilotState, AutopilotStatus, AutopilotWork,
 };
 pub use placement::{Placement, BOARD_VERSION};
 pub use pr::PullRequest;

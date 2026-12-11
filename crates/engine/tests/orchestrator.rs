@@ -112,7 +112,7 @@ fn it_is_off_by_default_and_cannot_be_woken_then() {
 }
 
 #[test]
-fn the_switch_survives_a_restart_and_leaves_autopilot_alone() {
+fn the_switch_survives_a_restart() {
     let fakes = Fakes::new();
     ready(&fakes);
 
@@ -120,7 +120,6 @@ fn the_switch_survives_a_restart_and_leaves_autopilot_alone() {
 
     assert!(engine.state().orchestrator.enabled);
     assert_eq!(engine.state().orchestrator.repo.as_deref(), Some("/repo"));
-    assert!(!engine.autopilot_status().enabled);
 }
 
 #[test]
@@ -140,7 +139,20 @@ fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_boar
     let names: Vec<&str> = run.tools.iter().map(|t| t.name()).collect();
     assert_eq!(
         names,
-        ["read_board", "read_card", "record_decision", "start_worker", "run_proving", "resume_worker", "ask_founder", "answer_worker", "read_stuck", "reply_to_founder"]
+        [
+            "read_board",
+            "read_card",
+            "record_decision",
+            "start_worker",
+            "draft_plan",
+            "run_proving",
+            "resume_worker",
+            "open_pull_request",
+            "ask_founder",
+            "answer_worker",
+            "read_stuck",
+            "reply_to_founder"
+        ]
     );
 }
 

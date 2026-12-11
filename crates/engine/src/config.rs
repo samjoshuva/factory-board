@@ -33,8 +33,8 @@ pub struct ProjectConfig {
     pub autopilot: AutopilotSection,
 }
 
-/// How far autopilot goes on its own in this project. Everything is off unless the file says so,
-/// and merging always stays the founder's.
+/// How far the Orchestrator goes on its own in this project. Everything is off unless the file
+/// says so, and merging always stays the founder's.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotSection {
@@ -42,7 +42,7 @@ pub struct AutopilotSection {
     /// plan to approve. Labelling it is the founder's planning.
     #[serde(default)]
     pub build_ready_issues: bool,
-    /// When Proving passes, send the card to review and open the draft pull request.
+    /// When Proving passes, the Orchestrator may send the card to review and open the draft pull request.
     #[serde(default)]
     pub open_pull_request: bool,
 }
@@ -254,8 +254,8 @@ pub struct LimitsSection {
     /// Agent turn cap per card. Defaults to `DEFAULT_MAX_TURNS`; raise it in factory.toml for longer work.
     #[serde(default = "default_max_turns")]
     pub max_turns_per_card: Option<u32>,
-    /// Whether autopilot starts on for this project. Only a default: the founder's switch on the
-    /// board (`SetAutopilot`) wins once it has been used.
+    /// Accepted so project files written for the old Autopilot still load. It no longer starts
+    /// anything: the Orchestrator's switch is the founder's and is off until they turn it on.
     #[serde(default)]
     pub autopilot: Option<bool>,
 }

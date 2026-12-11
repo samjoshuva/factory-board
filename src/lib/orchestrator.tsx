@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useBoard } from "@/lib/board";
 import { onRunEvent, orchestrator, type OrchestratorState } from "@/lib/engine";
-import { readRepoFolder } from "@/lib/repoFolder";
+import { adoptRepoFolder, readRepoFolder } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -16,7 +16,9 @@ export function useOrchestrator() {
 
   const reload = useCallback(async () => {
     try {
-      setStatus(await orchestrator.status());
+      const next = await orchestrator.status();
+      setStatus(next);
+      adoptRepoFolder(next.repo);
     } catch {
       // The board's own error state covers a board that cannot be read.
     }
