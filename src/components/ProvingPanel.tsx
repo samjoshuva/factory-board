@@ -173,7 +173,7 @@ export function ProvingPanel({ page }: { page: CardPage }) {
           </div>
         )}
       </div>
-      {proving?.stopped && (
+      {proving?.stopped && card.status !== "failed" && (
         <p role="alert" className="rounded-md border border-status-warning-border bg-status-warning-muted p-3 text-sm text-status-warning-fg">
           {proving.stopped}
         </p>
@@ -181,12 +181,14 @@ export function ProvingPanel({ page }: { page: CardPage }) {
       {!proving || proving.runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing has been checked yet. Run proving to run the project's Checks.</p>
       ) : (
-        [...proving.runs].reverse().map((r) => (
-          <div key={r.number} className="rounded-lg border bg-card p-3 shadow-card">
-            <div className="flex items-center gap-2">
+        [...proving.runs].reverse().map((r, i) => (
+          <details key={r.number} open={i === 0} className="rounded-lg border bg-card p-3 shadow-card">
+            <summary className="cursor-pointer">
+              <span className="inline-flex items-center gap-2 align-middle">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Run {r.number}</span>
               <ResultBadge status={r.passed ? "passed" : "failed"} />
-            </div>
+              </span>
+            </summary>
             {r.explanation && <p className="mt-1 text-sm text-status-danger-fg">{r.explanation}</p>}
             <ul className="divide-y">
               {r.checks.map((c) => (
@@ -227,7 +229,7 @@ export function ProvingPanel({ page }: { page: CardPage }) {
                 ))}
               </ul>
             )}
-          </div>
+          </details>
         ))
       )}
       <SendAnywayConfirm open={confirm} onOpenChange={setConfirm} cardId={card.id} unproved={unproved} />

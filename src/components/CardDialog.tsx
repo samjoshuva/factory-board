@@ -1,6 +1,6 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -18,8 +18,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
+import { ActivityFeed } from "@/components/ActivityFeed";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { QuestionsPanel } from "@/components/QuestionsPanel";
 import { GateNotice } from "@/components/Decisions";
@@ -36,9 +36,11 @@ import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
 import { phaseLabel, useBoard, type Stage } from "@/lib/board";
 import { cardLink, closeCard, useRoute } from "@/lib/route";
+import { useActivity } from "@/lib/useActivity";
 import { useCardPage } from "@/lib/useCardPage";
+import { useWide } from "@/lib/useWide";
 import { cn } from "@/lib/utils";
-import type { CardPage as Page, Criterion, CriterionState, MoveOption, Phase, TimelineEntry } from "@/lib/engine";
+import type { CardPage as Page, Criterion, CriterionState, MoveOption, Phase } from "@/lib/engine";
 
 const STATES: { value: CriterionState; label: string; tone: string }[] = [
   { value: "pending", label: "Pending", tone: "bg-muted text-muted-foreground" },
@@ -46,56 +48,6 @@ const STATES: { value: CriterionState; label: string; tone: string }[] = [
   { value: "unproved", label: "Unproved", tone: "bg-status-danger-muted text-status-danger-fg" },
   { value: "not_applicable", label: "Not applicable", tone: "bg-status-info-muted text-status-info-fg" },
 ];
-
-const KIND_LABEL: Record<string, string> = {
-  moved: "Moved",
-  wait_ended: "Wait ended",
-  move_refused: "Refused",
-  captured: "Captured",
-  imported: "Imported",
-  promoted: "Promoted",
-  comment: "Comment",
-  criterion_updated: "Criterion",
-  comments_delivered: "Delivered",
-  run_started: "Run started",
-  run_progress: "Progress",
-  run_ended: "Run ended",
-  run_cap_reached: "Cap reached",
-  version_kept: "Version kept",
-  version_restored: "Restored",
-  gate_blocked: "Blocked",
-  gate_decision: "Decision",
-  plan_drafted: "Plan",
-  plan_approved: "Plan approved",
-  plan_denied: "Plan denied",
-  proving_started: "Proving",
-  check_finished: "Check",
-  proof_recorded: "Proof",
-  proving_passed: "Proving passed",
-  proving_failed: "Proving failed",
-  sent_back: "Changes requested",
-  unproved_approved: "Approved unproved",
-  pull_request_opened: "PR opened",
-  pull_request_updated: "PR updated",
-  pull_request_warning: "PR warning",
-  merge_gate_approved: "Gate approved",
-  pull_request_merged: "Merged",
-  saved_to_folder: "Saved to folder",
-  save_held: "Save held",
-  merge_refused: "Merge refused",
-  changes_requested: "Changes asked",
-  caps_changed: "Cap changed",
-  teardown_failed: "Teardown failed",
-  autopilot: "Autopilot (older boards)",
-  decision: "Orchestrator",
-  worker_started: "Worker",
-  worker_report: "Worker",
-  question_asked: "Question",
-  question_answered: "Answer",
-  later: "Later",
-  tool_refused: "Refused",
-  recovered: "Recovered",
-};
 
 const heading = "font-mono text-xs uppercase tracking-widest text-muted-foreground";
 
@@ -258,7 +210,7 @@ function RunBanner({ page }: { page: Page }) {
   const last = [...page.timeline].reverse().find((e) => !isNote(e.kind.type));
   const reason = stopped
     ? "The work and the agent's session are kept."
-    : ((stage === "building" ? run?.reason : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The timeline below has what happened.");
+    : ((stage === "building" ? run?.reason : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The activity has what happened.");
   return (
     <section
       aria-label={stopped ? "Run stopped" : "Run failed"}
@@ -481,65 +433,6 @@ function ReworkBanner({ page }: { page: Page }) {
   );
 }
 
-function Entry({ e }: { e: TimelineEntry }) {
-  return (
-    <li className="flex gap-3 py-2 text-sm">
-      <span className="w-28 shrink-0 font-mono text-xs uppercase tracking-wider text-muted-foreground">
-        {KIND_LABEL[e.kind.type] ?? e.kind.type}
-      </span>
-      <div className="min-w-0 flex-1">
-        {e.kind.type === "recovered" && <p className="font-medium">Recovered after the app closed</p>}
-        <p className={cn("whitespace-pre-wrap break-words", e.kind.type === "recovered" && "text-muted-foreground")}>{e.text}</p>
-        <p className="font-mono text-xs text-muted-foreground">
-          {when(e.at)}
-          {e.kind.type === "comment" && (e.delivered ? " · passed to the agent" : " · waiting for the next run")}
-        </p>
-      </div>
-    </li>
-  );
-}
-
-function CommentBox({ page }: { page: Page }) {
-  const actions = useActions();
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const send = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!text.trim() || sending) return;
-    setSending(true);
-    const ok = await actions.comment(page.card.id, text);
-    setSending(false);
-    if (ok) setText("");
-  };
-  return (
-    <form onSubmit={send} className="flex flex-col gap-2" aria-label="Comment">
-      <label htmlFor={`comment-${page.card.id}`} className="text-sm font-medium">
-        Send an update or instruction
-      </label>
-      <Textarea
-        id={`comment-${page.card.id}`}
-        rows={2}
-        placeholder="Tell the agent what changed or what to do next"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
-        }}
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" size="sm" disabled={!text.trim() || sending}>
-          <Send /> Send comment
-        </Button>
-        <p className="text-xs text-muted-foreground">
-          {page.pending_comments.length > 0
-            ? `${page.pending_comments.length} comment(s) will be passed to the agent on its next run.`
-            : "Recorded on the timeline and passed to the agent on its next run."}
-        </p>
-      </div>
-    </form>
-  );
-}
-
 function PromoteIdea({ page }: { page: Page }) {
   return (
     <PromoteForm
@@ -552,10 +445,11 @@ function PromoteIdea({ page }: { page: Page }) {
   );
 }
 
-function Fields({ page }: { page: Page }) {
+/** The phase, in the header: only the moves the engine would make. */
+function PhaseField({ page }: { page: Page }) {
   const { card } = page;
   const board = useBoard();
-  // Only the moves the engine would make; one that passes over phases or ends the card asks first.
+  // One that passes over phases or ends the card asks first.
   const [asking, setAsking] = useState<MoveOption | null>(null);
   const pick = (phase: string) => {
     const option = page.moves.find((m) => m.phase === phase);
@@ -563,48 +457,22 @@ function Fields({ page }: { page: Page }) {
     if (option.skips.length > 0 || phase === "Done") setAsking(option);
     else void board.move(card.id, phase);
   };
-  const proved = page.criteria.filter((c) => c.state === "proved" || c.state === "not_applicable").length;
-  const rows: [string, React.ReactNode][] = [
-    ["Kind", <KindChip key="k" kind={card.kind} />],
-    [
-      "Phase",
-      <div key="p" className="flex flex-col gap-1">
-        <Select value={card.phase} onValueChange={pick} disabled={page.moves.length === 0}>
-          <SelectTrigger aria-label="Phase" className="h-8 w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {/* The phase it is in, so the field can show it. */}
-            {[card.phase, ...page.moves.map((m) => m.phase)].map((p) => (
-              <SelectItem key={p} value={p}>
-                {p}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {page.moves.length === 0 && (
-          <p className="text-xs text-muted-foreground">
-            {card.status === "running" ? "Stop the run to move this card." : "It cannot be moved from here."}
-          </p>
-        )}
-      </div>,
-    ],
-    ["Waiting", <Age key="a" since={page.since} />],
-    ["Created", <span key="c" className="text-sm">{when(card.created_at)}</span>],
-  ];
-  if (page.criteria.length > 0 && card.kind !== "spec") rows.push(["Criteria", <span key="cr" className="text-sm tabular-nums">{proved} of {page.criteria.length} proved</span>]);
-  if (page.pull_request) rows.push(["Pull request", <span key="pr" className="font-mono text-sm">#{page.pull_request.number}</span>]);
+  const stuck = page.moves.length > 0 ? undefined : card.status === "running" ? "Stop the run to move this card." : "It cannot be moved from here.";
   return (
-    <aside aria-label="Fields" className="lg:sticky lg:top-0 lg:self-start">
-      <h3 className={cn(heading, "mb-2")}>Fields</h3>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border bg-card p-4 shadow-card lg:grid-cols-1">
-        {rows.map(([k, v]) => (
-          <div key={k} className="flex flex-col gap-1">
-            <dt className={heading}>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-      </dl>
+    <span title={stuck}>
+      <Select value={card.phase} onValueChange={pick} disabled={page.moves.length === 0}>
+        <SelectTrigger aria-label={stuck ? `Phase. ${stuck}` : "Phase"} className="h-8 w-36">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {/* The phase it is in, so the field can show it. */}
+          {[card.phase, ...page.moves.map((m) => m.phase)].map((p) => (
+            <SelectItem key={p} value={p}>
+              {p}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       <AlertDialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -630,13 +498,36 @@ function Fields({ page }: { page: Page }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </aside>
+    </span>
+  );
+}
+
+function Details({ page }: { page: Page }) {
+  const { card } = page;
+  const rows: [string, React.ReactNode][] = [
+    ["Kind", <KindChip key="k" kind={card.kind} />],
+    ["Waiting", <Age key="a" since={page.since} />],
+    ["Created", <span key="c" className="text-sm">{when(card.created_at)}</span>],
+  ];
+  if (page.pull_request) rows.push(["Pull request", <span key="pr" className="font-mono text-sm">#{page.pull_request.number}</span>]);
+  return (
+    <section aria-label="Details">
+      <h3 className={cn(heading, "mb-2")}>Details</h3>
+      <dl className="flex flex-wrap gap-x-10 gap-y-3 rounded-lg border bg-card px-4 py-3 shadow-card">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex flex-col gap-1">
+            <dt className={heading}>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
 function BodySkeleton() {
   return (
-    <div role="status" aria-label="Loading card" className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
+    <div role="status" aria-label="Loading card" className="grid gap-6 p-5 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(24rem,34rem)]">
       <div className="flex flex-col gap-4">
         <Skeleton className="h-36 w-full" />
         <Skeleton className="h-4 w-40" />
@@ -644,7 +535,7 @@ function BodySkeleton() {
         <Skeleton className="h-4 w-32" />
         <Skeleton className="h-24 w-full" />
       </div>
-      <Skeleton className="hidden h-64 w-full lg:block" />
+      <Skeleton className="hidden h-96 w-full min-[1100px]:block" />
       <span className="sr-only">Loading the card. It appears in a moment.</span>
     </div>
   );
@@ -682,6 +573,8 @@ function SpecTickets({ spec, onOpenCard }: { spec: number; onOpenCard: (id: numb
 function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: number) => void }) {
   const { page, error, reload } = useCardPage(cardId, { pollMs: 4000 });
   const board = useBoard();
+  const wide = useWide();
+  const { data: activity } = useActivity();
   if (!page) {
     return error ? (
       <div className="p-5">
@@ -693,16 +586,22 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
   }
   const { card } = page;
   const stage = board.stage(card);
-  const waiting = page.timeline.length;
   // A card waiting on a proving decision shows that panel first, with the other founder decisions.
   const decidingProof = stage === "proving" && card.status === "needs_you";
+  // Why the card stopped and the way on. It leads the activity; on a narrow window, the card.
+  const attention = (
+    <div className="flex flex-col gap-3 empty:hidden">
+      {isRecovered(page) && <RecoveryBanner page={page} />}
+      <RunBanner page={page} />
+      {stoppedAtCap(page, stage) && <CapBanner page={page} />}
+      {awaitingRework(page, stage) && <ReworkBanner page={page} />}
+    </div>
+  );
+  const column = "flex min-w-0 flex-col gap-6 p-5";
   return (
-    <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
-      <div className="flex min-w-0 flex-col gap-6">
-        {isRecovered(page) && <RecoveryBanner page={page} />}
-        <RunBanner page={page} />
-        {stoppedAtCap(page, stage) && <CapBanner page={page} />}
-        {awaitingRework(page, stage) && <ReworkBanner page={page} />}
+    <div className={cn("flex flex-col", wide && "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(24rem,34rem)] grid-rows-[minmax(0,1fr)]")}>
+      <div className={cn(column, wide && "overflow-y-auto")}>
+        {!wide && attention}
         <TestCardBanner page={page} />
         <WorkflowUpdateBanner page={page} />
         <TaskPanel page={page} />
@@ -732,7 +631,10 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
 
         {card.kind !== "retro" && card.kind !== "review" && card.kind !== "spec" && (
           <section aria-label="Acceptance criteria">
-            <h3 className={cn(heading, "mb-1")}>Acceptance criteria</h3>
+            <h3 className={cn(heading, "mb-1")}>
+              Acceptance criteria
+              {page.criteria.length > 0 && ` · ${page.criteria.filter((c) => c.state === "proved" || c.state === "not_applicable").length} of ${page.criteria.length} proved`}
+            </h3>
             {page.criteria.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {card.kind === "idea"
@@ -751,21 +653,16 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
 
         {!decidingProof && <ProvingPanel page={page} />}
 
-        <section aria-label="Timeline" className="flex flex-col gap-3">
-          <h3 className={heading}>Timeline ({waiting})</h3>
-          <CommentBox page={page} />
-          {page.timeline.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nothing has happened on this card yet. Comments, criterion changes and agent runs show up here.</p>
-          ) : (
-            <ol className="divide-y">
-              {[...page.timeline].reverse().map((e, i) => (
-                <Entry key={i} e={e} />
-              ))}
-            </ol>
-          )}
-        </section>
+        <Details page={page} />
       </div>
-      <Fields page={page} />
+      <div className={cn("min-w-0 border-t p-5", wide && "overflow-y-auto border-l border-t-0")}>
+        <ActivityFeed
+          key={card.id}
+          page={page}
+          attention={wide ? attention : null}
+          spent={activity?.cards.find((c) => c.card === card.id)?.cost_usd}
+        />
+      </div>
     </div>
   );
 }
@@ -809,6 +706,7 @@ export function CardDialog() {
                 {page && (
                   <>
                     <StatusDot status={page.card.status} />
+                    <PhaseField key={shown} page={page} />
                     {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
                     <GateNotice page={page} />
                     {page.pending_approval && (
@@ -838,8 +736,8 @@ export function CardDialog() {
                 </IconButton>
               </div>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <CardBody cardId={shown} onOpenCard={(next) => setTrail([...trail, next])} />
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+              <CardBody key={shown} cardId={shown} onOpenCard={(next) => setTrail([...trail, next])} />
             </div>
           </>
         )}

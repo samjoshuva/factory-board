@@ -56,7 +56,10 @@ Columns are the Workflow's phases between Inbox and Done. They share the width (
 
 ### Card
 
-In order: banners and failures, the issue text, then the panels for where the card stands (plan, approval, proof, pull request), criteria, timeline. Fields sit in a side column.
+Two columns from 1100px, each scrolling on its own; below that they stack. The Phase field is in the header.
+
+- **Left, the card:** task and wait panels, a stopped action, questions, the issue text, then the panels for where the card stands (plan, proof, pull request), criteria with the proved count, and a Details strip. Only the latest Proving run is open.
+- **Right, the activity:** a filter (All, You, Agents, Problems), whatever stopped the card with its way on, the comment box, then the timeline newest first and grouped by day. A build run and a Proving run each read as one item; a build shows its latest step and folds the earlier ones. On a narrow window the stopped banner leads the card instead.
 
 - Issue text is plain text, never rendered as markup, folded when long.
 - The Phase field offers only legal moves. A move that skips phases, or ends the card, asks first and names what is skipped.
