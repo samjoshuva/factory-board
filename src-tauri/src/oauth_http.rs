@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use factory_board_engine::ports::{DeviceCode, GitHubAuth, TokenPoll};
+use factory_board_engine::ports::{DeviceCode, GitHubAuth, TokenGrant, TokenPoll};
 use factory_board_engine::EngineError;
 use serde_json::Value;
 
@@ -65,6 +65,14 @@ impl GitHubAuth for HttpGitHubAuth {
         parse_poll(&json)
     }
 
+    fn refresh_token(&self, client_id: &str, refresh_token: &str) -> Result<Option<TokenGrant>, EngineError> {
+        let json = self.post_form(
+            TOKEN_URL,
+            &[("client_id", client_id), ("refresh_token", refresh_token), ("grant_type", "refresh_token")],
+        )?;
+        parse_refresh(&json)
+    }
+
     fn user_login(&self, token: &str) -> Result<String, EngineError> {
         let resp = self
             .agent
@@ -98,14 +106,34 @@ pub fn parse_device_code(json: &Value) -> Result<DeviceCode, EngineError> {
 
 /// A reply to a token poll, by RFC 8628 section 3.5.
 pub fn parse_poll(json: &Value) -> Result<TokenPoll, EngineError> {
-    if let Some(token) = json["access_token"].as_str() {
-        return Ok(TokenPoll::Token(token.to_string()));
+    if let Some(grant) = parse_grant(json) {
+        return Ok(TokenPoll::Token(grant));
     }
     match json["error"].as_str() {
         Some("authorization_pending") => Ok(TokenPoll::Pending),
         Some("slow_down") => Ok(TokenPoll::SlowDown { interval: json["interval"].as_u64() }),
         Some("expired_token") => Ok(TokenPoll::Expired),
         Some("access_denied") => Ok(TokenPoll::Denied),
+        Some(other) => Err(describe_error(other, json)),
+        None => Err(err("GitHub's reply did not include a token or an error.")),
+    }
+}
+
+fn parse_grant(json: &Value) -> Option<TokenGrant> {
+    Some(TokenGrant {
+        token: json["access_token"].as_str()?.to_string(),
+        expires_in: json["expires_in"].as_u64(),
+        refresh_token: json["refresh_token"].as_str().map(String::from),
+    })
+}
+
+/// A reply to a refresh. `None`: GitHub no longer accepts the refresh token.
+pub fn parse_refresh(json: &Value) -> Result<Option<TokenGrant>, EngineError> {
+    if let Some(grant) = parse_grant(json) {
+        return Ok(Some(grant));
+    }
+    match json["error"].as_str() {
+        Some("bad_refresh_token") => Ok(None),
         Some(other) => Err(describe_error(other, json)),
         None => Err(err("GitHub's reply did not include a token or an error.")),
     }
@@ -159,6 +187,16 @@ mod tests {
         assert_eq!(parse_poll(&json!({ "access_token": "gho_x", "token_type": "bearer" })).unwrap(), TokenPoll::Token("gho_x".into()));
         assert!(parse_poll(&json!({ "error": "unsupported_grant_type" })).is_err());
         assert!(parse_poll(&json!({})).is_err());
+    }
+
+    #[test]
+    fn keeps_the_refresh_token_of_an_expiring_grant() {
+        let reply = json!({ "access_token": "gho_x", "expires_in": 28800, "refresh_token": "ghr_y" });
+        let grant = TokenGrant { token: "gho_x".into(), expires_in: Some(28800), refresh_token: Some("ghr_y".into()) };
+        assert!(parse_poll(&reply).unwrap() == TokenPoll::Token(grant.clone()));
+        assert!(parse_refresh(&reply).unwrap() == Some(grant));
+        assert!(parse_refresh(&json!({ "error": "bad_refresh_token" })).unwrap().is_none());
+        assert!(parse_refresh(&json!({ "error": "incorrect_client_credentials" })).is_err());
     }
 
     #[test]

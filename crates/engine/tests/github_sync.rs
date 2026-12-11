@@ -281,3 +281,23 @@ fn a_flagged_conflict_is_settled_by_choosing_a_side() {
     assert_eq!(fakes.github.issue(n).body, "board version");
     assert_eq!(engine.state().github.issues[&n].body_conflict, None);
 }
+
+#[test]
+fn closing_an_issue_on_github_moves_its_card_to_done_and_reopening_brings_it_back() {
+    use factory_board_engine::{fakes::Fakes, Command, Engine, IssueState, Phase};
+    let fakes = Fakes::new();
+    let mut engine = Engine::new(fakes.ports(1_000)).unwrap();
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    let id = fakes.github.file_issue("A", "", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+    let phase = |e: &Engine| e.state().cards.iter().find(|c| c.id == id).unwrap().phase.clone();
+    assert_eq!(phase(&engine), Phase::inbox());
+
+    fakes.github.set_issue_state(id, IssueState::Closed);
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(phase(&engine), Phase::done());
+
+    fakes.github.set_issue_state(id, IssueState::Open);
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(phase(&engine), Phase::inbox());
+}

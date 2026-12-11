@@ -127,14 +127,16 @@ impl GitHub for GhCli {
     fn list_issues(&self, etag: Option<&str>) -> Result<IssueList, EngineError> {
         let repo = self.repo()?;
         let url = format!("repos/{repo}/issues?state=all&per_page=100&sort=updated&direction=desc");
-        let header = etag.map(|e| format!("If-None-Match: {e}"));
+        // Newest change first, so the first page's ETag answers for the whole list. The prefix
+        // marks an ETag saved after every page was read; an older one is not sent.
+        let header = etag.and_then(|e| e.strip_prefix(ALL_PAGES)).map(|e| format!("If-None-Match: {e}"));
         let mut args = vec!["api", "-i"];
         if let Some(h) = &header {
             args.extend(["-H", h]);
         }
         args.push(&url);
         let out = self.run(&args)?;
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
         // `gh api` exits non-zero on 304 but still prints the headers.
         if text.starts_with("HTTP/") && text.lines().next().is_some_and(|l| l.contains(" 304")) {
             return Ok(IssueList::NotModified);
@@ -142,16 +144,27 @@ impl GitHub for GhCli {
         if !out.status.success() {
             return Err(gh_err(String::from_utf8_lossy(&out.stderr).trim()));
         }
-        let mut list = parse_list_response(&text)?;
-        // The list only carries a blocker count, so read blockers for issues that have some.
-        if let IssueList::Modified { issues, .. } = &mut list {
-            let counts = blocker_counts(&text);
-            for issue in issues.iter_mut().filter(|i| counts.get(&i.number).copied().unwrap_or(0) > 0) {
-                let url = format!("repos/{repo}/issues/{}/dependencies/blocked_by", issue.number);
-                issue.blocked_by = parse_numbers(&self.ok(&["api", &url])?);
+        let (mut etag, mut issues, mut counts) = (None, vec![], std::collections::HashMap::new());
+        loop {
+            if let IssueList::Modified { etag: tag, issues: found } = parse_list_response(&text)? {
+                etag = etag.or_else(|| tag.map(|t| format!("{ALL_PAGES}{t}")));
+                // An issue updated while we page can show up twice.
+                for issue in found {
+                    if !issues.iter().any(|i: &RemoteIssue| i.number == issue.number) {
+                        issues.push(issue);
+                    }
+                }
             }
+            counts.extend(blocker_counts(&text));
+            let Some(next) = next_page(&text) else { break };
+            text = self.ok(&["api", "-i", &next])?;
         }
-        Ok(list)
+        // The list only carries a blocker count, so read blockers for issues that have some.
+        for issue in issues.iter_mut().filter(|i| counts.get(&i.number).copied().unwrap_or(0) > 0) {
+            let url = format!("repos/{repo}/issues/{}/dependencies/blocked_by", issue.number);
+            issue.blocked_by = parse_numbers(&self.ok(&["api", &url])?);
+        }
+        Ok(IssueList::Modified { etag, issues })
     }
 
     fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError> {
@@ -471,6 +484,21 @@ fn parse_list_response(text: &str) -> Result<IssueList, EngineError> {
     Ok(IssueList::Modified { etag, issues })
 }
 
+/// Marks an issue list ETag saved after all pages were read.
+const ALL_PAGES: &str = "all-pages:";
+
+/// The next page's address from a reply's `Link` header. GitHub pages issues by cursor, so
+/// the address cannot be built from a page number.
+fn next_page(text: &str) -> Option<String> {
+    let link = text
+        .lines()
+        .take_while(|l| !l.trim().is_empty())
+        .find(|l| l.to_ascii_lowercase().starts_with("link:"))?;
+    let part = link[5..].split(',').find(|p| p.contains("rel=\"next\""))?;
+    let url = part.split_once('<')?.1.split_once('>')?.0;
+    url.starts_with("https://api.github.com/").then(|| url.to_string())
+}
+
 /// The login in `gh auth status` output: "account octocat" (current gh) or "as octocat" (older).
 fn parse_cli_login(text: &str) -> Option<String> {
     text.lines().find_map(|l| {
@@ -512,6 +540,13 @@ fn blocker_counts(text: &str) -> std::collections::HashMap<u64, u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follows_the_next_link_until_there_is_none() {
+        let head = "HTTP/2.0 200 OK\r\nLink: <https://api.github.com/x?page=1>; rel=\"prev\", <https://api.github.com/x?after=ab&page=3>; rel=\"next\"\r\n\r\n[]";
+        assert_eq!(next_page(head).as_deref(), Some("https://api.github.com/x?after=ab&page=3"));
+        assert_eq!(next_page("HTTP/2.0 200 OK\r\n\r\nLink: <https://api.github.com/x>; rel=\"next\""), None);
+    }
     use factory_board_engine::ports::PrAttachment;
 
     #[test]

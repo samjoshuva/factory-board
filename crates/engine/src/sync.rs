@@ -13,9 +13,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::placement::Dest;
 use crate::ports::{GitHub, IssueList, RemoteIssue};
 use crate::{
-    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, GithubSync, IssueMirror, IssueState, Phase, Status,
+    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, GithubSync, IssueMirror, IssueState, Mover, Phase, Status,
     TimelineKind, Write,
 };
 
@@ -278,6 +279,8 @@ impl Engine {
         let mut fetched = false;
         let filter = next.github.import_filter.clone();
         let inbox_mode = filter.mode == ImportMode::Inbox;
+        let was_closed: Vec<CardId> =
+            next.github.issues.iter().filter(|(_, m)| m.state == IssueState::Closed).map(|(n, _)| *n).collect();
 
         if let IssueList::Modified { etag, issues } = list {
             fetched = true;
@@ -384,6 +387,7 @@ impl Engine {
             next.github.etag = etag;
             next.github.sync_status.imported_total += imported;
         }
+        events.extend(self.follow_issue_states(next, &was_closed));
         let mut error = None;
         while let Some(write) = next.github.outbox.first().cloned() {
             let sent = match &write {
@@ -436,6 +440,51 @@ impl Engine {
         }
         events.push(Event::Synced { imported, pending_writes: pending, error });
         Ok(events)
+    }
+}
+
+impl Engine {
+    /// GitHub says whether work is finished: a card with a closed issue belongs in Done, and a
+    /// Done card whose issue was reopened goes back to Inbox. A running card is left until its
+    /// run ends. This runs on every pull, a 304 included, so no card stays behind.
+    fn follow_issue_states(&mut self, next: &mut BoardState, was_closed: &[CardId]) -> Vec<Event> {
+        let moves: Vec<(CardId, Phase, Phase)> = next
+            .cards
+            .iter()
+            .filter(|c| c.status != Status::Running)
+            .filter_map(|c| {
+                let state = next.github.issues.get(&c.id)?.state;
+                let to = match state {
+                    IssueState::Closed if !c.phase.is_done() => Phase::done(),
+                    // A close still waiting to be sent is the board's own, not a reopening.
+                    IssueState::Open
+                        if c.phase.is_done()
+                            && was_closed.contains(&c.id)
+                            && !next.github.outbox.contains(&Write::CloseIssue { issue: c.id }) =>
+                    {
+                        Phase::inbox()
+                    }
+                    _ => return None,
+                };
+                Some((c.id, c.phase.clone(), to))
+            })
+            .collect();
+        let mut events = vec![];
+        for (card, from, to) in moves {
+            next.put_card(card, &Dest { phase: to.clone(), waiting: false });
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                c.status = Status::Idle;
+            }
+            let why = if to.is_done() { "closed" } else { "reopened" };
+            self.record(
+                next,
+                card,
+                TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder },
+                format!("Issue {why} on GitHub, so the card moved from {from} to {to}"),
+            );
+            events.push(Event::CardMoved { card, from, to, by: Mover::Founder });
+        }
+        events
     }
 }
 

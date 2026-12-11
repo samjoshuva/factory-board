@@ -35,7 +35,7 @@ connected, new Ideas get local numbers from `LocalIssues`.
 
 `ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag
 so an unchanged repo is a 304, imports issues labelled `inbox` as Ideas (label removed through
-the outbox), and merges per field: GitHub wins open or closed, labels are unioned, a body
+the outbox), and merges per field: GitHub wins open or closed (a card whose issue is closed moves to Done, and back to Inbox if it is reopened; a running card moves once its run ends), labels are unioned, a body
 changed on both sides keeps the board's text, holds GitHub's in `body_conflict` and emits
 `BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
@@ -51,7 +51,7 @@ Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) u
 
 ## Sign in with GitHub (OAuth Device Flow)
 
-Ports `GitHubAuth` (`request_device_code`, `poll_token`, `user_login`) and `TokenStore`
+Ports `GitHubAuth` (`request_device_code`, `poll_token`, `refresh_token`, `user_login`) and `TokenStore`
 (`get`, `set`, `clear`), with `FakeGitHubAuth` (scripted polls) and `InMemoryTokenStore` in
 `fakes`. The behaviour is in `auth.rs`; `Engine::github_auth()` hands out the shared service so
 the shell can poll without holding the engine. Commands: `StartGithubLogin` (code and
@@ -66,7 +66,12 @@ The token is never in `BoardState`, an event, a timeline or an error: on approva
 straight from `poll_token` to the `TokenStore`, and only the login comes back. The real `GhCli`
 passes it as `GH_TOKEN` in the child environment of every `gh` and `git push` it runs; with no
 token it uses the `gh` login. The agent's environment strips `BOARD_GH_ENV` and never receives
-it. Tests: `tests/oauth.rs`.
+it.
+
+An expiring token carries `expires_at`, a refresh token and the issuing client id. The shell wraps
+its store in `auth::RefreshingTokenStore`, which renews the token on read from five minutes before
+expiry. A refused refresh token clears the sign-in; an unreachable GitHub keeps it for the next
+read. Tests: `tests/oauth.rs`.
 
 ## Choosing a repo
 
@@ -620,7 +625,7 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
 
 ## Autopilot
 
-Autopilot takes no step on a card whose GitHub issue is closed; reopening the issue picks it up again.
+Autopilot takes no step on a card whose GitHub issue is closed. The next sync moves that card to Done; reopening the issue puts it back in Inbox.
 
 `autopilot.rs`; tests in `tests/autopilot.rs`. Autopilot is a project-level switch, off by default, kept in
 `BoardState.autopilot` (`enabled`, the local `repo` the shell ticks, `last_tick_at`, `recent` actions, `held`, `tries`).

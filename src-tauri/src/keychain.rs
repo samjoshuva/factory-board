@@ -108,9 +108,10 @@ impl TokenStore for KeychainTokenStore {
 
     fn set(&self, token: &StoredToken) -> Result<(), EngineError> {
         let text = serde_json::to_string(token).map_err(|_| EngineError::Store("could not save the token".into()))?;
-        Self::entry()?.set_password(&text).map_err(keychain_err)?;
+        // Cache first: after a refresh the old token is spent, so the new one must be used even
+        // if the Keychain write fails.
         self.reader.put(Some(token.clone()));
-        Ok(())
+        Self::entry()?.set_password(&text).map_err(keychain_err)
     }
 
     fn clear(&self) -> Result<(), EngineError> {

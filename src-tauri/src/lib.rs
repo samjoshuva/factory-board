@@ -60,12 +60,17 @@ pub fn run() {
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
             // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
+            // An expiring token is renewed as it is read.
+            ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
             let tokens: Arc<dyn factory_board_engine::ports::TokenStore> =
-                Arc::new(keychain::KeychainTokenStore::new());
+                Arc::new(factory_board_engine::auth::RefreshingTokenStore::new(
+                    Arc::new(keychain::KeychainTokenStore::new()),
+                    ports.auth.clone(),
+                    Arc::new(SystemClock),
+                ));
             ports.tokens = tokens.clone();
             // Delivery secrets live only in the Keychain too.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
-            ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
             ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
             let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
             ports.github = gh.clone();

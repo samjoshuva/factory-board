@@ -707,6 +707,9 @@ pub struct CardPage {
     pub gated_paths: Vec<GatedPath>,
     /// The card's plan, once one has been drafted.
     pub plan: Option<Plan>,
+    /// Where the card's own agent run stands, once it has had one.
+    #[serde(default)]
+    pub run: Option<RunSummary>,
     /// Proving runs: Check results with logs, Proof, retries and why it stopped.
     pub proving: Option<ProvingRecord>,
     /// The pull request this card is (a Review card) or ships in (a Ticket), once opened.
@@ -743,6 +746,20 @@ pub struct CardPage {
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
+}
+
+/// What the card offers after a run: whether it can be resumed or its worktree thrown away.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSummary {
+    pub state: RunState,
+    /// A worktree and a stored session exist, so the run can carry on where it stopped.
+    pub resumable: bool,
+    /// There is a worktree. A new run needs it resumed or torn down first.
+    pub has_worktree: bool,
+    /// The worktree may be torn down: not running, and not a Card's own folder.
+    pub discardable: bool,
+    /// Plain words saying why the run ended, when it did not complete.
+    pub reason: Option<String>,
 }
 
 /// A delivery that saves to a folder, as shown on the card.

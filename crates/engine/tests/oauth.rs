@@ -4,9 +4,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use factory_board_engine::auth::{AuthVia, LoginPoll, NO_CLIENT_ID};
+use factory_board_engine::auth::{AuthVia, LoginPoll, RefreshingTokenStore, NO_CLIENT_ID};
 use factory_board_engine::fakes::{Fakes, ScriptedRun, FAKE_OAUTH_TOKEN};
-use factory_board_engine::ports::{Clock, TokenPoll};
+use factory_board_engine::ports::{Clock, TokenGrant, TokenPoll, TokenStore};
 use factory_board_engine::{Card, Command, Engine, EngineError, Event, Phase, Status};
 
 fn engine_with_client_id(fakes: &Fakes) -> Engine {
@@ -263,4 +263,55 @@ fn the_token_is_never_in_state_events_timelines_or_the_agents_environment() {
         assert!(!request.env.iter().any(|(_, v)| v == FAKE_OAUTH_TOKEN), "token value in env");
         assert!(!format!("{request:?}").contains(FAKE_OAUTH_TOKEN));
     }
+}
+
+/// A board signed in with a token that lasts eight hours, and the store the adapters read.
+fn expiring_sign_in() -> (Fakes, Arc<TestClock>, RefreshingTokenStore) {
+    let fakes = Fakes::new();
+    fakes.auth.script(vec![TokenPoll::Token(TokenGrant {
+        token: FAKE_OAUTH_TOKEN.into(),
+        expires_in: Some(28_800),
+        refresh_token: Some("ghr_first".into()),
+    })]);
+    let clock = Arc::new(TestClock(Arc::new(AtomicU64::new(1_000))));
+    let mut ports = fakes.ports(1);
+    ports.clock = clock.clone();
+    let mut engine = Engine::new(ports).unwrap();
+    engine.dispatch(Command::SetGithubClientId { client_id: "Iv1.public-client-id".into() }).unwrap();
+    start(&mut engine);
+    poll(&mut engine);
+    let store = RefreshingTokenStore::new(fakes.tokens.clone(), fakes.auth.clone(), clock.clone());
+    (fakes, clock, store)
+}
+
+#[test]
+fn an_expiring_token_is_refreshed_shortly_before_it_runs_out() {
+    let (fakes, clock, store) = expiring_sign_in();
+    assert_eq!(store.get().unwrap().unwrap().token, FAKE_OAUTH_TOKEN);
+    assert!(fakes.auth.refreshes().is_empty(), "no refresh while the token is fresh");
+
+    fakes.auth.answer_refresh(Ok(Some(TokenGrant {
+        token: "gho_second".into(),
+        expires_in: Some(28_800),
+        refresh_token: Some("ghr_second".into()),
+    })));
+    clock.0.store(1_000 + 28_800 - 60, Ordering::SeqCst);
+    let renewed = store.get().unwrap().unwrap();
+    assert_eq!((renewed.token.as_str(), renewed.login.as_str()), ("gho_second", "octocat"));
+    assert_eq!(fakes.tokens.peek().unwrap().refresh_token.as_deref(), Some("ghr_second"));
+    store.get().unwrap();
+    assert_eq!(fakes.auth.refreshes(), vec![("Iv1.public-client-id".to_string(), "ghr_first".to_string())]);
+}
+
+#[test]
+fn a_failed_refresh_keeps_the_sign_in_and_a_refused_one_ends_it() {
+    let (fakes, clock, store) = expiring_sign_in();
+    clock.0.store(100_000, Ordering::SeqCst);
+
+    fakes.auth.answer_refresh(Err("offline".into()));
+    assert_eq!(store.get().unwrap().unwrap().token, FAKE_OAUTH_TOKEN);
+
+    fakes.auth.answer_refresh(Ok(None));
+    assert!(store.get().unwrap().is_none());
+    assert!(fakes.tokens.peek().is_none());
 }

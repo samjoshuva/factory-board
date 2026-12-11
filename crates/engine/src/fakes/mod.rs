@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use crate::ports::{
     CommandEnv,
     BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
-    filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
+    filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenGrant, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
@@ -649,6 +649,12 @@ impl FakeGitHub {
         self.pull_requests().into_iter().find(|p| p.number == number).expect("no such pull request")
     }
     /// Someone files an issue on GitHub; returns its number.
+    /// Someone closes or reopens an issue on GitHub.
+    pub fn set_issue_state(&self, number: CardId, state: crate::IssueState) {
+        let mut r = self.inner.lock().unwrap();
+        r.issues.iter_mut().filter(|i| i.number == number).for_each(|i| i.state = state);
+        r.version += 1;
+    }
     pub fn file_issue(&self, title: &str, body: &str, labels: &[&str]) -> CardId {
         let mut r = self.inner.lock().unwrap();
         r.version += 1;
@@ -1217,6 +1223,8 @@ struct FakeAuth {
     fail_request: Option<String>,
     requests: Vec<(String, String)>,
     polls: usize,
+    refresh: Result<Option<TokenGrant>, String>,
+    refreshes: Vec<(String, String)>,
 }
 
 impl Default for FakeGitHubAuth {
@@ -1235,6 +1243,8 @@ impl Default for FakeGitHubAuth {
                 fail_request: None,
                 requests: vec![],
                 polls: 0,
+                refresh: Ok(None),
+                refreshes: vec![],
             }),
         }
     }
@@ -1255,6 +1265,14 @@ impl FakeGitHubAuth {
     pub fn polls(&self) -> usize {
         self.inner.lock().unwrap().polls
     }
+    /// What a refresh answers: a new grant, a refusal (`None`, the default) or a failure.
+    pub fn answer_refresh(&self, answer: Result<Option<TokenGrant>, String>) {
+        self.inner.lock().unwrap().refresh = answer;
+    }
+    /// The (client id, refresh token) of every refresh.
+    pub fn refreshes(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().refreshes.clone()
+    }
 }
 
 impl GitHubAuth for FakeGitHubAuth {
@@ -1273,6 +1291,11 @@ impl GitHubAuth for FakeGitHubAuth {
         }
         a.polls += 1;
         Ok(if a.script.len() > 1 { a.script.pop_front().unwrap() } else { a.script[0].clone() })
+    }
+    fn refresh_token(&self, client_id: &str, refresh_token: &str) -> Result<Option<TokenGrant>, EngineError> {
+        let mut a = self.inner.lock().unwrap();
+        a.refreshes.push((client_id.to_string(), refresh_token.to_string()));
+        a.refresh.clone().map_err(EngineError::GitHub)
     }
     fn user_login(&self, _token: &str) -> Result<String, EngineError> {
         Ok(self.inner.lock().unwrap().login.clone())

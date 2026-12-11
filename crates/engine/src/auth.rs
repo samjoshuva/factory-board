@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ports::{Clock, GitHub, GitHubAuth, StoredToken, TokenPoll, TokenStore};
+use crate::ports::{Clock, GitHub, GitHubAuth, StoredToken, TokenGrant, TokenPoll, TokenStore};
 use crate::EngineError;
 
 /// The OAuth scope the board asks for: read and write on the founder's repositories (issues,
@@ -175,9 +175,9 @@ impl GithubAuthService {
                 self.inner.lock().unwrap().pending = None;
                 Ok(expired())
             }
-            TokenPoll::Token(token) => {
-                let login = self.auth.user_login(&token)?;
-                self.tokens.set(&StoredToken { token, login: login.clone() })?;
+            TokenPoll::Token(grant) => {
+                let login = self.auth.user_login(&grant.token)?;
+                self.tokens.set(&stored(grant, login.clone(), client_id, self.clock.now_unix()))?;
                 self.inner.lock().unwrap().pending = None;
                 Ok(LoginPoll::SignedIn { login })
             }
@@ -211,6 +211,73 @@ impl GithubAuthService {
             _ => "Not signed in to GitHub".to_string(),
         };
         GithubAuthStatus { via, login, client_id_set, summary }
+    }
+}
+
+fn stored(grant: TokenGrant, login: String, client_id: String, now: u64) -> StoredToken {
+    StoredToken {
+        token: grant.token,
+        login,
+        expires_at: grant.expires_in.map(|s| now + s),
+        refresh_token: grant.refresh_token,
+        client_id: Some(client_id),
+    }
+}
+
+/// Refresh this long before the token runs out, so a command started now still finishes.
+const REFRESH_EARLY_SECS: u64 = 300;
+
+/// A [`TokenStore`] that renews an expiring token as it is read, so everything that uses the
+/// token (the `gh` and `git` adapters, the sign-in status) gets a working one. A refresh token
+/// works only once, so reads and writes take turns.
+pub struct RefreshingTokenStore {
+    inner: Arc<dyn TokenStore>,
+    auth: Arc<dyn GitHubAuth>,
+    clock: Arc<dyn Clock>,
+    turn: Mutex<()>,
+}
+
+impl RefreshingTokenStore {
+    pub fn new(inner: Arc<dyn TokenStore>, auth: Arc<dyn GitHubAuth>, clock: Arc<dyn Clock>) -> Self {
+        Self { inner, auth, clock, turn: Mutex::new(()) }
+    }
+}
+
+impl TokenStore for RefreshingTokenStore {
+    fn get(&self) -> Result<Option<StoredToken>, EngineError> {
+        let _turn = self.turn.lock().unwrap();
+        let Some(old) = self.inner.get()? else { return Ok(None) };
+        let now = self.clock.now_unix();
+        if old.expires_at.is_none_or(|at| now + REFRESH_EARLY_SECS < at) {
+            return Ok(Some(old));
+        }
+        let (Some(refresh), Some(client_id)) = (&old.refresh_token, &old.client_id) else {
+            return Ok(Some(old));
+        };
+        match self.auth.refresh_token(client_id, refresh) {
+            Ok(Some(grant)) => {
+                let new = stored(grant, old.login.clone(), client_id.clone(), now);
+                self.inner.set(&new)?;
+                Ok(Some(new))
+            }
+            // The refresh token is dead: sign out, so the board says so and can fall back to gh.
+            Ok(None) => {
+                self.inner.clear()?;
+                Ok(None)
+            }
+            // GitHub could not be reached. Keep what we have and try on the next read.
+            Err(_) => Ok(Some(old)),
+        }
+    }
+
+    fn set(&self, token: &StoredToken) -> Result<(), EngineError> {
+        let _turn = self.turn.lock().unwrap();
+        self.inner.set(token)
+    }
+
+    fn clear(&self) -> Result<(), EngineError> {
+        let _turn = self.turn.lock().unwrap();
+        self.inner.clear()
     }
 }
 

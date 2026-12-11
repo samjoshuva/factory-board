@@ -11,7 +11,7 @@ use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
     AsWrittenCandidate, BoardState, BodyChoice, Card, CardId, CardKind, CardPage, Command, Criterion, CriterionProgress, CriterionState,
     EngineError, Event, GateDecision, IssueMirror, IssueState, Kanban, KanbanColumn, MorningReview, Mover, Phase,
-    PlanState, RunState, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
+    PlanState, RunState, RunSummary, SpecProgress, Status, TimelineEntry, TimelineKind, Write,
 };
 
 /// The injected adapters.
@@ -371,6 +371,18 @@ impl Engine {
                 None => crate::merge::gate_approved(&self.state, card, &[card]),
             },
             plan: self.state.plans.get(&card).cloned(),
+            run: self.state.runs.get(&card).map(|r| {
+                let has_worktree = r.worktree.is_some();
+                RunSummary {
+                    state: r.state,
+                    resumable: has_worktree && r.session_id.is_some(),
+                    has_worktree,
+                    discardable: has_worktree
+                        && r.state != RunState::Running
+                        && self.state.project.as_ref().is_none_or(|p| p.git),
+                    reason: r.reason.clone(),
+                }
+            }),
             proving: self.state.proving.get(&card).cloned(),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),

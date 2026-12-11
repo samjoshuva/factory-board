@@ -253,6 +253,23 @@ fn teardown_removes_the_worktree_and_its_private_database() {
 }
 
 #[test]
+fn the_card_page_says_whether_a_run_can_be_resumed_or_thrown_away() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("sess-1", &[], 0.1, 1));
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    assert!(engine.card_page(7).unwrap().run.is_none());
+
+    engine.dispatch(start(7)).unwrap();
+    let run = engine.card_page(7).unwrap().run.unwrap();
+    assert!(run.resumable && run.has_worktree && run.discardable);
+
+    engine.dispatch(Command::TeardownRun { card: 7, repo: "/repo".into() }).unwrap();
+    let run = engine.card_page(7).unwrap().run.unwrap();
+    assert!(!run.resumable && !run.has_worktree && !run.discardable);
+}
+
+#[test]
 fn another_cards_database_survives_a_teardown() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);

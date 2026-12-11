@@ -28,6 +28,7 @@ The connect dialog's first step signs the board in to GitHub with OAuth, using t
 
 - Scope: `repo`, which is read and write on your repositories (issues, branches, pull requests, merges). The board asks for nothing else.
 - Storage: the macOS Keychain, service `app.factoryboard.desktop`, account `github-oauth`. It is never written to the board file, events, timelines, logs or error messages.
+- Expiry: if your OAuth App issues expiring tokens (they last 8 hours), the board keeps the refresh token in the same Keychain entry and renews the token by itself. If GitHub refuses the refresh token, the board signs out and you sign in again. A token saved before this was added has no refresh token, so sign in once more.
 - Use: when a token exists, the board passes it as `GH_TOKEN` to the `gh` and `git` commands it runs for you (opening and merging pull requests, issues, sync, pushing a card's branch). The `gh` CLI must still be installed. With no token it falls back to the `gh` login.
 - The agent never sees it. The agent's environment is built from a short allow list, `GH_TOKEN`, `GITHUB_TOKEN` and friends are always removed, and its `gh` is pointed at an empty config folder. Tests assert this with an OAuth token present.
 
