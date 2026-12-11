@@ -602,6 +602,7 @@ export function pageOf(r: Rec): CardPage {
     criteria: r.criteria,
     timeline: r.timeline,
     pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),
+    questions: [],
     carries: [],
     pending_approval: r.pending,
     gated_paths: r.gated,

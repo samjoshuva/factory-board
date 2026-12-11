@@ -332,6 +332,16 @@ run, not from the arguments), and is told the brief plus the plan and the Card's
 run keeps it and its tool, a run the founder starts has neither. Later is `Status::Later`, set by
 `Command::SetLater`; nothing starts a Later Card. Tests: `tests/orchestrator_workers.rs`.
 
+Questions (`orchestrator/questions.rs`). The Orchestrator holds `ask_founder` (one open question per Card; `about` passes
+on a Worker's question) and `answer_worker`; a Worker holds `ask_orchestrator`, recorded when its run ends. Questions live in
+`OrchestratorState.questions` and show in `card_page.questions` and `morning_review.questions` (those waiting for the
+founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open. The founder
+answers with `Command::AnswerQuestion` (never a board tool); an answer to a passed-on question is the Worker's answer too, and a
+Worker is told its answer in the prompt of its next run. An answer, a Worker's question and `AddComment` push a `Wake` onto
+`OrchestratorState.wakes` (only while the Orchestrator is on); `Engine::orchestrator_wanted()` is true while one waits and no
+turn runs, the shell then calls `prepare_turn` (`wake_if_wanted`), and the wakes go into that turn's prompt, the founder's
+words marked as such and a Worker's as information. Tests: `tests/orchestrator_questions.rs`.
+
 Founder's check with the real command: `docs/orchestrator-manual-check.md`.
 
 ## Manual check with the real command

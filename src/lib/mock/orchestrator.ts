@@ -62,6 +62,10 @@ export function createOrchestrator(decide: () => void) {
       turn();
       return copy();
     },
+    /** You answered or commented: it wakes at once, unless it is already looking. */
+    hear: () => {
+      if (state.enabled && !state.working) turn();
+    },
     status: copy,
     agents: async () => choices.map((c) => ({ ...c, models: [...c.models] })),
     setAgent: async (agent: string) => {

@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
+import { QuestionsPanel } from "@/components/QuestionsPanel";
 import { GateNotice } from "@/components/Decisions";
 import { ActionError } from "@/components/ActionError";
 import { IssueText } from "@/components/IssueText";
@@ -89,6 +90,8 @@ const KIND_LABEL: Record<string, string> = {
   decision: "Orchestrator",
   worker_started: "Worker",
   worker_report: "Worker",
+  question_asked: "Question",
+  question_answered: "Answer",
   later: "Later",
   tool_refused: "Refused",
   recovered: "Recovered",
@@ -187,7 +190,7 @@ function CriterionRow({ cardId, c, judging }: { cardId: number; c: Criterion; ju
 }
 
 /** Entries that comment on a card without saying how its work went. */
-const isNote = (type: string) => ["comment", "autopilot", "decision", "tool_refused"].includes(type);
+const isNote = (type: string) => ["comment", "autopilot", "decision", "tool_refused", "question_asked", "question_answered"].includes(type);
 
 /** A card cut off by a crash or a quit: the engine marked it Failed and recorded `recovered`. */
 function isRecovered(page: Page): boolean {
@@ -707,6 +710,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <WaitPanel page={page} />
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         <ActionError cardId={card.id} />
+        <QuestionsPanel questions={page.questions} />
         <IssueText key={card.id} body={page.body} />
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />

@@ -38,6 +38,8 @@ pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: Strin
         if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_some() {
             prove_and_rebuild(&app, card, &repo, None);
         }
+        // A Worker may have asked the Orchestrator something.
+        crate::orchestrator::wake_if_wanted(&app);
     });
 }
 

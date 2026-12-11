@@ -46,7 +46,7 @@ mod workflow_edit;
 pub use engine::{Engine, Ports};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
-pub use orchestrator::{OrchestratorStatus, OrchestratorView, StatusKind, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
+pub use orchestrator::{Addressee, Asker, OrchestratorStatus, OrchestratorView, Question, StatusKind, Wake, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
 pub use templates::{TemplateAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
