@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
@@ -83,7 +84,7 @@ function CriterionRow({ cardId, c, judging }: { cardId: number; c: Criterion; ju
     <li className="flex flex-col gap-2 py-3">
       <div className="flex items-start gap-2 text-sm">
         <span className="font-mono text-xs tabular-nums text-muted-foreground">{c.number}.</span>
-        <span className="min-w-0 flex-1 break-words">{c.text}</span>
+        <Markdown inline text={c.text} className="min-w-0 flex-1" />
         <Badge variant="outline" className={cn("border-transparent", tone)}>
           {STATES.find((s) => s.value === c.state)?.label}
         </Badge>
@@ -362,7 +363,7 @@ function TaskPanel({ page }: { page: Page }) {
   return (
     <section aria-label="Your task" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
       <h3 className={heading}>Your task: {task.phase}</h3>
-      <p className="whitespace-pre-wrap text-sm">{task.instructions || "No instructions were written for this task."}</p>
+      <Markdown text={task.instructions || "No instructions were written for this task."} />
       <div>
         <Button
           size="sm"
@@ -389,7 +390,7 @@ function WaitPanel({ page }: { page: Page }) {
   return (
     <section aria-label="Waiting" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
       <h3 className={heading}>Waiting: {wait.phase}</h3>
-      <p className="whitespace-pre-wrap text-sm">{wait.description || "Nothing was said about what this waits for."}</p>
+      <Markdown text={wait.description || "Nothing was said about what this waits for."} />
       {wait.file && (
         <p className="text-xs text-muted-foreground">
           It also ends when <span className="font-mono">{wait.file}</span> appears in this card's folder.

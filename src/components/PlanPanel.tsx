@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Check, ClipboardList, Hand, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -78,17 +79,19 @@ export function PlanPanel({ page }: { page: Page }) {
 
       {plan ? (
         <>
-          <p className="whitespace-pre-wrap text-sm">{plan.summary || "Approved as written: the ticket itself is the plan."}</p>
+          <Markdown text={plan.summary || "Approved as written: the ticket itself is the plan."} />
           {split.length > 0 && (
             <div>
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Too big for one run: split into</h4>
               <ol className="list-decimal pl-5 text-sm">
                 {split.map((t) => (
                   <li key={t.title}>
-                    {t.title}
+                    <Markdown inline text={t.title} />
                     <ul className="list-disc pl-5 text-muted-foreground">
                       {t.criteria.map((c) => (
-                        <li key={c}>{c}</li>
+                        <li key={c}>
+                          <Markdown inline text={c} />
+                        </li>
                       ))}
                     </ul>
                   </li>
@@ -134,7 +137,9 @@ export function PlanPanel({ page }: { page: Page }) {
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Your notes so far</h4>
               <ul className="list-disc pl-5 text-sm">
                 {plan.notes.map((n, i) => (
-                  <li key={i}>{n}</li>
+                  <li key={i}>
+                    <Markdown inline text={n} />
+                  </li>
                 ))}
               </ul>
             </div>

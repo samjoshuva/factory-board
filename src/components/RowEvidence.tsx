@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { GATE_LABEL } from "@/components/ApprovalPanel";
 import { PROOF_LABEL } from "@/components/PlanPanel";
 import type { Stage } from "@/lib/board";
@@ -12,15 +13,17 @@ function PlanSummary({ cardId, plan }: { cardId: number; plan: Plan }) {
   const recipes = (plan.criteria ?? []).filter((c) => c.recipe);
   return (
     <>
-      <p className="max-w-[75ch] whitespace-pre-wrap break-words text-sm">{plan.summary || "No summary was written."}</p>
+      <Markdown text={plan.summary || "No summary was written."} />
       {split.length > 0 ? (
         <div className="text-sm">
           <p className="font-medium">Approving creates these tickets:</p>
           <ol className="list-decimal pl-5">
             {split.map((t) => (
               <li key={t.title}>
-                {t.title}
-                <span className="text-muted-foreground">: {t.criteria.join("; ")}</span>
+                <Markdown inline text={t.title} />
+                <span className="text-muted-foreground">
+                  : <Markdown inline text={t.criteria.join("; ")} />
+                </span>
               </li>
             ))}
           </ol>

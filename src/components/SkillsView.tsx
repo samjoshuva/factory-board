@@ -246,7 +246,7 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
       ) : (
         <div className="rounded-lg border bg-card p-4">
           {skill.description && <p className="mb-3 text-sm text-muted-foreground">{skill.description}</p>}
-          <Markdown text={bodyOf(skill.content)} />
+          <Markdown text={bodyOf(skill.content)} breaks={false} />
         </div>
       )}
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>

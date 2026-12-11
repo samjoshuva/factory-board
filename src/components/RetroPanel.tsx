@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Check, History, Play, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -96,7 +97,9 @@ function ProposalRow({
     <li className="flex flex-col gap-2 py-3" aria-label={`Proposal ${rank}`}>
       <div className="flex flex-wrap items-start gap-2">
         <span className="font-mono text-xs text-muted-foreground">{rank}.</span>
-        <p className="min-w-0 flex-1 text-sm">{p.summary}</p>
+        <p className="min-w-0 flex-1 text-sm">
+          <Markdown inline text={p.summary} />
+        </p>
         <Badge variant="outline" className={cn("border-transparent capitalize", tone)}>
           {p.state}
         </Badge>
@@ -197,7 +200,7 @@ export function RetroPanel({ page, onOpenCard }: { page: CardPage; onOpenCard: (
           This Retro did not finish. See the timeline, then run it again.
         </p>
       )}
-      {retro.report && <p className="max-w-3xl whitespace-pre-wrap text-sm">{retro.report}</p>}
+      {retro.report && <Markdown text={retro.report} />}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Figures">
         {retro.numbers.map((n) => (
           <div key={n.label} className="rounded-lg border bg-card p-3 shadow-card">
@@ -214,7 +217,7 @@ export function RetroPanel({ page, onOpenCard }: { page: CardPage; onOpenCard: (
             {retro.remeasured.map((r) => (
               <li key={`${r.proposal.retro}-${r.proposal.number}`} className="flex flex-wrap items-center gap-2">
                 <History className="size-4 text-muted-foreground" aria-hidden />
-                <span className="flex-1">{r.summary}</span>
+                <Markdown inline text={r.summary} className="flex-1" />
                 <span className="text-xs text-muted-foreground">
                   {r.before} before, {r.after.toFixed(1)} after, per 14 days
                 </span>

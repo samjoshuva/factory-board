@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { MessageCircleQuestion } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,7 @@ export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Quest
             <MessageCircleQuestion className="size-4" aria-hidden />
             <h3 className="font-mono text-xs uppercase tracking-widest">The Orchestrator asks you</h3>
           </div>
-          <p className="text-sm text-foreground">{q.text}</p>
+          <Markdown text={q.text} className="text-foreground" />
           <AnswerForm question={q} />
         </div>
       ))}
@@ -65,8 +66,8 @@ export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Quest
                 {q.from === "worker" ? "Worker to Orchestrator" : "Orchestrator to you"}
                 {q.answered_at ? `, answered ${agoOf(q.answered_at)}` : ", waiting"}
               </p>
-              <p className="mt-1">{q.text}</p>
-              {q.answer && <p className="mt-1 text-muted-foreground">Answer: {q.answer}</p>}
+              <Markdown text={q.text} className="mt-1" />
+              {q.answer && <Markdown text={`**Answer:** ${q.answer}`} className="mt-1 text-muted-foreground" />}
             </li>
           ))}
         </ul>
@@ -95,7 +96,7 @@ export function QuestionsBand({ questions: questionsIn, title }: { questions: Qu
               <span className="font-medium">{title(q.card)}</span>
               <span className="text-xs text-muted-foreground">asked {agoOf(q.asked_at)}</span>
             </div>
-            <p className="text-sm">{q.text}</p>
+            <Markdown text={q.text} />
             <AnswerForm question={q} />
           </li>
         ))}

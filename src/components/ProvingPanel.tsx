@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleSlash, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -115,7 +116,7 @@ function ChecklistRow({ card, run, c }: { card: number; run: number; c: Checklis
           </Button>
         )}
       </div>
-      <p className="text-muted-foreground">{c.reason}</p>
+      <Markdown text={c.reason} className="text-muted-foreground" />
       {c.overridden && (
         <p className="rounded-md bg-muted p-2 text-xs">
           <span className="font-mono uppercase tracking-wider text-muted-foreground">Overridden by you</span> {c.overridden.note}

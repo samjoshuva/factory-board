@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Settings } from "lucide-react";
 import { OrchestratorSettingsDialog } from "@/components/OrchestratorSettingsDialog";
@@ -90,7 +91,7 @@ export function OrchestratorPanel() {
               <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
                 {m.from === "founder" ? (m.kind === "ask" ? "You asked" : "You said") : "Orchestrator"}, {agoOf(m.at)}
               </p>
-              <p className="mt-1 whitespace-pre-wrap">{m.text}</p>
+              <Markdown text={m.text} className="mt-1" />
             </li>
           ))}
         </ul>

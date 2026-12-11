@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Bot, CircleDot, FlaskConical, GitPullRequest, Send, TriangleAlert, User, type LucideIcon } from "lucide-react";
 import { ResultBadge } from "@/components/ProvingPanel";
@@ -144,6 +145,9 @@ const Time = ({ children }: { children: React.ReactNode }) => (
 
 const words = "min-w-0 whitespace-pre-wrap break-words";
 
+/** Entries holding what a person or an agent wrote. The rest is the board's own text or command output, shown as it is. */
+const WRITTEN: TimelineEntry["kind"]["type"][] = ["worker_report", "question_asked", "question_answered", "decision", "run_progress", "run_ended"];
+
 /** One build run: how long it took, and its latest step with the earlier ones folded. */
 function BuildRun({ item, running }: { item: Item; running: boolean }) {
   const [open, setOpen] = useState(false);
@@ -169,7 +173,7 @@ function BuildRun({ item, running }: { item: Item; running: boolean }) {
           {shown.map((e, i) => (
             <li key={i} className="flex gap-2 text-sm">
               <span className="w-16 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-muted-foreground">{time(e.at)}</span>
-              <span className={words}>{e.text}</span>
+              <Markdown text={e.text} className="flex-1" />
             </li>
           ))}
         </ol>
@@ -219,7 +223,7 @@ function Single({ e, retro }: { e: TimelineEntry; retro: boolean }) {
           <Time>{time(e.at)}</Time>
         </div>
         <div className="mt-1 rounded-lg bg-muted px-3 py-2">
-          <p className={cn(words, "text-sm")}>{e.text}</p>
+          <Markdown text={e.text} />
           {!retro && <p className="mt-0.5 text-xs text-muted-foreground">{e.delivered ? "Passed to the agent" : "Waiting for the next run"}</p>}
         </div>
       </>
@@ -227,7 +231,11 @@ function Single({ e, retro }: { e: TimelineEntry; retro: boolean }) {
   }
   return (
     <div className="flex min-h-7 items-baseline pt-1 text-sm">
-      <p className={words}>{e.kind.type === "recovered" ? `Recovered after the app closed. ${e.text}` : e.text}</p>
+      {WRITTEN.includes(e.kind.type) ? (
+        <Markdown text={e.text} className="flex-1" />
+      ) : (
+        <p className={words}>{e.kind.type === "recovered" ? `Recovered after the app closed. ${e.text}` : e.text}</p>
+      )}
       <Time>{time(e.at)}</Time>
     </div>
   );
