@@ -1,5 +1,6 @@
 import type {
   Activity,
+  Question,
   AutopilotAction,
   AutopilotHeld,
   AutopilotStatus,
@@ -675,6 +676,8 @@ export function createMock() {
   const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
   /** A docs card in the wait phase: it waits for a file or a person, and no run starts. */
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
+  /** Questions the demo Orchestrator asked; a Worker's go to the Orchestrator, which answers them itself. */
+  const questions: Question[] = [];
   const sinceMap = (list: Card[]) => Object.fromEntries(list.map((c) => [c.id, sinceOf(get(c.id))]));
   const review = (): MorningReview => {
     // Specs are rollups, not cards on the board.
@@ -692,7 +695,7 @@ export function createMock() {
     ready.forEach((c) => taken.add(c.id));
     const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
-    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review });
+    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review, questions: questions.filter((q) => q.answer === null) });
   };
 
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
@@ -1285,6 +1288,7 @@ export function createMock() {
       page.moves = movesOf(r);
       page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
+      page.questions = questions.filter((q) => q.card === card);
       return delay(clone(page), 110);
     },
     stopRun: async (card) => {
@@ -1315,6 +1319,17 @@ export function createMock() {
     },
     addComment: async (card, text) => {
       log(get(card), { type: "comment" }, text, false);
+      orchestrator.hear();
+      return delay(undefined);
+    },
+    answerQuestion: async (question, text) => {
+      const q = questions.find((x) => x.id === question && x.answer === null);
+      if (!q) throw new Error(`Question #${question} is not waiting for an answer. Fix: reload the board.`);
+      if (!text.trim()) throw new Error("An answer is empty. Fix: write the answer first.");
+      q.answer = text.trim();
+      q.answered_at = nowSec();
+      log(get(q.card), { type: "question_answered", id: q.id }, `The founder answered: ${q.answer}`);
+      orchestrator.hear();
       return delay(undefined);
     },
     overrideChecklist: async (card, run, item, note) => {
@@ -1868,6 +1883,13 @@ export function createMock() {
   const orchestrator = createOrchestrator(() => {
     const r = [...recs.values()].find((c) => c.card.phase === "Inbox" && c.card.kind === "ticket") ?? [...recs.values()][0];
     if (r) log(r, { type: "decision" }, "The Orchestrator would: draft a plan for this Ticket. Why: it has criteria and nothing blocks it.");
+    // Once, it cannot decide and asks you on the card; the other cards carry on.
+    const ticket = [...recs.values()].find((c) => c.card.kind === "ticket" && c.card.phase !== "Done");
+    if (ticket && questions.length === 0) {
+      const text = "Should this include archived cards, or only open ones?";
+      questions.push({ id: 1, card: ticket.card.id, from: "orchestrator", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
+      log(ticket, { type: "question_asked", id: 1 }, `The Orchestrator asked the founder: ${text}`);
+    }
   });
 
   return {

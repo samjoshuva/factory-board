@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Activity } from "lucide-react";
 import { AutopilotSwitch, AutopilotTray } from "@/components/AutopilotPanel";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
+import { QuestionsBand } from "@/components/QuestionsPanel";
 import { CaptureBox } from "@/components/CaptureBox";
 import { ErrorState } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
@@ -67,7 +68,7 @@ function BandSkeleton({ rows }: { rows: number }) {
 
 /** The morning briefing: a ranked list of bands, each row with its decision inline. */
 export function MorningReview() {
-  const { review, kanban, error, refresh, reorderReady } = useBoard();
+  const { review, kanban, error, refresh, reorderReady, cardById } = useBoard();
   const actions = useActions();
   const { toggleActivity, activityOpen, setConnectOpen, setFocusedId } = useUi();
   const [dragId, setDragId] = useState<number | null>(null);
@@ -94,7 +95,7 @@ export function MorningReview() {
           {review === null ? (
             error ? "The board did not load." : <Skeleton className="h-4 w-48 max-w-full" />
           ) : counts.length === 0 ? (
-            firstVisit ? "The board is empty." : "All clear. Nothing needs you."
+            firstVisit ? "The board is empty." : (review.questions ?? []).length > 0 ? "The Orchestrator has a question for you." : "All clear. Nothing needs you."
           ) : (
             counts.map(({ band, n }, i) => (
               <Fragment key={band.key}>
@@ -144,6 +145,7 @@ export function MorningReview() {
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
             <OrchestratorPanel />
+            <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card #${id}`} />
             <AutopilotTray />
             {BANDS.map((band) => {
               const cards = review[band.key];

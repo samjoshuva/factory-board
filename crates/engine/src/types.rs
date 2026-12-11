@@ -574,6 +574,10 @@ pub enum TimelineKind {
     WorkerStarted,
     /// A Worker reported progress through its own tool.
     WorkerReport,
+    /// A question was asked on the card: by a Worker of the Orchestrator, or by the Orchestrator of the founder.
+    QuestionAsked { id: u64 },
+    /// A question on the card was answered.
+    QuestionAnswered { id: u64 },
     /// The card was put in Later, or taken up again.
     Later,
     /// A board tool call the engine refused.
@@ -727,6 +731,9 @@ pub struct CardPage {
     pub timeline: Vec<TimelineEntry>,
     /// Comments not yet passed to an agent run.
     pub pending_comments: Vec<TimelineEntry>,
+    /// Questions asked on this card, oldest first.
+    #[serde(default)]
+    pub questions: Vec<crate::Question>,
     /// For a Review card, the Tickets it carries.
     pub carries: Vec<Card>,
     /// The blocked action waiting for the founder, when the card needs an approval.
@@ -974,6 +981,9 @@ pub struct MorningReview {
     /// Idle cards in the Review phase: waiting for the founder to merge or send back.
     #[serde(default)]
     pub in_review: Vec<Card>,
+    /// Questions the Orchestrator asked the founder and nobody has answered.
+    #[serde(default)]
+    pub questions: Vec<crate::Question>,
 }
 
 /// The project file shown in the board's editor.
@@ -1115,6 +1125,8 @@ pub enum Command {
     SetOrchestratorModel { agent: String, model: String },
     /// One Orchestrator turn, blocking.
     WakeOrchestrator { repo: String },
+    /// The founder answers a question the Orchestrator asked on a Card. Wakes the Orchestrator.
+    AnswerQuestion { question: u64, text: String },
     /// Put a card in or out of Later. Only its owner does this.
     SetLater { card: CardId, later: bool },
     /// A board tool called by an agent actor; `input` is the call's JSON arguments. Answered by
@@ -1323,6 +1335,7 @@ pub enum Command {
 pub enum Event {
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
+    QuestionAnswered { card: CardId, question: u64 },
     ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
     OrchestratorTurnEnded { failure: Option<String> },
     CardCaptured { card: Card },

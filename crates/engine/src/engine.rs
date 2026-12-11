@@ -291,6 +291,7 @@ impl Engine {
         let order = &self.state.waiting_order;
         let listed = [&review.needs_you, &review.failed, &review.inbox_ideas, &review.ready, &review.running, &review.in_review];
         review.since = listed.iter().flat_map(|g| g.iter()).map(|c| (c.id, self.since_of(c))).collect();
+        review.questions = self.founder_questions();
         review.ready.sort_by_key(|c| order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
         review
     }
@@ -373,6 +374,7 @@ impl Engine {
             criteria,
             timeline: self.state.timelines.get(&card).cloned().unwrap_or_default(),
             pending_comments: self.pending_comments(card),
+            questions: self.card_questions(card),
             carries,
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
             // A Review card shows the badge of everything its Tickets touch.
@@ -827,6 +829,7 @@ impl Engine {
                 if text.is_empty() {
                     return Err(EngineError::Invalid("a comment is empty. Fix: write the update or instruction first.".into()));
                 }
+                self.wake_for(next, format!("The founder commented on card #{card}: {text}"), true);
                 self.record(next, card, TimelineKind::Comment, text);
                 Ok(vec![Event::CommentAdded { card, at: self.ports.clock.now_unix() }])
             }
@@ -889,6 +892,7 @@ impl Engine {
             Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),
+            Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
             Command::SetOrchestratorAgent { agent } => self.set_orchestrator_agent(next, &agent),
             Command::SetOrchestratorModel { agent, model } => self.set_orchestrator_model(next, &agent, &model),
             Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),

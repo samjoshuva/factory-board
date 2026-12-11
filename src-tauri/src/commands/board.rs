@@ -14,6 +14,8 @@ pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> R
     for e in &events {
         notify(&app, e);
     }
+    // An answer or a comment may be what the Orchestrator was waiting for.
+    crate::orchestrator::wake_if_wanted(&app);
     Ok(events)
 }
 

@@ -37,6 +37,22 @@ fn run_turn(app: AppHandle, turn: PreparedTurn) {
     });
 }
 
+/// Wake the Orchestrator when something it should hear about has happened (the founder answered
+/// or commented, a Worker asked) and no turn is running. Cheap to call; does nothing otherwise.
+pub fn wake_if_wanted(app: &AppHandle) {
+    let turn = {
+        let state = app.state::<AppEngine>();
+        let mut engine = state.lock();
+        match (engine.orchestrator_wanted(), engine.state().orchestrator.repo.clone()) {
+            (true, Some(repo)) => engine.prepare_turn(&repo).ok(),
+            _ => None,
+        }
+    };
+    if let Some(turn) = turn {
+        run_turn(app.clone(), turn);
+    }
+}
+
 /// Turn the Orchestrator on or off (`repo` is the local checkout). On wakes it once; off stops it.
 #[tauri::command(async)]
 pub fn set_orchestrator(
