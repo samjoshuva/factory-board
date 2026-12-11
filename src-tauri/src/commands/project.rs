@@ -61,8 +61,11 @@ pub fn workflow_outline(engine: State<AppEngine>, folder: String) -> factory_boa
 }
 
 #[tauri::command(async)]
-pub fn workflow_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::WorkflowOutline {
-    engine.lock().workflow_outline_of(&text)
+pub fn workflow_outline_of(engine: State<AppEngine>, text: String, folder: Option<String>) -> factory_board_engine::WorkflowOutline {
+    match folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(folder) => engine.lock().workflow_outline_in(folder, &text),
+        None => engine.lock().workflow_outline_of(&text),
+    }
 }
 
 #[tauri::command(async)]

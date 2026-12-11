@@ -1,6 +1,6 @@
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpenText, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -668,6 +668,23 @@ function SpecTickets({ spec, onOpenCard }: { spec: number; onOpenCard: (id: numb
   );
 }
 
+/** The Project skills this card's run was given, so what the agent was told can be explained. */
+function RunSkills({ page }: { page: Page }) {
+  const skills = page.run?.skills ?? [];
+  if (skills.length === 0) return null;
+  return (
+    <section aria-label="Skills given to the run" className="flex flex-wrap items-center gap-2 text-sm">
+      <BookOpenText className="size-4 text-muted-foreground" aria-hidden />
+      <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Run was given</h3>
+      {skills.map((s) => (
+        <span key={s} className="rounded-md border bg-muted px-2 py-0.5 font-mono text-xs">
+          {s}
+        </span>
+      ))}
+    </section>
+  );
+}
+
 function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: number) => void }) {
   const { page, error, reload } = useCardPage(cardId, { pollMs: 4000 });
   const board = useBoard();
@@ -690,6 +707,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
       <div className="flex min-w-0 flex-col gap-6">
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
+        <RunSkills page={page} />
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
         <TestCardBanner page={page} />

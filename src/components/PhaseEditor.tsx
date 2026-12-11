@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 import { TemplatePicker } from "@/components/TemplatePicker";
-import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type StepType, type WorkflowOutline } from "@/lib/engine";
+import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type Skill, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 const NONE = "__none";
 
@@ -41,8 +42,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  * change that text, and the list is read back from it. A phase shows only the settings its Step
  * type uses (the engine says which), and its problems sit beside it.
  */
-export function PhaseEditor({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+export function PhaseEditor({ text, onChange, folder }: { text: string; onChange: (text: string) => void; folder?: string | null }) {
   const [outline, setOutline] = useState<WorkflowOutline | null>(null);
+  const [skills, setSkills] = useState<Skill[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
@@ -51,11 +53,19 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
 
   useEffect(() => {
     let stale = false;
-    engine.workflowOutlineOf(text).then((o) => !stale && setOutline(o), () => {});
+    engine.workflowOutlineOf(text, folder).then((o) => !stale && setOutline(o), () => {});
     return () => {
       stale = true;
     };
-  }, [text]);
+  }, [text, folder]);
+  useEffect(() => {
+    if (!folder) return;
+    let stale = false;
+    engine.skills(folder).then((s) => !stale && setSkills(s), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [folder]);
 
   if (!outline) return <Skeleton className="h-[50vh] w-full" />;
   const shown = outline.workflows.find((w) => w.name === picked) ?? outline.workflows.find((w) => w.is_default) ?? outline.workflows[0];
@@ -124,6 +134,7 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
                 onChange={(c) => void change(i, c)}
                 onMove={(to) => move(i, to)}
                 onRemove={() => void reshape({ change: "remove", phase: i }, `${p.name} removed.`)}
+                skills={skills}
                 dragging={dragging === i}
                 dropHere={over === i && dragging !== null && dragging !== i}
                 onDragStart={() => setDragging(i)}
@@ -174,6 +185,37 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
   );
 }
 
+/** The Project's skills as a list to tick; names the phase has that the Project lacks stay shown, so they can be unticked. */
+function SkillsField({ phase: p, skills, onChange }: { phase: PhaseSummary; skills: Skill[]; onChange: (names: string[]) => void }) {
+  const chosen = p.skills ?? [];
+  const known = new Set(skills.map((s) => s.name));
+  const missing = chosen.filter((n) => !known.has(n));
+  const toggle = (name: string, on: boolean) => onChange(on ? [...chosen, name] : chosen.filter((n) => n !== name));
+  return (
+    <Field label="Skills">
+      {skills.length === 0 && missing.length === 0 ? (
+        <p className="text-sm text-muted-foreground">This Project has no skills yet. Write one on the Skills page, then pick it here.</p>
+      ) : (
+        <ul className="flex flex-col gap-1" aria-label={`Skills of ${p.name}`}>
+          {[...skills.map((s) => s.name), ...missing].map((name) => {
+            const id = `skill-${p.name}-${name}`.replace(/\s+/g, "-");
+            const absent = missing.includes(name);
+            return (
+              <li key={name} className="flex items-center gap-2">
+                <Checkbox id={id} checked={chosen.includes(name)} onCheckedChange={(v) => toggle(name, v === true)} />
+                <Label htmlFor={id} className={`font-mono text-sm ${absent ? "text-status-danger-fg" : ""}`}>
+                  {name}
+                </Label>
+                {absent && <span className="text-xs text-status-danger-fg">not in this Project</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Field>
+  );
+}
+
 function PhaseRow({
   index,
   count,
@@ -182,6 +224,7 @@ function PhaseRow({
   onChange,
   onMove,
   onRemove,
+  skills,
   dragging,
   dropHere,
   onDragStart,
@@ -196,6 +239,8 @@ function PhaseRow({
   onChange: (c: PhaseChange) => void;
   onMove: (to: number) => void;
   onRemove: () => void;
+  /** The Project's skills, offered as a list. */
+  skills: Skill[];
   dragging: boolean;
   dropHere: boolean;
   onDragStart: () => void;
@@ -249,9 +294,11 @@ function PhaseRow({
           <TextField label={`Name of phase ${index + 1}`} value={p.name} onCommit={(v) => onChange({ field: "name", value: v })} />
         </Field>
       )}
-      {offers("skill") && (
-        <Field label="Skill">
-          <TextField label={`Skill of ${p.name}`} value={p.skill ?? ""} onCommit={(v) => onChange({ field: "skill", value: v || null })} />
+      {offers("skills") && <SkillsField phase={p} skills={skills} onChange={(names) => onChange({ field: "skills", value: names })} />}
+      {offers("skill") && p.skill && (
+        <Field label="Older skill setting">
+          <TextField label={`Older skill setting of ${p.name}`} value={p.skill} onCommit={(v) => onChange({ field: "skill", value: v || null })} />
+          <p className="text-xs text-muted-foreground">A slash command the run starts with. It still runs as before; clear it and pick Project skills instead.</p>
         </Field>
       )}
       {offers("prompt") && (

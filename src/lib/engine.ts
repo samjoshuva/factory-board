@@ -96,7 +96,10 @@ export interface PhaseSummary {
   waits: boolean;
   /** Where a failure goes; null means it stops and asks. */
   on_fail: { back_to: string; retries: number | null } | null;
+  /** The older single setting: a slash command the run starts with. Still runs as before. */
   skill?: string | null;
+  /** The Project's skills whose full text the run is given. */
+  skills?: string[];
   prompt?: string | null;
   /** The file a wait phase ends on. */
   file?: string | null;
@@ -108,12 +111,13 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "prompt" | "file" | "wait" | "return_to" | "retries";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "file" | "wait" | "return_to" | "retries";
 
 /** One change to one phase, applied to the file's text by the engine. */
 export type PhaseChange =
   | { field: "name"; value: string }
   | { field: "skill"; value: string | null }
+  | { field: "skills"; value: string[] }
   | { field: "prompt"; value: string | null }
   | { field: "file"; value: string | null }
   | { field: "wait"; value: boolean }
@@ -494,6 +498,8 @@ export interface RunSummary {
   has_worktree: boolean;
   discardable: boolean;
   reason: string | null;
+  /** The Project skills this run was given, by name. */
+  skills?: string[];
 }
 
 export interface CardPage {
@@ -696,7 +702,8 @@ const tauriEngine = {
   /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
   workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
   /** The same list for text being edited, saved or not. */
-  workflowOutlineOf: (text: string) => invoke<WorkflowOutline>("workflow_outline_of", { text }),
+  /** With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
+  workflowOutlineOf: (text: string, folder?: string | null) => invoke<WorkflowOutline>("workflow_outline_of", { text, folder: folder ?? null }),
   /** The text with one phase setting changed; rejects with the reason it cannot be. */
   editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
     invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),

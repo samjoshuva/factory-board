@@ -168,6 +168,8 @@ export function createMock() {
       const kv = /^(\w+)\s*=\s*"(.*)"$/.exec(line);
       if (kv?.[1] === "name") phase = kv[2];
       if (kv?.[1] === "skill" && kv[2].replace(/^\//, "") === name) users.push(`${wf} / ${phase}`);
+      const list = /^skills\s*=\s*\[(.*)\]$/.exec(line);
+      if (list && [...list[1].matchAll(/"([^"]*)"/g)].some((m) => m[1] === name)) users.push(`${wf} / ${phase}`);
     }
     return users;
   };
@@ -301,7 +303,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, prompt: null, editable: [], problems: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, skills: [], prompt: null, editable: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -313,6 +315,7 @@ export function createMock() {
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
         if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "skills") phase.skills = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "file") phase.file = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "on_fail") {
@@ -353,6 +356,7 @@ export function createMock() {
           continue;
         }
         p.changed = Object.keys(o.keys);
+        if (o.keys.skills) p.skills = [...o.keys.skills.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
         if (o.keys.wait) p.waits = o.keys.wait === "true";
         if (p.step === "approval" || p.step === "deliver" || p.step === "task" || p.step === "wait") p.waits = true;
@@ -381,6 +385,11 @@ export function createMock() {
         if (!ph.name.trim()) ph.problems!.push("the name is empty.");
         if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
         if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
+        for (const s of ph.skills ?? []) {
+          const have = skillFiles.get(s);
+          if (!have) ph.problems!.push(`the skill "${s}" is not in this Project. Fix: write it on the Skills page, or pick another.`);
+          else for (const p of skillProblems(have.content).filter((x) => x.includes("credential") || x.includes("empty"))) ph.problems!.push(`the skill "${s}" ${p}`);
+        }
         if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
       });
     }
@@ -393,7 +402,7 @@ export function createMock() {
     };
   };
   const EDITABLE: Record<StepType, PhaseField[]> = {
-    agent: ["name", "skill", "prompt", "wait"],
+    agent: ["name", "skill", "skills", "prompt", "wait"],
     checks: ["name", "return_to", "retries"],
     approval: ["name", "prompt"],
     task: ["name", "prompt"],
@@ -440,6 +449,9 @@ export function createMock() {
         }
         break;
       }
+      case "skills":
+        set("skills", change.value.length ? `skills = [${change.value.map(q).join(", ")}]` : null);
+        break;
       case "skill":
       case "file":
       case "prompt":
@@ -934,8 +946,14 @@ export function createMock() {
   const engine: Engine = {
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
+      // The phase's skills: a missing or invalid one stops the run before it starts, saying which.
+      const here = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.find((w) => w.is_default)?.phases.find((p) => p.name === r.card.phase);
+      const given = resume ? (r.run?.skills ?? []) : (here?.skills ?? []);
+      if (!resume && here?.problems?.some((x) => x.startsWith("the skill "))) {
+        throw new Error(`the phase "${here.name}" cannot run: ${here.problems.filter((x) => x.startsWith("the skill ")).join(" ")}`);
+      }
       r.card.status = "running";
-      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null };
+      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, skills: given };
       r.run = run;
       log(r, { type: "run_started" }, resume ? "Resumed from the stored session." : "Started a fresh run.");
       setTimeout(() => {
@@ -1291,7 +1309,7 @@ export function createMock() {
       if (r.card.status !== "running") return delay(false);
       const reason = "Stopped. Resume to continue from where it left off.";
       r.card.status = "idle";
-      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason };
+      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason, skills: r.run?.skills };
       log(r, { type: "run_ended" }, `Run ended (Stopped): ${reason}`);
       return delay(true);
     },

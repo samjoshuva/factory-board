@@ -468,6 +468,9 @@ pub struct RunRecord {
     /// run again before the card moves on.
     #[serde(default)]
     pub rework: bool,
+    /// The Project skills the latest run was given, by name.
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 /// A changed file that matches a gate pattern from the project file.
@@ -790,6 +793,9 @@ pub struct RunSummary {
     pub discardable: bool,
     /// Plain words saying why the run ended, when it did not complete.
     pub reason: Option<String>,
+    /// The Project skills this run was given, by name.
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 /// A delivery that saves to a folder, as shown on the card.
@@ -1004,6 +1010,9 @@ pub struct PhaseSummary {
     /// The skill an agent phase starts with.
     #[serde(default)]
     pub skill: Option<String>,
+    /// The Project skills an agent phase gives its run.
+    #[serde(default)]
+    pub skills: Vec<String>,
     /// The instructions an agent phase adds to the card's text.
     #[serde(default)]
     pub prompt: Option<String>,
@@ -1028,6 +1037,7 @@ pub struct PhaseSummary {
 pub enum PhaseField {
     Name,
     Skill,
+    Skills,
     Prompt,
     /// The file a wait phase ends on.
     File,
@@ -1069,6 +1079,8 @@ pub enum ShapeChange {
 pub enum PhaseChange {
     Name(String),
     Skill(Option<String>),
+    /// The Project skills an agent phase gives its run; empty removes the setting.
+    Skills(Vec<String>),
     Prompt(Option<String>),
     File(Option<String>),
     Wait(bool),
