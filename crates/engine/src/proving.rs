@@ -657,6 +657,12 @@ impl Engine {
             events.push(Event::CardMoved { card, from, to: back.phase, by: Mover::Agent });
         }
 
+        if run.passed {
+            next.orchestrator.restarts.remove(&card);
+        }
+        if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+            self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
+        }
         // The original record of the run, next to its logs. Best effort: the board state is
         // the source for the card page.
         let summary = serde_json::to_vec_pretty(&run).unwrap_or_default();

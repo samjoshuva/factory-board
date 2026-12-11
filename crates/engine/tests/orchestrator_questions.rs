@@ -124,7 +124,8 @@ fn the_founders_answer_wakes_the_orchestrator_and_the_card_continues() {
     turn(&fakes, &mut engine, vec![Attempt::board("start_worker", json!({"card": 1, "brief": "Use CSV."}))]);
     let orchestrator_prompt = fakes.agent.requests.lock().unwrap()[1].prompt.clone();
     assert!(orchestrator_prompt.contains("CSV, please"), "{orchestrator_prompt}");
-    assert!(!engine.orchestrator_wanted());
+    // The answer is spent; what is left is the Worker it started having finished.
+    assert!(engine.state().orchestrator.wakes.iter().all(|w| !w.founder && w.text.contains("Worker finished")));
     assert_eq!(runs_on(&fakes, 1), 1);
 }
 
