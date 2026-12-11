@@ -1,8 +1,7 @@
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Link2, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowLeft, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -19,6 +18,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Age, CardNumber, ErrorState, KindChip, StatusDot } from "@/components/card-bits";
 import { ActivityFeed } from "@/components/ActivityFeed";
 import { ApprovalPanel } from "@/components/ApprovalPanel";
@@ -27,16 +27,16 @@ import { GateNotice } from "@/components/Decisions";
 import { ActionError } from "@/components/ActionError";
 import { IssueText } from "@/components/IssueText";
 import { PhaseProofPanel } from "@/components/PhaseProofPanel";
-import { PlanPanel } from "@/components/PlanPanel";
+import { PlanDecision, PlanPanel } from "@/components/PlanPanel";
 import { ProofReview } from "@/components/ProofReview";
-import { ProvingPanel } from "@/components/ProvingPanel";
+import { ProvingDecision, ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
 import { phaseLabel, useBoard, type Stage } from "@/lib/board";
-import { cardLink, closeCard, useRoute } from "@/lib/route";
+import { closeCard, useRoute } from "@/lib/route";
 import { useActivity } from "@/lib/useActivity";
 import { useCardPage } from "@/lib/useCardPage";
 import { useWide } from "@/lib/useWide";
@@ -503,29 +503,6 @@ function PhaseField({ page }: { page: Page }) {
   );
 }
 
-function Details({ page }: { page: Page }) {
-  const { card } = page;
-  const rows: [string, React.ReactNode][] = [
-    ["Kind", <KindChip key="k" kind={card.kind} />],
-    ["Waiting", <Age key="a" since={page.since} />],
-    ["Created", <span key="c" className="text-sm">{when(card.created_at)}</span>],
-  ];
-  if (page.pull_request) rows.push(["Pull request", <span key="pr" className="font-mono text-sm">#{page.pull_request.number}</span>]);
-  return (
-    <section aria-label="Details">
-      <h3 className={cn(heading, "mb-2")}>Details</h3>
-      <dl className="flex flex-wrap gap-x-10 gap-y-3 rounded-lg border bg-card px-4 py-3 shadow-card">
-        {rows.map(([k, v]) => (
-          <div key={k} className="flex flex-col gap-1">
-            <dt className={heading}>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
 function BodySkeleton() {
   return (
     <div role="status" aria-label="Loading card" className="grid gap-6 p-5 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(24rem,34rem)]">
@@ -571,11 +548,18 @@ function SpecTickets({ spec, onOpenCard }: { spec: number; onOpenCard: (id: numb
   );
 }
 
+type Tab = "brief" | "plan" | "proof";
+
+/**
+ * Under the header: what waits on you, pinned; then the card itself in tabs, opening on the one
+ * its phase is about, with the activity beside it. Narrow windows scroll it as one column.
+ */
 function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: number) => void }) {
   const { page, error, reload } = useCardPage(cardId, { pollMs: 4000 });
   const board = useBoard();
   const wide = useWide();
   const { data: activity } = useActivity();
+  const [picked, setPicked] = useState<Tab | null>(null);
   if (!page) {
     return error ? (
       <div className="p-5">
@@ -585,84 +569,110 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
       <BodySkeleton />
     );
   }
-  const { card } = page;
+  const { card, criteria } = page;
   const stage = board.stage(card);
-  // A card waiting on a proving decision shows that panel first, with the other founder decisions.
-  const decidingProof = stage === "proving" && card.status === "needs_you";
-  // Why the card stopped and the way on. It leads the activity; on a narrow window, the card.
-  const attention = (
-    <div className="flex flex-col gap-3 empty:hidden">
-      {isRecovered(page) && <RecoveryBanner page={page} />}
-      <RunBanner page={page} />
-      {stoppedAtCap(page, stage) && <CapBanner page={page} />}
-      {awaitingRework(page, stage) && <ReworkBanner page={page} />}
-    </div>
-  );
-  const column = "flex min-w-0 flex-col gap-6 p-5";
+  const retro = card.kind === "retro";
+
+  const evidence = page.proof_files.length > 0 || page.approval_question !== null;
+  const proof = evidence || card.kind === "review" || page.proving !== null || stage === "proving" || page.versions.length > 0;
+  const plan = page.plan !== null || stage === "planning" || (stage === "inbox" && (card.kind === "ticket" || card.kind === "idea") && criteria.length > 0);
+  const tabs: { value: Tab; label: string }[] = [{ value: "brief", label: retro ? "Report" : "Brief" }];
+  if (plan) tabs.push({ value: "plan", label: "Plan" });
+  if (proof) tabs.push({ value: "proof", label: "Proof" });
+  const wanted: Tab = picked ?? (stage === "planning" ? "plan" : evidence || stage === "proving" || stage === "review" ? "proof" : "brief");
+  const tab = tabs.some((t) => t.value === wanted) ? wanted : "brief";
+
+  const criteriaShown = !retro && card.kind !== "review" && card.kind !== "spec";
+  const proved = criteria.filter((c) => c.state === "proved" || c.state === "not_applicable").length;
+  const panel = cn("flex flex-col gap-6 data-[state=inactive]:hidden", wide && "min-h-0 flex-1 overflow-y-auto p-5");
+
   return (
-    <div className={cn("flex flex-col", wide && "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(24rem,34rem)] grid-rows-[minmax(0,1fr)]")}>
-      <div className={cn(column, wide && "overflow-y-auto")}>
-        {!wide && attention}
+    <div className={cn("flex flex-col", wide && "min-h-0 flex-1")}>
+      {/* Everything waiting on you. Gone when nothing is. */}
+      <div className={cn("flex shrink-0 flex-col gap-3 border-b px-5 py-3 empty:hidden", wide && "max-h-[45%] overflow-y-auto")}>
+        <ActionError cardId={card.id} />
+        {isRecovered(page) && <RecoveryBanner page={page} />}
+        <RunBanner page={page} />
+        {stoppedAtCap(page, stage) && <CapBanner page={page} />}
+        {awaitingRework(page, stage) && <ReworkBanner page={page} />}
+        {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
+        <QuestionsPanel mine={page.questions_for_founder} others={[]} />
+        <TaskPanel page={page} />
+        <WaitPanel page={page} />
+        <PlanDecision page={page} />
+        <ProvingDecision page={page} />
+        <PullRequestPanel page={page} />
         <TestCardBanner page={page} />
         <WorkflowUpdateBanner page={page} />
-        <TaskPanel page={page} />
-        <PhaseProofPanel page={page} />
-        <WaitPanel page={page} />
-        {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
-        <ActionError cardId={card.id} />
-        <QuestionsPanel mine={page.questions_for_founder} others={page.questions_earlier} />
-        <IssueText key={card.id} body={page.body} />
-        {card.kind === "idea" && <PromoteIdea page={page} />}
-        <PlanPanel page={page} />
-        {card.kind === "review" && <ProofReview page={page} onOpenCard={onOpenCard} />}
-        <PullRequestPanel page={page} />
-        <VersionsPanel page={page} />
-        {decidingProof && <ProvingPanel page={page} />}
-        {card.kind === "retro" && page.retro && (
-          <section aria-label="Retro report" className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className={heading}>Retro report</h3>
-              <RunRetroButton />
-            </div>
-            <RetroPanel page={page} onOpenCard={onOpenCard} />
-          </section>
-        )}
-
-        {card.kind === "spec" && <SpecTickets spec={card.id} onOpenCard={onOpenCard} />}
-
-        {card.kind !== "retro" && card.kind !== "review" && card.kind !== "spec" && (
-          <section aria-label="Acceptance criteria">
-            <h3 className={cn(heading, "mb-1")}>
-              Acceptance criteria
-              {page.criteria.length > 0 && ` · ${page.criteria.filter((c) => c.state === "proved" || c.state === "not_applicable").length} of ${page.criteria.length} proved`}
-            </h3>
-            {page.criteria.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {card.kind === "idea"
-                  ? "An idea has no criteria yet. Write them above and promote it to a ticket."
-                  : "No numbered criteria were found. Add an Acceptance criteria list to the issue body and sync."}
-              </p>
-            ) : (
-              <ul className="divide-y">
-                {page.criteria.map((c) => (
-                  <CriterionRow key={`${card.id}-${c.number}`} cardId={card.id} c={c} judging={stage === "proving" || stage === "review"} />
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-
-        {!decidingProof && <ProvingPanel page={page} />}
-
-        <Details page={page} />
       </div>
-      <div className={cn("min-w-0 border-t p-5", wide && "overflow-y-auto border-l border-t-0")}>
-        <ActivityFeed
-          key={card.id}
-          page={page}
-          attention={wide ? attention : null}
-          spent={activity?.cards.find((c) => c.card === card.id)?.cost_usd}
-        />
+
+      <div className={cn("flex flex-col", wide && "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(22rem,30rem)] grid-rows-[minmax(0,1fr)]")}>
+        <Tabs value={tab} onValueChange={(v) => setPicked(v as Tab)} className={cn("flex min-w-0 flex-col", wide ? "min-h-0" : "gap-4 p-5")}>
+          {tabs.length > 1 && (
+            <TabsList aria-label="Card" className={cn("shrink-0 self-start", wide && "w-full self-stretch border-b px-4 py-2")}>
+              {tabs.map((t) => (
+                <TabsTrigger key={t.value} value={t.value}>
+                  {t.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          )}
+
+          <TabsContent value="brief" forceMount className={panel}>
+            <IssueText key={card.id} body={page.body} />
+            {card.kind === "idea" && <PromoteIdea page={page} />}
+            {retro && page.retro && (
+              <section aria-label="Retro report" className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className={heading}>Retro report</h3>
+                  <RunRetroButton />
+                </div>
+                <RetroPanel page={page} onOpenCard={onOpenCard} />
+              </section>
+            )}
+            {card.kind === "spec" && <SpecTickets spec={card.id} onOpenCard={onOpenCard} />}
+            {criteriaShown && (
+              <section aria-label="Acceptance criteria">
+                <h3 className={cn(heading, "mb-1")}>
+                  Acceptance criteria
+                  {criteria.length > 0 && ` · ${proved} of ${criteria.length} proved`}
+                </h3>
+                {criteria.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {card.kind === "idea"
+                      ? "An idea has no criteria yet. Write them above and promote it to a ticket."
+                      : "No numbered criteria were found. Add an Acceptance criteria list to the issue body and sync."}
+                  </p>
+                ) : (
+                  <ul className="divide-y">
+                    {criteria.map((c) => (
+                      <CriterionRow key={`${card.id}-${c.number}`} cardId={card.id} c={c} judging={stage === "proving" || stage === "review"} />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+            <QuestionsPanel mine={[]} others={page.questions_earlier} />
+          </TabsContent>
+
+          {plan && (
+            <TabsContent value="plan" forceMount className={panel}>
+              <PlanPanel page={page} />
+            </TabsContent>
+          )}
+
+          {proof && (
+            <TabsContent value="proof" forceMount className={panel}>
+              <PhaseProofPanel page={page} />
+              {card.kind === "review" && <ProofReview page={page} onOpenCard={onOpenCard} />}
+              <ProvingPanel page={page} />
+              <VersionsPanel page={page} />
+            </TabsContent>
+          )}
+        </Tabs>
+        <div className={cn("min-w-0 border-t p-5", wide && "overflow-y-auto border-l border-t-0")}>
+          <ActivityFeed key={card.id} page={page} spent={activity?.cards.find((c) => c.card === card.id)?.cost_usd} />
+        </div>
       </div>
     </div>
   );
@@ -682,7 +692,7 @@ export function CardDialog() {
   return (
     <Dialog open={id !== null} onOpenChange={(open) => !open && closeCard()}>
       <DialogContent
-        className="flex max-h-[94vh] min-h-[min(36rem,94vh)] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:max-h-[94dvh]"
+        className="flex h-[min(60rem,94vh)] max-h-[94vh] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:max-h-[94dvh]"
         aria-describedby={undefined}
         // Not the first button: its tooltip would open and swallow the first Esc.
         onOpenAutoFocus={(e) => {
@@ -692,50 +702,42 @@ export function CardDialog() {
       >
         {shown !== null && (
           <>
-            <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-5 py-3 pr-14">
-              {trail.length > 0 && (
-                <IconButton label="Back" dense onClick={() => setTrail(trail.slice(0, -1))}>
-                  <ArrowLeft />
-                </IconButton>
-              )}
-              <CardNumber id={shown} className="text-sm" />
-              <DialogTitle className="min-w-0 flex-1 basis-64 truncate text-lg leading-snug" title={page?.card.title}>
-                {page ? page.card.title : `Card #${shown}`}
-              </DialogTitle>
-              <DialogDescription className="sr-only">Card detail. Press Escape to go back to the page.</DialogDescription>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                {page && (
-                  <>
-                    <StatusDot status={page.card.status} />
-                    <PhaseField key={shown} page={page} />
-                    {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
-                    <GateNotice page={page} />
-                    {page.pending_approval && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-status-warning-border bg-status-warning-muted px-2 py-0.5 text-xs text-status-warning-fg">
-                        <ShieldAlert className="size-3" aria-hidden />
-                        Approval pending
-                      </span>
-                    )}
-                  </>
+            <header className="flex flex-col gap-2 border-b px-5 py-3">
+              <div className="flex min-w-0 items-center gap-3 pr-10">
+                {trail.length > 0 && (
+                  <IconButton label="Back" dense onClick={() => setTrail(trail.slice(0, -1))}>
+                    <ArrowLeft />
+                  </IconButton>
                 )}
-                {page?.issue_url && (
-                  <a href={page.issue_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md py-1 text-xs underline underline-offset-4">
-                    GitHub issue <ExternalLink className="size-3" aria-hidden />
-                  </a>
-                )}
-                <IconButton
-                  label="Copy link"
-                  dense
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(cardLink(shown)).then(
-                      () => toast.success("Link copied", { description: `Opens #${shown} directly.` }),
-                      () => toast.error("Could not copy the link", { description: "Copy the address from the browser bar instead." }),
-                    );
-                  }}
-                >
-                  <Link2 />
-                </IconButton>
+                <CardNumber id={shown} className="text-sm" />
+                <DialogTitle className="min-w-0 flex-1 truncate text-lg leading-snug" title={page?.card.title}>
+                  {page ? page.card.title : `Card #${shown}`}
+                </DialogTitle>
               </div>
+              <DialogDescription className="sr-only">Card detail. Press Escape to go back to the page.</DialogDescription>
+              {page && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <PhaseField key={shown} page={page} />
+                  <StatusDot status={page.card.status} />
+                  {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
+                  <GateNotice page={page} />
+                  {page.pending_approval && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-status-warning-border bg-status-warning-muted px-2 py-0.5 text-xs text-status-warning-fg">
+                      <ShieldAlert className="size-3" aria-hidden />
+                      Approval pending
+                    </span>
+                  )}
+                  <KindChip kind={page.card.kind} />
+                  <span className="text-xs text-muted-foreground">
+                    <Age since={page.since} /> in this state · Created {when(page.card.created_at)}
+                  </span>
+                  {page.issue_url && (
+                    <a href={page.issue_url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 rounded-md py-1 text-xs underline underline-offset-4">
+                      GitHub issue <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                  )}
+                </div>
+              )}
             </header>
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               <CardBody key={shown} cardId={shown} onOpenCard={(next) => setTrail([...trail, next])} />

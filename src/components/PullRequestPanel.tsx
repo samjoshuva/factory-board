@@ -32,7 +32,7 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
   if (!pr && stage === "review" && page.save_delivery) return <SaveDeliveryPanel page={page} />;
   if (!pr && !(card.kind === "ticket" && stage === "review")) return null;
   return (
-    <section aria-label="Pull request" className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-card">
+    <section aria-label="Pull request" className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3 shadow-card">
       <h3 className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
         <GitPullRequestDraft className="size-4" aria-hidden />
         Pull request
@@ -62,14 +62,14 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
         </div>
       )}
       {gated && (
-        <div className="flex flex-col gap-1 text-sm">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
           <p className="flex items-center gap-2 text-status-warning-fg">
-            <ShieldAlert className="size-4" aria-hidden />
-            Touches gated paths: needs your approval before it can merge.
+            <ShieldAlert className="size-4 self-center" aria-hidden />
+            {page.merge_gate_approved ? "You approved the gated paths." : "Touches gated paths: needs your approval before it can merge."}
           </p>
-          <ul className="font-mono text-xs text-muted-foreground">
+          <ul className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground">
             {page.gated_paths.map((g) => (
-              <li key={g.path}>{g.path}</li>
+              <li key={g.path} className="break-all">{g.path}</li>
             ))}
           </ul>
         </div>
@@ -89,30 +89,25 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
             onCancel={() => setChanging(false)}
           />
         ) : (
-          <Button size="sm" variant="outline" className="self-start" onClick={() => setChanging(true)}>
-            Request changes
-          </Button>
-        ))}
-      {canMerge && (
-        <div className="flex flex-wrap items-center gap-2 border-t pt-3">
-          {gated && !page.merge_gate_approved ? (
-            <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
-              Approve gated paths
-            </Button>
-          ) : (
-            <>
+          <div className="flex flex-wrap items-center gap-2">
+            {gated && !page.merge_gate_approved ? (
+              <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+                Approve gated paths
+              </Button>
+            ) : (
               <Button size="sm" disabled={busy} onClick={() => setConfirm(true)}>
                 <GitMerge aria-hidden />
                 Merge pull request
               </Button>
-              {gated && <span className="text-sm text-muted-foreground">You approved the gated paths.</span>}
-            </>
-          )}
-          <span className="text-xs text-muted-foreground">
-            Uses the merge method set for {pr.base} in the project file. GitHub branch protection still applies.
-          </span>
-        </div>
-      )}
+            )}
+            <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
+              Request changes
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              Uses the merge method set for {pr.base} in the project file. GitHub branch protection still applies.
+            </span>
+          </div>
+        ))}
       <MergeConfirm open={confirm} onOpenChange={setConfirm} page={page} />
     </section>
   );

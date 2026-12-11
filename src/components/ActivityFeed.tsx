@@ -286,11 +286,8 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "problems", label: "Problems" },
 ];
 
-/**
- * The card's activity, newest first: the comment box, then runs and events by day. `attention`
- * is whatever is waiting on the founder, shown above the history.
- */
-export function ActivityFeed({ page, attention, spent }: { page: CardPage; attention?: React.ReactNode; spent?: number }) {
+/** The card's activity, newest first: the comment box, then runs and events by day. */
+export function ActivityFeed({ page, spent }: { page: CardPage; spent?: number }) {
   const [filter, setFilter] = useState<Filter>("all");
   const retro = page.card.kind === "retro";
   const items = group(page.timeline);
@@ -306,7 +303,6 @@ export function ActivityFeed({ page, attention, spent }: { page: CardPage; atten
         </h3>
         <SegmentedControl label="Filter activity" value={filter} onChange={setFilter} options={FILTERS} />
       </div>
-      {attention}
       <CommentBox page={page} />
       {shown.length === 0 ? (
         <p className="text-sm text-muted-foreground">

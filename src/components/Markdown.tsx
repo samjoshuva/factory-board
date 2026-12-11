@@ -1,6 +1,7 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import { ImageViewer } from "@/components/ImageViewer";
 import { cn } from "@/lib/utils";
 
 /** Only these leave the app. A relative or `#` link would move the app itself, so it stays text. */
@@ -49,8 +50,15 @@ const components: Components = {
   h5: heading(3),
   h6: heading(3),
   a: ({ href, children }) => <Out href={href}>{children}</Out>,
-  // Pictures are not fetched from here: opening one is the reader's choice.
-  img: ({ src, alt }) => <Out href={typeof src === "string" ? src : undefined}>{alt || "Image"}</Out>,
+  // Pictures are not fetched until asked for: opening one is the reader's choice.
+  img: ({ src, alt }) =>
+    typeof src === "string" && /^https?:/i.test(src) ? (
+      <ImageViewer src={src} label={alt || "Image"} className="rounded-sm text-link underline underline-offset-2">
+        {alt || "Image"}
+      </ImageViewer>
+    ) : (
+      <span>{alt || "Image"}</span>
+    ),
   ul: ({ children, className }) => (
     <ul className={cn("flex flex-col gap-1 pl-5", className?.includes("contains-task-list") ? "list-none" : "list-disc")}>{children}</ul>
   ),
