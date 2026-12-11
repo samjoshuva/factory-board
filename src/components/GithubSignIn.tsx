@@ -1,3 +1,4 @@
+import { useSyncSnapshot } from "@/lib/syncStatus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, LogOut } from "lucide-react";
 import { toast } from "sonner";
@@ -155,11 +156,12 @@ export function GithubSignIn({ active }: { active: boolean }) {
   };
 
   const needsClientId = status !== null && !status.client_id_set;
+  const refused = useSyncSnapshot()?.status.needs_sign_in === true;
 
   return (
     <section aria-labelledby="gh-step" className="flex flex-col gap-3">
       <h3 id="gh-step" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-        Step 1 · Sign in to GitHub
+        GitHub
       </h3>
 
       {loading ? (
@@ -260,14 +262,16 @@ export function GithubSignIn({ active }: { active: boolean }) {
         </div>
       )}
 
-      {!needsClientId && (phase.kind === "idle" || phase.kind === "starting") && status && (
+      {/* Signed in with the board's own token: nothing to offer until GitHub refuses it. */}
+      {!needsClientId && (phase.kind === "idle" || phase.kind === "starting") && status && (status.via !== "oauth" || refused) && (
         <div>
           <Button
-            variant={status.via === "oauth" ? "outline" : "default"}
+            variant={status.via === "signed_out" ? "default" : "link"}
+            className={status.via === "gh_cli" ? "h-auto p-0" : undefined}
             onClick={() => void begin()}
             disabled={phase.kind === "starting"}
           >
-            {phase.kind === "starting" ? "Getting a code..." : status.via === "oauth" ? "Sign in again" : "Sign in with GitHub"}
+            {phase.kind === "starting" ? "Getting a code..." : status.via === "oauth" ? "Sign in again" : status.via === "gh_cli" ? "Use Sign in with GitHub instead" : "Sign in with GitHub"}
           </Button>
         </div>
       )}

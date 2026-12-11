@@ -112,7 +112,6 @@ export function MorningReview() {
             ))
           )}
         </div>
-        <BuildAsWritten />
         <AutopilotSwitch />
         <CaptureBox className="w-full sm:w-72" />
         <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
@@ -151,6 +150,7 @@ export function MorningReview() {
                   <div key={band.key} id={`band-${band.key}`} className="flex items-center gap-3 px-3 text-sm text-muted-foreground">
                     <h2 className="w-24 font-mono text-xs uppercase tracking-widest">{band.label}</h2>
                     <span>{band.empty}</span>
+                    {band.key === "ready" && <BuildAsWritten />}
                   </div>
                 );
               }
@@ -160,6 +160,7 @@ export function MorningReview() {
                   <TrayHeader>
                     <h2>{band.label}</h2>
                     <span className="flex items-center gap-3">
+                      {isReady && <BuildAsWritten />}
                       {isReady && (
                         <Button size="sm" variant="outline" className="h-7 font-sans normal-case tracking-normal" onClick={() => void actions.runBuilder()}>
                           <Hammer /> Run builder

@@ -984,6 +984,36 @@ impl Engine {
         Ok(vec![Event::ProposalDecided { retro, number, approved: false }])
     }
 
+    /// `ReopenProposal`: a rejection is forgotten, so it can be proposed again too.
+    pub(crate) fn reopen_proposal(
+        &mut self,
+        next: &mut BoardState,
+        retro: CardId,
+        number: u32,
+    ) -> Result<Vec<Event>, EngineError> {
+        let p = Self::retro_open(next, retro)?
+            .proposals
+            .iter_mut()
+            .find(|p| p.number == number)
+            .ok_or_else(|| EngineError::Invalid(format!("Retro #{retro} has no proposal {number}")))?;
+        if p.state == ProposalState::Proposed {
+            return Err(EngineError::Invalid(format!("proposal {number} is not decided yet")));
+        }
+        if p.change.is_some() || p.idea.is_some() {
+            return Err(EngineError::Invalid(format!(
+                "proposal {number} already has a card. Fix: deal with that card instead."
+            )));
+        }
+        p.state = ProposalState::Proposed;
+        p.decided_at = None;
+        p.baseline = None;
+        let key = p.key();
+        next.rejected_proposals.retain(|k| *k != key);
+        self.record(next, retro, TimelineKind::Comment, format!("You took back your decision on proposal {number}"));
+        settle(self, next, retro);
+        Ok(vec![])
+    }
+
     fn proposal_open(next: &mut BoardState, retro: CardId, number: u32) -> Result<&mut Proposal, EngineError> {
         let rec = Self::retro_open(next, retro)?;
         let p = rec

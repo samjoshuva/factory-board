@@ -1,3 +1,4 @@
+import { openCard } from "@/lib/route";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useRawPref, writePref } from "@/lib/prefs";
@@ -76,6 +77,17 @@ export function useBoard(): BoardState {
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Scroll a card that has just appeared into view and ring it for a moment. */
+function pointOut(card: number) {
+  setTimeout(() => {
+    const el = document.querySelector(`[data-card-row="${card}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    el.classList.add("ring-2", "ring-ring");
+    setTimeout(() => el.classList.remove("ring-2", "ring-ring"), 2500);
+  }, 100);
+}
 
 export function BoardProvider({ children }: { children: React.ReactNode }) {
   const [review, setReview] = useState<MorningReview | null>(null);
@@ -176,6 +188,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
       const text = title.trim();
       if (!text) return false;
       const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 };
+      let added: number | undefined;
       const result = await optimistic(
         () => {
           setReview((r) => (r ? { ...r, inbox_ideas: [...r.inbox_ideas, temp] } : r));
@@ -183,10 +196,19 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
             k ? { ...k, columns: k.columns.map((c) => (c.phase === "Inbox" ? { ...c, cards: [...c.cards, temp] } : c)) } : k,
           );
         },
-        () => engine.captureIdea(text),
+        async () => {
+          const events = await engine.captureIdea(text);
+          added = events?.find((e) => e.type === "card_captured")?.card?.id;
+        },
       );
-      if (result.ok) toast.success("Idea captured", { description: `"${text}" is in the Inbox.` });
-      else toast.error("Could not capture the idea", { description: `${result.error} Your text is back in the box; try again.` });
+      if (result.ok) {
+        const id = added;
+        toast.success("Idea captured", {
+          description: `"${text}" is in the Inbox.`,
+          action: id === undefined ? undefined : { label: "Open", onClick: () => openCard(id) },
+        });
+        if (id !== undefined) pointOut(id);
+      } else toast.error("Could not capture the idea", { description: `${result.error} Your text is back in the box; try again.` });
       return result.ok;
     },
     [optimistic],

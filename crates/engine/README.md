@@ -614,7 +614,7 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
   that ran out of retries). From the agent it lands in `RetroRecord.refused` with the reason; `AddProposal` returns an error.
   Proposals the founder rejected before (key: target plus summary, case and spacing ignored) are refused too. A Retro keeps at
   most five, ranked by severity, most severe first; the rest are listed as refused.
-- `ApproveProposal` and `RejectProposal` decide one proposal each. Rejections go to `BoardState.rejected_proposals`. Approval
+- `ApproveProposal` and `RejectProposal` decide one proposal each; `ReopenProposal` takes a decision back while no card has come of it. Rejections go to `BoardState.rejected_proposals`. Approval
   takes the metric's baseline (count in the 14 days before). A follow-up Idea target is captured as an Idea straight away. The
   Retro card is Needs you until every proposal is decided, then Shipped.
 - `ShipApprovedProposals { retro, repo }` (`prepare_ship` for the shell, Tauri `ship_retro_changes`) creates one Ticket-like
@@ -705,13 +705,13 @@ forwards engine events on `run-event`.
 `activity.rs`; tests in `tests/activity.rs` (scripted runs, fixed clock). `engine.activity()` (Tauri `activity`):
 
 - `running`: cards Running now, with start time and their last three progress lines;
-- `spend`: `today` (the clock's UTC day), `this_week` (the last seven UTC days including today) and `total`, in US
+- `spend`: `today` (the founder's day: the clock's `utc_offset_secs`), `this_week` (the last seven days including today) and `total`, in US
   dollars, from `BoardState.ledger`, one `LedgerEntry` (card, end time, kind build or plan, cost and turns that run
   added, wall seconds) per finished build or planning run. Spend from before the ledger existed (a `RunRecord` with no
   entries) counts in `total` and in the card's figures only. Retro runs report no cost and are not in the ledger;
 - `cards`: per card cost, turns, finished agent runs, Proving runs, and seconds in each phase visited (from the `Moved`
   entries; the current phase runs to now), most expensive first;
-- `runs_per_day`: the last 14 UTC days, oldest first, agent runs and Proving runs;
+- `runs_per_day`: the last 14 days by the founder's clock, oldest first, agent runs and Proving runs;
 - `check_pass_rate`: Checks passed over passed or failed across all Proving runs (skipped ignored), `None` before any;
 - `avg_inbox_to_shipped_secs`: mean of capture to Shipped over Ideas and Tickets that have shipped.
 

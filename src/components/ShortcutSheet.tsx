@@ -36,13 +36,21 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
   },
 ];
 
+const WORDS = [
+  ["Gate", "A move only you can approve."],
+  ["Proof", "The before-and-after screenshots or numbers that show what a Ticket changed."],
+  ["Check", "A command the project runs as part of done."],
+  ["Spec", "A larger piece of work, shown as the progress of its Tickets."],
+  ["Needs you", "The card cannot go on until you decide or do something."],
+];
+
 /** The shortcut sheet, opened with ? or from the palette. */
 export function ShortcutSheet() {
   const { sheetOpen, setSheetOpen } = useUi();
   return (
     <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
-      <DialogContent className="max-w-lg">
-        <DialogTitle>Keyboard shortcuts</DialogTitle>
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+        <DialogTitle>Help</DialogTitle>
         <DialogDescription>Single keys work when you are not typing in a field.</DialogDescription>
         <div className="grid gap-5 sm:grid-cols-2">
           {GROUPS.map((g) => (
@@ -63,6 +71,17 @@ export function ShortcutSheet() {
             </section>
           ))}
         </div>
+        <section aria-label="Words">
+          <h3 className="mb-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">Words</h3>
+          <dl className="flex flex-col gap-1.5 text-sm">
+            {WORDS.map(([word, meaning]) => (
+              <div key={word}>
+                <dt className="inline font-medium">{word}. </dt>
+                <dd className="inline text-muted-foreground">{meaning}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       </DialogContent>
     </Dialog>
   );

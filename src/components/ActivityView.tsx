@@ -53,7 +53,7 @@ function Figures({ data }: { data: Activity }) {
             name="Check pass rate"
             value={pass === null ? null : `${Math.round(pass * 100)}%`}
             why="No Proving run has passed or failed a Check yet, so there is no rate to show."
-            note="Checks passed over passed or failed"
+            note={data.checks_run > 0 ? `${data.checks_passed} of ${data.checks_run} Checks passed` : undefined}
           />
           <Stat
             name="Inbox to Done"
@@ -130,7 +130,7 @@ function RunsChart({ data }: { data: Activity }) {
       </Card>
       <TrayFooter>
         <span>{total} {total === 1 ? "run" : "runs"} in 14 days</span>
-        <span>{days.length > 0 ? `${dayLabel(days[0].day)} to ${dayLabel(days[days.length - 1].day)}, UTC days` : ""}</span>
+        <span>{days.length > 0 ? `${dayLabel(days[0].day)} to ${dayLabel(days[days.length - 1].day)}, your time` : ""}</span>
       </TrayFooter>
     </Tray>
   );

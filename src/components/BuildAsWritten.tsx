@@ -42,12 +42,13 @@ export function BuildAsWritten() {
       <Button
         size="sm"
         variant="outline"
+        className="h-7 font-sans normal-case tracking-normal"
         onClick={() => {
           setChoice({});
           setOpen(true);
         }}
       >
-        <ListChecks /> Build as written ({cards.length})
+        <ListChecks /> Build as written, no Proof ({cards.length})
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

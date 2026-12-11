@@ -578,11 +578,10 @@ function Fields({ page }: { page: Page }) {
         )}
       </div>,
     ],
-    ["Status", <StatusDot key="s" status={card.status} />],
     ["Waiting", <Age key="a" since={page.since} />],
     ["Created", <span key="c" className="text-sm">{when(card.created_at)}</span>],
   ];
-  if (page.criteria.length > 0) rows.push(["Criteria", <span key="cr" className="text-sm tabular-nums">{proved} of {page.criteria.length} proved</span>]);
+  if (page.criteria.length > 0 && card.kind !== "spec") rows.push(["Criteria", <span key="cr" className="text-sm tabular-nums">{proved} of {page.criteria.length} proved</span>]);
   if (page.pull_request) rows.push(["Pull request", <span key="pr" className="font-mono text-sm">#{page.pull_request.number}</span>]);
   return (
     <aside aria-label="Fields" className="lg:sticky lg:top-0 lg:self-start">
@@ -640,6 +639,35 @@ function BodySkeleton() {
   );
 }
 
+/** The Spec's Tickets, with where each one is. */
+function SpecTickets({ spec, onOpenCard }: { spec: number; onOpenCard: (id: number) => void }) {
+  const progress = useBoard().specs?.find((s) => s.id === spec);
+  if (!progress) return null;
+  return (
+    <section aria-label="Tickets">
+      <h3 className={cn(heading, "mb-1")}>
+        Tickets ({progress.shipped} of {progress.total} done)
+      </h3>
+      {progress.children.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No Tickets yet. Add sub-issues on GitHub and sync.</p>
+      ) : (
+        <ul className="divide-y">
+          {progress.children.map((c) => (
+            <li key={c.id} className="flex items-center gap-3 py-2 text-sm">
+              <CardNumber id={c.id} className="w-9" />
+              <Button variant="link" onClick={() => onOpenCard(c.id)} className="h-auto min-h-6 min-w-0 flex-1 justify-start p-0 text-left font-normal text-foreground">
+                <span className="truncate">{c.title}</span>
+              </Button>
+              <span className="text-xs text-muted-foreground">{phaseLabel(c)}</span>
+              <StatusDot status={c.status} className="w-24" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: number) => void }) {
   const { page, error, reload } = useCardPage(cardId, { pollMs: 4000 });
   const board = useBoard();
@@ -688,7 +716,9 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           </section>
         )}
 
-        {card.kind !== "retro" && card.kind !== "review" && (
+        {card.kind === "spec" && <SpecTickets spec={card.id} onOpenCard={onOpenCard} />}
+
+        {card.kind !== "retro" && card.kind !== "review" && card.kind !== "spec" && (
           <section aria-label="Acceptance criteria">
             <h3 className={cn(heading, "mb-1")}>Acceptance criteria</h3>
             {page.criteria.length === 0 ? (
@@ -742,7 +772,7 @@ export function CardDialog() {
   return (
     <Dialog open={id !== null} onOpenChange={(open) => !open && closeCard()}>
       <DialogContent
-        className="flex h-[94vh] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:h-[94dvh]"
+        className="flex max-h-[94vh] min-h-[min(36rem,94vh)] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:max-h-[94dvh]"
         aria-describedby={undefined}
         // Not the first button: its tooltip would open and swallow the first Esc.
         onOpenAutoFocus={(e) => {
@@ -766,11 +796,8 @@ export function CardDialog() {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 {page && (
                   <>
-                    <KindChip kind={page.card.kind} />
-                    <span className="rounded-full border bg-card px-2 py-0.5 text-xs text-muted-foreground">{phaseLabel(page.card)}</span>
                     <StatusDot status={page.card.status} />
                     {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
-                    <Age since={page.since} />
                     <GateNotice page={page} />
                     {page.pending_approval && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-status-warning-border bg-status-warning-muted px-2 py-0.5 text-xs text-status-warning-fg">

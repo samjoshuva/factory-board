@@ -613,7 +613,8 @@ export function createMock() {
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
   const sinceMap = (list: Card[]) => Object.fromEntries(list.map((c) => [c.id, sinceOf(get(c.id))]));
   const review = (): MorningReview => {
-    const all = cards();
+    // Specs are rollups, not cards on the board.
+      const all = cards().filter((c) => c.kind !== "spec");
     const taken = new Set<number>();
     const pick = (test: (c: Card) => boolean) => {
       const list = all.filter((c) => !taken.has(c.id) && test(c));
@@ -860,6 +861,8 @@ export function createMock() {
       spend: { today: sum(led.filter((e) => e.at >= today0)), this_week: sum(week), total: sum(led) },
       cards: cardsAct,
       runs_per_day,
+      checks_passed: results.filter((c) => c.status === "passed").length,
+      checks_run: results.length,
       check_pass_rate: results.length === 0 ? null : results.filter((c) => c.status === "passed").length / results.length,
       avg_inbox_to_shipped_secs: spans.length === 0 ? null : spans.reduce((n, x) => n + x, 0) / spans.length,
     });
@@ -922,6 +925,12 @@ export function createMock() {
       const p = get(retro).retro?.proposals.find((x) => x.number === number);
       if (!p) throw new Error(`Proposal ${number} is not on Retro #${retro}`);
       p.state = "rejected";
+      return delay(undefined);
+    },
+    reopenProposal: async (retro, number) => {
+      const p = get(retro).retro?.proposals.find((x) => x.number === number);
+      if (!p || p.state === "proposed" || p.change !== null || p.idea !== null) throw new Error("That decision cannot be taken back");
+      p.state = "proposed";
       return delay(undefined);
     },
     shipRetroChanges: async (retro, repo) => {
@@ -1446,7 +1455,8 @@ export function createMock() {
     kanban: async (workflow) => {
       const flows = demoWorkflows ? ["software", "docs"] : ["software"];
       const name = workflow && flows.includes(workflow) ? workflow : "software";
-      const all = cards();
+      // Specs are rollups, not cards on the board.
+      const all = cards().filter((c) => c.kind !== "spec");
       const mine = all.filter((c) => conflictCards.has(c.id) || docsCards.has(c.id) === (name === "docs"));
       const conflicts = [...conflictCards].map((card) => ({ card, reason: CONFLICT_REASON }));
       if (name === "docs") {
@@ -1568,7 +1578,7 @@ export function createMock() {
     captureIdea: async (title) => {
       const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" });
       log(r, { type: "captured" }, `Captured: ${r.card.title}`);
-      return delay(undefined, 150);
+      return delay([{ type: "card_captured", card: { id: r.card.id } }], 150);
     },
     connectRepo: async () => delay(undefined),
     connectFolder: async (folder) => {

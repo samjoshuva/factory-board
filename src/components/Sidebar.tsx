@@ -1,4 +1,5 @@
 import {
+  CircleHelp,
   ChartColumnBig,
   Columns3,
   Inbox,
@@ -9,9 +10,7 @@ import {
   PanelLeftOpen,
  
   Repeat2,
-  Rows3,
   Search,
-  StretchHorizontal,
   Sun,
   type LucideIcon,
 } from "lucide-react";
@@ -24,7 +23,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { RepoCard } from "@/components/RepoCard";
 import { useBoard } from "@/lib/board";
 import { isDemo } from "@/lib/engine";
-import { useDensity, type Density } from "@/lib/prefs";
 import { navigate, useRoute, type View } from "@/lib/route";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
 import { useUi } from "@/lib/ui";
@@ -71,9 +69,8 @@ const THEME_OPTIONS = [
 export function Sidebar() {
   const { view } = useRoute();
   const { review, specs } = useBoard();
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen } = useUi();
+  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setSheetOpen } = useUi();
   const theme = useTheme();
-  const [density, setDensity] = useDensity();
   const need = review?.needs_you.length ?? 0;
   const counts: Partial<Record<View, number>> = { specs: specs?.length };
 
@@ -175,12 +172,18 @@ export function Sidebar() {
         )}
         <RepoCard collapsed={collapsed} />
         {collapsed ? (
+          <IconButton label="Help" shortcut="?" tooltipSide="right" onClick={() => setSheetOpen(true)}>
+            <CircleHelp />
+          </IconButton>
+        ) : (
+          <Button variant="ghost" size="sm" className="justify-start px-2 text-muted-foreground" onClick={() => setSheetOpen(true)}>
+            <CircleHelp aria-hidden /> Help
+          </Button>
+        )}
+        {collapsed ? (
           <>
             <IconButton label={nextThemeLabel} tooltipSide="right" onClick={theme.next}>
               <ThemeIcon />
-            </IconButton>
-            <IconButton label={density === "compact" ? "Use comfortable density" : "Use compact density"} tooltipSide="right" onClick={() => setDensity(density === "compact" ? "comfortable" : "compact")}>
-              {density === "compact" ? <Rows3 /> : <StretchHorizontal />}
             </IconButton>
           </>
         ) : (
@@ -188,18 +191,6 @@ export function Sidebar() {
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Theme</span>
               <SegmentedControl<ThemeChoice> label="Theme" value={theme.choice} onChange={theme.setChoice} options={THEME_OPTIONS} />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Density</span>
-              <SegmentedControl<Density>
-                label="Density"
-                value={density}
-                onChange={setDensity}
-                options={[
-                  { value: "comfortable", label: "Comfortable", icon: <StretchHorizontal className="size-3.5" />, iconOnly: true },
-                  { value: "compact", label: "Compact", icon: <Rows3 className="size-3.5" />, iconOnly: true },
-                ]}
-              />
             </div>
           </>
         )}

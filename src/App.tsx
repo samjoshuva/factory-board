@@ -10,6 +10,7 @@ import { RetroView } from "@/components/RetroView";
 import { RunActivity } from "@/components/RunActivity";
 import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
+import { SyncBanner } from "@/components/SyncBanner";
 import { SpecsView } from "@/components/SpecsView";
 import { WorkflowProblem } from "@/components/WorkflowProblem";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,7 @@ function Shell() {
       <Sidebar />
       <div className="flex min-w-0 flex-1 gap-2 py-2 pr-2">
         <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
+          <SyncBanner />
           <WorkflowProblem />
           {view === "review" && <MorningReview />}
           {view === "kanban" && <Kanban />}

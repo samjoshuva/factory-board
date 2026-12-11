@@ -36,7 +36,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 ## Shell
 
-- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, search, the project and its sync state, theme and density.
+- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, search, the project and its sync state, and theme. Density is picked in the Kanban header (and the command palette); it also tightens Morning review rows.
 - **Content:** one rounded panel. Pages swap at once, with no transition.
 - **Run activity:** a second panel beside the content from 1200px; below that it lies over the page.
 - **Card:** a large dialog over the page, linkable with `?card=`. Esc closes it.

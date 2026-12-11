@@ -195,6 +195,22 @@ impl factory_board_engine::ports::Clock for SystemClock {
             .map(|d| d.as_secs())
             .unwrap_or(0)
     }
+
+    fn utc_offset_secs(&self) -> i64 {
+        std::process::Command::new("date")
+            .arg("+%z")
+            .output()
+            .ok()
+            .and_then(|o| parse_offset(String::from_utf8_lossy(&o.stdout).trim()))
+            .unwrap_or(0)
+    }
+}
+
+/// `+0530` as seconds.
+fn parse_offset(z: &str) -> Option<i64> {
+    let n: i64 = z.get(1..)?.parse().ok()?;
+    let secs = (n / 100) * 3600 + (n % 100) * 60;
+    Some(if z.starts_with('-') { -secs } else { secs })
 }
 
 #[cfg(test)]

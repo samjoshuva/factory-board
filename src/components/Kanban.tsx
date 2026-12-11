@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { ImportHint } from "@/components/SyncRow";
 import { Button } from "@/components/ui/button";
 import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
@@ -170,32 +170,41 @@ export function Kanban() {
             className="h-8 w-40 pl-8 lg:w-52"
           />
         </div>
-        <Select value={kind} onValueChange={(v) => setKind(v as CardKind | "all")}>
-          <SelectTrigger aria-label="Filter by kind" className="h-8 w-28 lg:w-32">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All kinds</SelectItem>
-            {(Object.keys(KIND_META) as CardKind[]).map((k) => (
-              <SelectItem key={k} value={k}>
-                {KIND_META[k].label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={status} onValueChange={(v) => setStatus(v as Status | "all")}>
-          <SelectTrigger aria-label="Filter by status" className="h-8 w-32 lg:w-36">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            {(Object.keys(STATUS_META) as Status[]).map((s) => (
-              <SelectItem key={s} value={s}>
-                {STATUS_META[s].label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="sm" variant={kind !== "all" || status !== "all" ? "secondary" : "outline"}>
+              <ListFilter aria-hidden /> Filter{kind !== "all" || status !== "all" ? ` (${[kind, status].filter((v) => v !== "all").length})` : ""}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" aria-label="Filter cards" className="flex w-52 flex-col gap-2">
+            <Select value={kind} onValueChange={(v) => setKind(v as CardKind | "all")}>
+              <SelectTrigger aria-label="Filter by kind" className="h-8 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All kinds</SelectItem>
+                {(Object.keys(KIND_META) as CardKind[]).map((k) => (
+                  <SelectItem key={k} value={k}>
+                    {KIND_META[k].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={status} onValueChange={(v) => setStatus(v as Status | "all")}>
+              <SelectTrigger aria-label="Filter by status" className="h-8 w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {(Object.keys(STATUS_META) as Status[]).map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {STATUS_META[s].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </PopoverContent>
+        </Popover>
         {filtering && (
           <IconButton
             label="Clear filters"
@@ -209,7 +218,6 @@ export function Kanban() {
           </IconButton>
         )}
         <span className="flex-1" />
-        <BuildAsWritten />
         <span
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs tabular-nums",

@@ -207,7 +207,7 @@ export function PlanPanel({ page }: { page: Page }) {
               </Button>
             ))}
             <Button size="sm" variant={waiting ? "outline" : "default"} disabled={busy} onClick={() => void run(() => actions.approveAsWritten(card.id, asWritten))}>
-              Build as written
+              {asWritten.length === 0 ? "Build as written, no Proof" : "Build as written"}
             </Button>
           </div>
         </div>

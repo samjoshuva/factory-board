@@ -274,6 +274,8 @@ export function useActions() {
         attempt(retro, () => engine.approveProposal(retro, number), { title: `Proposal ${number} approved` }, `Could not approve proposal ${number}`, "Try again."),
       rejectProposal: (retro: number, number: number) =>
         attempt(retro, () => engine.rejectProposal(retro, number), { title: `Proposal ${number} rejected` }, `Could not reject proposal ${number}`, "Try again."),
+      reopenProposal: (retro: number, number: number) =>
+        attempt(retro, () => engine.reopenProposal(retro, number), { title: `Proposal ${number} is open again` }, `Could not undo the decision on proposal ${number}`, "Nothing changed; try again."),
       shipRetro: (retro: number, project: string) =>
         attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not make the changes", "Try again."),
     }),

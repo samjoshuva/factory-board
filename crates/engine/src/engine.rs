@@ -522,6 +522,7 @@ impl Engine {
                     title: spec.title.clone(),
                     shipped,
                     total: children.len(),
+                    children: children.into_iter().cloned().collect(),
                 }
             })
             .collect()
@@ -880,6 +881,7 @@ impl Engine {
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
+            Command::ReopenProposal { retro, number } => self.reopen_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
             Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
             Command::RunSchedules { repo } => self.run_schedules(next, &repo),

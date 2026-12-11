@@ -109,7 +109,7 @@ export function RunActivity() {
       <footer className="flex items-center gap-2 border-t px-4 py-2 font-mono text-xs tabular-nums text-muted-foreground">
         {data ? (
           <>
-            <span>Today {usd(data.spend.today)}</span>
+            <span>Finished today {usd(data.spend.today)}</span>
             <span aria-hidden>·</span>
             <span>Week {usd(data.spend.this_week)}</span>
           </>

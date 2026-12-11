@@ -110,6 +110,9 @@ pub struct SpecProgress {
     pub title: String,
     pub shipped: usize,
     pub total: usize,
+    /// The Spec's Tickets, in board order.
+    #[serde(default)]
+    pub children: Vec<Card>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1248,6 +1251,8 @@ pub enum Command {
     ApproveProposal { retro: CardId, number: u32 },
     /// Reject one proposal of a Retro. It is remembered and not proposed again.
     RejectProposal { retro: CardId, number: u32 },
+    /// Take back a decision on a proposal, while nothing has been made from it.
+    ReopenProposal { retro: CardId, number: u32 },
     /// Ship the approved proposals for one project: one card carries the change, an agent run
     /// in a worktree makes it, then it goes through Proving and one pull request like any card.
     ShipApprovedProposals { retro: CardId, repo: String },

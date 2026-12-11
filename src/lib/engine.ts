@@ -13,11 +13,8 @@ export interface SpecProgress {
   title: string;
   shipped: number;
   total: number;
-  /**
-   * The Spec's child tickets. Optional: the engine reports progress only, so this is filled by the
-   * demo backend and shown when present; otherwise the row offers a link to the board.
-   */
-  children?: Card[];
+  /** The Spec's Tickets, in board order. */
+  children: Card[];
 }
 
 export interface Card {
@@ -44,7 +41,7 @@ export interface MorningReview {
 
 export type Mover = "founder" | "agent";
 
-type EngineEvent = { type: string; reason?: string };
+type EngineEvent = { type: string; reason?: string; card?: { id: number } };
 
 /** The engine answers a refused move with an event, not an error: say why in plain words. */
 function refusal(events: EngineEvent[]): void {
@@ -588,6 +585,8 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "approve_proposal", retro, number } }),
   rejectProposal: (retro: number, number: number) =>
     invoke("dispatch", { command: { type: "reject_proposal", retro, number } }),
+  /** Take back a decision on a proposal, while nothing has been made from it. */
+  reopenProposal: (retro: number, number: number) => invoke("dispatch", { command: { type: "reopen_proposal", retro, number } }),
   /** Make the approved changes for one project (background): one card, one pull request. */
   shipRetroChanges: (retro: number, repo: string) => invoke("ship_retro_changes", { retro, repo }),
   /**
@@ -739,7 +738,7 @@ const tauriEngine = {
   asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
-  captureIdea: (title: string) => invoke("dispatch", { command: { type: "capture_idea", title } }),
+  captureIdea: (title: string) => invoke<EngineEvent[]>("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
   /** Connect any folder as the Project, Git or not. Without Git each card works in its own folder beside it (`<folder>-cards/card-<n>`). */
   connectFolder: (folder: string) => invoke("dispatch", { command: { type: "connect_folder", folder } }),
@@ -803,6 +802,8 @@ export interface Activity {
   cards: CardActivity[];
   runs_per_day: { day: string; agent_runs: number; proving_runs: number }[];
   check_pass_rate: number | null;
+  checks_passed: number;
+  checks_run: number;
   avg_inbox_to_shipped_secs: number | null;
 }
 
