@@ -661,6 +661,23 @@ impl Engine {
             next.orchestrator.restarts.remove(&card);
         }
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+            // Where the project file does not let the Orchestrator open the pull request, a pass
+            // ends here: the card waits as ready to send to review, and that is the founder's call.
+            if run.passed && next.orchestrator.enabled && !prepared.config.autopilot.open_pull_request {
+                let open = unproved_criteria(&next, card);
+                let text = if open.is_empty() {
+                    "Proving passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
+                } else {
+                    format!(
+                        "Proving passed, but criteria {} are not proved: ready to send to review with your approval of those. The project file does not let the Orchestrator open the pull request, so sending it is your call.",
+                        open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                    )
+                };
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                    c.status = Status::NeedsYou;
+                }
+                self.record(&mut next, card, TimelineKind::Decision, text);
+            }
             self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
         }
         // The original record of the run, next to its logs. Best effort: the board state is

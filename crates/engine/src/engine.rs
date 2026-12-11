@@ -567,9 +567,6 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         match command {
-            Command::AutopilotTick { repo } => {
-                return self.autopilot_blocking(&repo, emit);
-            }
             // Sign-in commands change no board state: they only talk to the auth service.
             Command::StartGithubLogin => {
                 return Ok(vec![Event::GithubLoginStarted { login: self.auth.start()? }]);
@@ -727,6 +724,7 @@ impl Engine {
                     if let Some(r) = next.runs.get_mut(&card) {
                         r.rework = true;
                     }
+                    self.wake_for(next, format!("The founder moved card #{card} back to {to}: it needs rework."), true);
                 }
                 if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                     c.status = Status::Idle;
@@ -885,11 +883,9 @@ impl Engine {
             | Command::RunRetroNow { .. }
             | Command::Tick { .. }
             | Command::ShipApprovedProposals { .. }
-            | Command::AutopilotTick { .. }
             | Command::Sync
             | Command::WakeOrchestrator { .. }
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
-            Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
@@ -986,7 +982,12 @@ impl Engine {
                 }
                 Ok(events)
             }
-            Command::ApprovePlan { card } => self.approve_plan(next, card),
+            Command::ApprovePlan { card } => {
+                let events = self.approve_plan(next, card)?;
+                // An approved plan makes the Card ready to start: the Orchestrator hears of it.
+                self.wake_for(next, format!("The founder approved the plan on card #{card}: it can start."), true);
+                Ok(events)
+            }
             Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds, Mover::Founder),
@@ -1103,6 +1104,8 @@ impl Engine {
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
+                // A Ticket with no plan is the Orchestrator's to draft one for.
+                self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
                 Ok(vec![])
             }
             Command::AddSubIssue { parent, child } => {

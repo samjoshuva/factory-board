@@ -1,7 +1,7 @@
 //! A phase can wait for something from outside. It starts no run; it ends when a person marks it
-//! done or the named file appears in the Card's folder. Autopilot never ends it.
+//! done or the named file appears in the Card's folder. The Orchestrator never ends it.
 
-use factory_board_engine::fakes::Fakes;
+use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::card_folder;
 use factory_board_engine::workflow::{not_runnable, parse, StepType};
 use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status, TimelineKind};
@@ -80,16 +80,23 @@ fn a_waiting_card_starts_no_run_and_the_agent_cannot_move_it() {
 }
 
 #[test]
-fn autopilot_never_ends_a_wait() {
+fn the_orchestrator_never_ends_a_wait() {
     let (fakes, mut engine) = at_the_wait();
-    engine.dispatch(Command::SetAutopilot { repo: NOTES.into(), enabled: true }).unwrap();
-    for _ in 0..3 {
-        let _ = engine.dispatch(Command::AutopilotTick { repo: NOTES.into() });
-    }
+    engine.dispatch(Command::SetOrchestrator { repo: NOTES.into(), enabled: true }).unwrap();
+    let card = serde_json::json!({"card": 1, "brief": "Do it.", "feedback": "Do it."});
+    let turn = || {
+        let calls = ["read_board", "start_worker", "run_proving", "resume_worker", "draft_plan", "open_pull_request"]
+            .map(|tool| Attempt::board(tool, card.clone()))
+            .to_vec();
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
+    };
+    turn();
+    let _ = engine.dispatch(Command::WakeOrchestrator { repo: NOTES.into() });
     assert_eq!(phase(&engine), Phase::new("Bank statement"));
-    // Even with the file there, a tick does not end it; only CheckWaits does.
+    // Even with the file there, a turn does not end it; only CheckWaits does.
     fakes.folders.add_file(&card_folder(NOTES, 1), "statement.pdf");
-    let _ = engine.dispatch(Command::AutopilotTick { repo: NOTES.into() });
+    turn();
+    let _ = engine.dispatch(Command::WakeOrchestrator { repo: NOTES.into() });
     assert_eq!(phase(&engine), Phase::new("Bank statement"));
 }
 

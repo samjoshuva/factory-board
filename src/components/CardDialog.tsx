@@ -86,7 +86,7 @@ const KIND_LABEL: Record<string, string> = {
   changes_requested: "Changes asked",
   caps_changed: "Cap changed",
   teardown_failed: "Teardown failed",
-  autopilot: "Autopilot",
+  autopilot: "Autopilot (older boards)",
   decision: "Orchestrator",
   worker_started: "Worker",
   worker_report: "Worker",
@@ -465,7 +465,7 @@ function ReworkBanner({ page }: { page: Page }) {
   const [busy, setBusy] = useState(false);
   return (
     <section aria-label="Changes requested" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
-      <p className="text-sm">You asked for changes. Resume the build to make them; autopilot does this too when it is on.</p>
+      <p className="text-sm">You asked for changes. Resume the build to make them; the Orchestrator does this too when it is on.</p>
       <Button
         size="sm"
         disabled={busy}

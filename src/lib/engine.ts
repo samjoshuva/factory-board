@@ -597,7 +597,7 @@ export interface WaitingFor {
   file: string | null;
 }
 
-/** A phase only a person can do. Marking it done is a person's action; the agent and Autopilot never do it. */
+/** A phase only a person can do. Marking it done is a person's action; the agent and the Orchestrator never do it. */
 export interface PersonTask {
   phase: Phase;
   instructions: string;
@@ -812,29 +812,9 @@ const mock = isDemo ? createMock() : null;
 
 export const engine: Engine = mock ? mock.engine : tauriEngine;
 
-// --- Autopilot, activity and needs-you notices (additive) ---
+// --- Activity and needs-you notices (additive) ---
 
-/** Timeline kinds added with autopilot and crash recovery: `{ type: "autopilot" }`, `{ type: "recovered" }`. */
-export interface AutopilotAction {
-  at: number;
-  card: number;
-  action: string;
-  text: string;
-}
-export interface AutopilotHeld {
-  card: number;
-  title: string;
-  reason: string;
-}
-export interface AutopilotStatus {
-  enabled: boolean;
-  from_config: boolean;
-  repo: string | null;
-  last_tick_at: number | null;
-  did: AutopilotAction[];
-  waiting_on_you: AutopilotHeld[];
-  held: AutopilotHeld[];
-}
+/** Timeline kinds added with crash recovery: `{ type: "recovered" }`. `{ type: "autopilot" }` is only in boards saved by the old Autopilot. */
 export interface RunningCard {
   card: number;
   title: string;
@@ -863,12 +843,6 @@ export interface Activity {
   avg_inbox_to_shipped_secs: number | null;
 }
 
-export const autopilot = {
-  /** `repo` is the local checkout folder. Turning it on needs a readable factory.toml. */
-  set: (repo: string, enabled: boolean): Promise<AutopilotStatus> =>
-    mock ? mock.autopilot.set(repo, enabled) : invoke<AutopilotStatus>("set_autopilot", { repo, enabled }),
-  status: (): Promise<AutopilotStatus> => (mock ? mock.autopilot.status() : invoke<AutopilotStatus>("autopilot_status")),
-};
 export interface OrchestratorSettings {
   agent: string;
   /** The model chosen for each agent by id. No entry: that agent's default. */
@@ -944,13 +918,6 @@ export const activity = (): Promise<Activity> => (mock ? mock.activity() : invok
 export interface NeedsYou {
   card: number;
   reason: string;
-}
-
-/** Subscribe to autopilot status pushes. In a plain browser the demo backend pushes them. Returns an unsubscribe. */
-export function onAutopilotStatus(cb: (status: AutopilotStatus) => void): () => void {
-  if (mock) return mock.onStatus(cb);
-  const pending = listen<AutopilotStatus>("autopilot-status", (e) => cb(e.payload));
-  return () => void pending.then((off) => off());
 }
 
 /**

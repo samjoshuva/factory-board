@@ -1,9 +1,6 @@
 import type {
   Activity,
   Question,
-  AutopilotAction,
-  AutopilotHeld,
-  AutopilotStatus,
   Card,
   CardPage,
   ConfigDraft,
@@ -577,9 +574,8 @@ export function createMock() {
         { card: 20, at: ago(0, 4), kind: "build", cost: 0.31, turns: 12, secs: 800 },
       ];
 
-  // Autopilot: a project switch plus the actions it took; the simulated tick lives further down.
-  const ap = { enabled: false, repo: null as string | null, lastTickAt: null as number | null, did: [] as AutopilotAction[] };
-  const statusListeners = new Set<(s: AutopilotStatus) => void>();
+  // The Orchestrator's switch drives the simulated board; its tick lives further down.
+  const ap = { enabled: false };
   const needsListeners = new Set<(n: NeedsYou) => void>();
 
   /** Files the demo "saved", by destination folder, so a second save to the same place asks first. */
@@ -665,14 +661,14 @@ export function createMock() {
   setInterval(() => {
     for (const r of recs.values()) {
       if (r.card.status !== "running" || ph(r.card) !== "building") continue;
-      // While autopilot drives the board its own tick reports progress.
+      // While the Orchestrator drives the board its own tick reports progress.
       if (ap.enabled) continue;
       log(r, { type: "run_progress" }, progress[tick % progress.length]);
     }
     tick += 1;
   }, 7000);
 
-  /** A docs card sitting in the person's task phase: the agent and Autopilot never move it on. */
+  /** A docs card sitting in the person's task phase: the agent and the Orchestrator never move it on. */
   const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
   /** A docs card in the wait phase: it waits for a file or a person, and no run starts. */
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
@@ -700,72 +696,17 @@ export function createMock() {
 
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
-  // --- Autopilot (simulated) ---
+  // --- The Orchestrator (simulated) ---
   const buildTicks = new Map<number, number>();
   const progressNow = (r: Rec) => progress[(buildTicks.get(r.card.id) ?? 0) % progress.length];
   const notice = (r: Rec, reason: string) => needsListeners.forEach((l) => l({ card: r.card.id, reason }));
-  const did = (r: Rec, action: string, text: string) => {
-    log(r, { type: "autopilot" }, text);
-    ap.did.push({ at: nowSec(), card: r.card.id, action, text });
-    if (ap.did.length > 20) ap.did.shift();
-  };
+  /** What the Orchestrator decided on a card, on that card's timeline. */
+  const did = (r: Rec, text: string) => log(r, { type: "decision" }, text);
 
   const activeSlots = () => cards().filter((c) => c.status === "running" && (ph(c) === "building" || ph(c) === "proving")).length;
 
-  const whyWaiting = (r: Rec): string => {
-    if (r.pending) return `Blocked at a gate: ${r.pending.action}. Your decision resumes the run.`;
-    if (r.card.status === "failed") {
-      const last = [...r.timeline].reverse().find((e) => e.kind.type !== "autopilot");
-      return last ? last.text : "A run failed.";
-    }
-    if (r.plan?.state === "proposed") return "Its plan waits for your approval.";
-    if (ph(r.card) === "proving") {
-      const open = unprovedOf(r);
-      return open.length > 0
-        ? `Ready to send to review, but criteria ${open.map((c) => c.number).join(", ")} are not proved.`
-        : "Ready to send to review.";
-    }
-    return "It needs a decision from you.";
-  };
-
-  const heldReason = (r: Rec): string | null => {
-    const { card } = r;
-    if (card.status === "needs_you" || card.status === "failed" || card.status === "running") return null;
-    if (card.kind === "idea") return "An idea: you promote it to a ticket first.";
-    if (card.phase === "ready") return `Waiting for a free slot (${CONCURRENCY} at a time).`;
-    if (card.phase === "review" && r.pr) return `Pull request #${r.pr.number} is open. Merging is yours.`;
-    if (card.phase === "review") return "Waiting for you to send it to a pull request.";
-    return null;
-  };
-
-  const apStatus = (): AutopilotStatus => {
-    const all = [...recs.values()];
-    const waiting_on_you: AutopilotHeld[] = all
-      .filter((r) => r.card.status === "needs_you" || r.card.status === "failed")
-      .map((r) => ({ card: r.card.id, title: r.card.title, reason: whyWaiting(r) }));
-    const held: AutopilotHeld[] = ap.enabled
-      ? all.flatMap((r) => {
-          const reason = heldReason(r);
-          return reason && r.card.kind !== "spec" && r.card.kind !== "retro" ? [{ card: r.card.id, title: r.card.title, reason }] : [];
-        })
-      : [];
-    return clone({
-      enabled: ap.enabled,
-      from_config: false,
-      repo: ap.repo,
-      last_tick_at: ap.lastTickAt,
-      did: ap.did,
-      waiting_on_you,
-      held,
-    });
-  };
-  const pushStatus = () => {
-    const s = apStatus();
-    statusListeners.forEach((l) => l(s));
-  };
-
-  /** One pass: each card gets at most one step, and nothing ever passes a founder gate. */
-  const autopilotTick = () => {
+  /** One turn: each card gets at most one step, and nothing ever passes a founder gate. */
+  const orchestratorTick = () => {
     if (!ap.enabled) return;
     const touched = new Set<number>();
     const all = [...recs.values()];
@@ -785,7 +726,7 @@ export function createMock() {
       });
       r.card.status = "needs_you";
       log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
-      did(r, "proving_passed", "Autopilot stopped here: Proving passed, ready to send to review. Sending it is yours.");
+      did(r, "Proving passed and the project file does not let the Orchestrator open the pull request: ready to send to review. Sending it is yours.");
       notice(r, "Ready to send to review.");
       touched.add(r.card.id);
     }
@@ -804,7 +745,7 @@ export function createMock() {
       log(r, { type: "run_ended" }, "The build finished cleanly.");
       place(r, "proving", "idle");
       log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
-      did(r, "moved_to_proving", "Autopilot moved this to Proving because the build finished cleanly.");
+      did(r, "The Orchestrator moved this to Proving because the build finished cleanly.");
       touched.add(r.card.id);
     }
 
@@ -813,7 +754,7 @@ export function createMock() {
       if (activeSlots() >= CONCURRENCY) break;
       r.card.status = "running";
       log(r, { type: "proving_started" }, "Proving started: running the Checks.");
-      did(r, "proving_started", "Autopilot ran Proving on the finished build.");
+      did(r, "The Orchestrator ran Proving on the finished build.");
       touched.add(r.card.id);
     }
 
@@ -827,7 +768,7 @@ export function createMock() {
       buildTicks.set(id, 0);
       log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
       log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
-      did(r, "build_started", "Autopilot started the build.");
+      did(r, "The Orchestrator started a Worker on this card.");
       touched.add(id);
     }
 
@@ -843,12 +784,10 @@ export function createMock() {
       };
       r.card.status = "needs_you";
       log(r, { type: "plan_drafted" }, "The planning agent drafted a plan.");
-      did(r, "plan_drafted", "Autopilot drafted a plan. Approving it is yours.");
+      did(r, "The Orchestrator drafted a plan. Approving it is yours.");
       notice(r, "A plan is ready for your approval.");
     }
 
-    ap.lastTickAt = nowSec();
-    pushStatus();
   };
 
   let apTimer: ReturnType<typeof setInterval> | null = null;
@@ -1897,27 +1836,20 @@ export function createMock() {
     sync,
     githubAuth,
     repos,
-    orchestrator,
-    autopilot: {
-      set: async (repo: string, enabled: boolean): Promise<AutopilotStatus> => {
-        if (enabled && !repo.trim()) throw new Error("Connect a repo first: autopilot needs its factory.toml.");
+    orchestrator: {
+      ...orchestrator,
+      // The switch also drives the simulated board: turns come every few seconds while it is on.
+      set: (repo: string, enabled: boolean) => {
         stopTimers();
         ap.enabled = enabled;
-        if (repo.trim()) ap.repo = repo.trim();
         if (enabled) {
-          apKick = setTimeout(autopilotTick, 1200);
-          apTimer = setInterval(autopilotTick, 8000);
+          apKick = setTimeout(orchestratorTick, 1200);
+          apTimer = setInterval(orchestratorTick, 8000);
         }
-        pushStatus();
-        return delay(apStatus(), 60);
+        return orchestrator.set(repo, enabled);
       },
-      status: async () => (broken ? fail() : delay(apStatus(), 40)),
     },
     activity: async () => (broken ? fail() : delay(activityNow(), 80)),
-    onStatus: (cb: (s: AutopilotStatus) => void) => {
-      statusListeners.add(cb);
-      return () => void statusListeners.delete(cb);
-    },
     onNeedsYou: (cb: (n: NeedsYou) => void) => {
       needsListeners.add(cb);
       return () => void needsListeners.delete(cb);

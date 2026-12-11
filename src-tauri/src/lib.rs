@@ -1,7 +1,6 @@
 //! Thin Tauri shell. It owns no behaviour: it holds one `Engine`, plugs the real adapters into
-//! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, `autopilot`).
+//! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, the Orchestrator's wakes).
 
-mod autopilot;
 pub mod board_mcp;
 mod claude_runner;
 mod clone;
@@ -101,9 +100,9 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(60));
                 run_sync_pass(&handle);
             });
-            // Autopilot loop: every 30 seconds, if it is on for the connected project, one pass
-            // (the first a few seconds after start). Cards the engine has newly put in Needs you or
-            // Failed (a crash recovery, for one) are announced first.
+            // Every 30 seconds (the first a few seconds after start): announce Cards the engine has
+            // newly put in Needs you or Failed (a crash recovery, for one), then wake the
+            // Orchestrator if something it should hear about is waiting.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(3));
@@ -112,7 +111,6 @@ pub fn run() {
                     for e in &notices {
                         publish(&handle, e);
                     }
-                    autopilot::run_pass(&handle);
                     // Wakes the app kept from before it closed, or that a turn left behind.
                     orchestrator::wake_if_wanted(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
@@ -181,8 +179,6 @@ pub fn run() {
             commands::runs::decide_gate,
             commands::runs::stop_run,
             commands::runs::teardown_run,
-            autopilot::set_autopilot,
-            autopilot::autopilot_status,
             orchestrator::set_orchestrator,
             orchestrator::wake_orchestrator,
             orchestrator::orchestrator_status,

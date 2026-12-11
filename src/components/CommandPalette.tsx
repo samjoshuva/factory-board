@@ -31,7 +31,7 @@ import {
 import { CardNumber } from "@/components/card-bits";
 import { KIND_META } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";
-import { useAutopilot } from "@/lib/autopilot";
+import { useOrchestrator } from "@/lib/orchestrator";
 import { phaseLabel, useBoard } from "@/lib/board";
 import { useDensity } from "@/lib/prefs";
 import { navigate, openCard, type View } from "@/lib/route";
@@ -53,7 +53,7 @@ export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, setConnectOpen, setConfigOpen, setConfigKind, setSheetOpen, toggleActivity } = useUi();
   const { cards, capture } = useBoard();
   const actions = useActions();
-  const pilot = useAutopilot();
+  const orchestrator = useOrchestrator();
   const theme = useTheme();
   const [density, setDensity] = useDensity();
   const [query, setQuery] = useState("");
@@ -120,9 +120,9 @@ export function CommandPalette() {
             Capture idea
             <CommandShortcut>c</CommandShortcut>
           </CommandItem>
-          <CommandItem value="toggle autopilot on off" onSelect={done(() => void pilot.toggle())}>
+          <CommandItem value="toggle orchestrator on off" onSelect={done(() => orchestrator.set(!(orchestrator.status?.enabled ?? false)))}>
             <Bot aria-hidden />
-            Toggle autopilot (now {pilot.status?.enabled ? "on" : "off"})
+            Toggle the Orchestrator (now {orchestrator.status?.enabled ? "on" : "off"})
           </CommandItem>
           <CommandItem value="show activity spend runs" onSelect={done(() => navigate("activity"))}>
             <ChartColumnBig aria-hidden />
