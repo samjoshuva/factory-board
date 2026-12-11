@@ -240,6 +240,20 @@ fn serve_and_run(
     run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
     use std::os::unix::process::CommandExt;
+    // Something that answers before `serve` runs is another app, and its pictures would pass for
+    // this one's. The short wait lets the server of the run before finish dying. `true` is the
+    // engine's stand-in for a recipe with no `serve`, which means the app already running.
+    if serve != "true" {
+        let freed = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while answers(ready_url) {
+            if std::time::Instant::now() >= freed {
+                return Err(EngineError::Environment(format!(
+                    "{ready_url} already answers before `{serve}` was started, so the board cannot tell which app it would capture. Fix: stop whatever is listening there, or give the recipe another port."
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
     let log_path = std::env::temp_dir().join(format!("factory-board-serve-{}-{}.log", std::process::id(), nanos()));
     let log = std::fs::File::create(&log_path).map_err(|e| err(format!("could not keep the server's output: {e}")))?;
     let log_err = log.try_clone().map_err(|e| err(format!("could not keep the server's output: {e}")))?;
@@ -262,6 +276,9 @@ fn serve_and_run(
     let tail = || {
         let text = std::fs::read_to_string(&log_path).unwrap_or_default();
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        if lines.is_empty() {
+            return "it printed nothing".to_string();
+        }
         lines[lines.len().saturating_sub(3)..].iter().map(|l| l.trim().chars().take(240).collect::<String>()).collect::<Vec<_>>().join(" | ")
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
@@ -600,6 +617,36 @@ mod tests {
         let e = serve_and_run(d, "sleep 30", "http://127.0.0.1:1/", 1, &test_env(), &mut |_| Ok(())).unwrap_err();
         assert!(matches!(e, EngineError::Environment(_)) && e.to_string().contains("Fix:"), "{e}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_app_already_answering_is_not_taken_for_the_one_serve_starts() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                use std::io::{Read, Write};
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        });
+        let dir = std::env::temp_dir();
+        let d = dir.to_str().unwrap();
+        let mut ran = 0;
+        let e = serve_and_run(d, "sleep 30", &url, 5, &test_env(), &mut |_| {
+            ran += 1;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(matches!(e, EngineError::Environment(_)) && e.to_string().contains("already answers"), "{e}");
+        assert_eq!(ran, 0);
+        // A recipe with no `serve` still captures the app that is running.
+        serve_and_run(d, "true", &url, 5, &test_env(), &mut |_| {
+            ran += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ran, 1);
     }
 
     /// Needs the real `sandbox-runtime`: `FACTORY_BOARD_SRT=<path to srt> cargo test -- --ignored`.

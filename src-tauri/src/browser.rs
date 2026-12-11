@@ -172,14 +172,15 @@ impl Session {
         let stderr = child.stderr.take().ok_or_else(|| invalid("no browser output"))?;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut reader = BufReader::new(stderr);
+            for line in (&mut reader).lines().map_while(Result::ok) {
                 if let Some(url) = line.split("DevTools listening on ").nth(1) {
                     let _ = tx.send(url.trim().to_string());
                     break;
                 }
             }
             // Keep draining so the browser never blocks on a full pipe.
-            std::io::copy(&mut std::io::empty(), &mut std::io::sink()).ok();
+            std::io::copy(&mut reader, &mut std::io::sink()).ok();
         });
         let mut session = Self { child, profile, ws_url: String::new() };
         session.ws_url = rx.recv_timeout(Duration::from_secs(20)).map_err(|_| EngineError::Environment("the browser did not start. Fix: reinstall the browser in Settings.".into()))?;
