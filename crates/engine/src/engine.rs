@@ -375,6 +375,12 @@ impl Engine {
             timeline: self.state.timelines.get(&card).cloned().unwrap_or_default(),
             pending_comments: self.pending_comments(card),
             questions: self.card_questions(card),
+            questions_for_founder: self.card_questions(card).into_iter().filter(|q| q.to == crate::Addressee::Founder && q.open()).collect(),
+            questions_earlier: self
+                .card_questions(card)
+                .into_iter()
+                .filter(|q| !(q.to == crate::Addressee::Founder && q.open()) && !(q.from == crate::Asker::Worker && q.passed && q.answer.is_none()))
+                .collect(),
             carries,
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
             // A Review card shows the badge of everything its Tickets touch.

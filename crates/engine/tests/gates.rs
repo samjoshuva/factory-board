@@ -760,6 +760,13 @@ fn loading_a_tools_description_is_not_a_change() {
 }
 
 #[test]
+fn a_read_only_run_with_no_board_tools_cannot_load_tool_descriptions() {
+    let policy = GatePolicy { read_only: true, ..Default::default() };
+    let verdict = guard(&policy, &call("ToolSearch", serde_json::json!({"query": "board"})));
+    assert!(matches!(verdict, Verdict::Deny { .. }), "{verdict:?}");
+}
+
+#[test]
 fn no_run_may_reach_the_boards_tool_socket_or_gate_files() {
     for attempt in [
         call("Bash", serde_json::json!({"command": "nc -U /var/folders/x/T/fb-tools-12-1.sock"})),

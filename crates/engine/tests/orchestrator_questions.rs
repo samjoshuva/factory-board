@@ -82,6 +82,9 @@ fn a_question_for_the_founder_shows_on_the_card_and_in_the_morning_review() {
     assert_eq!(page.questions[0].to, Addressee::Founder);
     assert!(page.questions[0].answer.is_none());
     assert_eq!(engine.morning_review().questions, page.questions);
+    // The page says which are the founder's to answer; the client does not work it out.
+    assert_eq!(page.questions_for_founder, page.questions);
+    assert!(page.questions_earlier.is_empty());
     assert!(engine.timeline(1).iter().any(|e| matches!(e.kind, TimelineKind::QuestionAsked { .. })));
 }
 
@@ -147,13 +150,13 @@ fn a_comment_wakes_the_orchestrator_and_reaches_it() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);
     let mut engine = engine_on(&fakes);
-    turn(&fakes, &mut engine, vec![]);
+    turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
     assert!(!engine.orchestrator_wanted());
 
     engine.dispatch(Command::AddComment { card: 1, text: "Do the login work first".into() }).unwrap();
 
     assert!(engine.orchestrator_wanted());
-    turn(&fakes, &mut engine, vec![]);
+    turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
     assert!(last_prompt(&fakes).contains("Do the login work first"));
     assert!(!engine.orchestrator_wanted());
 }

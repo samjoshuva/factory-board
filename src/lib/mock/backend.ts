@@ -1228,6 +1228,8 @@ export function createMock() {
       page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       page.questions = questions.filter((q) => q.card === card);
+      page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null);
+      page.questions_earlier = page.questions.filter((q) => !page.questions_for_founder.includes(q) && !(q.from === "worker" && q.passed && q.answer === null));
       return delay(clone(page), 110);
     },
     stopRun: async (card) => {

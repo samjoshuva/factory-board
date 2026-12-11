@@ -731,6 +731,13 @@ pub struct CardPage {
     /// Questions asked on this card, oldest first.
     #[serde(default)]
     pub questions: Vec<crate::Question>,
+    /// Of those, the ones waiting for the founder's answer.
+    #[serde(default)]
+    pub questions_for_founder: Vec<crate::Question>,
+    /// The rest the founder may read: answered ones, and a Worker's not yet passed on. A Worker's
+    /// question the Orchestrator passed to the founder shows once, as the founder's.
+    #[serde(default)]
+    pub questions_earlier: Vec<crate::Question>,
     /// For a Review card, the Tickets it carries.
     pub carries: Vec<Card>,
     /// The blocked action waiting for the founder, when the card needs an approval.

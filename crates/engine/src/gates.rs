@@ -156,6 +156,11 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
     if policy.board_tools.iter().any(|t| t == tool) {
         return Verdict::Allow;
     }
+    // Loading a board tool's description only matters to a run that holds board tools; the tool
+    // itself then comes through this guard. Any other run has no use for it.
+    if tool == "ToolSearch" && !policy.board_tools.is_empty() {
+        return Verdict::Allow;
+    }
     if tool.starts_with(&format!("mcp__{}__", crate::BOARD_SERVER)) {
         return Verdict::Deny {
             gate: None,
@@ -234,9 +239,7 @@ fn classify_connected(policy: &GatePolicy, tool: &str) -> Verdict {
 const READ_VERBS: [&str; 10] = ["get", "list", "read", "search", "find", "describe", "query", "view", "show", "fetch"];
 
 /// Tools that only read, search or keep notes. Anything else not named in `guard` is asked.
-const SAFE_TOOLS: [&str; 15] = [
-    // Only loads the description of a connected tool, which then comes through this guard.
-    "ToolSearch",
+const SAFE_TOOLS: [&str; 14] = [
     // A skill is only instructions; every tool it then uses comes through this guard.
     "Skill",
     "Read",

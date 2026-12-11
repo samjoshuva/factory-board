@@ -355,10 +355,20 @@ finish it with `finish_work`. `WakeOrchestrator` chains turns while wakes are pe
 calls `wake_if_wanted` after each piece of work and on its 30 second clock. Approve, merge, deliver and
 accept-unproved are not tools, so they are refused like any other name. Tests: `tests/orchestrator_rework.rs`.
 
+Wakes and failures. Besides the above, a sync that imports a new Inbox issue or that unblocks a Card (its last open blocker
+closed) adds a `Wake`, marked as information (issue titles are GitHub text); comments enter only through `AddComment`, which is
+the founder's own, so only those carry the founder's authority. A turn that fails puts its batch back into `wakes` so the founder's
+words reach the next turn, and `orchestrator_wanted()` stays false until a turn works, so a failing agent is not woken in a loop:
+the founder wakes it by hand. `hold_back` is kept in `orchestrator.held_back`; `start_worker` is refused for that Card while the
+Card it waits behind is running. Later refuses only Orchestrator starts (`prepare_run_as`); the founder's own run still works.
+`Engine::directed_by_orchestrator(card)` says whether a Card's run is a Worker's, so the shell does not prove it itself.
+Known limitation: a Worker's question is recorded only when its run ends. A read-only run holding no board tools cannot use
+`ToolSearch`.
+
 Questions (`orchestrator/questions.rs`). The Orchestrator holds `ask_founder` (one open question per Card; `about` passes
 on a Worker's question) and `answer_worker`; a Worker holds `ask_orchestrator`, recorded when its run ends. Questions live in
-`OrchestratorState.questions` and show in `card_page.questions` and `morning_review.questions` (those waiting for the
-founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open. The founder
+`OrchestratorState.questions` and show in `card_page.questions` (all), `card_page.questions_for_founder` and
+`questions_earlier` (the split the UI shows) and `morning_review.questions` (those waiting for the founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open. The founder
 answers with `Command::AnswerQuestion` (never a board tool); an answer to a passed-on question is the Worker's answer too, and a
 Worker is told its answer in the prompt of its next run. An answer, a Worker's question and `AddComment` push a `Wake` onto
 `OrchestratorState.wakes` (only while the Orchestrator is on); `Engine::orchestrator_wanted()` is true while one waits and no
@@ -713,11 +723,12 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
   (evidence: the change's card plus the incident cards, which must pass the same evidence rule, else `Inconclusive`) joins the
   new Retro's proposals and ships through the same path. Each change is judged once. A change that has not shipped is not judged.
 
-## Autopilot (replaced by the Orchestrator)
+## Orchestrator tools and the `[autopilot]` keys
 
-Autopilot's fixed list of steps is gone. The Project's switch is now the Orchestrator's (`SetOrchestrator`, off by
-default); `[limits] autopilot` in the project file is still read so older files load, but it no longer starts
-anything. The Orchestrator is described under Orchestrator above; tests are `tests/orchestrator_delivery.rs`
+The old fixed Autopilot is gone; the Project's switch is the Orchestrator's (`SetOrchestrator`, off by default) and the
+`[limits] autopilot` key is still read so older files load but starts nothing. Two keys under the project file's
+`[autopilot]` table are still live: they are the project's say on what the Orchestrator may do (the table keeps its
+name, and the timeline kind `autopilot` is kept for older records). The Orchestrator is described under Orchestrator above; tests are `tests/orchestrator_delivery.rs`
 (delivery, plans, as-written issues, a person's task and a wait) beside `tests/orchestrator*.rs`.
 
 What it may do, as board tools (`Command::ToolCall`), and what each refuses:
@@ -733,7 +744,7 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   send to review and the draft pull request; the board does both (push and `gh` call, never the agent) when the
   caller takes the queue. Unproved criteria are not approved for the founder and the timeline names them. Without the
   setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`).
-- `start_worker` on an Inbox or Planning issue labelled `ready-for-agent` with acceptance criteria and no open
+- `start_worker` on an Inbox or Planning Ticket (never an Idea) labelled `ready-for-agent` with acceptance criteria and no open
   blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`.
 
 ```toml
@@ -744,10 +755,10 @@ open_pull_request = true   # when Proving passes, the Orchestrator may send to r
 
 Turning the switch off stops it at once: its tool calls are refused and work it queued but had not started is
 dropped (`take_workers`). It never completes a person's task or a wait, approves, merges, passes a gate or approves
-unproved criteria. Every decision is a `Decision` entry on the card's timeline. Two things Autopilot did are not
+unproved criteria. Every decision is a `Decision` entry on the card's timeline. Two things the old Autopilot did are not
 carried over: it did not need a wake to re-prove a card after a broken Check was edited (the founder runs Proving
 again), and it moved a passed card on by itself where the next phase was not a gate (the founder sends it on).
-Autopilot takes no step on a card whose GitHub issue is closed; the next sync moves that card to Done.
+The Orchestrator takes no step on a card whose GitHub issue is closed; the next sync moves that card to Done.
 
 ## Activity
 

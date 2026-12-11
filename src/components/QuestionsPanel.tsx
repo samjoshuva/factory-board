@@ -39,9 +39,7 @@ function AnswerForm({ question }: { question: Question }) {
 }
 
 /** What is asked on a card: the question waiting for you with its answer box, and the earlier ones. */
-export function QuestionsPanel({ questions }: { questions: Question[] }) {
-  const mine = questions.filter((q) => q.to === "founder" && q.answer === null);
-  const others = questions.filter((q) => !mine.includes(q) && !(q.from === "worker" && q.passed && q.answer === null));
+export function QuestionsPanel({ mine, others }: { mine: Question[]; others: Question[] }) {
   if (mine.length === 0 && others.length === 0) return null;
   return (
     <section aria-label="Questions" className="flex flex-col gap-3">
@@ -86,9 +84,9 @@ export function QuestionsBand({ questions, title }: { questions: Question[]; tit
         {questions.map((q) => (
           <li key={q.id} className="flex flex-col gap-2 px-3 py-3">
             <div className="flex flex-wrap items-baseline gap-2 text-sm">
-              <button type="button" className="font-mono text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => openCard(q.card)}>
+              <Button type="button" variant="link" size="sm" className="h-auto p-0 font-mono text-xs text-muted-foreground" onClick={() => openCard(q.card)}>
                 #{q.card}
-              </button>
+              </Button>
               <span className="font-medium">{title(q.card)}</span>
               <span className="text-xs text-muted-foreground">asked {agoOf(q.asked_at)}</span>
             </div>

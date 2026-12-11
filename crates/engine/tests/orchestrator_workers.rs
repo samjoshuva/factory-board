@@ -174,7 +174,6 @@ fn a_later_card_is_refused_until_it_is_taken_up_again() {
     assert_eq!(engine.state().cards[0].status, Status::Later);
 
     refused(&fakes, &mut engine, 1, "Later");
-    assert!(engine.prepare_run(1, "/repo", None, false).is_err(), "nothing else starts it either");
 
     engine.dispatch(Command::SetLater { card: 1, later: false }).unwrap();
     assert!(!ask(&fakes, &mut engine, 1).1);

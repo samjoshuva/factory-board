@@ -408,11 +408,12 @@ impl Engine {
         prompt: Option<String>,
         resume: bool,
     ) -> Result<PreparedRun, EngineError> {
-        self.prepare_run_as(card, repo, prompt, resume, None)
+        self.prepare_run_as(card, repo, prompt, resume, None, false)
     }
 
     /// [`Engine::prepare_run`], as a Worker when `brief` is given: the run is told the brief and
-    /// is offered the Worker's tool. A resumed run keeps the brief it had.
+    /// is offered the Worker's tool. A resumed run keeps the brief it had. `by_orchestrator` runs
+    /// refuse a Later Card: the founder may still run one by hand.
     pub(crate) fn prepare_run_as(
         &mut self,
         card: CardId,
@@ -420,6 +421,7 @@ impl Engine {
         prompt: Option<String>,
         resume: bool,
         brief: Option<&str>,
+        by_orchestrator: bool,
     ) -> Result<PreparedRun, EngineError> {
         let invalid = |m: String| EngineError::Invalid(m);
         let found = self
@@ -431,7 +433,7 @@ impl Engine {
         if found.status == Status::Running {
             return Err(invalid(format!("card #{card} is already running")));
         }
-        if found.status == Status::Later {
+        if by_orchestrator && found.status == Status::Later {
             return Err(invalid(format!("card #{card} is Later. Fix: take it up again first.")));
         }
         if self.state.gates.get(&card).is_some_and(|g| g.pending.is_some()) {

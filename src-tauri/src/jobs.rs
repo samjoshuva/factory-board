@@ -48,11 +48,9 @@ pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: Strin
     });
 }
 
-/// The card's run is a Worker's and the Orchestrator is on.
+/// The card's run is a Worker's and the Orchestrator is on (the engine decides).
 fn directed(app: &AppHandle, card: u64) -> bool {
-    let state = app.state::<AppEngine>();
-    let engine = state.lock();
-    engine.state().orchestrator.enabled && engine.state().runs.get(&card).is_some_and(|r| r.brief.is_some())
+    app.state::<AppEngine>().lock().directed_by_orchestrator(card)
 }
 
 /// Work the Orchestrator asked for (a Worker's run or Proving), then wake it for the result.

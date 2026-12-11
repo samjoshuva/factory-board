@@ -39,7 +39,7 @@ fn last_prompt(fakes: &Fakes) -> String {
 fn an_instruction_is_recorded_wakes_it_and_is_still_honoured_in_later_turns() {
     let fakes = Fakes::new();
     let mut engine = engine_on(&fakes);
-    turn(&fakes, &mut engine, vec![]);
+    turn(&fakes, &mut engine, vec![Attempt::board("read_board", serde_json::json!({}))]);
     assert!(!engine.orchestrator_wanted());
 
     engine.dispatch(Command::SendInstruction { text: "Do the login work first".into() }).unwrap();
@@ -50,11 +50,11 @@ fn an_instruction_is_recorded_wakes_it_and_is_still_honoured_in_later_turns() {
     assert_eq!(said[0].from, MessageFrom::Founder);
     assert_eq!(said[0].text, "Do the login work first");
 
-    turn(&fakes, &mut engine, vec![]);
+    turn(&fakes, &mut engine, vec![Attempt::board("read_board", serde_json::json!({}))]);
     assert!(last_prompt(&fakes).contains("Do the login work first"));
 
     // A later turn with nothing new to hear, as a fresh session would be: still told.
-    turn(&fakes, &mut engine, vec![]);
+    turn(&fakes, &mut engine, vec![Attempt::board("read_board", serde_json::json!({}))]);
     assert!(last_prompt(&fakes).contains("Do the login work first"));
 }
 
@@ -70,7 +70,7 @@ fn an_instruction_given_while_it_is_off_is_kept_and_an_empty_one_is_refused() {
     assert_eq!(engine.orchestrator_messages().len(), 1);
 
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
-    turn(&fakes, &mut engine, vec![]);
+    turn(&fakes, &mut engine, vec![Attempt::board("read_board", json!({}))]);
     assert!(last_prompt(&fakes).contains("Login first"));
 }
 
