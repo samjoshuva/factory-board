@@ -6,13 +6,14 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BuildAsWritten } from "@/components/BuildAsWritten";
+import { ImportHint } from "@/components/SyncRow";
 import { Button } from "@/components/ui/button";
 import { Age, CardNumber, ErrorState, KIND_META, KindChip, STATUS_META, StatusDot } from "@/components/card-bits";
 import { useBoard } from "@/lib/board";
 import { openCard } from "@/lib/route";
 import { prefetchCardPage } from "@/lib/useCardPage";
 import { useDensity, type Density } from "@/lib/prefs";
-import { useQueue, useUi } from "@/lib/ui";
+import { focusCapture, useQueue, useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 import type { Card, CardKind, KanbanColumn, Status, StepType } from "@/lib/engine";
 
@@ -57,8 +58,8 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
       }}
       className={cn(
         "cursor-grab rounded-md border bg-card text-sm text-card-foreground shadow-card active:cursor-grabbing",
-        attention && "border-l-4 border-status-warning",
-        card.status === "failed" && "border-l-4 border-status-danger",
+        attention && "border-status-warning-border",
+        card.status === "failed" && "border-status-danger-border",
         focusedId === card.id && "ring-2 ring-ring",
       )}
     >
@@ -80,13 +81,13 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
           </>
         ) : (
           <>
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <CardNumber id={card.id} />
               <KindChip kind={card.kind} />
               <span className="flex-1" />
               <Age since={since ?? card.created_at} />
             </span>
-            <span className="line-clamp-2 whitespace-normal">{card.title}</span>
+            <span className="line-clamp-3 whitespace-normal break-words">{card.title}</span>
             <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
               {attention || card.status === "failed" ? <Icon className="!size-3" aria-hidden /> : null}
               {attention || card.status === "failed" ? s.label : <StatusDot status={card.status} />}
@@ -263,8 +264,17 @@ export function Kanban() {
           ))}
           <span className="sr-only">Loading the board. It appears in a moment.</span>
         </div>
+      ) : total === 0 && !filtering ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+          <div className="flex flex-col gap-1">
+            <h2 className="font-medium">No cards yet</h2>
+            <p className="max-w-[45ch] text-sm text-muted-foreground">Capture an idea in one line. It starts in the Inbox, and you promote it when it is worth building.</p>
+          </div>
+          <Button onClick={focusCapture}>Capture an idea</Button>
+          <ImportHint />
+        </div>
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+        <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto p-4">
           {columns.map((col, index) => {
             const kindMeta = KIND[columnKind(col, index === columns.length - 1)];
             const KindIcon = kindMeta.icon;
@@ -284,9 +294,9 @@ export function Kanban() {
                 }}
                 onDrop={(e) => drop(e, index)}
                 className={cn(
-                  "flex shrink-0 flex-col rounded-lg border",
+                  "flex flex-col rounded-lg border",
                   kindMeta.column,
-                  rail ? "w-11 items-center gap-2 py-2" : cn("p-2", compact ? "w-56" : "w-64"),
+                  rail ? "w-11 shrink-0 items-center gap-2 py-2" : cn("min-w-36 flex-1 p-2", compact ? "max-w-56" : "max-w-64"),
                   over === index && "ring-2 ring-ring",
                 )}
               >

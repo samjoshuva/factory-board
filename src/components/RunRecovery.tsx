@@ -60,12 +60,12 @@ export function BuildRecovery({ page, primaryOnly }: { page: CardPage; primaryOn
   return (
     <>
       {resume && (
-        <Button size="sm" disabled={busy} aria-label={`Resume #${card.id}`} onClick={() => void go(true)}>
+        <Button size="sm" variant={primaryOnly ? "outline" : "default"} disabled={busy} aria-label={`Resume #${card.id}`} onClick={() => void go(true)}>
           <Play aria-hidden /> Resume
         </Button>
       )}
       {start && (
-        <Button size="sm" disabled={busy} aria-label={`Start the build for #${card.id}`} onClick={() => void go(false)}>
+        <Button size="sm" variant={primaryOnly ? "outline" : "default"} disabled={busy} aria-label={`Start the build for #${card.id}`} onClick={() => void go(false)}>
           <Play aria-hidden /> Start the build
         </Button>
       )}
