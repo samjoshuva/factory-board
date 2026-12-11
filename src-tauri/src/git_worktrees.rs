@@ -429,8 +429,17 @@ impl Worktrees for GitWorktrees {
             let out = sh_output(dir, &shot.command, &vars)?;
             if !out.success {
                 let lines: Vec<&str> = out.output.lines().filter(|l| !l.trim().is_empty()).collect();
-                let tail = lines[lines.len().saturating_sub(5)..].join(" | ");
-                return Err(err(format!("the capture command `{}` failed: {tail}", shot.command)));
+                // The cause is usually the first error line, and the last lines hold the exit detail.
+                // Keep both, each line cut short, so a long object dump cannot hide the cause.
+                let short = |l: &str| l.trim().chars().take(240).collect::<String>();
+                let shown = if lines.len() > 8 {
+                    let head = lines[..3].iter().map(|l| short(l));
+                    let tail = lines[lines.len() - 3..].iter().map(|l| short(l));
+                    head.chain(std::iter::once("...".to_string())).chain(tail).collect::<Vec<_>>()
+                } else {
+                    lines.iter().map(|l| short(l)).collect()
+                };
+                return Err(err(format!("the capture command `{}` failed: {}", shot.command, shown.join(" | "))));
             }
             std::fs::read(&out_file)
                 .map_err(|_| err(format!("the capture command `{}` did not write $FACTORY_SHOT_OUT", shot.command)))
