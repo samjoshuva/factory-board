@@ -445,11 +445,22 @@ impl Engine {
             Some(skill) if !resume => format!("/{skill} {}", self.default_prompt(card, &config)),
             _ => self.default_prompt(card, &config),
         });
+        let mut given_skills: Option<Vec<String>> = None;
         if !resume {
             let flow = self.card_workflow(card, repo)?;
             let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
-            if let Some(extra) = here.or(flow.build_phase()).and_then(|p| p.prompt.clone()) {
+            let phase = here.or(flow.build_phase());
+            if let Some(extra) = phase.and_then(|p| p.prompt.clone()) {
                 prompt.push_str(&format!("\n\n{extra}\n"));
+            }
+            if let Some(p) = phase {
+                // The text itself, so every coding agent gets the same content. A missing or
+                // invalid skill stops the run here, before anything is changed.
+                let brief = self.skills_brief(repo, &p.name, &p.skills)?;
+                if !brief.is_empty() {
+                    prompt.push_str(&format!("\n\n{brief}"));
+                }
+                given_skills = Some(p.skills.clone());
             }
         }
         if !gates.notes.is_empty() {
@@ -485,6 +496,9 @@ impl Engine {
         record.state = RunState::Running;
         record.reason = None;
         record.rework = false;
+        if let Some(skills) = given_skills {
+            record.skills = skills;
+        }
         record.database = Some(database_name(card));
         let started = if resume { "Run resumed" } else { "Run started" };
         self.record(&mut next, card, TimelineKind::RunStarted, started);

@@ -260,6 +260,13 @@ Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with
 - `engine.skills(repo) -> Vec<Skill>`: name, description, whole content, supporting files, `problems` and `used_by`
   (the `workflow / phase` entries whose `skill` names it). Problems: folder without SKILL.md, no name, no description,
   empty content, credential-like content. A problem never repeats the text it found, only the line number and kind.
+- Phases use skills: an agent phase takes `skills = ["name", ...]` (an Override can change it; `PhaseChange::Skills` edits it).
+  A new build or planning run is given each skill's whole `SKILL.md` in its prompt, plus the full paths of the skill's
+  supporting files, and does not rely on the coding agent's own skill discovery. A name the Project lacks, a folder with no
+  SKILL.md, empty or credential-like content is a problem on the phase (`workflow_outline(repo)` / `workflow_outline_in(repo, text)`)
+  and refuses the run, naming the skill, before anything changes. `RunSummary.skills` is what the Card's run was given. The old
+  single `skill` still starts the run with `/name` as before. `Skill.used_by` counts both settings, so `DeleteSkill` names the
+  phases. A Retro proposal targeting a skill is refused unless the Project has it. Tests: `tests/phase_skills.rs`.
 - `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
 - `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
   changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.

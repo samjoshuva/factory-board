@@ -154,7 +154,7 @@ export function ProjectFileDialog() {
           {listing && folder ? (
             loaded ? (
               <div className="flex flex-col gap-2">
-                <PhaseEditor text={text} onChange={setText} />
+                <PhaseEditor text={text} onChange={setText} folder={folder} />
                 <div aria-live="polite" className="text-sm">
                   {error && <p className="text-status-danger-fg">{error}</p>}
                 </div>

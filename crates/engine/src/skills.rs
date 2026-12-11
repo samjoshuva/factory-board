@@ -33,7 +33,7 @@ fn path_of(name: &str) -> String {
     format!("{SKILLS_DIR}/{name}/{SKILL_FILE}")
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
@@ -189,12 +189,72 @@ impl Engine {
         let mut out = vec![];
         for (wname, w) in &file.workflows {
             for p in &w.phases {
-                if let Some(s) = &p.skill {
-                    out.push((s.trim_start_matches('/').to_string(), format!("{wname} / {}", p.name)));
+                let at = format!("{wname} / {}", p.name);
+                for s in p.skills.iter().chain(p.skill.iter()) {
+                    out.push((s.trim_start_matches('/').to_string(), at.clone()));
                 }
             }
         }
         out
+    }
+
+    /// What stops a run that is given these skills, as plain sentences naming each skill. Empty
+    /// when every one is in the Project, has its SKILL.md, is not empty and holds no credential.
+    pub(crate) fn skill_blockers(&self, repo: &str, names: &[String]) -> Vec<String> {
+        let mut out = vec![];
+        for name in names {
+            if !valid_name(name) {
+                out.push(format!("the skill \"{name}\" is not a usable name. Fix: pick one of the Project's skills."));
+                continue;
+            }
+            match self.ports.repo.exists(repo, &format!("{SKILLS_DIR}/{name}")) {
+                Ok(true) => {}
+                _ => {
+                    out.push(format!("the skill \"{name}\" is not in this Project. Fix: write it on the Skills page, or pick another."));
+                    continue;
+                }
+            }
+            match self.ports.repo.read(repo, &path_of(name)) {
+                Ok(Some(text)) => {
+                    for p in problems_of(&text).into_iter().filter(|p| p.contains("credential") || p.contains("empty")) {
+                        out.push(format!("the skill \"{name}\" {p}"));
+                    }
+                }
+                _ => out.push(format!("the skill \"{name}\" has no {SKILL_FILE}. Fix: add a {SKILL_FILE} with the instructions.")),
+            }
+        }
+        out
+    }
+
+    /// The text a run is given for these skills: each SKILL.md in full, and where its supporting
+    /// files are. Refused, naming the skill, when any is missing or invalid.
+    pub(crate) fn skills_brief(&self, repo: &str, phase: &str, names: &[String]) -> Result<String, EngineError> {
+        if names.is_empty() {
+            return Ok(String::new());
+        }
+        let blockers = self.skill_blockers(repo, names);
+        if !blockers.is_empty() {
+            return Err(EngineError::Invalid(format!("the phase \"{phase}\" cannot run: {}", blockers.join(" "))));
+        }
+        let mut out = String::from("How to do this work. Follow these skills as written:\n");
+        for name in names {
+            let content = self.ports.repo.read(repo, &path_of(name))?.unwrap_or_default();
+            out.push_str(&format!("\n## Skill: {name}\n\n{}\n", content.trim()));
+            let dir = format!("{SKILLS_DIR}/{name}");
+            let mut files: Vec<String> = self.ports.repo.list(repo, &dir)?.into_iter().filter(|f| f != SKILL_FILE).collect();
+            files.sort();
+            if !files.is_empty() {
+                let root = repo.trim_end_matches('/');
+                let listed: Vec<String> = files.iter().map(|f| format!("{root}/{dir}/{f}")).collect();
+                out.push_str(&format!("\nFiles of the skill \"{name}\", readable when it refers to them: {}\n", listed.join(", ")));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The folder names under the Project's skills folder; none when it cannot be read.
+    pub(crate) fn project_skill_names(&self, repo: &str) -> Vec<String> {
+        self.ports.repo.list_dirs(repo, SKILLS_DIR).unwrap_or_default()
     }
 
     /// The folder of a skill on this machine, for opening it in the person's own editor.

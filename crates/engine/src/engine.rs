@@ -152,8 +152,21 @@ impl Engine {
     pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
         let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
         let on_disk = own.is_some();
-        let mut out = self.workflow_outline_of(own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
+        let mut out = self.workflow_outline_in(repo, own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
         out.on_disk = on_disk;
+        out
+    }
+
+    /// The list for text the editor holds, with a problem on each phase that names a skill the
+    /// Project does not have or that cannot be used.
+    pub fn workflow_outline_in(&self, repo: &str, text: &str) -> WorkflowOutline {
+        let mut out = self.workflow_outline_of(text);
+        for w in &mut out.workflows {
+            for p in &mut w.phases {
+                let blockers = self.skill_blockers(repo, &p.skills);
+                p.problems.extend(blockers);
+            }
+        }
         out
     }
 
@@ -190,6 +203,7 @@ impl Engine {
                             waits: p.waits(),
                             on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
                             skill: p.skill.clone(),
+                            skills: p.skills.clone(),
                             prompt: p.prompt.clone(),
                             file: p.file.clone(),
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
@@ -393,6 +407,7 @@ impl Engine {
                         && r.state != RunState::Running
                         && self.state.project.as_ref().is_none_or(|p| p.git),
                     reason: r.reason.clone(),
+                    skills: r.skills.clone(),
                 }
             }),
             proving: self.state.proving.get(&card).cloned(),

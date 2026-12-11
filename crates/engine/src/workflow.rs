@@ -61,6 +61,7 @@ pub struct Workflow {
 pub struct PhaseOverride {
     pub step: Option<StepType>,
     pub skill: Option<String>,
+    pub skills: Option<Vec<String>>,
     pub prompt: Option<String>,
     pub file: Option<String>,
     pub commands: Option<Vec<String>>,
@@ -83,6 +84,7 @@ impl PhaseOverride {
             }
         }
         set(&mut phase.step, &self.step);
+        set(&mut phase.skills, &self.skills);
         set(&mut phase.commands, &self.commands);
         set(&mut phase.secrets, &self.secrets);
         set(&mut phase.project_checks, &self.project_checks);
@@ -115,6 +117,7 @@ impl WorkflowPhase {
         };
         check("step", self.step != base.step);
         check("skill", self.skill != base.skill);
+        check("skills", self.skills != base.skills);
         check("prompt", self.prompt != base.prompt);
         check("file", self.file != base.file);
         check("commands", self.commands != base.commands);
@@ -163,6 +166,9 @@ pub struct WorkflowPhase {
     pub step: StepType,
     /// Agent: the skill or slash command the run starts with.
     pub skill: Option<String>,
+    /// Agent: skills of the Project (`.claude/skills/<name>`) whose full text the run is given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     /// Agent: instructions added to the card's own text. Task: what the person is to do.
     pub prompt: Option<String>,
     /// Wait: a file whose appearance in the Card's folder ends the wait. Absent: only a person ends it.
@@ -400,12 +406,17 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no(&why);
         }
     }
+    for skill in &phase.skills {
+        if !crate::skills::valid_name(skill) {
+            no(&format!("\"{skill}\" is not a usable skill name. Fix: pick one of the Project's skills."));
+        }
+    }
     let texts = phase.prompt.iter().chain(phase.checklist.iter()).chain(phase.commands.iter());
     if texts.into_iter().any(|t| text_holds_secret(t)) {
         no("this text looks like it holds a password or key. Fix: keep credentials out of this file; name a secret in `secrets` on a deliver step, or leave it in the connection's own settings.");
     }
-    if !agent && (phase.skill.is_some() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
-        no("skill, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
+    if !agent && (phase.skill.is_some() || !phase.skills.is_empty() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
+        no("skill, skills, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
     }
     if phase.step != StepType::Wait && phase.file.is_some() {
         no("file belongs to a wait step.");
