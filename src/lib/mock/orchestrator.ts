@@ -1,10 +1,10 @@
-import type { AgentChoice, OrchestratorState, OrchestratorStatus } from "@/lib/engine";
+import type { AgentChoice, OrchestratorMessage, OrchestratorState, OrchestratorStatus } from "@/lib/engine";
 
 /**
  * The demo Orchestrator: a turn takes a moment, then records what it would do next on one card.
  * `decide` does the recording and says whether there was a card to record it on.
  */
-export function createOrchestrator(decide: () => void) {
+export function createOrchestrator(decide: () => void, stuck: () => string[]) {
   // What the demo's adapter reports; the real one asks each agent's command.
   const choices: AgentChoice[] = [{ id: "claude", name: "Claude", models: ["opus", "sonnet", "haiku"], installed: true, signed_in: true }];
   const state: Omit<OrchestratorState, "status"> = {
@@ -14,7 +14,10 @@ export function createOrchestrator(decide: () => void) {
     working: false,
     failure: null,
     last_turn_at: null,
+    messages: [] as OrchestratorMessage[],
   };
+  const say = (from: OrchestratorMessage["from"], kind: OrchestratorMessage["kind"], text: string) =>
+    state.messages.push({ id: state.messages.length + 1, at: Math.floor(Date.now() / 1000), from, kind, text });
   // What one demo turn costs, and what it has spent today (the demo's day never rolls over).
   const TURN_COST = 0.12;
   let spentToday = 0;
@@ -32,7 +35,7 @@ export function createOrchestrator(decide: () => void) {
     else if (state.failure) [kind, reason] = ["stopped", state.failure];
     return { state: kind, reason, spend_today_usd: spentToday, spend_total_usd: spentTotal, daily_limit_usd: limit() };
   };
-  const copy = async (): Promise<OrchestratorState> => ({ ...state, status: status() });
+  const copy = async (): Promise<OrchestratorState> => ({ ...state, messages: [...state.messages], status: status() });
 
   const turn = () => {
     state.working = true;
@@ -65,6 +68,20 @@ export function createOrchestrator(decide: () => void) {
     /** You answered or commented: it wakes at once, unless it is already looking. */
     hear: () => {
       if (state.enabled && !state.working) turn();
+    },
+    /** Recorded even while it is off; it wakes the Orchestrator when it is on. */
+    instruct: async (text: string) => {
+      if (!text.trim()) throw new Error("An instruction is empty. Fix: write the instruction first.");
+      say("founder", "instruction", text.trim());
+      if (state.enabled && !state.working) turn();
+      return copy();
+    },
+    askStuck: async () => {
+      say("founder", "ask", "What is stuck, and why?");
+      const lines = stuck();
+      say("orchestrator", "reply", lines.length === 0 ? "Nothing is stuck." : `${lines.length} stuck. ${lines.join(" | ")}`);
+      if (state.enabled && !state.working) turn();
+      return copy();
     },
     status: copy,
     agents: async () => choices.map((c) => ({ ...c, models: [...c.models] })),

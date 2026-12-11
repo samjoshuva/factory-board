@@ -140,7 +140,7 @@ fn the_run_is_read_only_in_a_throwaway_checkout_of_the_base_branch_with_the_boar
     let names: Vec<&str> = run.tools.iter().map(|t| t.name()).collect();
     assert_eq!(
         names,
-        ["read_board", "read_card", "record_decision", "start_worker", "run_proving", "resume_worker", "ask_founder", "answer_worker"]
+        ["read_board", "read_card", "record_decision", "start_worker", "run_proving", "resume_worker", "ask_founder", "answer_worker", "read_stuck", "reply_to_founder"]
     );
 }
 
