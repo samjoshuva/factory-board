@@ -330,6 +330,41 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(13, "ticket", "review", "idle", "Empty-state copy for the Specs page", ago(2, 8)), {
       parent: 3,
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 10),
+            checks: [
+              { name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" },
+              { name: "test", command: "pnpm test", status: "passed", log: "", log_tail: "" },
+              { name: "e2e", command: "pnpm e2e", status: "skipped", log: "", log_tail: "No browser is installed on this machine." },
+            ],
+            proofs: [
+              {
+                kind: "ui",
+                name: "specs empty",
+                status: "passed",
+                summary: "Before and after, light and dark at 1280x800 as founder.",
+                files: ["light", "dark"].flatMap((t) => [`proof/13/run-1/ui/specs-empty-before-${t}.png`, `proof/13/run-1/ui/specs-empty-after-${t}.png`]),
+              },
+              {
+                kind: "ui",
+                name: "specs narrow",
+                status: "skipped",
+                summary: "The before screenshot could not be captured on main: the page did not load. Only after images are stored.",
+                files: ["proof/13/run-1/ui/specs-narrow-after-light.png"],
+              },
+            ],
+            checklist: [],
+            passed: true,
+            explanation: null,
+          },
+        ],
+        retries_used: 0,
+        stopped: null,
+        approved_unproved: [],
+      },
       proofFiles: [
         { phase: "Building", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
         { phase: "Building", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },

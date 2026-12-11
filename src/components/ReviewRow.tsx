@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GATE_LABEL } from "@/components/ApprovalPanel";
+import { useProof } from "@/components/ProofReview";
+import { verdictLine } from "@/lib/proof";
 import { RowEvidence } from "@/components/RowEvidence";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { Age, CardNumber, KindChip, StatusDot } from "@/components/card-bits";
@@ -57,6 +59,16 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
     return `Pull request #${pr.number}, ${pr.draft ? "draft" : "ready"}: ${pr.branch} into ${pr.base}.`;
   }
   return null;
+}
+
+/** The proof in one line, so a row says what a merge would rest on. */
+function RowProof({ page }: { page: CardPage }) {
+  const { verdict, loading } = useProof(page);
+  return (
+    <span className={cn("block truncate text-xs font-normal", !loading && verdict.gaps.length > 0 ? "text-status-warning-fg" : "text-muted-foreground")}>
+      {loading ? "Reading the proof." : verdictLine(verdict)}
+    </span>
+  );
 }
 
 function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny: () => void }) {
@@ -258,6 +270,7 @@ export function ReviewRow({ card, band, ready }: ReviewRowProps) {
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{card.title}</span>
             {reason && <span className="block truncate text-xs font-normal text-muted-foreground">{reason}</span>}
+            {!compact && page && card.kind === "review" && page.carries.length > 0 && <RowProof page={page} />}
           </span>
           {attention && <Hand className="!size-3.5 shrink-0 text-status-warning-fg" aria-hidden />}
           <StatusDot status={card.status} className="w-24" />

@@ -15,6 +15,7 @@ import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { GateNotice } from "@/components/Decisions";
 import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanPanel } from "@/components/PlanPanel";
+import { ProofReview } from "@/components/ProofReview";
 import { ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
@@ -579,6 +580,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         {card.kind === "idea" && <PromoteIdea page={page} />}
         <PlanPanel page={page} />
+        {card.kind === "review" && <ProofReview page={page} onOpenCard={onOpenCard} />}
         <PullRequestPanel page={page} />
         <VersionsPanel page={page} />
         {decidingProof && <ProvingPanel page={page} />}
@@ -589,28 +591,6 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
               <RunRetroButton />
             </div>
             <RetroPanel page={page} onOpenCard={onOpenCard} />
-          </section>
-        )}
-
-        {card.kind === "review" && (
-          <section aria-label="Tickets carried">
-            <h3 className={cn(heading, "mb-2")}>Tickets carried ({page.carries.length})</h3>
-            {page.carries.length === 0 ? (
-              <p className="text-sm text-muted-foreground">This review card carries no tickets yet. They appear here once the pull request lists them.</p>
-            ) : (
-              <ul className="divide-y rounded-lg border bg-card shadow-card">
-                {page.carries.map((t) => (
-                  <li key={t.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-                    <CardNumber id={t.id} />
-                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                    <span className="font-mono text-xs text-muted-foreground">{t.phase}</span>
-                    <Button variant="ghost" size="sm" onClick={() => onOpenCard(t.id)}>
-                      Open
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
           </section>
         )}
 

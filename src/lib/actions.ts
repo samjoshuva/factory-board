@@ -102,7 +102,7 @@ export function useActions() {
             await refresh(true);
             return false;
           }
-          toast.success(`Merged pull request #${pr}`, { description: "Its tickets are Shipped." });
+          toast.success(`Merged pull request #${pr}`, { description: "Its tickets are Done." });
           await refresh(true);
           return true;
         } catch (e) {

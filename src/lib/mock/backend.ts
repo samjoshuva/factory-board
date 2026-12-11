@@ -39,6 +39,36 @@ import type {
 import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, type Rec } from "./seed";
 
+/** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
+async function demoShot(name: string): Promise<number[] | null> {
+  if (!name.endsWith(".png")) return null;
+  const dark = name.includes("-dark");
+  const after = name.includes("-after-");
+  const narrow = name.includes("narrow");
+  const canvas = document.createElement("canvas");
+  canvas.width = narrow ? 390 : 1280;
+  canvas.height = narrow ? 700 : 800;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const ink = dark ? "white" : "black";
+  ctx.fillStyle = dark ? "black" : "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = ink;
+  ctx.globalAlpha = 0.08;
+  ctx.fillRect(0, 0, canvas.width, 64);
+  ctx.globalAlpha = 1;
+  ctx.font = "600 28px sans-serif";
+  ctx.fillText("Specs", 32, 120);
+  ctx.font = "22px sans-serif";
+  ctx.fillText(after ? "Nothing to ship yet." : "No data.", 32, 220);
+  if (after) {
+    ctx.fillText("Capture an idea to start.", 32, 256);
+    ctx.fillRect(32, 290, 180, 48);
+  }
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  return blob ? [...new Uint8Array(await blob.arrayBuffer())] : null;
+}
+
 /** What the demo's board logic calls a card's place; the phase names come from the Workflow, a waiting card is "ready". */
 type Place = "inbox" | "planning" | "ready" | "building" | "proving" | "review" | "shipped";
 const ORDER: Place[] = ["inbox", "planning", "ready", "building", "proving", "review", "shipped"];
@@ -1158,7 +1188,7 @@ export function createMock() {
       place(r, "shipped", "idle");
       return delay([{ type: "saved_to_folder", files }]);
     },
-    proofBytes: async () => delay(null, 10),
+    proofBytes: async (_card, _run, name) => delay(await demoShot(name), 10),
     proofText: async (_card, _run, name) => delay(`$ ${name}\n(demo data: the full log is not stored)`, 10),
     cardPage: async (card) => {
       const r = get(card);

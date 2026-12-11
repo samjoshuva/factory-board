@@ -56,3 +56,35 @@ export function useCardPage(id: number | null, opts: { pollMs?: number } = {}) {
 
   return { page, error, reload: load, loading: page === null && error === null };
 }
+
+/**
+ * Several cards' pages at once, in the order asked. `unread` names the ones that could not be
+ * fetched; `loading` holds until each has either arrived or failed.
+ */
+export function useCardPages(ids: number[]) {
+  const { version } = useBoard();
+  const key = ids.join(",");
+  const [got, setGot] = useState<{ key: string; pages: CardPage[]; unread: number[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const wanted = key ? key.split(",").map(Number) : [];
+    void Promise.allSettled(wanted.map((id) => engine.cardPage(id))).then((results) => {
+      if (!live) return;
+      const pages: CardPage[] = [];
+      const unread: number[] = [];
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") {
+          cache.set(wanted[i], r.value);
+          pages.push(r.value);
+        } else unread.push(wanted[i]);
+      });
+      const next = { key, pages, unread };
+      setGot((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    });
+    return () => {
+      live = false;
+    };
+  }, [key, version]);
+  const current = got?.key === key ? got : null;
+  return { pages: current?.pages ?? [], unread: current?.unread ?? [], loading: current === null };
+}
