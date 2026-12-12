@@ -110,7 +110,7 @@ impl Engine {
     pub fn export_workflow(&self, repo: &str, name: &str) -> Result<String, EngineError> {
         let file = self.project_workflows(repo)?;
         let w = standalone(&file, name).ok_or_else(|| {
-            EngineError::Invalid(format!("this project has no workflow \"{name}\". Fix: pick one from the Workflow view."))
+            EngineError::Invalid(format!("this Project has no workflow \"{name}\". Fix: pick one from the Workflow view."))
         })?;
         let mut skills = BTreeMap::new();
         for s in w.phases.iter().flat_map(|p| p.skills.iter().chain(p.skill.iter())) {
@@ -273,7 +273,7 @@ impl Engine {
         let mine = self.project_workflows(repo)?;
         if mine.workflows.contains_key(&name) {
             return Err(EngineError::Invalid(format!(
-                "a workflow named \"{name}\" already exists in this project. Fix: import it under another name; nothing was changed."
+                "a workflow named \"{name}\" already exists in this Project. Fix: import it under another name; nothing was changed."
             )));
         }
         let mut w = standalone(&file, &original).expect("present");
@@ -297,13 +297,13 @@ impl Engine {
             .skills
             .iter()
             .filter(|k| k.taken)
-            .map(|k| format!("a skill named \"{}\" already exists in this project with other text", k.name))
+            .map(|k| format!("a skill named \"{}\" already exists in this Project with other text", k.name))
             .collect();
         let instructions_path = crate::orchestrator::instructions::path_for(&name);
         if let Some(i) = &parsed.instructions {
             let here = self.ports.repo.read(repo, &instructions_path)?;
             if here.as_deref().is_some_and(|h| h.trim_end() != i.trim_end()) {
-                clashes.push(format!("the workflow \"{name}\" already has instructions in this project with other text"));
+                clashes.push(format!("the workflow \"{name}\" already has instructions in this Project with other text"));
             }
         }
         if !clashes.is_empty() {

@@ -189,3 +189,22 @@ fn a_bundle_that_is_damaged_is_refused_with_why() {
     }
     assert_eq!(fakes.repo.list_all(), before);
 }
+
+#[test]
+fn a_skill_without_a_name_or_description_is_reported_on_that_skill_and_still_imports() {
+    let nameless = "---\ndescription: How we sound\n---\nShort sentences.\n";
+    let undescribed = "---\nname: tone\n---\nShort sentences.\n";
+    for (text, word) in [(nameless, "name"), (undescribed, "description")] {
+        let bad = bundle().replace(TONE, text);
+        let (fakes, mut rx) = receiver();
+        let preview = rx.preview_workflow_import(REPO, &bad);
+        // Reported on the skill so the person sees it before accepting, as a save does.
+        assert!(preview.skills[0].problems.iter().any(|p| p.contains(word)), "{word}: {:?}", preview.skills[0].problems);
+        assert!(preview.problems.is_empty(), "does not block, like a save: {:?}", preview.problems);
+        import(&mut rx, &bad, None).unwrap();
+        // And it is still listed with the problem after it is added.
+        let skill = rx.skills(REPO).unwrap().into_iter().find(|s| s.name == "tone").unwrap();
+        assert!(skill.problems.iter().any(|p| p.contains(word)), "{word}: {:?}", skill.problems);
+        assert!(fakes.repo.get(".claude/skills/tone/SKILL.md").is_some());
+    }
+}

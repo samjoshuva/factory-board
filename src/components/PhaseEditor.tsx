@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,7 +44,18 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  * change that text, and the list is read back from it. A phase shows only the settings its Step
  * type uses (the engine says which), and its problems sit beside it.
  */
-export function PhaseEditor({ text, onChange, folder }: { text: string; onChange: (text: string) => void; folder?: string | null }) {
+export function PhaseEditor({
+  text,
+  onChange,
+  folder,
+  toolbar,
+}: {
+  text: string;
+  onChange: (text: string) => void;
+  folder?: string | null;
+  /** Extra actions for the shown Workflow (Share, Import), given its name. */
+  toolbar?: (workflow: string | null) => ReactNode;
+}) {
   const [outline, setOutline] = useState<WorkflowOutline | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
@@ -137,6 +148,7 @@ export function PhaseEditor({ text, onChange, folder }: { text: string; onChange
           options={outline.workflows.map((w) => ({ value: w.name, label: w.is_default ? `${w.name} (default)` : w.name }))}
         />
       )}
+      {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar(shown?.name ?? null)}</div>}
       {shown && !shown.base && (
         <>
           <ol className="flex flex-col gap-2">

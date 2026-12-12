@@ -2,7 +2,6 @@
 //! that kind of work. Through the engine interface with the fakes.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::gates::is_rule_path;
 use factory_board_engine::{Command, Engine, Event};
 
 const REPO: &str = "/repo";
@@ -35,7 +34,7 @@ fn a_workflow_has_no_instructions_until_one_is_written() {
 }
 
 #[test]
-fn instructions_are_created_and_edited_in_a_file_the_board_gates() {
+fn instructions_are_created_and_edited_in_a_file_of_the_project() {
     let (f, mut engine) = engine();
     let name = engine.orchestrator_instructions(REPO).unwrap()[0].workflow.clone();
     let events = save(&mut engine, &name, FIRST, None).unwrap();
@@ -44,7 +43,6 @@ fn instructions_are_created_and_edited_in_a_file_the_board_gates() {
     let listed = engine.orchestrator_instructions(REPO).unwrap().into_iter().find(|i| i.workflow == name).unwrap();
     assert_eq!(listed.content.as_deref(), Some(FIRST));
     assert_eq!(f.repo.get(&listed.path).as_deref(), Some(FIRST));
-    assert!(is_rule_path(&listed.path), "{}", listed.path);
     assert!(listed.path.starts_with(".claude/"));
 
     // Creating again never overwrites; an edit needs what the person opened.

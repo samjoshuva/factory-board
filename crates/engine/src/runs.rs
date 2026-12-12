@@ -517,7 +517,11 @@ impl Engine {
         });
         let mut given_skills: Option<Vec<String>> = None;
         if !resume {
-            let flow = self.card_workflow(card, repo)?;
+            // The version the Card started with, so an edit to the goal or done-when since then
+            // changes nothing here (the skills and instructions are kept the same way). A card not
+            // yet placed reads the file.
+            let live = self.card_workflow(card, repo)?;
+            let flow = self.state.placements.get(&card).and_then(|p| p.pinned.as_ref()).unwrap_or(&live);
             let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
             let phase = here.or(flow.build_phase());
             if let Some(goal) = phase.and_then(|p| p.goal_text()) {

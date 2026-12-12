@@ -33,12 +33,12 @@ export function TemplatePicker({ text, folder, onAdded }: { text: string; folder
       setOpen(false);
       if (skills && skills.added.length > 0) {
         toast.message(`Added ${skills.added.length === 1 ? "the skill" : "the skills"} ${skills.added.join(", ")}`, {
-          description: "Find them on the Skills page; change them to suit the project.",
+          description: "Find them on the Skills page; change them to suit the Project.",
         });
       }
       if (skills && skills.clashes.length > 0) {
         toast.message(`Kept your ${skills.clashes.length === 1 ? "skill" : "skills"} ${skills.clashes.join(", ")}`, {
-          description: "The project already had a skill with that name, so the template's was not written.",
+          description: "The Project already had a skill with that name, so the template's was not written.",
         });
       }
       if (added.dropped_labels.length > 0) {
@@ -84,7 +84,7 @@ export function TemplatePicker({ text, folder, onAdded }: { text: string; folder
               <p className="text-sm text-muted-foreground">{shown.summary}</p>
               {folder && shown.skills.length > 0 && (
                 <p className="text-sm text-muted-foreground">
-                  Also adds {shown.skills.length === 1 ? "this skill" : "these skills"} to the project: <span className="font-mono text-xs">{shown.skills.join(", ")}</span>. A skill the project already has is kept.
+                  Also adds {shown.skills.length === 1 ? "this skill" : "these skills"} to the Project: <span className="font-mono text-xs">{shown.skills.join(", ")}</span>. A skill the Project already has is kept.
                 </p>
               )}
               <ol className="flex flex-col gap-1">

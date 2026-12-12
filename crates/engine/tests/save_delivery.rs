@@ -194,3 +194,34 @@ fn saving_waits_for_the_founders_approval_of_gated_paths() {
     engine.dispatch(save()).unwrap();
     assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
 }
+
+#[test]
+fn saving_waits_for_the_founders_approval_of_a_changed_skill_or_orchestrator_instruction_file() {
+    for path in [".claude/skills/write/SKILL.md", ".claude/orchestrator/writing.md"] {
+        let fakes = Fakes::new();
+        fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
+        fakes.repo.put("workflow.toml", GATED_FLOW);
+        fakes.worktrees.set_changed_files(&[path]);
+        let mut engine = Engine::new(fakes.ports(100)).unwrap();
+        engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+        fakes.github.file_issue("Essay", "Write it.\n\n## Acceptance criteria\n\n1. Reads well\n", &["inbox"]);
+        engine.dispatch(Command::Sync).unwrap();
+        engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).unwrap();
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Drafting"], 0.1, 2));
+        engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
+        engine
+            .dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None })
+            .unwrap();
+        engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Founder }).unwrap();
+        fakes.folders.put_file("/fake/worktrees/card-1", "post.md", "hello");
+
+        let save = || Command::SaveToFolder { card: 1, repo: "/repo".into(), folder: Some("/out/posts".into()), overwrite: false };
+        let err = engine.dispatch(save()).unwrap_err().to_string();
+        assert!(err.contains("gated paths") && err.contains(path) && err.contains("Fix:"), "{err}");
+        assert_eq!(fakes.folders.file("/out/posts", "post.md"), None, "nothing was saved");
+
+        engine.dispatch(Command::ApproveMergeGate { card: 1 }).unwrap();
+        engine.dispatch(save()).unwrap();
+        assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
+    }
+}

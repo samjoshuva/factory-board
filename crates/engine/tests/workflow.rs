@@ -171,7 +171,10 @@ fn a_repos_workflow_sets_the_skills_and_instructions_a_label_picks() {
     let own = DEFAULT_WORKFLOW
         .replacen("name = \"Planning\"\n", "name = \"Planning\"\nskill = \"team:plan\"\n", 1)
         .replacen("name = \"Building\"\n", "name = \"Building\"\nskill = \"team:build\"\nprompt = \"Ship small.\"\n", 1);
-    fakes.repo.put("workflow.toml", &own);
+    let previous = fakes.repo.get("workflow.toml");
+    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: own, previous }).unwrap();
+    // The card keeps the version it started with; a person moves it to the edited one.
+    engine.dispatch(Command::UseCurrentWorkflow { card: 1 }).unwrap();
 
     built(&mut engine, &fakes);
 

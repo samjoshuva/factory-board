@@ -7,9 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { engine, type WorkflowInstructions } from "@/lib/engine";
+import { message } from "@/lib/message";
 import { repoForRun } from "@/lib/repoFolder";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * How the Orchestrator should run each kind of work: one file per Workflow, kept in the Project. A card keeps the
@@ -81,7 +81,7 @@ export function OrchestratorInstructionsDialog({ children }: { children: ReactNo
           </DialogDescription>
         </DialogHeader>
         {!folder ? (
-          <p className="text-sm text-muted-foreground">Connect a project folder first. The instructions are kept in it.</p>
+          <p className="text-sm text-muted-foreground">Connect a Project folder first. The instructions are kept in it.</p>
         ) : (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-2">
