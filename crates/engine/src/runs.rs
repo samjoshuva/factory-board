@@ -96,6 +96,8 @@ pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::C
         card_folder: None,
         cards_root: None,
         workspace: None,
+        proof_root: None,
+        proof_readable: vec![],
     }
 }
 

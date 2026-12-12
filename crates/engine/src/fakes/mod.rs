@@ -124,9 +124,14 @@ pub struct FakeAgentRunner {
     extra_agents: Mutex<Vec<AgentInfo>>,
     statuses: Mutex<BTreeMap<String, AgentStatus>>,
     replies: Mutex<Vec<ToolReply>>,
+    blind: Mutex<bool>,
 }
 
 impl FakeAgentRunner {
+    /// Make the agent unable to open images, as an agent whose read tool takes text only.
+    pub fn cannot_read_images(&self) {
+        *self.blind.lock().unwrap() = true;
+    }
     /// The board's answers to the scripted tool calls, in order.
     pub fn replies(&self) -> Vec<ToolReply> {
         self.replies.lock().unwrap().clone()
@@ -161,6 +166,10 @@ fn describe_attempt(raw: &str) -> String {
 }
 
 impl AgentRunner for FakeAgentRunner {
+    fn can_read_images(&self) -> bool {
+        !*self.blind.lock().unwrap()
+    }
+
     fn agents(&self) -> Vec<AgentInfo> {
         let claude = AgentInfo { id: "claude".into(), name: "Claude".into(), models: vec!["big".into(), "small".into()] };
         std::iter::once(claude).chain(self.extra_agents.lock().unwrap().iter().cloned()).collect()
@@ -1165,6 +1174,12 @@ impl ProofFolder for InMemoryProofFolder {
     fn remove(&self, card: CardId) -> Result<(), EngineError> {
         self.files.lock().unwrap().retain(|(c, _), _| *c != card);
         Ok(())
+    }
+    fn local_path(&self, card: CardId, run: u32, name: &str) -> Option<String> {
+        self.files.lock().unwrap().get(&(card, run))?.contains_key(name).then(|| format!("/fake-proof/card-{card}/run-{run}/{name}"))
+    }
+    fn local_root(&self) -> Option<String> {
+        Some("/fake-proof".into())
     }
 }
 

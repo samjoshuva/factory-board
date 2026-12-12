@@ -66,13 +66,26 @@ impl JudgeJob {
                     let cut = if text.chars().count() > EVIDENCE_CHARS { "\n[cut]" } else { "" };
                     format!("{name}:\n{shown}{cut}")
                 }
-                Err(_) => match self.store.local_path(self.card, self.run, name) {
+                Err(_) => match self.image_path(name) {
                     Some(path) => format!("{name}: an image or other file you can open with Read at {path}"),
                     None => format!("{name}: a file you cannot read here"),
                 },
             },
             _ => format!("{name}: the file is missing"),
         }
+    }
+
+    /// Where the judge can open a non-text file: only when the store has it on disk and the agent reads images.
+    fn image_path(&self, name: &str) -> Option<String> {
+        self.agent.can_read_images().then(|| self.store.local_path(self.card, self.run, name)).flatten()
+    }
+
+    /// Why the judge cannot see this evidence at all: it is a file that is not text and the judge cannot open it.
+    fn cannot_see(&self, link: &str) -> Option<String> {
+        let name = link.strip_prefix(&crate::ports::proof_link(self.card, self.run, ""))?;
+        let bytes = self.store.read(self.card, self.run, name).ok().flatten()?;
+        (std::str::from_utf8(&bytes).is_err() && self.image_path(name).is_none())
+            .then(|| format!("The criteria judge cannot read the image {name} (this agent cannot open image files), so it cannot tell."))
     }
 
     pub(crate) fn prompt(&self, claimed: &[(u32, String)]) -> String {
@@ -96,6 +109,15 @@ what you saw.\n\n{list}End with one fenced block exactly like this, one entry pe
     pub(crate) fn run(&self, claimed: &[(u32, String)]) -> Judged {
         let mut request = self.request.clone();
         request.prompt = self.prompt(claimed);
+        // The guard lets this run open its own claimed evidence and nothing else in the proof folder.
+        request.gate.proof_root = self.store.local_root();
+        request.gate.proof_readable = claimed
+            .iter()
+            .filter_map(|(_, link)| {
+                let name = link.strip_prefix(&crate::ports::proof_link(self.card, self.run, ""))?;
+                self.store.local_path(self.card, self.run, name)
+            })
+            .collect();
         let mut answer: Option<Vec<CriterionJudgement>> = None;
         let mut notes = vec![];
         let outcome = self.agent.run(&request, &mut |m| {
@@ -126,6 +148,7 @@ what you saw.\n\n{list}End with one fenced block exactly like this, one entry pe
             .iter()
             .map(|(number, link)| {
                 let (verdict, reason) = match answer.iter().find(|v| v.number == *number) {
+                    _ if self.cannot_see(link).is_some() => (Verdict::CannotTell, self.cannot_see(link).unwrap_or_default()),
                     Some(v) => (v.verdict, v.reason.clone()),
                     None => (Verdict::CannotTell, "The criteria judge gave no verdict on this criterion.".to_string()),
                 };
