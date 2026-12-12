@@ -57,6 +57,14 @@ impl Engine {
         if hold == Some(Hold::Delivery) && state.test_cards.contains_key(&card.id) {
             return None;
         }
+        // Any approval can be the one a card is delivered from, so the delivery itself is held to
+        // the checks, not only the way into the approval written last.
+        let delivers = state.flow_of(card).is_some_and(|f| f.phases.iter().any(|p| p.step == StepType::Deliver));
+        if hold == Some(Hold::Delivery) && delivers {
+            if let Some(reason) = self.not_checked_refusal(state, card) {
+                return Some(reason);
+            }
+        }
         if hold == Some(Hold::Delivery) && self.saves_to_folder(state, card) {
             return Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string());
         }
@@ -86,16 +94,25 @@ impl Engine {
     /// Why the founder may not put the card in the approval before delivery: the Workflow has a
     /// checks phase and they have not passed since an agent last worked on the card.
     pub(crate) fn unchecked_refusal(&self, state: &BoardState, card: &Card, to: &Dest) -> Option<String> {
-        // A test Card delivers nothing, so there is nothing to protect.
-        if !state.unchecked.contains(&card.id) || state.test_cards.contains_key(&card.id) || to.phase == card.phase.as_str() {
+        if to.phase == card.phase.as_str() {
             return None;
         }
         let flow = state.flow_of(card)?;
-        let checks = flow.checks_phase()?;
         let at = flow.index_of(to.phase.as_str())?;
         if flow.phases[at].step != StepType::Approval || flow.path_of(at, PathKind::Next)?.to != PathTo::Done {
             return None;
         }
+        self.not_checked_refusal(state, card)
+    }
+
+    /// Why the card's work may not go towards delivery: the Workflow has a checks phase and they
+    /// have not passed since an agent last worked on it. A test Card delivers nothing, so there
+    /// is nothing to protect.
+    pub(crate) fn not_checked_refusal(&self, state: &BoardState, card: &Card) -> Option<String> {
+        if !state.unchecked.contains(&card.id) || state.test_cards.contains_key(&card.id) {
+            return None;
+        }
+        let checks = state.flow_of(card)?.checks_phase()?;
         Some(format!(
             "The checks have not passed since an agent last worked on this card. Fix: move it to {} and let the checks pass first.",
             checks.name
@@ -136,7 +153,12 @@ impl Engine {
         let from = state.stage_of(card);
         let starts = to.phase == card.phase.as_str() && card.waiting;
         let to_step = state.flow_of(card).and_then(|f| f.phase(to.phase.as_str())).map(|p| p.step);
-        let along = !to.phase.is_done() && state.path_dests(card).iter().any(|(_, d)| d.phase == to.phase);
+        let along = if to.phase.is_done() {
+            // Only a path that delivers nothing, and never past a pull request still open.
+            state.may_finish(card) && crate::pr::pull_request_of(state, card.id).is_none()
+        } else {
+            state.path_dests(card).iter().any(|(_, d)| d.phase == to.phase)
+        };
         // A planned card whose plan phase leaves a choice has passed the founder's gate already:
         // what is left is routing.
         let routing = from == Stage::Plan && state.has_choice(card) && state.plans.get(&card.id).is_some_and(|p| p.state == PlanState::Approved);

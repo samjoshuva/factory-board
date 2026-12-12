@@ -30,6 +30,9 @@ pub struct DiagramPath {
     pub to: String,
     /// `Fail` is the way back: failed checks, or changes asked for at an approval.
     pub kind: PathKind,
+    /// The path goes back: it is a `Fail` path, or it leads to a phase that every Card taking it
+    /// has already been in, wherever the file writes it.
+    pub back: bool,
     /// The condition written on the path, in plain words.
     pub when: Option<String>,
 }
@@ -77,7 +80,7 @@ pub(crate) fn route(flow: &Workflow, card: &Card, timeline: &[TimelineEntry]) ->
 
 pub(crate) fn of(flow: &Workflow) -> Diagram {
     let end = |name: &str| DiagramNode { name: name.into(), step: None, waits: false };
-    let path = |from: &str, to: &str, kind, when| DiagramPath { from: from.into(), to: to.into(), kind, when };
+    let path = |from: &str, to: &str, kind, when| DiagramPath { from: from.into(), to: to.into(), kind, back: false, when };
     let nodes = std::iter::once(end(Phase::INBOX))
         .chain(flow.phases.iter().map(|p| DiagramNode { name: p.name.clone(), step: Some(p.step), waits: p.waits() }))
         .chain(std::iter::once(end(Phase::DONE)))
@@ -88,6 +91,7 @@ pub(crate) fn of(flow: &Workflow) -> Diagram {
     let name = |to: PathTo| match to {
         PathTo::Phase(to) => flow.phases[to].name.as_str(),
         PathTo::Done => delivery.unwrap_or(Phase::DONE),
+        PathTo::Finished => Phase::DONE,
     };
     let mut paths: Vec<DiagramPath> =
         flow.inbox_paths().into_iter().map(|p| path(Phase::INBOX, name(p.to), p.kind, p.when)).collect();
@@ -96,14 +100,27 @@ pub(crate) fn of(flow: &Workflow) -> Diagram {
             paths.push(path(&phase.name, Phase::DONE, PathKind::Next, None));
             continue;
         }
-        // Only checks that fail and an approval that asks for changes send a card back by itself.
-        let sends_back = matches!(phase.step, StepType::Checks | StepType::Approval);
         for p in flow.paths_from(at) {
-            if p.kind == PathKind::Fail && !sends_back {
-                continue;
-            }
             paths.push(path(&phase.name, name(p.to), p.kind, p.when));
         }
     }
+    let back: Vec<bool> = paths.iter().map(|p| p.kind == PathKind::Fail || !reaches(&paths, &p.from, &p.to)).collect();
+    for (p, back) in paths.iter_mut().zip(back) {
+        p.back = back;
+    }
     Diagram { nodes, paths }
+}
+
+/// Whether some route from the Inbox gets to `target` without having been in `avoiding`. When
+/// none does, a card in `target` has been in `avoiding`.
+fn reaches(paths: &[DiagramPath], target: &str, avoiding: &str) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo = vec![Phase::INBOX];
+    while let Some(at) = todo.pop() {
+        if at == avoiding || !seen.insert(at) {
+            continue;
+        }
+        todo.extend(paths.iter().filter(|p| p.from == at).map(|p| p.to.as_str()));
+    }
+    seen.contains(target)
 }

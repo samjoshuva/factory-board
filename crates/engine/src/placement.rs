@@ -199,7 +199,7 @@ impl BoardState {
         flow.inbox_paths()
             .into_iter()
             .map(|p| match p.to {
-                workflow::PathTo::Done => (Dest::done(), p.when),
+                workflow::PathTo::Done | workflow::PathTo::Finished => (Dest::done(), p.when),
                 workflow::PathTo::Phase(at) => (Self::dest_at(flow, at, true), p.when),
             })
             .collect()
@@ -272,7 +272,7 @@ impl BoardState {
     /// forward, started when it comes back. A failure's way is always back.
     fn path_dest(&self, card: &Card, flow: &Workflow, from: usize, path: workflow::Path) -> Dest {
         match path.to {
-            workflow::PathTo::Done => Dest::done(),
+            workflow::PathTo::Done | workflow::PathTo::Finished => Dest::done(),
             workflow::PathTo::Phase(at) => {
                 Self::dest_at(flow, at, path.kind == workflow::PathKind::Next && self.is_forward(card, flow, from, at))
             }
@@ -323,6 +323,17 @@ impl BoardState {
             return None;
         }
         Some(self.path_dest_of(card, workflow::PathKind::Next).unwrap_or_else(Dest::done))
+    }
+
+    /// Whether a path out of the card's phase ends it with nothing delivered.
+    pub(crate) fn may_finish(&self, card: &Card) -> bool {
+        let Some(flow) = self.flow_of(card) else { return false };
+        let paths = if card.phase.is_inbox() {
+            flow.inbox_paths()
+        } else {
+            self.index_of(card).map(|at| flow.paths_from(at)).unwrap_or_default()
+        };
+        paths.iter().any(|p| p.to == workflow::PathTo::Finished)
     }
 
     /// The approval a path out of the card's phase enters, if one does.
@@ -392,6 +403,20 @@ impl BoardState {
         });
         if needs {
             self.unchecked.insert(card);
+        }
+    }
+
+    /// An agent has run on the card. A run can be resumed while the card sits in a later phase,
+    /// and still changes the work there. No earlier Proving run has seen it.
+    pub(crate) fn note_agent_run(&mut self, card: crate::CardId) {
+        let Some(c) = self.cards.iter().find(|c| c.id == card) else { return };
+        let Some(flow) = self.flow_of(c) else { return };
+        let here = flow.phase(c.phase.as_str()).filter(|p| p.step == StepType::Agent);
+        if let Some(phase) = here.or_else(|| flow.build_phase()).map(|p| p.name.clone()) {
+            self.note_agent_work(card, &phase);
+        }
+        for run in self.proving.get_mut(&card).into_iter().flat_map(|p| p.runs.iter_mut()) {
+            run.superseded = true;
         }
     }
 
@@ -659,6 +684,11 @@ impl Engine {
         }
         next.count_return(&c, &to);
         next.put_card(card, &to);
+        // Back into a phase it has built in: the finished run is not work done there again.
+        let again = next.cards.iter().any(|c| c.id == card && next.stage_of(c) == Stage::Build);
+        if let Some(run) = next.runs.get_mut(&card).filter(|_| again) {
+            run.rework = true;
+        }
         let (from, to) = (c.phase.clone(), to.phase);
         self.record(
             next,
@@ -666,7 +696,8 @@ impl Engine {
             TimelineKind::Moved { from: from.clone(), to: to.clone(), by: crate::Mover::Agent },
             format!("Moved from {from} to {to}: the only path out of {from}"),
         );
-        self.wake_for(next, format!("Card #{card} moved on to {to}."), false);
+        let news = if again { " It needs new work there: resume_worker." } else { "" };
+        self.wake_for(next, format!("Card #{card} moved on to {to}.{news}"), false);
         vec![crate::Event::CardMoved { card, from, to, by: crate::Mover::Agent }]
     }
 

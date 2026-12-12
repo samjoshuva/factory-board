@@ -894,10 +894,13 @@ export function createMock() {
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
   /** Questions the demo Orchestrator asked; a Worker's go to the Orchestrator, which answers them itself. */
   const questions: Question[] = [];
+  /** The status each card had when a phase's question stopped it, given back with the answer. */
+  const statusBefore = new Map<number, Card["status"]>();
   // `?demo=paths` shows a phase's own question waiting on the card that is in Building.
   const asked = new URLSearchParams(location.search).get("demo") === "paths" ? cards().find((c) => c.phase === "Building" && c.status === "idle" && c.kind !== "spec") : undefined;
   if (asked) {
     const text = "Should the export include archived cards?";
+    statusBefore.set(100, asked.status);
     asked.status = "needs_you";
     questions.push({ id: 100, card: asked.id, from: "phase", phase: asked.phase, when: "the issue does not say", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
     log(recs.get(asked.id)!, { type: "question_asked", id: 100 }, `The Workflow asks you: ${text}`);
@@ -1516,7 +1519,7 @@ export function createMock() {
       q.answered_at = nowSec();
       log(get(q.card), { type: "question_answered", id: q.id }, `The founder answered: ${q.answer}`);
       const r = get(q.card);
-      if (q.from === "phase" && r.card.status === "needs_you") r.card.status = "idle";
+      if (q.from === "phase" && r.card.status === "needs_you") r.card.status = statusBefore.get(q.id) ?? "idle";
       orchestrator.hear();
       return delay(undefined);
     },

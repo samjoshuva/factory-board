@@ -381,6 +381,9 @@ pub struct ProvingRun {
     /// Set when `passed` is false: whether the work or the environment failed.
     #[serde(default)]
     pub failure: Option<FailureClass>,
+    /// An agent has worked on the card since this run, so it says nothing about that work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
 }
 
 /// Everything the board keeps about a card's Proving.

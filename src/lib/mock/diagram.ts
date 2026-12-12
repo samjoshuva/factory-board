@@ -85,11 +85,13 @@ export function diagramOf(text: string, workflow: string, base: string | null | 
   const declared = new Map(base ? declaredIn(text, base) : []);
   for (const [name, own] of declaredIn(text, workflow)) declared.set(name, { ...declared.get(name), ...own });
   const delivery = phases.find((p) => p.step === "deliver")?.name;
-  const known = (to: string | undefined) => (to === "Done" || phases.some((p) => p.name === to) ? (to === "Done" ? (delivery ?? "Done") : to) : undefined);
+  // Done on an approval goes through the delivery; written in `paths` or `inbox` it delivers nothing.
+  const listed = (to: string | undefined) => (to === "Done" || phases.some((p) => p.name === to) ? to : undefined);
+  const gated = (to: string | undefined) => (to === "Done" ? (delivery ?? "Done") : listed(to));
   const own = inboxIn(text, workflow);
-  const inbox = (own.length || !base ? own : inboxIn(text, base)).filter((x) => known(x.to));
-  const paths: DiagramPath[] = inbox.length
-    ? inbox.map((x) => ({ from: "Inbox", to: known(x.to)!, kind: "next", when: x.when }))
+  const inbox = (own.length || !base ? own : inboxIn(text, base)).filter((x) => listed(x.to));
+  const paths: Omit<DiagramPath, "back">[] = inbox.length
+    ? inbox.map((x) => ({ from: "Inbox", to: listed(x.to)!, kind: "next", when: x.when }))
     : [{ from: "Inbox", to: phases[0]?.name ?? "Done", kind: "next", when: null }];
   phases.forEach((p, i) => {
     const add = (to: string, kind: "next" | "fail", when: string | null = null) => paths.push({ from: p.name, to, kind, when });
@@ -97,21 +99,34 @@ export function diagramOf(text: string, workflow: string, base: string | null | 
     const own = declared.get(p.name) ?? {};
     const next = phases[i + 1]?.name ?? "Done";
     const agentBefore = phases.slice(0, i).reverse().find((x) => x.step === "agent" && !(x.waits && phases.indexOf(x) === 0))?.name;
-    if (p.step === "approval") add(known(own.approved) ?? next, "next");
+    if (p.step === "approval") add(gated(own.approved) ?? next, "next");
     else {
-      const listed = (own.paths ?? []).filter((x) => known(x.to));
-      for (const x of listed) add(known(x.to)!, "next", x.when);
-      if (!listed.length) add(next, "next");
+      const written = (own.paths ?? []).filter((x) => listed(x.to));
+      for (const x of written) add(x.to, "next", x.when);
+      if (!written.length) add(next, "next");
     }
     if (p.step === "approval" || p.step === "checks") {
-      const back = (p.step === "approval" ? known(own.changes) : known(p.on_fail?.back_to)) ?? agentBefore;
+      const back = (p.step === "approval" ? gated(own.changes) : listed(p.on_fail?.back_to)) ?? agentBefore;
       if (back) add(back, "fail");
     }
   });
   return {
     nodes: [{ name: "Inbox", step: null, waits: false }, ...phases.map((p) => ({ name: p.name, step: p.step, waits: p.waits })), { name: "Done", step: null, waits: false }],
-    paths,
+    paths: paths.map((p) => ({ ...p, back: p.kind === "fail" || !reaches(paths, p.from, p.to) })),
   };
+}
+
+/** Whether some route from the Inbox gets to `target` without having been in `avoiding`. */
+function reaches(paths: Omit<DiagramPath, "back">[], target: string, avoiding: string): boolean {
+  const seen = new Set<string>();
+  const todo = ["Inbox"];
+  while (todo.length) {
+    const at = todo.pop()!;
+    if (at === avoiding || seen.has(at)) continue;
+    seen.add(at);
+    todo.push(...paths.filter((p) => p.from === at).map((p) => p.to));
+  }
+  return seen.has(target);
 }
 
 /** Each move's two ends and where the card is now, as the engine reads a timeline. */

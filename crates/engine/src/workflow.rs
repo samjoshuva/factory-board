@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::Phase;
+
 pub const WORKFLOW_FILE: &str = "workflow.toml";
 
 /// The software workflow the board ships with.
@@ -493,7 +495,7 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
         if (phase.approved.is_some() || phase.changes.is_some()) && !approval {
             no("approved and changes belong to an approval step.".into());
         }
-        let exists = |to: &str| to == "Done" || workflow.index_of(to).is_some();
+        let exists = |to: &str| to == Phase::DONE || workflow.index_of(to).is_some();
         let named = phase.paths.iter().map(|p| p.to.as_str()).chain(phase.approved.as_deref()).chain(phase.changes.as_deref());
         for to in named {
             if !exists(to) {
@@ -508,7 +510,7 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
     let at = format!("workflow \"{name}\", the Inbox");
     let mut no = |what: String| out.push(format!("{at}: {what}"));
     for declared in &workflow.inbox {
-        if declared.to != "Done" && workflow.index_of(&declared.to).is_none() {
+        if declared.to != Phase::DONE && workflow.index_of(&declared.to).is_none() {
             no(format!("the destination \"{}\" is not a phase of this workflow. Fix: name one of its phases, or Done.", declared.to));
         }
     }
@@ -521,7 +523,7 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
     let mut seen = vec![false; count];
     let mut todo: Vec<usize> = workflow.inbox_paths().into_iter().filter_map(|p| match p.to {
         PathTo::Phase(i) => Some(i),
-        PathTo::Done => None,
+        PathTo::Done | PathTo::Finished => None,
     }).collect();
     while let Some(i) = todo.pop() {
         if std::mem::replace(&mut seen[i], true) {
@@ -577,7 +579,7 @@ pub(crate) fn stuck_phases(workflow: &Workflow) -> Vec<usize> {
         let before = done.iter().filter(|d| **d).count();
         for i in 0..count {
             done[i] = done[i] || edges[i].iter().any(|to| match to {
-                PathTo::Done => true,
+                PathTo::Done | PathTo::Finished => true,
                 PathTo::Phase(j) => done[*j],
             });
         }
@@ -607,7 +609,7 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     if phase.name.trim().is_empty() {
         no("the name is empty.");
     }
-    if phase.name == "Inbox" || phase.name == "Done" {
+    if phase.name == Phase::INBOX || phase.name == Phase::DONE {
         no("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
     }
 
@@ -757,7 +759,7 @@ impl Workflow {
     /// else the first phase.
     pub fn inbox_paths(&self) -> Vec<Path> {
         let path = |to, when| Path { kind: PathKind::Next, to, when };
-        let out: Vec<Path> = self.inbox.iter().filter_map(|p| Some(path(self.target_of(&p.to)?, p.when.clone()))).collect();
+        let out: Vec<Path> = self.inbox.iter().filter_map(|p| Some(path(self.destination_of(&p.to)?, p.when.clone()))).collect();
         if !out.is_empty() {
             return out;
         }
@@ -792,10 +794,20 @@ impl Workflow {
         self.phases.iter().position(|p| p.name == name)
     }
 
-    /// Where a path named in the file ends: `Done`, or the phase called that (a delivery phase
+    /// Where a destination in `paths` or `inbox` ends. Writing Done there finishes the card with
+    /// nothing delivered; naming the delivery phase goes through the delivery.
+    fn destination_of(&self, name: &str) -> Option<PathTo> {
+        if name == Phase::DONE {
+            Some(PathTo::Finished)
+        } else {
+            self.target_of(name)
+        }
+    }
+
+    /// Where the path an approval names ends: `Done`, or the phase called that (a delivery phase
     /// is Done, because the board does the delivery itself).
     pub fn target_of(&self, name: &str) -> Option<PathTo> {
-        if name == "Done" {
+        if name == Phase::DONE {
             return Some(PathTo::Done);
         }
         let at = self.index_of(name)?;
@@ -821,7 +833,7 @@ impl Workflow {
             out.push(Path { kind: PathKind::Next, to, when: None });
         } else {
             for declared in &phase.paths {
-                if let Some(to) = self.target_of(&declared.to) {
+                if let Some(to) = self.destination_of(&declared.to) {
                     out.push(Path { kind: PathKind::Next, to, when: declared.when.clone() });
                 }
             }
@@ -831,7 +843,8 @@ impl Workflow {
         }
         let named = if approval { phase.changes.as_deref().and_then(|n| self.target_of(n)) } else { phase.on_fail.as_ref().and_then(|f| self.index_of(&f.back_to)).map(PathTo::Phase) };
         let back = named.or_else(|| (0..at).rev().find(|i| self.phases[*i].step == StepType::Agent && !self.is_plan(*i)).map(PathTo::Phase));
-        if let Some(to) = back {
+        // Only checks that can fail and an approval that can ask for changes send a card back.
+        if let Some(to) = back.filter(|_| matches!(phase.step, StepType::Checks | StepType::Approval)) {
             out.push(Path { kind: PathKind::Fail, to, when: None });
         }
         out
@@ -840,14 +853,14 @@ impl Workflow {
     /// The name the file gives the end of the `kind` path from the phase at `at` that reaches Done:
     /// as written, else the delivery phase next in line.
     fn written_to_done(&self, at: usize, kind: PathKind) -> String {
-        let Some(phase) = self.phases.get(at) else { return "Done".into() };
+        let Some(phase) = self.phases.get(at) else { return Phase::DONE.into() };
         let written = match (kind, phase.step == StepType::Approval) {
             (PathKind::Next, true) => phase.approved.as_deref(),
-            (PathKind::Next, false) => phase.paths.iter().map(|p| p.to.as_str()).find(|to| self.target_of(to) == Some(PathTo::Done)),
+            (PathKind::Next, false) => phase.paths.iter().map(|p| p.to.as_str()).find(|to| self.destination_of(to) == Some(PathTo::Done)),
             (PathKind::Fail, true) => phase.changes.as_deref(),
             (PathKind::Fail, false) => None,
         };
-        written.or_else(|| self.phases.get(at + 1).map(|p| p.name.as_str())).unwrap_or("Done").to_string()
+        written.or_else(|| self.phases.get(at + 1).map(|p| p.name.as_str())).unwrap_or(Phase::DONE).to_string()
     }
 
     /// The path of `kind` out of the phase at `at`, if it has one.
@@ -872,7 +885,10 @@ pub enum PathKind {
 pub enum PathTo {
     /// The phase at this position in the Workflow.
     Phase(usize),
+    /// The end of the Workflow, through its delivery when it has one.
     Done,
+    /// The end of the Workflow with nothing delivered: Done written in `paths` or `inbox`.
+    Finished,
 }
 
 /// A way from one phase to another (or to Done).
@@ -959,9 +975,10 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
     for path in workflow.inbox_paths() {
         match path.to {
             PathTo::Phase(to) => todo.push((to, false, false)),
+            PathTo::Finished => {}
             // Straight from the Inbox into the delivery: nothing has approved or checked it.
             PathTo::Done => {
-                let named = workflow.inbox.iter().find(|p| workflow.target_of(&p.to) == Some(PathTo::Done)).map_or("Done", |p| p.to.as_str());
+                let named = workflow.inbox.iter().find(|p| workflow.destination_of(&p.to) == Some(PathTo::Done)).map_or(Phase::DONE, |p| p.to.as_str());
                 out.push(format!(
                     "workflow \"{name}\", the Inbox: its path to delivery can be taken without an approval after the last agent phase (the path to \"{named}\"). Fix: send it through an approval first."
                 ));
@@ -987,6 +1004,7 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
                         unchecked.entry(at).or_insert_with(named);
                     }
                 }
+                PathTo::Finished => {}
                 PathTo::Phase(to) => {
                     let agent = workflow.phases[to].step == StepType::Agent;
                     todo.push((to, approved && !agent, checked && !agent));

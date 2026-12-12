@@ -72,11 +72,23 @@ fn ok(fakes: &Fakes, engine: &mut Engine, tool: &str, input: serde_json::Value) 
 }
 
 fn start(fakes: &Fakes, engine: &mut Engine) {
-    ok(fakes, engine, "start_worker", json!({"card": 7, "brief": "Do it."}));
+    let turn = ScriptedRun::attempting("orch", vec![Attempt::board("start_worker", json!({"card": 7, "brief": "Do it."}))]);
+    fakes.agent.scripted.lock().unwrap().extend([turn, ScriptedRun::clean("w", &["built"], 0.1, 3)]);
+    let before = fakes.agent.replies().len();
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    let reply = &fakes.agent.replies()[before];
+    assert!(!reply.is_error, "start_worker: {}\n{}", reply.text, timeline(engine));
 }
 
 fn resume(fakes: &Fakes, engine: &mut Engine) {
-    ok(fakes, engine, "resume_worker", json!({"card": 7, "feedback": "Again."}));
+    // The Worker's run keeps a session, so it is carried on rather than replaced (which has its
+    // own limit).
+    let turn = ScriptedRun::attempting("orch", vec![Attempt::board("resume_worker", json!({"card": 7, "feedback": "Again."}))]);
+    fakes.agent.scripted.lock().unwrap().extend([turn, ScriptedRun::clean("w", &["reworked"], 0.1, 3)]);
+    let before = fakes.agent.replies().len();
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    let reply = &fakes.agent.replies()[before];
+    assert!(!reply.is_error, "resume_worker: {}\n{}", reply.text, timeline(engine));
 }
 
 fn take(fakes: &Fakes, engine: &mut Engine, to: &str) -> (String, bool) {
@@ -102,12 +114,13 @@ fn in_docs(fakes: &Fakes, engine: &mut Engine) {
     start(fakes, engine);
 }
 
-/// Back to Building, reworked, and on to Docs again.
+/// Back to Building, reworked, and on to Docs again, where the work is done again too.
 fn round(fakes: &Fakes, engine: &mut Engine) {
     let (text, is_error) = take(fakes, engine, "Building");
     assert!(!is_error, "{text}");
     resume(fakes, engine);
     assert_eq!(phase(engine), "Docs", "{}", timeline(engine));
+    resume(fakes, engine);
 }
 
 #[test]
@@ -146,6 +159,7 @@ fn the_founder_moving_the_card_starts_the_count_over() {
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
     resume(&fakes, &mut engine);
     assert_eq!(phase(&engine), "Docs", "{}", timeline(&engine));
+    resume(&fakes, &mut engine);
 
     // The one return the limit allows is there to use again.
     let (text, is_error) = take(&fakes, &mut engine, "Building");

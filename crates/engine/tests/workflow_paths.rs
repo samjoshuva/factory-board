@@ -3,7 +3,8 @@
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::workflow::{holds_floor, not_runnable, parse, read, Path, PathKind, PathTo, PhasePath, DEFAULT_WORKFLOW};
-use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status};
+use factory_board_engine::ports::{AgentMessage, RunOutcome};
+use factory_board_engine::{Card, Command, Engine, Event, ItemScore, Mover, Phase, Status};
 
 /// The software Workflow with a Docs phase between Building and Proving.
 fn with_docs() -> String {
@@ -140,12 +141,9 @@ fn phases_with_no_way_to_done_are_reported_in_one_line() {
 
 #[test]
 fn a_path_into_delivery_with_no_approval_after_the_last_agent_phase_is_refused() {
-    let text = edited("Proving", "paths = [{ to = \"Done\" }]");
+    let text = edited("Proving", "paths = [{ to = \"Merge\" }]");
     let out = refused(&text);
     assert!(out.contains("Proving") && out.contains("without an approval"), "{out}");
-    // Naming the delivery phase is the same thing.
-    let text = edited("Proving", "paths = [{ to = \"Merge\" }]");
-    assert!(refused(&text).contains("without an approval"));
 }
 
 #[test]
@@ -166,7 +164,7 @@ fn loops_cannot_hide_an_unsafe_route_to_delivery() {
     let text = DEFAULT_WORKFLOW
         .replace(
             "[[workflows.software.phases]]\nname = \"Merge\"",
-            "[[workflows.software.phases]]\nname = \"Fixup\"\nstep = \"agent\"\npaths = [{ to = \"Done\" }]\n\n[[workflows.software.phases]]\nname = \"Merge\"",
+            "[[workflows.software.phases]]\nname = \"Fixup\"\nstep = \"agent\"\npaths = [{ to = \"Merge\" }]\n\n[[workflows.software.phases]]\nname = \"Merge\"",
         )
         .replace("name = \"Review\"\nstep = \"approval\"", "name = \"Review\"\nstep = \"approval\"\napproved = \"Merge\"\nchanges = \"Fixup\"");
     let out = refused(&text);
@@ -320,4 +318,200 @@ fn back_means_a_phase_the_card_has_been_in_not_one_earlier_in_the_file() {
     // Building it has been in: going there again is going back, and it starts at once.
     moved(&mut engine, "Building");
     assert_eq!((here(&engine).as_str(), engine.state().cards[0].waiting), ("Building", false));
+}
+
+// Every route into delivery needs the checks to have passed since an agent last worked on the card.
+
+/// Two approvals: a design review in the middle, and the one before delivery.
+const TWO_APPROVALS: &str = r#"version = 1
+default = "software"
+
+[workflows.software]
+phases = [
+  { name = "Building", step = "agent" },
+  { name = "Proving", step = "checks", project_checks = true },
+  { name = "Design", step = "approval", approved = "Polish" },
+  { name = "Polish", step = "agent" },
+  { name = "Reproving", step = "checks", project_checks = true },
+  { name = "Final", step = "approval" },
+  { name = "Ship", step = "deliver", pull_request = true },
+]
+"#;
+
+fn refused_for_checks(events: &[Event]) -> bool {
+    events.iter().any(|e| matches!(e, Event::MoveRefused { reason, .. } if reason.contains("checks")))
+}
+
+#[test]
+fn an_approval_in_the_middle_is_no_way_to_delivery_with_unproved_work() {
+    assert!(problems_of(TWO_APPROVALS).is_empty(), "{:?}", problems_of(TWO_APPROVALS));
+    let (_f, mut engine) = card_in("Building", true, TWO_APPROVALS);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    moved(&mut engine, "Design");
+    assert_eq!(here(&engine), "Design");
+
+    let events = moved(&mut engine, "Done");
+
+    assert!(refused_for_checks(&events), "{events:?}");
+    assert_eq!(here(&engine), "Design");
+}
+
+#[test]
+fn a_pull_request_is_not_merged_with_work_the_checks_have_not_passed() {
+    let (_f, mut engine) = card_in("Building", true, TWO_APPROVALS);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    moved(&mut engine, "Design");
+    let opened = engine.dispatch(Command::OpenPullRequest { card: 7, repo: "/repo".into() }).unwrap();
+    let review = opened.iter().find_map(|e| match e {
+        Event::PullRequestOpened { review, .. } => Some(*review),
+        _ => None,
+    });
+
+    let refused = engine.dispatch(Command::MergePullRequest { card: review.expect("opened"), repo: "/repo".into() });
+
+    let why = refused.expect_err("merged unproved work").to_string();
+    assert!(why.contains("checks"), "{why}");
+}
+
+#[test]
+fn a_run_resumed_in_the_approval_has_to_pass_the_checks_before_delivery() {
+    let (fakes, mut engine) = card_in("Building", true, DEFAULT_WORKFLOW);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+    moved(&mut engine, "Review");
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["changed"], 0.1, 3));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+
+    let events = moved(&mut engine, "Done");
+
+    assert!(refused_for_checks(&events), "{events:?}");
+}
+
+#[test]
+fn an_override_of_a_run_older_than_the_agents_work_does_not_count_as_the_checks_passing() {
+    let workflow = DEFAULT_WORKFLOW.replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
+    let (fakes, mut engine) = card_in("Building", true, &workflow);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    moved(&mut engine, "Proving");
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into() }])],
+        outcome: RunOutcome::Completed,
+        attempts: vec![],
+    });
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+    if here(&engine) != "Building" {
+        moved(&mut engine, "Building");
+    }
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["changed"], 0.1, 3));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    moved(&mut engine, "Proving");
+
+    engine.dispatch(Command::OverrideChecklist { card: 7, run: 1, item: 1, note: "It is in the help.".into() }).unwrap();
+
+    let events = moved(&mut engine, "Review");
+    assert!(refused_for_checks(&events), "{events:?}");
+}
+
+// Only a phase that runs a check or asks for changes has a way back nobody wrote.
+
+#[test]
+fn a_loop_between_agent_phases_with_no_way_out_is_reported() {
+    let text = r#"version = 1
+default = "software"
+
+[workflows.software]
+inbox = [{ to = "Docs", when = "only docs" }, { to = "Building" }]
+phases = [
+  { name = "Docs", step = "agent", paths = [{ to = "Proving" }] },
+  { name = "Building", step = "agent", paths = [{ to = "Verify" }] },
+  { name = "Verify", step = "agent", paths = [{ to = "Building" }] },
+  { name = "Proving", step = "checks", project_checks = true },
+  { name = "Review", step = "approval" },
+]
+"#;
+    let out = refused(text);
+    assert!(out.contains("no way to Done") && out.contains("\"Building\"") && out.contains("\"Verify\""), "{out}");
+}
+
+#[test]
+fn an_agent_phase_no_path_names_is_reported() {
+    let text = r#"version = 1
+default = "software"
+
+[workflows.software]
+phases = [
+  { name = "Building", step = "agent", paths = [{ to = "Proving" }] },
+  { name = "Spare", step = "agent" },
+  { name = "Polish", step = "agent", paths = [{ to = "Proving" }] },
+  { name = "Proving", step = "checks", project_checks = true, on_fail = { back_to = "Building" } },
+  { name = "Review", step = "approval", changes = "Building" },
+]
+"#;
+    let out = refused(text);
+    assert!(out.contains("\"Spare\": nothing leads to it") && out.contains("\"Polish\": nothing leads to it"), "{out}");
+}
+
+// A path to Done that names no delivery delivers nothing, so it needs no approval or checks.
+
+const NO_CHANGE: &str = "paths = [{ to = \"Done\", when = \"nothing needs to change\" }, { to = \"Proving\" }]";
+
+#[test]
+fn a_path_to_done_that_delivers_nothing_needs_no_approval_or_checks() {
+    let text = edited("Docs", NO_CHANGE);
+    assert!(problems_of(&text).is_empty(), "{:?}", problems_of(&text));
+    let inbox = DEFAULT_WORKFLOW.replacen(
+        "[workflows.software]",
+        "[workflows.software]\ninbox = [{ to = \"Done\", when = \"already done\" }, { to = \"Planning\" }]",
+        1,
+    );
+    assert!(problems_of(&inbox).is_empty(), "{:?}", problems_of(&inbox));
+}
+
+#[test]
+fn the_founder_finishes_a_card_along_a_path_that_delivers_nothing() {
+    let (fakes, mut engine) = card_in("Building", true, &with_docs().replacen("name = \"Building\"\nstep = \"agent\"", &format!("name = \"Building\"\nstep = \"agent\"\npaths = [{{ to = \"Done\", when = \"nothing to change\" }}, {{ to = \"Docs\" }}]"), 1));
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+
+    moved(&mut engine, "Done");
+
+    assert_eq!(here(&engine), "Done");
+    assert!(fakes.github.pull_requests().is_empty());
+}
+
+#[test]
+fn nothing_is_saved_to_a_folder_with_work_the_checks_have_not_passed() {
+    let workflow = DEFAULT_WORKFLOW.replace("pull_request = true", "save_to_folder = true");
+    let (fakes, mut engine) = card_in("Building", true, &workflow);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+    moved(&mut engine, "Review");
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["changed"], 0.1, 3));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+
+    let refused = engine.dispatch(Command::SaveToFolder { card: 7, repo: "/repo".into(), folder: Some("/tmp/out".into()), overwrite: false });
+
+    let why = refused.expect_err("saved unproved work").to_string();
+    assert!(why.contains("checks"), "{why}");
+}
+
+#[test]
+fn an_agent_does_not_finish_a_card_past_a_pull_request_still_open() {
+    let workflow = DEFAULT_WORKFLOW.replace(
+        "name = \"Building\"\nstep = \"agent\"",
+        "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Done\", when = \"nothing to change\" }, { to = \"Proving\" }]",
+    );
+    let (_f, mut engine) = card_in("Building", true, &workflow);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+    moved(&mut engine, "Review");
+    engine.dispatch(Command::OpenPullRequest { card: 7, repo: "/repo".into() }).unwrap();
+    moved(&mut engine, "Building");
+
+    let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::done(), by: Mover::Agent }).unwrap();
+
+    assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { .. })), "{events:?}");
+    assert_eq!(here(&engine), "Building");
 }

@@ -211,7 +211,7 @@ impl Engine {
                         if stuck.contains(&at) {
                             let to: Vec<String> = w.paths_from(at).iter().filter_map(|path| match path.to {
                                 workflow::PathTo::Phase(i) => Some(format!("\"{}\"", w.phases[i].name)),
-                                workflow::PathTo::Done => None,
+                                workflow::PathTo::Done | workflow::PathTo::Finished => None,
                             }).collect();
                             mine.push(format!("there is no way to Done: the paths from here to {} only lead round. Fix: give one of them a path that leads on.", to.join(" and ")));
                         }
@@ -815,16 +815,18 @@ impl Engine {
                 let was_at = next.index_of(&c).unwrap_or(usize::MAX);
                 self.stand_as_written(next, card, &dest);
                 next.put_card(card, &dest);
-                // Sent back by the founder: the finished run no longer stands for the work.
+                // Sent back: the finished run no longer stands for the work.
                 let back = next.cards.iter().find(|c| c.id == card).is_some_and(|now| {
                     next.stage_of(now) == Stage::Build && !dest.waiting && from != to
                         && (from.is_done() || next.flow_of(now).is_some_and(|f| f.declares_paths()) || next.index_of(now).is_some_and(|at| at < was_at))
                 });
-                if back && by == Mover::Founder && !from.is_inbox() {
+                if back && !from.is_inbox() {
                     if let Some(r) = next.runs.get_mut(&card) {
                         r.rework = true;
                     }
-                    self.wake_for(next, format!("The founder moved card #{card} back to {to}: it needs rework."), true);
+                    if by == Mover::Founder {
+                        self.wake_for(next, format!("The founder moved card #{card} back to {to}: it needs rework."), true);
+                    }
                 }
                 if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                     c.status = Status::Idle;

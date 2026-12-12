@@ -51,14 +51,16 @@ function edgesOf(diagram: Diagram, route: string[]): Edge[] {
     const from = at.get(p.from);
     const to = at.get(p.to);
     if (from === undefined || to === undefined || from === to) continue;
-    edges.push({ from, to, label: labelOf(diagram, p), back: p.kind === "fail" || to < from, travelled: came.has(JSON.stringify([p.from, p.to])), offPath: false });
+    edges.push({ from, to, label: labelOf(diagram, p), back: p.back, travelled: came.has(JSON.stringify([p.from, p.to])), offPath: false });
   }
   for (const key of came) {
     const [a, b] = JSON.parse(key) as [string, string];
     const from = at.get(a);
     const to = at.get(b);
     if (from === undefined || to === undefined || from === to) continue;
-    if (!edges.some((e) => e.from === from && e.to === to)) edges.push({ from, to, label: "Moved, not along a path", back: to < from, travelled: true, offPath: true });
+    // Back when the card had already been where this move took it.
+    const moved = route.findIndex((name, i) => name === a && route[i + 1] === b);
+    if (!edges.some((e) => e.from === from && e.to === to)) edges.push({ from, to, label: "Moved, not along a path", back: route.slice(0, moved).includes(b), travelled: true, offPath: true });
   }
   return edges;
 }

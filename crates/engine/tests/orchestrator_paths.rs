@@ -377,3 +377,63 @@ fn an_override_that_passes_the_checks_leaves_the_choice_to_be_made() {
     assert_eq!(engine.state().cards[0].status, Status::NeedsYou, "{}", timeline(&engine));
     assert!(timeline(&engine).contains("Pick"), "{}", timeline(&engine));
 }
+
+/// Building may lead to Docs, and Docs only leads back to Building.
+fn docs_and_back() -> String {
+    with_docs(CHOICE).replace("name = \"Docs\"\nstep = \"agent\"", "name = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Building\" }]")
+}
+
+#[test]
+fn a_path_back_into_an_agent_phase_needs_new_work_there() {
+    let (fakes, mut engine) = board(&docs_and_back(), true);
+    built(&fakes, &mut engine);
+    take(&fakes, &mut engine, "Docs", "The help changes.");
+    built(&fakes, &mut engine);
+    assert_eq!(phase(&engine), "Building");
+
+    let (text, is_error) = take(&fakes, &mut engine, "Proving", "Built.");
+
+    assert!(is_error && text.contains("resume_worker"), "{text}");
+    assert_eq!(phase(&engine), "Building");
+    let (text, is_error) =
+        turn(&fakes, &mut engine, vec![Attempt::board("resume_worker", json!({"card": 7, "feedback": "Fit the code to the docs."}))]).remove(0);
+    assert!(!is_error, "{text}");
+}
+
+#[test]
+fn the_checks_do_not_run_on_a_build_that_a_path_sent_the_card_back_past() {
+    let text = DEFAULT_WORKFLOW
+        .replace(
+            "name = \"Proving\"\nstep = \"checks\"",
+            "name = \"Proving\"\nstep = \"checks\"\npaths = [{ to = \"Docs\", when = \"the help changes\" }, { to = \"Review\" }]",
+        )
+        .replace(
+            "[[workflows.software.phases]]\nname = \"Review\"",
+            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Building\" }]\n\n[[workflows.software.phases]]\nname = \"Review\"",
+        );
+    let (fakes, mut engine) = board(&text, true);
+    proved(&fakes, &mut engine);
+    take(&fakes, &mut engine, "Docs", "New button.");
+    built(&fakes, &mut engine);
+    assert_eq!(phase(&engine), "Building");
+
+    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+
+    assert_eq!(phase(&engine), "Building");
+}
+
+/// Building finishes with nothing to deliver, or goes on to the checks.
+const NO_CHANGE: &str = "paths = [{ to = \"Done\", when = \"nothing needed changing\" }, { to = \"Proving\" }]";
+
+#[test]
+fn the_orchestrator_takes_a_path_to_done_that_delivers_nothing() {
+    let workflow = DEFAULT_WORKFLOW.replace("name = \"Building\"\nstep = \"agent\"", &format!("name = \"Building\"\nstep = \"agent\"\n{NO_CHANGE}"));
+    let (fakes, mut engine) = board(&workflow, true);
+    built(&fakes, &mut engine);
+
+    let (text, is_error) = take(&fakes, &mut engine, "Done", "The export already works.");
+
+    assert!(!is_error, "{text}");
+    assert_eq!(phase(&engine), "Done");
+    assert!(fakes.github.pull_requests().is_empty() && !timeline(&engine).contains("pull request"), "{}", timeline(&engine));
+}
