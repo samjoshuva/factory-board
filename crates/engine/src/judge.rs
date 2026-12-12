@@ -171,24 +171,33 @@ pub(crate) fn rejection_text(verdicts: &[CriterionJudgement]) -> Option<String> 
 
 /// After a person overrides a failed item or a rejected criterion of `run`: when nothing else
 /// failed that run, it now passes. The criteria the judge said `shows` are proved, and a card the
-/// retry limit stopped is released. Shared by both overrides.
-pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) {
-    let Some(record) = next.proving.get_mut(&card) else { return };
-    let Some(found) = record.runs.iter_mut().find(|r| r.number == run) else { return };
+/// retry limit stopped is released. Shared by both overrides. True when this made the card's
+/// checks pass where it stands.
+pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> bool {
+    let Some(record) = next.proving.get_mut(&card) else { return false };
+    let Some(found) = record.runs.iter_mut().find(|r| r.number == run) else { return false };
     let clear = found.checks.iter().all(|c| c.status == ResultStatus::Passed)
         && found.proofs.iter().all(|p| p.status != ResultStatus::Failed)
         && found.checklist.iter().all(|c| c.status == ResultStatus::Passed || c.overridden.is_some())
         && found.verdicts.iter().all(|v| v.verdict != Verdict::DoesNotShow || v.overridden.is_some())
         && found.failure != Some(crate::FailureClass::Environment);
     if !clear || found.passed {
-        return;
+        return false;
     }
     found.passed = true;
     found.explanation = None;
     found.failure = None;
     let shown: Vec<(u32, String)> =
         found.verdicts.iter().filter(|v| v.verdict == Verdict::Shows).filter_map(|v| Some((v.number, v.evidence.clone()?))).collect();
-    let latest = record.runs.last().is_some_and(|r| r.number == run);
+    // A run older than the agent's latest work says nothing about that work.
+    let latest = record.runs.last().is_some_and(|r| r.number == run && !r.superseded);
+    // An override that passes the latest run counts as the checks passing, while the card is
+    // still in its checks phase (not sent back to an agent since).
+    let in_checks = next.cards.iter().find(|c| c.id == card).and_then(|c| next.flow_of(c).and_then(|f| f.phase(c.phase.as_str()))).is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+    if latest && in_checks {
+        next.unchecked.remove(&card);
+    }
+    let Some(record) = next.proving.get_mut(&card) else { return false };
     if latest && record.stopped.take().is_some() {
         record.retries_used = 0;
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -205,6 +214,7 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) {
                 .insert(number, CriterionProgress { state: CriterionState::Proved, evidence: Some(link) });
         }
     }
+    latest && in_checks
 }
 
 impl Engine {
@@ -245,13 +255,13 @@ impl Engine {
         }
         entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
 
-        settle_override(next, card, run);
+        let passed = settle_override(next, card, run);
         self.record(
             next,
             card,
             TimelineKind::ProofRecorded,
             format!("You overrode the criteria judge's rejection of criterion {criterion} in run {run}: {note}"),
         );
-        Ok(vec![])
+        Ok(if passed { self.leave_finished_phase(next, card) } else { vec![] })
     }
 }

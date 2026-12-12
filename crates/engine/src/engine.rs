@@ -49,6 +49,9 @@ pub struct Engine {
     connected: bool,
     /// Cards already announced as needing the founder (see `recovery.rs`).
     pub(crate) notified: std::collections::BTreeSet<CardId>,
+    /// Cards whose pull request is being pushed right now, with no engine held: no run may start
+    /// on them until it is recorded.
+    pub(crate) sending_pr: std::collections::BTreeSet<CardId>,
     auth: Arc<crate::auth::GithubAuthService>,
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
@@ -72,7 +75,7 @@ impl Engine {
             state.github.client_id.clone(),
         ));
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None, workers: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None, workers: Default::default(), sending_pr: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -190,20 +193,31 @@ impl Engine {
         let workflows = file
             .workflows
             .iter()
-            .map(|(name, w)| WorkflowSummary {
+            .map(|(name, w)| (name, w, workflow::stuck_phases(w)))
+            .map(|(name, w, stuck)| WorkflowSummary {
                 name: name.clone(),
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
                 base: w.base.clone(),
                 schedule: w.schedule.as_ref().map(|s| self.schedule_summary(name, s)),
+                diagram: crate::diagram::of(w),
                 phases: w
                     .phases
                     .iter()
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(at, p)| {
                         let prefix = format!("workflow \"{name}\", phase \"{}\": ", p.name);
-                        let mine: Vec<String> =
+                        let mut mine: Vec<String> =
                             problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
                         rest.retain(|x| !x.starts_with(&prefix));
+                        // Said once for the whole Workflow too; beside the phase it names the paths.
+                        if stuck.contains(&at) {
+                            let to: Vec<String> = w.paths_from(at).iter().filter_map(|path| match path.to {
+                                workflow::PathTo::Phase(i) => Some(format!("\"{}\"", w.phases[i].name)),
+                                workflow::PathTo::Done | workflow::PathTo::Finished => None,
+                            }).collect();
+                            mine.push(format!("there is no way to Done: the paths from here to {} only lead round. Fix: give one of them a path that leads on.", to.join(" and ")));
+                        }
                         PhaseSummary {
                             name: p.name.clone(),
                             step: p.step,
@@ -216,6 +230,10 @@ impl Engine {
                             goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
                             done_when: p.done_when.clone(),
                             file: p.file.clone(),
+                            paths: p.paths.clone(),
+                            approved: p.approved.clone(),
+                            changes: p.changes.clone(),
+                            question: p.question.clone(),
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w
                                 .base
@@ -251,12 +269,14 @@ impl Engine {
     pub fn workflow_templates(&self) -> Vec<crate::TemplateSummary> {
         crate::templates::ALL
             .iter()
-            .map(|t| crate::TemplateSummary {
+            .map(|t| (t, self.workflow_outline_of(t.text).workflows.into_iter().next()))
+            .map(|(t, flow)| crate::TemplateSummary {
                 id: t.id.into(),
                 name: t.name.into(),
                 summary: t.summary.into(),
                 skills: t.skills.iter().map(|s| s.name.to_string()).collect(),
-                phases: self.workflow_outline_of(t.text).workflows.into_iter().next().map(|w| w.phases).unwrap_or_default(),
+                diagram: flow.as_ref().map(|w| w.diagram.clone()).unwrap_or_default(),
+                phases: flow.map(|w| w.phases).unwrap_or_default(),
             })
             .collect()
     }
@@ -395,6 +415,11 @@ impl Engine {
             .unwrap_or_default();
         Ok(CardPage {
             card: c.clone(),
+            diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
+                workflow: self.flow_name_of(card),
+                diagram: crate::diagram::of(flow),
+                route: crate::diagram::route(flow, c, self.timeline(card)),
+            }),
             moves: self.move_options(c),
             since: self.since_of(c),
             body: body.to_string(),
@@ -412,7 +437,7 @@ impl Engine {
             questions_earlier: self
                 .card_questions(card)
                 .into_iter()
-                .filter(|q| !(q.to == crate::Addressee::Founder && q.open()) && !(q.from == crate::Asker::Worker && q.passed && q.answer.is_none()))
+                .filter(|q| !(q.to == crate::Addressee::Founder && q.open()) && !q.withdrawn && !(q.from == crate::Asker::Worker && q.passed && q.answer.is_none()))
                 .collect(),
             carries,
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
@@ -473,6 +498,7 @@ impl Engine {
 
     /// Save `next`, then make it the board. A failed save leaves the board as it was.
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
+        self.drop_stale_questions(&mut next);
         self.place_cards(&mut next);
         self.stamp_since(&mut next);
         self.push_issue_states(&mut next);
@@ -503,14 +529,38 @@ impl Engine {
         next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
     }
 
+    /// A person's task or a wait with a choice of paths is left by moving the card.
+    fn pick_first(state: &BoardState, c: &Card) -> EngineError {
+        EngineError::Invalid(format!(
+            "{} can lead to {}. Fix: move card #{} to the one that fits.",
+            c.phase,
+            state.choice_words(c),
+            c.id
+        ))
+    }
+
     /// End the wait `c` is in: it moves to the next phase. `file` is the file that appeared, none
     /// when a person marked it done.
     fn end_wait(&mut self, next: &mut BoardState, c: &Card, file: Option<String>) -> Result<Vec<Event>, EngineError> {
         if next.stage_of(c) != Stage::Wait {
             return Err(EngineError::Invalid(format!("card #{} is not in a wait. Fix: only a card waiting on something can be marked done.", c.id)));
         }
-        let to = next.next_dest(c).phase;
-        let mut events = self.apply(next, Command::MoveCard { card: c.id, to, by: Mover::Founder })?;
+        let dest = next.next_dest(c).ok_or_else(|| Self::pick_first(next, c))?;
+        // A file appearing is not the founder moving the card: its count of returns stands.
+        let counts = next.return_counts.get(&c.id).cloned().filter(|_| file.is_some());
+        if file.is_some() {
+            // Said once: after that the card is already waiting for the founder.
+            if c.status == Status::NeedsYou || self.stop_at_return_limit(next, c, &dest).is_some() {
+                return Ok(vec![]);
+            }
+        }
+        let mut events = self.apply(next, Command::MoveCard { card: c.id, to: dest.phase.clone(), by: Mover::Founder })?;
+        if file.is_some() {
+            if let Some(counts) = counts {
+                next.return_counts.insert(c.id, counts);
+            }
+            next.count_return(c, &dest);
+        }
         if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
             let text = match &file {
                 Some(f) => format!("{f} appeared; the wait in {} ended", c.phase),
@@ -754,18 +804,32 @@ impl Engine {
                     });
                     return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
                 }
+                // The founder moving a card starts its count of returns over; a move by anyone
+                // else that brings it back is counted, and refused at the limit.
+                if by == Mover::Founder {
+                    next.return_counts.remove(&card);
+                } else {
+                    if let Some(reason) = self.stop_at_return_limit(next, &c, &dest) {
+                        return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
+                    }
+                    next.count_return(&c, &dest);
+                }
                 let left_checks = next.stage_of(&c) == Stage::Prove;
                 let was_at = next.index_of(&c).unwrap_or(usize::MAX);
+                self.stand_as_written(next, card, &dest);
                 next.put_card(card, &dest);
-                // Sent back by the founder: the finished run no longer stands for the work.
+                // Sent back: the finished run no longer stands for the work.
                 let back = next.cards.iter().find(|c| c.id == card).is_some_and(|now| {
-                    next.stage_of(now) == Stage::Build && (from.is_done() || next.index_of(now).is_some_and(|at| at < was_at))
+                    next.stage_of(now) == Stage::Build && !dest.waiting && from != to
+                        && (from.is_done() || next.flow_of(now).is_some_and(|f| f.declares_paths()) || next.index_of(now).is_some_and(|at| at < was_at))
                 });
-                if back && by == Mover::Founder && !from.is_inbox() {
+                if back && !from.is_inbox() {
                     if let Some(r) = next.runs.get_mut(&card) {
                         r.rework = true;
                     }
-                    self.wake_for(next, format!("The founder moved card #{card} back to {to}: it needs rework."), true);
+                    if by == Mover::Founder {
+                        self.wake_for(next, format!("The founder moved card #{card} back to {to}: it needs rework."), true);
+                    }
                 }
                 if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                     c.status = Status::Idle;
@@ -1001,7 +1065,7 @@ impl Engine {
                 if next.stage_of(&c) != Stage::Task {
                     return Err(EngineError::Invalid(format!("card #{card} is not in a person's task. Fix: only a card waiting on a task can be marked done.")));
                 }
-                let to = next.next_dest(&c).phase;
+                let to = next.next_dest(&c).ok_or_else(|| Self::pick_first(next, &c))?.phase;
                 let mut events = self.apply(next, Command::MoveCard { card, to, by: Mover::Founder })?;
                 if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
                     self.record(next, card, TimelineKind::TaskDone { phase: c.phase.clone() }, format!("Task done in {}", c.phase));
@@ -1026,6 +1090,13 @@ impl Engine {
                     let Some(file) = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).and_then(|p| p.file.clone()) else { continue };
                     let folder = crate::ports::card_folder(&project, c.id);
                     if self.ports.folders.has_file(&folder, &file).unwrap_or(false) {
+                        if next.has_choice(&c) {
+                            // Said once: after that the card is already waiting for the founder.
+                            if c.status != Status::NeedsYou {
+                                self.wait_for_pick(next, &c);
+                            }
+                            continue;
+                        }
                         events.extend(self.end_wait(next, &c, Some(file))?);
                     }
                 }
@@ -1145,16 +1216,13 @@ impl Engine {
                     next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
                     next.github.outbox.push(Write::SetBody { issue: card, body });
                 }
-                let first = {
-                    let c = next.cards.iter().find(|c| c.id == card).expect("checked above");
-                    next.first_dest(c)
-                };
-                next.put_card(card, &first);
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
-                // A Ticket with no plan is the Orchestrator's to draft one for.
-                self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+                if self.enter_from_inbox(next, card) {
+                    // A Ticket with no plan is the Orchestrator's to draft one for.
+                    self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+                }
                 Ok(vec![])
             }
             Command::AddSubIssue { parent, child } => {

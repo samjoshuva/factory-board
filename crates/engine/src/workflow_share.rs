@@ -32,6 +32,8 @@ pub struct ImportPhase {
     pub goal: Option<String>,
     #[serde(default)]
     pub done_when: Option<String>,
+    #[serde(default)]
+    pub question: Option<crate::workflow::PhaseQuestion>,
 }
 
 /// A supporting file of a skill about to be imported.
@@ -80,6 +82,9 @@ pub struct WorkflowImportPreview {
     pub workflow: Option<String>,
     pub labels: Vec<String>,
     pub phases: Vec<ImportPhase>,
+    /// The phases and the paths between them, to draw.
+    #[serde(default)]
+    pub diagram: crate::Diagram,
     /// A Workflow of that name already exists here.
     pub name_taken: bool,
     pub label_conflicts: Vec<ImportLabelConflict>,
@@ -198,6 +203,7 @@ impl Engine {
         let (name, w) = file.workflows.iter().next().expect("one workflow");
         out.workflow = Some(name.clone());
         out.labels = w.labels.clone();
+        out.diagram = crate::diagram::of(w);
         out.phases = w
             .phases
             .iter()
@@ -208,6 +214,7 @@ impl Engine {
                 skills: p.skills.iter().chain(p.skill.iter()).map(|s| s.trim_start_matches('/').to_string()).collect(),
                 goal: p.goal.clone().or_else(|| p.prompt.clone()),
                 done_when: p.done_when.clone(),
+                question: p.question.clone(),
             })
             .collect();
         for (sname, s) in &parsed.skills {

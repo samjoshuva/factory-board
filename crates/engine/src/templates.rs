@@ -34,7 +34,7 @@ pub const ALL: &[Template] = &[
     Template {
         id: "software",
         name: "Software",
-        summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.",
+        summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.",
         text: include_str!("software.toml"),
         skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "build-ticket", "SKILL.md")],
     },
@@ -54,6 +54,9 @@ pub struct TemplateSummary {
     pub name: String,
     pub summary: String,
     pub phases: Vec<PhaseSummary>,
+    /// The phases and the paths between them, to draw.
+    #[serde(default)]
+    pub diagram: crate::Diagram,
     /// The names of the skills adding it writes into the Project.
     #[serde(default)]
     pub skills: Vec<String>,

@@ -172,6 +172,9 @@ fn a_person_overrides_a_failed_item_with_a_note_and_it_is_recorded() {
     assert!(record.runs[1].passed && record.stopped.is_none());
     assert_eq!(engine.state().cards[0].status, Status::Idle);
     assert!(engine.timeline(1).iter().any(|e| matches!(e.kind, TimelineKind::ProofRecorded) && e.text.contains(note)));
+    // The override passed the run, so the checks count as passed and the card may be sent on.
+    engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
+    assert_eq!(engine.state().cards[0].phase, Phase::new("Sign off"));
 }
 
 #[test]

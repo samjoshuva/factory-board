@@ -76,6 +76,10 @@ fn call(tool: &str, card: u64) -> Attempt {
     Attempt::board(tool, json!({ "card": card }))
 }
 
+fn take(to: &str) -> Attempt {
+    Attempt::board("take_path", json!({"card": 7, "to": to, "reason": "The work is done."}))
+}
+
 fn read_board() -> Attempt {
     Attempt::board("read_board", json!({}))
 }
@@ -406,45 +410,45 @@ pull_request = true
 "#;
 
 #[test]
-fn after_proving_it_advances_a_card_along_an_agent_edge_when_the_next_phase_is_not_a_gate() {
+fn after_proving_it_moves_a_card_along_an_agent_edge_when_the_next_phase_is_not_a_gate() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
     fakes.repo.put("workflow.toml", POLISH_FLOW);
     let mut engine = engine_on(&fakes, &toml(1, ""));
 
-    delivered(&fakes, &mut engine, vec![call("advance_card", 7)]);
+    delivered(&fakes, &mut engine, vec![take("Polish")]);
 
     assert_eq!(at(&engine, 7).0, Phase::new("Polish"));
-    assert!(refusals(&engine, 7, "advance_card").is_empty());
+    assert!(refusals(&engine, 7, "take_path").is_empty());
     assert!(engine.timeline(7).iter().any(|e| matches!(&e.kind, TimelineKind::Moved { by: factory_board_engine::Mover::Agent, .. })));
     assert!(fakes.github.pull_requests().is_empty());
 }
 
 #[test]
-fn it_never_advances_a_card_across_a_gate() {
+fn it_never_moves_a_card_across_a_gate() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
     let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
 
-    delivered(&fakes, &mut engine, vec![call("advance_card", 7)]);
+    delivered(&fakes, &mut engine, vec![take("Review")]);
 
     assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
-    assert!(!refusals(&engine, 7, "advance_card").is_empty());
+    assert!(!refusals(&engine, 7, "take_path").is_empty());
 }
 
 #[test]
-fn it_does_not_advance_a_card_whose_proving_has_not_passed() {
+fn it_does_not_move_a_card_whose_proving_has_not_passed() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
     fakes.repo.put("workflow.toml", POLISH_FLOW);
     let mut engine = engine_on(&fakes, &toml(1, ""));
     orch(&fakes, vec![start(7)]);
     worker(&fakes, "s1");
-    orch(&fakes, vec![call("advance_card", 7)]);
+    orch(&fakes, vec![take("Polish")]);
     wake(&mut engine);
 
     assert_ne!(at(&engine, 7).0, Phase::new("Polish"));
-    assert!(!refusals(&engine, 7, "advance_card").is_empty());
+    assert!(!refusals(&engine, 7, "take_path").is_empty());
 }
 
 fn ready_issue(fakes: &Fakes, id: u64, body: &str) {
@@ -568,4 +572,48 @@ fn checks_inherit_only_listed_variables_and_run_sandboxed_unless_named() {
     let of = |command: &str| ran.iter().find(|(c, _)| c == command).expect(command).1.clone();
     assert_eq!(of("cargo build").expect("sandboxed").domains, ["index.crates.io"]);
     assert!(of("docker build .").is_none());
+}
+
+/// The Orchestrator's `open_pull_request` for card #7, asked for and not yet started.
+fn asked_to_send(fakes: &Fakes, engine: &mut Engine) -> Vec<factory_board_engine::WorkerStart> {
+    orch(fakes, vec![call("open_pull_request", 7)]);
+    let turn = engine.prepare_turn("/repo").unwrap();
+    let report = turn.execute(&mut |_| {}, &mut |command| engine.dispatch(command).unwrap_or_default());
+    engine.finish_turn(report).unwrap();
+    engine.take_workers()
+}
+
+#[test]
+fn a_run_resumed_after_the_pull_request_was_asked_for_stops_it_being_sent() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    delivered(&fakes, &mut engine, vec![read_board()]);
+    let starts = asked_to_send(&fakes, &mut engine);
+    engine.prepare_run(7, "/repo", None, true).unwrap();
+
+    let prepared = engine.prepare_worker(&starts[0]).unwrap();
+    let report = prepared.execute(&mut |_| {});
+    engine.finish_work(&prepared, report).unwrap();
+
+    assert!(fakes.github.pull_requests().is_empty());
+    assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
+}
+
+#[test]
+fn no_run_starts_while_the_pull_request_is_being_sent() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    delivered(&fakes, &mut engine, vec![read_board()]);
+    let starts = asked_to_send(&fakes, &mut engine);
+    let prepared = engine.prepare_worker(&starts[0]).unwrap();
+    let report = prepared.execute(&mut |_| {});
+
+    let refused = engine.prepare_run(7, "/repo", None, true).map(|_| ()).expect_err("a run started").to_string();
+
+    assert!(refused.contains("pull request"), "{refused}");
+    engine.finish_work(&prepared, report).unwrap();
+    assert_eq!(at(&engine, 7).0, Phase::new("Review"));
+    engine.prepare_run(7, "/repo", None, true).unwrap();
 }

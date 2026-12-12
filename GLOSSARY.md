@@ -32,6 +32,14 @@ _Avoid_: Batch, sprint
 The shareable description of how a Card gets from captured to shipped: which phases it passes through, what runs in each and where the founder is asked.
 _Avoid_: Pipeline, process, flow
 
+**Path**:
+A declared way from one phase of a Workflow to another, or to Done, with an optional condition in plain words. A Card with several takes the first that fits. A phase that declares none has one, to the next phase. The Inbox has them too: they say where a Card enters, and with none declared that is the first phase.
+_Avoid_: Transition, edge, branch, Gate (a founder-only move)
+
+**Question**:
+Something the founder is asked on a Card, which stays where it is until they answer. A phase may carry one in the Workflow, with an optional condition in plain words; the Orchestrator may ask its own. It only ever adds a stop: an answer is never an approval.
+_Avoid_: Gate, prompt
+
 **Project**:
 A folder the board works in, with its Workflows. It may or may not be a Git repository.
 _Avoid_: Workspace, repo (when Git is not meant)
@@ -128,7 +136,7 @@ _Avoid_: Suggestion, recommendation
 A file per Workflow in the Project (`.claude/orchestrator/<workflow>.md`) saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
-A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, moves a proved Card on only along an edge that is not a gate, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
+A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, routes a Ticket from the Inbox and moves a Card on along one of its declared Paths, never through a gate, with its reason on the Card, judges whether the condition on a phase's Question holds, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
 _Avoid_: Manager, lead agent, supervisor
 
 **Worker**:

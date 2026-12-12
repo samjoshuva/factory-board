@@ -332,6 +332,10 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = status;
         }
+        // The plan is the plan phase's work, so its question is due with it.
+        if status == Status::NeedsYou && next.plans.get(&card).is_some_and(|p| p.split.is_empty()) {
+            self.hold_for_question(&mut next, card);
+        }
         self.ledger_push(&mut next, card, crate::LedgerKind::Plan, report.cost_usd, 0);
         self.commit(next)?;
         events.extend(self.notices());
@@ -477,22 +481,32 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         if !plan.split.is_empty() {
             return self.split_ticket(next, card);
         }
-        let to = self.approved_dest(next, card);
-        next.put_card(card, &to);
+        next.return_counts.remove(&card);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;
         }
+        // An unanswered question keeps the card here: approving the plan is not answering it.
+        if self.hold_for_question(next, card) {
+            self.keep_approved_in_place(next, card);
+            self.record(next, card, TimelineKind::PlanApproved, "You approved the plan");
+            return Ok(vec![Event::PlanApproved { card }]);
+        }
+        let to = self.approved_dest(next, card);
+        next.put_card(card, &to);
         self.record(next, card, TimelineKind::PlanApproved, "You approved the plan");
+        let mut events = vec![Event::PlanApproved { card }];
+        if to.phase == phase.as_str() {
+            events.extend(self.leave_finished_phase(next, card));
+            return Ok(events);
+        }
         self.record(
             next,
             card,
             TimelineKind::Moved { from: phase.clone(), to: to.phase.clone(), by: Mover::Founder },
             format!("Moved from {phase} to {}", to.phase),
         );
-        Ok(vec![
-            Event::PlanApproved { card },
-            Event::CardMoved { card, from: phase, to: to.phase, by: Mover::Founder },
-        ])
+        events.push(Event::CardMoved { card, from: phase, to: to.phase, by: Mover::Founder });
+        Ok(events)
     }
 
     /// Apply `ApproveAsWritten`: the founder's approval of the issue itself stands in for a plan.
@@ -558,13 +572,23 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             Mover::Agent => "Taken as written, with no plan: the issue is labelled ready-for-agent",
         };
         self.record(next, card, TimelineKind::PlanApproved, approved);
+        let mut events = vec![Event::PlanApproved { card }];
+        if to.phase == from.as_str() {
+            events.extend(self.leave_finished_phase(next, card));
+            return Ok(events);
+        }
         self.record(
             next,
             card,
             TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by },
             format!("Moved from {from} to {}", to.phase),
         );
-        Ok(vec![Event::PlanApproved { card }, Event::CardMoved { card, from, to: to.phase, by }])
+        events.push(Event::CardMoved { card, from, to: to.phase, by });
+        // Into a plan phase with a choice of paths: it is planned already, so the choice is due.
+        if next.cards.iter().any(|c| c.id == card && next.stage_of(c) == crate::placement::Stage::Plan) {
+            events.extend(self.leave_finished_phase(next, card));
+        }
+        Ok(events)
     }
 
     /// Make the Tickets an approved split proposes, as sub-issues of the card.
@@ -589,7 +613,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             );
             next.github.outbox.push(Write::SetBody { issue: id, body });
             next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
-            let mut made_card = Card {
+            let made_card = Card {
                 id,
                 title: child.title.trim().to_string(),
                 phase: Phase::inbox(),
@@ -602,11 +626,9 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             if let Some(parent) = next.placements.get(&card).cloned() {
                 next.placements.insert(id, parent);
             }
-            let first = next.first_dest(&made_card);
-            made_card.phase = first.phase;
-            made_card.waiting = first.waiting;
             next.cards.push(made_card);
             self.record(next, id, TimelineKind::Promoted, format!("Created by splitting #{card}"));
+            self.enter_from_inbox(next, id);
             made.push(id);
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -636,12 +658,14 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
 
     /// Where an approved plan puts a card: the phase after the plan phase, queued if it starts
     /// an agent.
-    fn approved_dest(&self, next: &BoardState, card: CardId) -> crate::placement::Dest {
+    ///
+    /// With a choice of paths out of the plan phase the card stays in it, planned.
+    pub(crate) fn approved_dest(&self, next: &BoardState, card: CardId) -> crate::placement::Dest {
         let found = next.cards.iter().find(|c| c.id == card).expect("the card was found by the caller");
         if next.stage_of(found) == crate::placement::Stage::Inbox {
             next.after_plan_dest(found)
         } else {
-            next.next_dest(found)
+            next.next_dest(found).unwrap_or_else(|| crate::placement::Dest { phase: found.phase.clone(), waiting: false })
         }
     }
 

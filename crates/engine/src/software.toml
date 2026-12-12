@@ -1,4 +1,5 @@
-# Software: plan a ticket, build it, prove it with checks, review it and merge the pull request.
+# Software: route a ticket by what it asks, build it, prove it with checks, review it and merge the
+# pull request. A small, spelled-out change is built straight away; anything else is planned first.
 # Adding this Template also writes its skills (plan-ticket, build-ticket) into the Project's
 # .claude/skills. They are yours to change; the phases below name them.
 
@@ -7,6 +8,11 @@ default = "software"
 
 [workflows.software]
 agent = "claude"
+# Where a Ticket enters. The first condition that fits is taken; the last is the fallback.
+inbox = [
+  { to = "Building", when = "the change is small and fully spelled out, such as a typo or a wording fix, so there is nothing to plan or decide" },
+  { to = "Planning" },
+]
 
 [[workflows.software.phases]]
 name = "Planning"
@@ -15,12 +21,13 @@ wait = true
 skills = ["plan-ticket"]
 goal = "Write a short plan for the ticket that the founder can approve: the steps, the files they touch and how each acceptance criterion will be proved."
 done_when = "The plan names every file to change, gives a proof kind for each acceptance criterion and lists any open question for the founder."
+question = { ask = "The request leaves something open. Answer the plan's open questions before it is built.", when = "the request does not say clearly what to change or how to tell it is done, or the plan lists an open question for the founder" }
 
 [[workflows.software.phases]]
 name = "Building"
 step = "agent"
 skills = ["build-ticket"]
-goal = "Build the approved plan in small tested steps and commit them on this branch."
+goal = "Build the approved plan, or the acceptance criteria where the ticket came here without one, in small tested steps and commit them on this branch. Fix anything a failed check or the review sent back."
 done_when = "Every acceptance criterion is met in the code, the project checks pass and the diff holds only what the ticket asked for."
 
 [[workflows.software.phases]]
@@ -33,6 +40,7 @@ on_fail = { back_to = "Building" }
 [[workflows.software.phases]]
 name = "Review"
 step = "approval"
+changes = "Building"
 
 [[workflows.software.phases]]
 name = "Merge"

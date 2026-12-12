@@ -23,6 +23,10 @@ base_branch = "main"
 [worktree]
 setup = []
 
+[[checks]]
+name = "tests"
+command = "cargo test"
+
 [limits]
 retries = 2
 "#;
@@ -84,6 +88,7 @@ fn seeded(fakes: &Fakes) {
                 passed: false,
                 explanation: Some("Check \"engine\" failed".into()),
                 failure: None,
+                superseded: false,
             }],
             ..Default::default()
         },

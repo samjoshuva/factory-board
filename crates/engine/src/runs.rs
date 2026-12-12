@@ -438,6 +438,9 @@ impl Engine {
         if found.status == Status::Running {
             return Err(invalid(format!("card #{card} is already running")));
         }
+        if self.sending_pr.contains(&card) {
+            return Err(invalid(format!("card #{card}'s pull request is being sent. Fix: wait for it, then start the run.")));
+        }
         if by_orchestrator && found.status == Status::Later {
             return Err(invalid(format!("card #{card} is Later. Fix: take it up again first.")));
         }
@@ -566,6 +569,13 @@ impl Engine {
                 prompt.push_str(&format!("- {a}\n"));
             }
         }
+        let decided = self.founder_answers(card, true);
+        if !decided.is_empty() {
+            prompt.push_str("\n\nThe founder answered what this Workflow asks on this card. Act on the answers:\n");
+            for a in &decided {
+                prompt.push_str(&format!("- {a}\n"));
+            }
+        }
         let pending = self.pending_comments(card);
         if !pending.is_empty() {
             prompt.push_str("\n\nComments left on this card since the last run. Act on them:\n");
@@ -607,6 +617,8 @@ impl Engine {
         }
         record.database = Some(database_name(card));
         record.brief = kept_brief.clone();
+        // Counted now: a run the app loses never reaches `finish_run`, and has still worked.
+        next.note_agent_run(card);
         let started = if resume { "Run resumed" } else { "Run started" };
         self.record(&mut next, card, TimelineKind::RunStarted, started);
         if brief.is_some() {
@@ -668,6 +680,7 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = status;
         }
+        next.note_agent_run(card);
         let record: &mut RunRecord = next.runs.entry(card).or_default();
         let (cost_before, turns_before) = (record.cost_usd, record.turns);
         record.state = state;
@@ -751,9 +764,12 @@ impl Engine {
             None => format!("Run ended ({state:?})"),
         };
         self.record(&mut next, card, TimelineKind::RunEnded, ended);
+        let building = next.cards.iter().any(|c| c.id == card && next.stage_of(c) == crate::placement::Stage::Build);
+        let moved = if state == RunState::Completed && building { self.leave_finished_phase(&mut next, card) } else { vec![] };
         self.commit(next)?;
         // The notice comes first so the run's own closing event stays last.
         let mut events = self.notices();
+        events.extend(moved);
         events.push(Event::RunEnded { card, state, reason });
         Ok(events)
     }
@@ -768,10 +784,18 @@ impl Engine {
             .iter()
             .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
-        if !finished {
+        // A path that brought the card back here: the finished run was the work of a later phase.
+        let brought_back = self.state.runs.get(&card).is_some_and(|r| r.rework)
+            && self.state.timelines.get(&card).and_then(|t| {
+                t.iter().rev().find_map(|e| match &e.kind {
+                    TimelineKind::Moved { by, .. } => Some(*by),
+                    _ => None,
+                })
+            }) == Some(crate::Mover::Agent);
+        if !finished || brought_back || self.state.cards.iter().any(|c| c.id == card && self.state.question_pending(c)) {
             return Ok(None);
         }
-        let Some(next) = self.state.cards.iter().find(|c| c.id == card).map(|c| self.state.next_dest(c)) else { return Ok(None) };
+        let Some(next) = self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.next_dest(c)) else { return Ok(None) };
         let leaves_to_checks = self
             .state
             .cards
@@ -783,7 +807,11 @@ impl Engine {
         if !leaves_to_checks || self.state.cards.iter().any(|c| c.id == card && self.state.leaves_waiting(c)) {
             return Ok(None);
         }
-        self.dispatch(crate::Command::MoveCard { card, to: next.phase, by: crate::Mover::Agent })?;
+        let moved = self.dispatch(crate::Command::MoveCard { card, to: next.phase, by: crate::Mover::Agent })?;
+        // Refused, at the card's limit on returns for one: it stays for the founder.
+        if moved.iter().any(|e| matches!(e, crate::Event::MoveRefused { .. })) {
+            return Ok(None);
+        }
         self.prepare_proving(card, repo).map(Some)
     }
 
@@ -910,6 +938,7 @@ impl Engine {
         let at = self.ports.clock.now_unix();
         folders.snapshot(&folder, at, &format!("Before restoring {version}"))?;
         folders.restore(&folder, version)?;
+        next.note_agent_run(card);
         self.record(next, card, TimelineKind::VersionRestored, format!("Restored version {version}. Every version is still kept."));
         Ok(vec![Event::VersionRestored { card, version: version.to_string() }])
     }

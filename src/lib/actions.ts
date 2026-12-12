@@ -267,7 +267,7 @@ export function useActions() {
       comment: (card: number, text: string) =>
         attempt(card, () => engine.addComment(card, text), { title: "Comment sent", description: "The agent gets it on its next run." }, "Could not send the comment", "Your text is still in the box; try again."),
       answerQuestion: (card: number, question: number, text: string) =>
-        attempt(card, () => engine.answerQuestion(question, text), { title: "Answer sent", description: "The Orchestrator carries on from it." }, "Could not send the answer", "Your text is still in the box; try again."),
+        attempt(card, () => engine.answerQuestion(question, text), { title: "Answer sent", description: "The card carries on from it." }, "Could not send the answer", "Your text is still in the box; try again."),
       overrideChecklist: (card: number, run: number, item: number, note: string) =>
         attempt(card, () => engine.overrideChecklist(card, run, item, note), { title: `Checklist item ${item} overridden` }, `Could not override item ${item}`, "Your note is still in the box; try again."),
       overrideCriterion: (card: number, run: number, criterion: number, note: string) =>

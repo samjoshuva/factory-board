@@ -668,6 +668,7 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.criteria, old, new);
     rekey(&mut next.plans, old, new);
     rekey(&mut next.proving, old, new);
+    rekey(&mut next.return_counts, old, new);
     rekey(&mut next.merge_approvals, old, new);
     rekey(&mut next.carries, old, new);
     next.carries.values_mut().for_each(|v| v.iter_mut().for_each(swap));

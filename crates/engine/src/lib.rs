@@ -19,6 +19,7 @@ mod save_delivery;
 mod workflow_share;
 mod workflow_bundle;
 mod phase_proof;
+mod phase_questions;
 mod secrets;
 mod skills;
 mod skills_installed;
@@ -42,11 +43,13 @@ pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
+mod diagram;
 mod templates;
 mod types;
 mod workflow_edit;
 
 pub use engine::{Engine, Ports};
+pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, PreparedWork, Question, StatusKind, Wake, Work, WorkReport, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
@@ -58,6 +61,7 @@ pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
 };
 pub use placement::{Placement, BOARD_VERSION};
+pub use phase_questions::{AskState, PhaseAsk};
 pub use pr::{PrReport, PreparedPr, PullRequest};
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;

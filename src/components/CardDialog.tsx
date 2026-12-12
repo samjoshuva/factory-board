@@ -32,6 +32,7 @@ import { ProofReview } from "@/components/ProofReview";
 import { ProvingDecision, ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
+import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
@@ -580,7 +581,7 @@ function RunSkills({ page }: { page: Page }) {
   );
 }
 
-type Tab = "brief" | "plan" | "proof";
+type Tab = "brief" | "plan" | "proof" | "route";
 
 /**
  * Under the header: what waits on you, pinned; then the card itself in tabs, opening on the one
@@ -611,6 +612,9 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
   const tabs: { value: Tab; label: string }[] = [{ value: "brief", label: retro ? "Report" : "Brief" }];
   if (plan) tabs.push({ value: "plan", label: "Plan" });
   if (proof) tabs.push({ value: "proof", label: "Proof" });
+  // A Retro report and a Spec walk no Workflow of their own.
+  const drawn = retro || card.kind === "spec" ? null : page.diagram;
+  if (drawn) tabs.push({ value: "route", label: "Route" });
   const wanted: Tab = picked ?? (stage === "planning" ? "plan" : evidence || stage === "proving" || stage === "review" ? "proof" : "brief");
   const tab = tabs.some((t) => t.value === wanted) ? wanted : "brief";
 
@@ -700,6 +704,12 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
               {card.kind === "review" && <ProofReview page={page} onOpenCard={onOpenCard} />}
               <ProvingPanel page={page} />
               <VersionsPanel page={page} />
+            </TabsContent>
+          )}
+
+          {drawn && (
+            <TabsContent value="route" className={panel}>
+              <WorkflowDiagram diagram={drawn.diagram} route={drawn.route} label={`Route of card ${card.id} through the ${drawn.workflow} workflow`} />
             </TabsContent>
           )}
         </Tabs>

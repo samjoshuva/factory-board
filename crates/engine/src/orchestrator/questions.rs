@@ -17,6 +17,8 @@ use crate::{BoardState, CardId, Engine, EngineError, Event, TimelineKind};
 pub enum Asker {
     Worker,
     Orchestrator,
+    /// The Workflow: a phase's own `question`, asked by the board in the file's words.
+    Phase,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,14 +47,22 @@ pub struct Question {
     pub answer: Option<String>,
     #[serde(default)]
     pub answered_at: Option<u64>,
-    /// A Worker's answer has gone into one of its runs.
+    /// A Worker's answer, or the answer to a phase's question, has gone into a run.
     #[serde(default)]
     pub delivered: bool,
+    /// For a phase's question: the phase that asks, and the condition it was asked under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// The card left the phase (or new work began) before it was answered.
+    #[serde(default)]
+    pub withdrawn: bool,
 }
 
 impl Question {
     pub fn open(&self) -> bool {
-        self.answer.is_none() && !self.passed
+        self.answer.is_none() && !self.passed && !self.withdrawn
     }
 }
 
@@ -117,7 +127,7 @@ impl Engine {
         }
     }
 
-    fn ask(&self, next: &mut BoardState, card: CardId, from: Asker, to: Addressee, text: &str, about: Option<u64>) -> u64 {
+    pub(crate) fn ask(&self, next: &mut BoardState, card: CardId, from: Asker, to: Addressee, text: &str, about: Option<u64>) -> u64 {
         let id = next.orchestrator.questions.iter().map(|q| q.id).max().unwrap_or(0) + 1;
         next.orchestrator.questions.push(Question {
             id,
@@ -131,10 +141,14 @@ impl Engine {
             answer: None,
             answered_at: None,
             delivered: false,
+            phase: None,
+            when: None,
+            withdrawn: false,
         });
         let who = match from {
             Asker::Worker => "The Worker asked the Orchestrator",
             Asker::Orchestrator => "The Orchestrator asked the founder",
+            Asker::Phase => "The Workflow asks you",
         };
         self.record(next, card, TimelineKind::QuestionAsked { id }, format!("{who}: {text}"));
         id
@@ -209,15 +223,23 @@ impl Engine {
             .ok_or_else(|| EngineError::Invalid(format!("question #{id} is not waiting for an answer. Fix: reload the board.")))?;
         q.answer = Some(text.to_string());
         q.answered_at = Some(now);
-        let (card, about) = (q.card, q.about);
+        let (card, about, phase) = (q.card, q.about, q.phase.clone().map(|p| (p, q.text.clone())));
         if let Some(w) = about.and_then(|a| next.orchestrator.questions.iter_mut().find(|q| q.id == a)) {
             w.answer = Some(text.to_string());
             w.answered_at = Some(now);
             w.passed = false;
         }
         self.record(next, card, TimelineKind::QuestionAnswered { id }, format!("The founder answered: {text}"));
-        self.wake_for(next, format!("The founder answered your question #{id} on card #{card}: {text}"), true);
-        Ok(vec![Event::QuestionAnswered { card, question: id }])
+        let mut events = vec![Event::QuestionAnswered { card, question: id }];
+        match phase {
+            None => self.wake_for(next, format!("The founder answered your question #{id} on card #{card}: {text}"), true),
+            Some((phase, asked)) => {
+                let news = format!("The founder answered the question {phase} asks on card #{card} (\"{asked}\"): {text} Use the answer to choose where the card goes.");
+                self.wake_for(next, news, true);
+                events.extend(self.phase_question_answered(next, card));
+            }
+        }
+        Ok(events)
     }
 
     /// Answers a Worker has not yet been told, as lines for its prompt.
@@ -227,8 +249,16 @@ impl Engine {
         answered.filter_map(|q| q.answer.as_ref().map(|a| format!("You asked: {}\n  Answer: {a}", q.text))).collect()
     }
 
+    /// The founder's answers to phase questions on a card, as lines for a prompt. `unheard` leaves
+    /// out those a build run already had.
+    pub(crate) fn founder_answers(&self, card: CardId, unheard: bool) -> Vec<String> {
+        let mine = |q: &&Question| q.card == card && q.from == Asker::Phase && !(unheard && q.delivered);
+        let answered = self.state.orchestrator.questions.iter().filter(mine);
+        answered.filter_map(|q| q.answer.as_ref().map(|a| format!("Asked: {}\n  Answer: {a}", q.text))).collect()
+    }
+
     pub(crate) fn mark_answers_delivered(next: &mut BoardState, card: CardId) {
-        for q in next.orchestrator.questions.iter_mut().filter(|q| q.card == card && q.from == Asker::Worker && q.answer.is_some()) {
+        for q in next.orchestrator.questions.iter_mut().filter(|q| q.card == card && q.from != Asker::Orchestrator && q.answer.is_some()) {
             q.delivered = true;
         }
     }

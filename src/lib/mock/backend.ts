@@ -43,6 +43,7 @@ import type {
   TimelineKind,
   RunSummary,
 } from "../engine";
+import { diagramOf, inboxIn, routeOf } from "./diagram";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
@@ -315,7 +316,7 @@ export function createMock() {
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
   const TEMPLATES = [
-    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
+    { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
     { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
   /** Write a Template's skills into the Project; a name the Project already has is kept and reported. */
@@ -358,7 +359,16 @@ export function createMock() {
       '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
       '[[workflows.docs.phases]]\nname = "Bank statement"\nstep = "wait"\nprompt = "The March bank statement."\nfile = "statement.pdf"\n\n' +
       '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
-    return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
+    const demo = new URLSearchParams(window.location.search).get("demo");
+    if (demo === "paths") {
+      // The same phases, with a Docs phase and conditions on the paths.
+      return software
+        .replace('name = "Planning"\nstep = "agent"\nwait = true\n', 'name = "Planning"\nstep = "agent"\nwait = true\npaths = [{ to = "Docs", when = "only the wording a user reads needs to change, and no behaviour of the app" }, { to = "Building" }]\n')
+        .replace('name = "Building"\nstep = "agent"\n', 'name = "Building"\nstep = "agent"\nquestion = { ask = "Should the export include archived cards?", when = "the issue does not say" }\npaths = [{ to = "Docs", when = "the change alters what a user reads" }, { to = "Proving" }]\n')
+        .replace('[[workflows.software.phases]]\nname = "Proving"', '[[workflows.software.phases]]\nname = "Docs"\nstep = "agent"\npaths = [{ to = "Proving" }]\n\n[[workflows.software.phases]]\nname = "Proving"')
+        .replace('name = "Review"\nstep = "approval"\n', 'name = "Review"\nstep = "approval"\nchanges = "Docs"\n');
+    }
+    return demo === "workflows" ? software + docs : software;
   };
   // `?demo=moveover` starts from a Workflow file written before skills lived in the Project: phases
   // naming a skill that is installed here, one the Project has, and one found nowhere.
@@ -382,8 +392,33 @@ export function createMock() {
     const overrides: Over[] = [];
     const schedLines = new Map<string, Record<string, string>>();
     let sched = null as Record<string, string> | null;
+    /** A `paths` list still open across lines. */
+    let openList: string | null = null;
+    const readQuestion = (written: string) => {
+      const word = (key: string): string | null => {
+        const m = new RegExp(`\\b${key}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(written);
+        return m ? (JSON.parse(m[1]) as string) : null;
+      };
+      return { ask: word("ask") ?? "", when: word("when") };
+    };
+    const readPaths = (into: PhaseSummary, written: string) => {
+      const word = (entry: string, key: string): string | null => {
+        const m = new RegExp(`\\b${key}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(entry);
+        return m ? (JSON.parse(m[1]) as string) : null;
+      };
+      into.paths = [...written.matchAll(/\{[^{}]*\}/g)].map(([entry]) => ({ to: word(entry, "to") ?? "", when: word(entry, "when") }));
+    };
     for (const raw of text.split("\n")) {
       const line = raw.trim();
+      if (openList !== null && phase) {
+        if (line.startsWith("#")) continue;
+        openList += line;
+        if (line.startsWith("]")) {
+          readPaths(phase, openList);
+          openList = null;
+        }
+        continue;
+      }
       const phaseHead = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
       const head = /^\[workflows\.([^.\]]+)\]$/.exec(line);
       const overHead = /^\[workflows\.([^.\]]+)\.override\.([^\]]+)\]$/.exec(line);
@@ -400,7 +435,7 @@ export function createMock() {
         over = null;
       } else if (head) {
         sched = null;
-        owner = { name: head[1], is_default: false, labels: [], base: null, schedule: null, phases: [] };
+        owner = { name: head[1], is_default: false, labels: [], base: null, schedule: null, phases: [], diagram: { nodes: [], paths: [] } };
         found.set(head[1], owner);
         phase = null;
         over = null;
@@ -423,6 +458,13 @@ export function createMock() {
         if (kv[1] === "goal") phase.goal = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "done_when") phase.done_when = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "file") phase.file = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "question") phase.question = readQuestion(kv[2]);
+        if (kv[1] === "approved") phase.approved = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "changes") phase.changes = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "paths") {
+          if (/\]\s*(#.*)?$/.test(kv[2])) readPaths(phase, kv[2]);
+          else openList = kv[2];
+        }
         if (kv[1] === "on_fail") {
           const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
@@ -465,6 +507,7 @@ export function createMock() {
         if (o.keys.goal) p.goal = o.keys.goal.replace(/^"|"$/g, "");
         if (o.keys.prompt && !o.keys.goal) p.goal = o.keys.prompt.replace(/^"|"$/g, "");
         if (o.keys.done_when) p.done_when = o.keys.done_when.replace(/^"|"$/g, "");
+        if (o.keys.question) p.question = readQuestion(o.keys.question);
         if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
         if (o.keys.wait) p.waits = o.keys.wait === "true";
         if (p.step === "approval" || p.step === "deliver" || p.step === "task" || p.step === "wait") p.waits = true;
@@ -495,7 +538,22 @@ export function createMock() {
         ph.editable = w.base ? [] : EDITABLE[ph.step];
         if (!ph.name.trim()) ph.problems!.push("the name is empty.");
         if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
+        const targets = [...(ph.paths ?? []).map((x) => x.to), ph.approved, ph.changes].filter((x): x is string => !!x);
+        for (const to of targets) {
+          if (to !== "Done" && !w.phases.some((x) => x.name === to))
+            ph.problems!.push(`the destination "${to}" is not a phase of this workflow. Fix: name one of its phases, or Done.`);
+          if (to === ph.name) ph.problems!.push(`the path to "${to}" leads back to the phase itself. Fix: name another phase.`);
+        }
+        (ph.paths ?? []).forEach((path, n, all) => {
+          if (!path.when && n + 1 < all.length)
+            ph.problems!.push(`only the last destination may have no condition, but the path to "${path.to}" comes before others. Fix: add when = "..." to it, or move it last.`);
+          const skips = path.to === "Done" || w.phases.find((x) => x.name === path.to)?.step === "deliver";
+          if (skips && ph.step !== "approval" && w.phases.some((x) => x.step === "deliver"))
+            ph.problems!.push(`its path to delivery can be taken without an approval after the last agent phase (the path to "${path.to}"). Fix: send it through an approval first.`);
+        });
         if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
+        if (ph.question && ph.step !== "agent" && ph.step !== "checks") ph.problems!.push("question belongs to an agent or checks step. The other steps already stop for a person: put it in prompt, or move the question to the phase before.");
+        if (ph.question && !ph.question.ask.trim()) ph.problems!.push("the question is empty. Fix: write what to ask in ask, or remove question.");
         ph.legacy_skill = ph.skill?.trim() ? legacyOf(ph.skill) : null;
         for (const s of ph.skills ?? []) {
           const have = skillFiles.get(s);
@@ -503,6 +561,16 @@ export function createMock() {
           else for (const p of skillProblems(have.content).filter((x) => x.includes("credential") || x.includes("empty"))) ph.problems!.push(`the skill "${s}" ${p}`);
         }
         if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
+      });
+    }
+    for (const w of list) {
+      w.diagram = diagramOf(text, w.name, w.base, w.phases);
+      inboxIn(text, w.name).forEach((path, n, all) => {
+        const no = (what: string) => problems.push(`workflow "${w.name}", the Inbox: ${what}`);
+        if (path.to !== "Done" && !w.phases.some((x) => x.name === path.to))
+          no(`the destination "${path.to}" is not a phase of this workflow. Fix: name one of its phases, or Done.`);
+        if (!path.when && n + 1 < all.length)
+          no(`only the last destination may have no condition, but the path to "${path.to}" comes before others. Fix: add when = "..." to it, or move it last.`);
       });
     }
     const onPhases = list.flatMap((w) => w.phases.flatMap((ph) => ph.problems!.map((x) => `workflow "${w.name}", phase "${ph.name}": ${x}`)));
@@ -514,11 +582,11 @@ export function createMock() {
     };
   };
   const EDITABLE: Record<StepType, PhaseField[]> = {
-    agent: ["name", "skill", "skills", "goal", "done_when", "wait"],
-    checks: ["name", "return_to", "retries"],
-    approval: ["name", "prompt"],
-    task: ["name", "prompt"],
-    wait: ["name", "prompt", "file"],
+    agent: ["name", "skill", "skills", "goal", "done_when", "wait", "paths", "question"],
+    checks: ["name", "return_to", "retries", "paths", "question"],
+    approval: ["name", "prompt", "approved", "changes"],
+    task: ["name", "prompt", "paths"],
+    wait: ["name", "prompt", "file", "paths"],
     deliver: ["name"],
   };
   /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
@@ -540,11 +608,17 @@ export function createMock() {
     const set = (key: string, line: string | null) => {
       let at = -1;
       for (let i = start + 1; i < end; i++) if (new RegExp(`^${key}\\s*=`).test(lines[i].trim())) at = i;
-      if (at >= 0) lines.splice(at, 1, ...(line ? [line] : []));
-      else if (line) {
+      if (at >= 0) {
+        // A list may run over several lines, to the one that closes it.
+        let last = at;
+        if (/=\s*\[/.test(lines[at]) && !/\]\s*(#.*)?$/.test(lines[at])) while (last + 1 < end && !lines[last].trim().startsWith("]")) last++;
+        const removed = lines.splice(at, last - at + 1, ...(line ? line.split("\n") : []));
+        end += (line ? line.split("\n").length : 0) - removed.length;
+      } else if (line) {
         let ins = end;
         while (ins > start + 1 && !lines[ins - 1].trim()) ins--;
-        lines.splice(ins, 0, line);
+        lines.splice(ins, 0, ...line.split("\n"));
+        end += line.split("\n").length;
       }
     };
     const q = (s: string) => JSON.stringify(s);
@@ -554,9 +628,10 @@ export function createMock() {
         const name = change.value.trim();
         set("name", `name = ${q(name)}`);
         const here = outlineOf(text).workflows.find((w) => w.name === workflow)!.phases;
-        if (here.some((ph) => ph.on_fail?.back_to === out.name)) {
-          for (let i = start; i < lines.length; i++) {
-            if (/^on_fail\s*=/.test(lines[i].trim()) && lines[i].includes(q(out.name))) lines[i] = lines[i].replace(q(out.name), q(name));
+        if (here.length) {
+          for (let i = 0; i < lines.length; i++) {
+            if (/^(on_fail|approved|changes|paths|inbox|to|\{)/.test(lines[i].trim()))
+              lines[i] = lines[i].replace(/\b(to|back_to|approved|changes)(\s*=\s*)("[^"]*")/g, (all, key, eq, value) => (value === q(out.name) ? `${key}${eq}${q(name)}` : all));
           }
         }
         break;
@@ -573,6 +648,21 @@ export function createMock() {
       case "file":
       case "prompt":
         set(change.field, change.value?.trim() ? `${change.field} = ${q(change.value.trim())}` : null);
+        break;
+      case "paths": {
+        const entries = change.value.map((p) => `{ to = ${q(p.to)}${p.when?.trim() ? `, when = ${q(p.when.trim())}` : ""} }`);
+        set("paths", !entries.length ? null : entries.length === 1 ? `paths = [${entries[0]}]` : `paths = [\n${entries.map((e) => `  ${e},`).join("\n")}\n]`);
+        break;
+      }
+      case "question": {
+        const ask = change.value?.ask.trim();
+        const when = change.value?.when?.trim();
+        set("question", ask ? `question = { ask = ${q(ask)}${when ? `, when = ${q(when)}` : ""} }` : null);
+        break;
+      }
+      case "approved":
+      case "changes":
+        set(change.field, change.value ? `${change.field} = ${q(change.value)}` : null);
         break;
       case "wait":
         set("wait", change.value ? "wait = true" : null);
@@ -804,6 +894,21 @@ export function createMock() {
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
   /** Questions the demo Orchestrator asked; a Worker's go to the Orchestrator, which answers them itself. */
   const questions: Question[] = [];
+  /** The status each card had when a phase's question stopped it, given back with the answer. */
+  const statusBefore = new Map<number, Card["status"]>();
+  // `?demo=paths` shows a phase's own question waiting on the card that is in Building.
+  const asked = new URLSearchParams(location.search).get("demo") === "paths" ? cards().find((c) => c.phase === "Building" && c.status === "idle" && c.kind !== "spec") : undefined;
+  if (asked) {
+    const text = "Should the export include archived cards?";
+    statusBefore.set(100, asked.status);
+    asked.status = "needs_you";
+    questions.push({ id: 100, card: asked.id, from: "phase", phase: asked.phase, when: "the issue does not say", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
+    log(recs.get(asked.id)!, { type: "question_asked", id: 100 }, `The Workflow asks you: ${text}`);
+  }
+  /** The card went on: its phase's question is no longer waited for. */
+  const withdraw = (card: number) => {
+    for (const q of questions) if (q.card === card && q.from === "phase" && q.answer === null) q.withdrawn = true;
+  };
   const sinceMap = (list: Card[]) => Object.fromEntries(list.map((c) => [c.id, sinceOf(get(c.id))]));
   const review = (): MorningReview => {
     // Specs are rollups, not cards on the board.
@@ -821,7 +926,7 @@ export function createMock() {
     ready.forEach((c) => taken.add(c.id));
     const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
-    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review, questions: questions.filter((q) => q.answer === null) });
+    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review, questions: questions.filter((q) => q.answer === null && !q.withdrawn) });
   };
 
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
@@ -1365,11 +1470,14 @@ export function createMock() {
       page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null } : null);
       page.task = taskOf(r.card);
       page.moves = movesOf(r);
+      const flows = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows;
+      const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
+      page.diagram = flow ? { workflow: flow.name, diagram: flow.diagram, route: routeOf(flow.diagram, r.card.phase, r.timeline) } : null;
       page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       page.questions = questions.filter((q) => q.card === card);
-      page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null);
-      page.questions_earlier = page.questions.filter((q) => !page.questions_for_founder.includes(q) && !(q.from === "worker" && q.passed && q.answer === null));
+      page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null && !q.withdrawn);
+      page.questions_earlier = page.questions.filter((q) => !page.questions_for_founder.includes(q) && !q.withdrawn && !(q.from === "worker" && q.passed && q.answer === null));
       return delay(clone(page), 110);
     },
     stopRun: async (card) => {
@@ -1410,6 +1518,8 @@ export function createMock() {
       q.answer = text.trim();
       q.answered_at = nowSec();
       log(get(q.card), { type: "question_answered", id: q.id }, `The founder answered: ${q.answer}`);
+      const r = get(q.card);
+      if (q.from === "phase" && r.card.status === "needs_you") r.card.status = statusBefore.get(q.id) ?? "idle";
       orchestrator.hear();
       return delay(undefined);
     },
@@ -1510,7 +1620,7 @@ export function createMock() {
       }
     },
     workflowTemplates: async () =>
-      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, skills: t.skills.map(([n]) => n) })), 30),
+      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, diagram: outlineOf(t.text).workflows[0].diagram, skills: t.skills.map(([n]) => n) })), 30),
     addTemplateSkills: async (_repo, template) => {
       try {
         return await delay(addTemplateSkills(template), 60);
@@ -1607,7 +1717,7 @@ export function createMock() {
     previewWorkflowImport: async (_folder, text): Promise<WorkflowImportPreview> => {
       const mineText = workflowFile ?? defaultWorkflowFull();
       const mine = outlineOf(mineText).workflows;
-      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [], skills: [], instructions: null };
+      const empty = { workflow: null, labels: [], phases: [], diagram: { nodes: [], paths: [] }, name_taken: false, label_conflicts: [], skills: [], instructions: null };
       const bundle = parseBundle(text);
       if ("problems" in bundle) return delay({ ...empty, problems: bundle.problems }, 30);
       const leaked = bundleCredentials(bundle);
@@ -1655,6 +1765,7 @@ export function createMock() {
         {
           workflow: w.name,
           labels: w.labels,
+          diagram: w.diagram,
           phases: w.phases.map((p) => ({
             phase: p.name,
             step: p.step,
@@ -1662,6 +1773,7 @@ export function createMock() {
             skills: p.skills ?? [],
             goal: p.goal ?? null,
             done_when: p.done_when ?? null,
+            question: p.question ?? null,
           })),
           name_taken: mine.some((m) => m.name === w.name),
           label_conflicts: w.labels.flatMap((label) => {
@@ -1910,6 +2022,7 @@ export function createMock() {
       }
       const target = columnDefs().find((d) => d.name === to);
       if (!target) throw new Error(`There is no phase called ${to}. Fix: choose one from the board.`);
+      withdraw(card);
       const from = r.card.phase;
       const here = ph(r.card);
       const refuse = (text: string) => {

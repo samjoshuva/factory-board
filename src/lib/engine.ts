@@ -41,11 +41,11 @@ export interface MorningReview {
   questions: Question[];
 }
 
-/** A question on a card: a Worker asks the Orchestrator, the Orchestrator asks you. */
+/** A question on a card: a Worker asks the Orchestrator, the Orchestrator or a phase asks you. */
 export interface Question {
   id: number;
   card: number;
-  from: "worker" | "orchestrator";
+  from: "worker" | "orchestrator" | "phase";
   to: "orchestrator" | "founder";
   text: string;
   asked_at: number;
@@ -53,6 +53,11 @@ export interface Question {
   passed: boolean;
   answer: string | null;
   answered_at: number | null;
+  /** For a phase's question: the phase that asks, and the condition it was asked under. */
+  phase?: string | null;
+  when?: string | null;
+  /** The card went on before it was answered. */
+  withdrawn?: boolean;
 }
 
 export type Mover = "founder" | "agent";
@@ -104,6 +109,32 @@ export interface Kanban {
   conflicts: LabelConflict[];
 }
 
+/** A Workflow as a state diagram, as the engine follows it. */
+export interface Diagram {
+  /** "Inbox", the phases in file order, then "Done". */
+  nodes: { name: string; step: StepType | null; waits: boolean }[];
+  paths: DiagramPath[];
+}
+
+export interface DiagramPath {
+  from: string;
+  to: string;
+  /** `fail` is the way back: failed checks, or changes asked for at an approval. */
+  kind: "next" | "fail";
+  /** It goes back: a `fail` path, or one to a phase every card taking it has already been in. */
+  back: boolean;
+  /** The condition written on the path, in plain words. */
+  when: string | null;
+}
+
+/** The Workflow a card follows, with the way it has come. */
+export interface CardDiagram {
+  workflow: string;
+  diagram: Diagram;
+  /** The phases the card has been in, in order, ending where it is. */
+  route: string[];
+}
+
 /** One phase of a Workflow, as the list shows it. */
 export interface PhaseSummary {
   name: string;
@@ -125,6 +156,14 @@ export interface PhaseSummary {
   done_when?: string | null;
   /** The file a wait phase ends on. */
   file?: string | null;
+  /** Where the card may go next, in order; empty means the next phase. */
+  paths?: PhasePath[];
+  /** Where an approval leads when approved; null means the next phase. */
+  approved?: string | null;
+  /** Where an approval leads when changes are requested; null means the nearest agent phase before. */
+  changes?: string | null;
+  /** The question an agent or checks phase asks you when its work is done. */
+  question?: PhaseQuestion | null;
   /** The settings the editor offers: only what this Step type uses. */
   editable?: PhaseField[];
   /** What is wrong with this phase, in plain words. */
@@ -133,7 +172,19 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes" | "question";
+
+/** A phase's question: what you are asked, and when (in plain words; absent means always). */
+export interface PhaseQuestion {
+  ask: string;
+  when?: string | null;
+}
+
+/** One destination of a phase: a phase name or "Done", and when it is the one, in plain words. */
+export interface PhasePath {
+  to: string;
+  when?: string | null;
+}
 
 /** One change to one phase, applied to the file's text by the engine. */
 export type PhaseChange =
@@ -146,7 +197,11 @@ export type PhaseChange =
   | { field: "file"; value: string | null }
   | { field: "wait"; value: boolean }
   | { field: "return_to"; value: string | null }
-  | { field: "retries"; value: number | null };
+  | { field: "retries"; value: number | null }
+  | { field: "paths"; value: PhasePath[] }
+  | { field: "approved"; value: string | null }
+  | { field: "changes"; value: string | null }
+  | { field: "question"; value: PhaseQuestion | null };
 
 /** A change to which phases a Workflow has and in what order. */
 export type ShapeChange =
@@ -164,6 +219,7 @@ export interface WorkflowSummary {
   /** Creates a Card by itself now and then; null when it does not. */
   schedule?: ScheduleSummary | null;
   phases: PhaseSummary[];
+  diagram: Diagram;
 }
 
 /** A Workflow's schedule: how often, and the next date a Card is made (unix seconds, UTC). */
@@ -190,6 +246,7 @@ export interface WorkflowTemplate {
   name: string;
   summary: string;
   phases: PhaseSummary[];
+  diagram: Diagram;
   /** The skills adding it writes into the Project. */
   skills: string[];
 }
@@ -259,8 +316,9 @@ export interface WorkflowImportPreview {
   /** The Workflow's name in the file, when it has exactly one. */
   workflow: string | null;
   labels: string[];
+  diagram: Diagram;
   /** Every phase with every command it would run once a person approves it. */
-  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null }[];
+  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null; question: PhaseQuestion | null }[];
   /** A Workflow of that name already exists in this project. */
   name_taken: boolean;
   label_conflicts: { label: string; workflow: string }[];
@@ -493,6 +551,8 @@ export interface ProvingRun {
   explanation: string | null;
   /** Set when the run failed. */
   failure?: FailureClass | null;
+  /** An agent has worked on the card since this run, so it says nothing about that work. */
+  superseded?: boolean;
 }
 
 export interface ProvingRecord {
@@ -670,6 +730,8 @@ export interface RunSummary {
 
 export interface CardPage {
   card: Card;
+  /** Its Workflow as a state diagram, with the route it has taken. */
+  diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
   since: number;
   /** The phases you can move the card to now, each with the phases the move passes over. */

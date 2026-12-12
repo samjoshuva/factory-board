@@ -294,6 +294,7 @@ fn send(engine: &mut Engine, approve: bool) -> Vec<Event> {
 fn sending_to_review_with_an_unproved_criterion_needs_explicit_approval_recorded_on_the_timeline() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[ProofKind::None]);
+    prove(&mut engine);
     engine
         .dispatch(Command::SetCriterion {
             card: 7,
@@ -331,6 +332,7 @@ fn sending_to_review_with_an_unproved_criterion_needs_explicit_approval_recorded
 fn a_fully_accounted_ticket_goes_to_review_without_an_approval() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[ProofKind::None]);
+    prove(&mut engine);
     for (n, state, evidence) in [
         (1, CriterionState::Proved, Some("proof/card-7/run-1/a")),
         (2, CriterionState::NotApplicable, None),
@@ -442,6 +444,7 @@ fn proof_is_kept_per_card_and_per_run_and_nothing_goes_into_the_project_repo() {
 fn proving_needs_the_card_to_be_in_proving_with_a_worktree() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[ProofKind::None]);
+    prove(&mut engine);
     engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true }).unwrap();
     let before = engine.state().clone();
     let err = engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap_err();

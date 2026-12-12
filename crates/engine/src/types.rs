@@ -192,9 +192,24 @@ pub struct BoardState {
     /// waiting are ignored.
     #[serde(default, alias = "ready_order")]
     pub waiting_order: Vec<CardId>,
+    /// Cards whose phase's own question has been raised, is to be judged or is settled, for the
+    /// work now in that phase (`phase_questions.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub phase_questions: std::collections::BTreeMap<CardId, crate::PhaseAsk>,
+    /// Cards on which an agent has worked (or is queued to) since the checks last passed. The
+    /// founder may not move one into the approval before delivery.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unchecked: std::collections::BTreeSet<CardId>,
+    /// How often each card's work, or what it is held to, has changed. A Proving run that sees
+    /// this move while it runs has not proved what is there now.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub work_changes: std::collections::BTreeMap<CardId, u64>,
     /// Proving runs (Checks and Proof) by card, per run.
     #[serde(default)]
     pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,
+    /// How often each card has come back to each phase, by name, since the founder last moved it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub return_counts: std::collections::BTreeMap<CardId, std::collections::BTreeMap<String, u32>>,
     /// Pull requests by Review card (the Review card's id is the pull request number).
     #[serde(default)]
     pub pull_requests: std::collections::BTreeMap<CardId, crate::pr::PullRequest>,
@@ -370,6 +385,9 @@ pub struct ProvingRun {
     /// Set when `passed` is false: whether the work or the environment failed.
     #[serde(default)]
     pub failure: Option<FailureClass>,
+    /// An agent has worked on the card since this run, so it says nothing about that work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
 }
 
 /// Everything the board keeps about a card's Proving.
@@ -791,6 +809,10 @@ pub struct CardPage {
     pub card: Card,
     pub criteria: Vec<Criterion>,
     pub timeline: Vec<TimelineEntry>,
+    /// The Workflow the card follows as a state diagram, with the route it has taken. None when
+    /// the board cannot tell which Workflow that is.
+    #[serde(default)]
+    pub diagram: Option<crate::CardDiagram>,
     /// Comments not yet passed to an agent run.
     pub pending_comments: Vec<TimelineEntry>,
     /// Questions asked on this card, oldest first.
@@ -1103,6 +1125,9 @@ pub struct WorkflowSummary {
     #[serde(default)]
     pub schedule: Option<crate::schedule::ScheduleSummary>,
     pub phases: Vec<PhaseSummary>,
+    /// The phases and the paths between them, to draw.
+    #[serde(default)]
+    pub diagram: crate::Diagram,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1135,6 +1160,18 @@ pub struct PhaseSummary {
     /// The file a wait phase ends on.
     #[serde(default)]
     pub file: Option<String>,
+    /// Where an agent, checks, task or wait phase may go next, in order. Empty: the next phase.
+    #[serde(default)]
+    pub paths: Vec<crate::workflow::PhasePath>,
+    /// Where an approval leads when approved. Absent: the next phase.
+    #[serde(default)]
+    pub approved: Option<String>,
+    /// Where an approval leads when changes are requested. Absent: the nearest agent phase before.
+    #[serde(default)]
+    pub changes: Option<String>,
+    /// The question an agent or checks phase asks the founder when its work is done.
+    #[serde(default)]
+    pub question: Option<crate::workflow::PhaseQuestion>,
     /// The settings the editor offers for this phase: only what its Step type uses.
     #[serde(default)]
     pub editable: Vec<PhaseField>,
@@ -1166,6 +1203,13 @@ pub enum PhaseField {
     /// The earlier phase a failure goes back to.
     ReturnTo,
     Retries,
+    /// The destinations, in order, with their conditions.
+    Paths,
+    /// Where an approval leads when approved.
+    Approved,
+    /// Where an approval leads when changes are requested.
+    Changes,
+    Question,
 }
 
 /// One change to one phase of one Workflow in the file's text.
@@ -1208,6 +1252,12 @@ pub enum PhaseChange {
     Wait(bool),
     ReturnTo(Option<String>),
     Retries(Option<u32>),
+    /// Every destination, in the order they are tried; empty removes the list.
+    Paths(Vec<crate::workflow::PhasePath>),
+    Approved(Option<String>),
+    Changes(Option<String>),
+    /// The phase's question for the founder; `None`, or a blank `ask`, removes it.
+    Question(Option<crate::workflow::PhaseQuestion>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

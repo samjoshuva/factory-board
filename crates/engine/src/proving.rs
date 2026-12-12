@@ -77,6 +77,8 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
 pub struct PreparedProving {
     card: CardId,
     run: u32,
+    /// `BoardState::work_changes` for the card when the run started.
+    changes: u64,
     worktree: String,
     database: String,
     config: ProjectConfig,
@@ -166,6 +168,7 @@ impl PreparedProving {
             passed: true,
             explanation: None,
             failure: None,
+            superseded: false,
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
@@ -503,6 +506,7 @@ impl Engine {
             // A rerun on a stopped card is the founder's call to try again: start the count over.
             if record.stopped.take().is_some() {
                 record.retries_used = 0;
+                next.return_counts.remove(&card);
             }
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -518,6 +522,7 @@ impl Engine {
         Ok(PreparedProving {
             card,
             run: number,
+            changes: self.state.work_changes.get(&card).copied().unwrap_or(0),
             worktree,
             database: database_name(card),
             config,
@@ -633,6 +638,15 @@ impl Engine {
         run.at = now;
         let mut events = vec![];
         let mut next = self.state.clone();
+        // Whatever it found was found on something else: it cannot count as a pass.
+        let changed = next.work_changes.get(&card).copied().unwrap_or(0) != prepared.changes;
+        if changed {
+            run.superseded = true;
+            if run.passed {
+                run.passed = false;
+                run.explanation = Some("The card's work changed while Proving ran, so this pass does not count. Fix: run Proving again.".into());
+            }
+        }
         let back_to = next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)).map(|d| d.phase.to_string());
         let back_name = back_to.clone().unwrap_or_else(|| "the build phase".into());
 
@@ -694,6 +708,10 @@ impl Engine {
         let mut lines: Vec<(TimelineKind, String)> = vec![];
         let mut card_status = Status::Idle;
         let mut sent_back = false;
+        let at_limit = next.cards.iter().find(|c| c.id == card).and_then(|c| {
+            let back = next.back_dest(c)?;
+            self.return_limit_refusal(&next, c, &back, retries)
+        });
         {
             let record = next.proving.entry(card).or_default();
             record.runs.push(run.clone());
@@ -713,7 +731,9 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
-                if report.nothing_to_run {
+                if changed {
+                    record.feedback = None;
+                } else if report.nothing_to_run {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
                         "Stopped without a retry: {why} Fix: add a [[checks]] entry to factory.toml, then run Proving again."
@@ -743,6 +763,12 @@ impl Engine {
                     let stopped = format!(
                         "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run Proving again. If this card is meant to fix that Check, move it back to {back_name}."
                     );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if let Some(limit) = at_limit.filter(|_| record.retries_used < retries) {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!("{limit} Last failure: {why}");
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
@@ -778,6 +804,9 @@ impl Engine {
         let from = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
         let back = if sent_back { next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)) } else { None };
         if let Some(back) = &back {
+            if let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() {
+                next.count_return(&c, back);
+            }
             next.put_card(card, back);
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -795,15 +824,17 @@ impl Engine {
 
         if run.passed {
             next.orchestrator.restarts.remove(&card);
+            next.unchecked.remove(&card);
         }
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
             // Where the project file does not let the Orchestrator open the pull request, a pass
             // ends here: the card waits as ready to send to review, and that is the founder's call.
             let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
-                let to = next.next_dest(c);
-                to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval)
+                next.next_dest(c).is_some_and(|to| {
+                    to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval)
+                })
             });
-            // A next phase that is not a gate is the Orchestrator's to move on (advance_card).
+            // A next phase that is not a gate is the Orchestrator's to move on (take_path).
             if run.passed && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
                 let open = unproved_criteria(&next, card);
                 let text = if open.is_empty() {
@@ -820,6 +851,9 @@ impl Engine {
                 self.record(&mut next, card, TimelineKind::Decision, text);
             }
             self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
+        }
+        if run.passed {
+            events.extend(self.leave_finished_phase(&mut next, card));
         }
         // The original record of the run, next to its logs. Best effort: the board state is
         // the source for the card page.
@@ -871,10 +905,18 @@ impl Engine {
         }
         let from = found.as_ref().map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
         let found = found.expect("the card was found above");
-        let to = next.next_dest(&found);
-        let enters_review = next.flow_of(&found).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval);
-        if !enters_review {
+        // With a choice of paths, sending to review is the founder picking the one to the approval.
+        let Some(to) = next.review_dest(&found) else {
             return Err(EngineError::Invalid(format!("card #{card} is not in the phase before an approval, so there is nothing to send to review")));
+        };
+        if let Some(reason) = self.unchecked_refusal(next, &found, &to) {
+            self.record(
+                next,
+                card,
+                TimelineKind::MoveRefused { from: from.clone(), to: to.phase.clone(), by: Mover::Founder, reason: reason.clone() },
+                reason.clone(),
+            );
+            return Ok(vec![Event::MoveRefused { card, from, to: to.phase, reason }]);
         }
         let unproved = unproved_criteria(next, card);
         if !unproved.is_empty() && !approve_unproved {
@@ -902,6 +944,7 @@ impl Engine {
         record.approved_unproved = unproved;
         record.retries_used = 0;
         record.stopped = None;
+        next.return_counts.remove(&card);
         next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;

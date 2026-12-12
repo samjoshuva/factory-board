@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::workflow::{self, StepType, Workflow};
-use crate::{BoardState, Card, Engine, Phase};
+use crate::{BoardState, Card, Engine, Phase, TimelineKind};
 
 /// The version of the saved board. 0 (no field) is a board saved before placements existed; 1
 /// kept the phase in a fixed list of seven; 2 holds the phase's name and whether the card waits.
@@ -176,46 +176,196 @@ impl BoardState {
     /// or the first phase when the Workflow has no plan phase.
     pub(crate) fn after_plan_dest(&self, card: &Card) -> Dest {
         match self.flow_of(card) {
+            // A plan phase that declares where it leads is followed; with a choice to make the
+            // card waits in it, planned, for the choice.
+            Some(flow) if flow.plan_phase().is_some_and(|p| !p.paths.is_empty()) => {
+                let mut paths = flow.paths_from(0).into_iter().filter(|p| p.kind == workflow::PathKind::Next);
+                match (paths.next(), paths.next()) {
+                    (Some(only), None) if only.when.is_none() => self.path_dest(card, flow, 0, only),
+                    _ => Self::dest_at(flow, 0, true),
+                }
+            }
             Some(flow) if flow.plan_phase().is_some() => match flow.phases.get(1) {
                 Some(p) if p.step != StepType::Deliver => Self::dest_at(flow, 1, true),
                 _ => Dest::done(),
             },
-            _ => self.first_dest(card),
+            _ => self.next_dest(card).unwrap_or_else(|| self.first_dest(card)),
         }
     }
 
-    /// The phase after the card's own: Done after the last, and in place of a delivery, which
-    /// the board does itself.
-    pub(crate) fn next_dest(&self, card: &Card) -> Dest {
+    /// The Inbox's paths, as the places they put a card: queued at the start of an agent phase.
+    fn inbox_dests(&self, card: &Card) -> Vec<(Dest, Option<String>)> {
+        let Some(flow) = self.flow_of(card) else { return vec![(Dest::done(), None)] };
+        flow.inbox_paths()
+            .into_iter()
+            .map(|p| match p.to {
+                workflow::PathTo::Done | workflow::PathTo::Finished => (Dest::done(), p.when),
+                workflow::PathTo::Phase(at) => (Self::dest_at(flow, at, true), p.when),
+            })
+            .collect()
+    }
+
+    /// What a card entering `to` from the Inbox lacks, when the board must not send it there by
+    /// itself: a build past the plan phase with a plan that is not approved, or with neither a plan
+    /// nor acceptance criteria to stand for one; checks with nothing built to check.
+    pub(crate) fn entry_need(&self, card: &Card, to: &Dest) -> Option<&'static str> {
+        if !card.phase.is_inbox() {
+            return None;
+        }
+        let flow = self.flow_of(card)?;
+        let at = flow.index_of(to.phase.as_str())?;
+        match flow.phases[at].step {
+            StepType::Agent if flow.plan_phase().is_some() && !flow.is_plan(at) => {
+                let body = self.github.issues.get(&card.id).map(|m| m.body.as_str()).unwrap_or_default();
+                match self.plans.get(&card.id).map(|p| p.state) {
+                    Some(crate::PlanState::Approved) => None,
+                    Some(crate::PlanState::Proposed) => Some("its plan still waits for your approval"),
+                    Some(crate::PlanState::Denied) => Some("you sent its plan back"),
+                    None if crate::engine::parse_criteria(body).is_empty() => Some("it has no plan and no acceptance criteria"),
+                    None => None,
+                }
+            }
+            StepType::Checks if !self.runs.get(&card.id).is_some_and(|r| r.worktree.is_some()) => {
+                Some("nothing has been built for the checks to run on")
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the card has been in the phase called `name`, by its timeline.
+    fn has_visited(&self, card: &Card, name: &str) -> bool {
+        card.phase == name
+            || self.timelines.get(&card.id).is_some_and(|t| {
+                t.iter().any(|e| matches!(&e.kind, TimelineKind::Moved { from, to, .. } if *from == name || *to == name))
+            })
+    }
+
+    /// Whether going from the phase at `from` to the one at `at` is going forward. In a plain
+    /// line that is file order. In a Workflow that declares paths, back means a phase the card has
+    /// already been in, wherever the file writes it.
+    fn is_forward(&self, card: &Card, flow: &Workflow, from: usize, at: usize) -> bool {
+        if flow.declares_paths() {
+            !self.has_visited(card, &flow.phases[at].name)
+        } else {
+            at > from
+        }
+    }
+
+    /// Whether going from the card's phase to `dest` is coming back: into a phase it has been in
+    /// that the file writes no later than the one it leaves. Going on again through later phases
+    /// after a return is not, and every loop has at least one move that is.
+    fn is_return(&self, card: &Card, dest: &Dest) -> bool {
+        let (Some(flow), Some(from)) = (self.flow_of(card), self.index_of(card)) else { return false };
+        let Some(at) = flow.index_of(dest.phase.as_str()) else { return false };
+        // Starting a waiting card in its own phase moves it nowhere.
+        at <= from && !(at == from && card.waiting) && self.has_visited(card, dest.phase.as_str())
+    }
+
+    /// Count the card's move to `dest` when it is a return. Call before the card moves.
+    pub(crate) fn count_return(&mut self, card: &Card, dest: &Dest) {
+        if self.is_return(card, dest) {
+            *self.return_counts.entry(card.id).or_default().entry(dest.phase.to_string()).or_default() += 1;
+        }
+    }
+
+    /// Where a path out of a card's phase puts it: queued when it enters an agent phase going
+    /// forward, started when it comes back. A failure's way is always back.
+    fn path_dest(&self, card: &Card, flow: &Workflow, from: usize, path: workflow::Path) -> Dest {
+        match path.to {
+            workflow::PathTo::Done | workflow::PathTo::Finished => Dest::done(),
+            workflow::PathTo::Phase(at) => {
+                Self::dest_at(flow, at, path.kind == workflow::PathKind::Next && self.is_forward(card, flow, from, at))
+            }
+        }
+    }
+
+    /// The paths out of the card's phase, as the places they put it.
+    pub(crate) fn path_dests(&self, card: &Card) -> Vec<(workflow::PathKind, Dest)> {
         if card.phase.is_inbox() {
-            return self.first_dest(card);
+            return self.inbox_dests(card).into_iter().map(|(d, _)| (workflow::PathKind::Next, d)).collect();
         }
-        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return Dest::done() };
-        match flow.phases.get(at + 1) {
-            Some(p) if p.step != StepType::Deliver => Self::dest_at(flow, at + 1, true),
-            _ => Dest::done(),
+        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
+        flow.paths_from(at).into_iter().map(|p| (p.kind, self.path_dest(card, flow, at, p))).collect()
+    }
+
+    fn path_dest_of(&self, card: &Card, kind: workflow::PathKind) -> Option<Dest> {
+        self.path_dests(card).into_iter().find(|(k, _)| *k == kind).map(|(_, d)| d)
+    }
+
+    /// Where the card may go forward from its phase, in the order of the file, each with its
+    /// condition.
+    pub(crate) fn next_paths(&self, card: &Card) -> Vec<(Dest, Option<String>)> {
+        if card.phase.is_inbox() {
+            return self.inbox_dests(card);
         }
+        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
+        flow.paths_from(at)
+            .into_iter()
+            .filter(|p| p.kind == workflow::PathKind::Next)
+            .map(|p| {
+                let when = p.when.clone();
+                (self.path_dest(card, flow, at, p), when)
+            })
+            .collect()
+    }
+
+    /// Whether where the card goes next takes judgment: its phase has several destinations, or a
+    /// condition on the only one.
+    pub(crate) fn has_choice(&self, card: &Card) -> bool {
+        let paths = self.next_paths(card);
+        paths.len() > 1 || paths.iter().any(|(_, when)| when.is_some())
+    }
+
+    /// The phase after the card's own: Done after the last, and in place of a delivery, which
+    /// the board does itself. None when there is a choice to make: the board never makes it.
+    pub(crate) fn next_dest(&self, card: &Card) -> Option<Dest> {
+        if self.has_choice(card) {
+            return None;
+        }
+        Some(self.path_dest_of(card, workflow::PathKind::Next).unwrap_or_else(Dest::done))
+    }
+
+    /// Whether a path out of the card's phase ends it with nothing delivered.
+    pub(crate) fn may_finish(&self, card: &Card) -> bool {
+        let Some(flow) = self.flow_of(card) else { return false };
+        let paths = if card.phase.is_inbox() {
+            flow.inbox_paths()
+        } else {
+            self.index_of(card).map(|at| flow.paths_from(at)).unwrap_or_default()
+        };
+        paths.iter().any(|p| p.to == workflow::PathTo::Finished)
+    }
+
+    /// The approval a path out of the card's phase enters, if one does.
+    pub(crate) fn review_dest(&self, card: &Card) -> Option<Dest> {
+        let flow = self.flow_of(card)?;
+        let approval = |d: &Dest| flow.phase(d.phase.as_str()).is_some_and(|p| p.step == StepType::Approval);
+        self.next_paths(card).into_iter().map(|(d, _)| d).find(approval)
+    }
+
+    /// The destinations in words, with their conditions.
+    pub(crate) fn choice_words(&self, card: &Card) -> String {
+        let words: Vec<String> = self
+            .next_paths(card)
+            .into_iter()
+            .map(|(d, when)| match when {
+                Some(when) => format!("{} (when {when})", d.phase),
+                None => d.phase.to_string(),
+            })
+            .collect();
+        words.join(", or ")
     }
 
     /// Where a failed check sends the card: the phase named in `on_fail`, else the nearest agent
     /// phase before it.
     pub(crate) fn back_dest(&self, card: &Card) -> Option<Dest> {
-        let (flow, at) = (self.flow_of(card)?, self.index_of(card)?);
-        let named = flow.phases[at].on_fail.as_ref().and_then(|f| flow.index_of(&f.back_to));
-        let target = named.or_else(|| self.last_agent_before(flow, at))?;
-        Some(Self::dest_at(flow, target, false))
+        self.path_dest_of(card, workflow::PathKind::Fail)
     }
 
-    /// Where changes requested on a pull request send the card: the nearest agent phase before
-    /// the approval it is in.
+    /// Where changes requested on a pull request send the card: the way back from the approval it
+    /// is in.
     pub(crate) fn rework_dest(&self, card: &Card) -> Option<Dest> {
-        let (flow, at) = (self.flow_of(card)?, self.index_of(card)?);
-        let target = self.last_agent_before(flow, at)?;
-        Some(Self::dest_at(flow, target, false))
-    }
-
-    fn last_agent_before(&self, flow: &Workflow, at: usize) -> Option<usize> {
-        (0..at).rev().find(|i| flow.phases[*i].step == StepType::Agent && !flow.is_plan(*i))
+        self.back_dest(card)
     }
 
     /// Where a move to the phase called `to` puts the card, or none if the Workflow has no such
@@ -232,7 +382,7 @@ impl BoardState {
         if flow.phases[at].step == StepType::Deliver {
             return Some(Dest::done());
         }
-        let forward = self.index_of(card).map_or(!card.phase.is_done(), |from| at > from);
+        let forward = self.index_of(card).map_or(!card.phase.is_done(), |from| self.is_forward(card, flow, from, at));
         Some(Self::dest_at(flow, at, forward))
     }
 
@@ -245,8 +395,71 @@ impl BoardState {
         card.waiting = false;
     }
 
+    /// An agent is to work on the card in the phase called `phase`: when that work has to pass
+    /// the checks, earlier passes no longer count.
+    pub(crate) fn note_agent_work(&mut self, card: crate::CardId, phase: &str) {
+        let needs = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)).is_some_and(|f| {
+            f.index_of(phase).is_some_and(|at| f.phases[at].step == StepType::Agent && f.checks_apply_after(at))
+        });
+        if needs {
+            self.unchecked.insert(card);
+        }
+    }
+
+    /// An agent has run on the card. A run can be resumed while the card sits in a later phase,
+    /// and still changes the work there. No earlier Proving run has seen it.
+    pub(crate) fn note_agent_run(&mut self, card: crate::CardId) {
+        let Some(c) = self.cards.iter().find(|c| c.id == card) else { return };
+        let Some(flow) = self.flow_of(c) else { return };
+        let here = flow.phase(c.phase.as_str()).filter(|p| p.step == StepType::Agent);
+        if let Some(phase) = here.or_else(|| flow.build_phase()).map(|p| p.name.clone()) {
+            self.note_agent_work(card, &phase);
+        }
+        self.supersede_proving(card);
+    }
+
+    /// The card is taking on `new` in place of `old` (none: nothing it was held to is kept or
+    /// can be trusted, as for a card back in the Inbox). Unless `new` has the same phases in the
+    /// same order, checking the same things along the same paths, the checks already passed may
+    /// not cover the work an agent has done, so they have to pass again.
+    pub(crate) fn hold_to_version(&mut self, card: crate::CardId, old: Option<&Workflow>, new: &Workflow) {
+        // What decides whether passed checks cover the work: the phases, their order, what the
+        // checks phases run and the paths between them. Not wording, such as prompts.
+        fn shape(flow: &Workflow) -> impl PartialEq + '_ {
+            let phases: Vec<_> = flow
+                .phases
+                .iter()
+                .map(|p| {
+                    let ways: Vec<&str> = p.paths.iter().map(|path| path.to.as_str()).collect();
+                    let back = p.on_fail.as_ref().map(|f| f.back_to.as_str());
+                    let checks = (p.project_checks, &p.checklist, &p.commands, p.judge_criteria);
+                    (&p.name, p.step, checks, ways, &p.approved, &p.changes, back)
+                })
+                .collect();
+            let inbox: Vec<&str> = flow.inbox.iter().map(|path| path.to.as_str()).collect();
+            (phases, inbox)
+        }
+        let differs = old.is_none_or(|old| shape(old) != shape(new));
+        let applies = new.checks_phase().is_some()
+            && new.phases.iter().enumerate().any(|(at, p)| p.step == StepType::Agent && new.checks_apply_after(at));
+        if !differs || !applies || !self.runs.contains_key(&card) {
+            return;
+        }
+        self.unchecked.insert(card);
+        self.supersede_proving(card);
+    }
+
+    /// No Proving run so far counts for the card's work as it now stands.
+    fn supersede_proving(&mut self, card: crate::CardId) {
+        *self.work_changes.entry(card).or_default() += 1;
+        for run in self.proving.get_mut(&card).into_iter().flat_map(|p| p.runs.iter_mut()) {
+            run.superseded = true;
+        }
+    }
+
     /// Put the card at `dest`, joining the queue when it waits. Status is the caller's.
     pub(crate) fn put_card(&mut self, card: crate::CardId, dest: &Dest) {
+        self.note_agent_work(card, dest.phase.as_str());
         if dest.waiting {
             self.join_waiting(card);
         }
@@ -443,6 +656,143 @@ impl Engine {
         BoardState::dest_at(new, at, card.waiting)
     }
 
+    /// Why the card is not moved to `dest`: that would bring it back to the phase once more than
+    /// its limit, the phase's `max_returns` or else `retries`.
+    pub(crate) fn return_limit_refusal(&self, state: &BoardState, card: &Card, dest: &Dest, retries: u32) -> Option<String> {
+        if !state.is_return(card, dest) {
+            return None;
+        }
+        let limit = state.flow_of(card).and_then(|f| f.phase(dest.phase.as_str())).and_then(|p| p.max_returns).unwrap_or(retries);
+        let count = state.return_counts.get(&card.id).and_then(|c| c.get(dest.phase.as_str())).copied().unwrap_or(0);
+        (count >= limit).then(|| {
+            format!(
+                "Stopped: this card has come back to {to} {count} time(s) and the limit is {limit}, so it was not sent from {from} to {to} again. Fix: decide where it goes and move it there, which starts the count over.",
+                to = dest.phase,
+                from = card.phase
+            )
+        })
+    }
+
+    /// The project's retry limit, the limit on returns for a phase that states none.
+    pub(crate) fn project_retries(&self, state: &BoardState) -> u32 {
+        let repo = self.project_folder.as_deref().or(state.orchestrator.repo.as_deref()).unwrap_or("");
+        self.project_config(repo).map(|c| c.limits.retries).unwrap_or_else(|_| crate::config::default_retries())
+    }
+
+    /// Stop the card for the founder when moving it to `dest` would pass its limit on returns.
+    /// Returns the explanation, which is also on its timeline.
+    pub(crate) fn stop_at_return_limit(&self, next: &mut BoardState, card: &Card, dest: &Dest) -> Option<String> {
+        let retries = self.project_retries(next);
+        let reason = self.return_limit_refusal(next, card, dest, retries)?;
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card.id) {
+            c.status = crate::Status::NeedsYou;
+        }
+        self.record(next, card.id, TimelineKind::Decision, reason.clone());
+        Some(reason)
+    }
+
+    /// The card's work in its phase is done. With one unconditional destination declared, the
+    /// board follows it, where an agent may. With a choice, the Orchestrator makes it; when it is
+    /// off, or the phase asks for a person, the card waits for the founder to pick.
+    pub(crate) fn leave_finished_phase(&self, next: &mut BoardState, card: crate::CardId) -> Vec<crate::Event> {
+        let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else { return vec![] };
+        if self.hold_for_question(next, card) {
+            return vec![];
+        }
+        let stage = next.stage_of(&c);
+        if next.has_choice(&c) {
+            if next.orchestrator.enabled && !(stage == Stage::Build && next.leaves_waiting(&c)) {
+                let news = format!("Card #{card} is done in {} and has a choice of paths: read_card, then take_path, or ask_founder if none fits.", c.phase);
+                self.wake_for(next, news, false);
+            } else {
+                self.wait_for_pick(next, &c);
+            }
+            return vec![];
+        }
+        let declared = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| !p.paths.is_empty());
+        let Some(to) = next.next_dest(&c).filter(|_| declared && c.status == crate::Status::Idle) else { return vec![] };
+        let to_checks = next.flow_of(&c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == StepType::Checks);
+        // A build leaves for its checks by running them (`prepare_follow_up`).
+        if (stage == Stage::Build && to_checks) || self.agent_refusal(next, &c, &to).is_some() {
+            return vec![];
+        }
+        if self.stop_at_return_limit(next, &c, &to).is_some() {
+            return vec![];
+        }
+        next.count_return(&c, &to);
+        next.put_card(card, &to);
+        // Back into a phase it has built in: the finished run is not work done there again.
+        let again = next.cards.iter().any(|c| c.id == card && next.stage_of(c) == Stage::Build);
+        if let Some(run) = next.runs.get_mut(&card).filter(|_| again) {
+            run.rework = true;
+        }
+        let (from, to) = (c.phase.clone(), to.phase);
+        self.record(
+            next,
+            card,
+            TimelineKind::Moved { from: from.clone(), to: to.clone(), by: crate::Mover::Agent },
+            format!("Moved from {from} to {to}: the only path out of {from}"),
+        );
+        let news = if again { " It needs new work there: resume_worker." } else { "" };
+        self.wake_for(next, format!("Card #{card} moved on to {to}.{news}"), false);
+        vec![crate::Event::CardMoved { card, from, to, by: crate::Mover::Agent }]
+    }
+
+    /// A card in the Inbox has just become a Ticket: send it on by the Inbox's one unconditional
+    /// path. With a choice, or without what the phase needs, it stays for the Orchestrator to
+    /// route, or for the founder when that is off. True when it left the Inbox.
+    pub(crate) fn enter_from_inbox(&self, next: &mut BoardState, card: crate::CardId) -> bool {
+        let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else { return false };
+        if let Some(dest) = next.next_dest(&c).filter(|to| next.entry_need(&c, to).is_none()) {
+            self.stand_as_written(next, card, &dest);
+            next.put_card(card, &dest);
+            return true;
+        }
+        if next.orchestrator.enabled {
+            let news = format!("Card #{card} is a Ticket in the Inbox waiting to be routed: read_card, then take_path, or ask_founder if none fits.");
+            self.wake_for(next, news, false);
+        } else {
+            self.wait_for_pick(next, &c);
+        }
+        false
+    }
+
+    /// A Ticket leaving the Inbox past the plan phase, by a Workflow that says its Inbox may:
+    /// its acceptance criteria stand in for a plan, recorded as such so a Worker can start. Call
+    /// before the card moves. Nothing is recorded when it lacks them or already has a plan.
+    pub(crate) fn stand_as_written(&self, next: &mut BoardState, card: crate::CardId, to: &Dest) {
+        let Some(c) = next.cards.iter().find(|c| c.id == card) else { return };
+        let Some(flow) = next.flow_of(c).filter(|f| !f.inbox.is_empty() && f.plan_phase().is_some()) else { return };
+        let builds = flow.index_of(to.phase.as_str()).is_some_and(|at| !flow.is_plan(at) && flow.phases[at].step == StepType::Agent);
+        if !builds || !c.phase.is_inbox() || c.kind != crate::CardKind::Ticket || next.plans.contains_key(&card) || next.entry_need(c, to).is_some() {
+            return;
+        }
+        next.plans.insert(
+            card,
+            crate::Plan {
+                summary: String::new(),
+                proof_kinds: vec![crate::ProofKind::None],
+                criteria: vec![],
+                split: vec![],
+                pr_group: vec![card],
+                state: crate::PlanState::Approved,
+                notes: vec![],
+                approved_at: Some(self.ports.clock.now_unix()),
+            },
+        );
+        let text = format!("No plan: the Inbox of its Workflow leads to {}, so the Ticket is built as written.", to.phase);
+        self.record(next, card, TimelineKind::Decision, text);
+    }
+
+    /// Stop a card with a choice of paths for the founder, saying what the choice is.
+    pub(crate) fn wait_for_pick(&self, next: &mut BoardState, card: &Card) {
+        let text = format!("{} can lead to {}. Pick where this goes: move it there.", card.phase, next.choice_words(card));
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card.id) {
+            c.status = crate::Status::NeedsYou;
+        }
+        self.record(next, card.id, TimelineKind::Decision, text);
+    }
+
     /// Apply `UseCurrentWorkflow`: move a started card to the current version of its Workflow.
     pub(crate) fn use_current_workflow(
         &self,
@@ -478,6 +828,7 @@ impl Engine {
             return Err(EngineError::Invalid(format!("card #{card} already follows the current version of {name}.")));
         }
         let dest = Self::landing(&found, &pinned, &current);
+        next.hold_to_version(card, Some(&pinned), &current);
         if let Some(p) = next.placements.get_mut(&card) {
             p.pinned = Some(current);
             p.pinned_skills = current_skills;
@@ -485,6 +836,7 @@ impl Engine {
             p.pinned_instructions = current_instructions;
         }
         next.put_card(card, &dest);
+        next.return_counts.remove(&card);
         let (from, to) = (found.phase.clone(), dest.phase.clone());
         self.record(
             next,
@@ -533,6 +885,8 @@ impl Engine {
         let live: std::collections::BTreeSet<_> = state.cards.iter().map(|c| c.id).collect();
         state.placements.retain(|id, _| live.contains(id));
         let mut placed = std::collections::BTreeMap::new();
+        // Cards with no version kept that holds: back in the Inbox, or the one kept fails the floor.
+        let mut taken_on: Vec<(crate::CardId, Workflow)> = vec![];
         for card in &state.cards {
             let kept = state.placements.get(&card.id).map(|p| p.workflow.clone());
             let workflow = match kept {
@@ -552,6 +906,10 @@ impl Engine {
                 .filter(|p| p.workflow == workflow)
                 .filter(|p| p.pinned.as_ref().is_some_and(|w| workflow::holds_floor(&workflow, w)));
             let (pinned, pinned_skills, skills_read, pinned_instructions) = if card.phase.is_inbox() {
+                // Held to the current version already, so a move out is judged by it.
+                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.workflows.get(&workflow)) {
+                    taken_on.push((card.id, new.clone()));
+                }
                 (None, Default::default(), false, None)
             } else if let Some(p) = kept {
                 (
@@ -561,7 +919,10 @@ impl Engine {
                     p.pinned_instructions.clone().or_else(|| state.workflow_instructions.get(&workflow).cloned()),
                 )
             } else {
-                // First time out of the Inbox: take the current version, skills included.
+                // Out of the Inbox: take the current version, skills included.
+                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.workflows.get(&workflow)) {
+                    taken_on.push((card.id, new.clone()));
+                }
                 (
                     state.workflows.get(&workflow).cloned(),
                     state.workflow_skills.get(&workflow).cloned().unwrap_or_default(),
@@ -581,6 +942,9 @@ impl Engine {
             );
         }
         state.placements = placed;
+        for (card, new) in taken_on {
+            state.hold_to_version(card, None, &new);
+        }
     }
 
     /// Bring a board saved before version 2 up to date: the fixed phase names become the

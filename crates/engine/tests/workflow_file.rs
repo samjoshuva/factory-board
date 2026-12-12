@@ -1,6 +1,6 @@
 //! The workflow file: what a team may write, and what is refused.
 
-use factory_board_engine::workflow::{not_runnable, parse, StepType, DEFAULT_WORKFLOW};
+use factory_board_engine::workflow::{not_runnable, parse, PathKind, PathTo, StepType, DEFAULT_WORKFLOW};
 
 /// A workflow for work with no repo: an article, from brief to published.
 const ARTICLE: &str = r#"
@@ -70,4 +70,29 @@ fn mistakes_are_named() {
     assert!(refused("name = \"Draft\"", "name = \"Research\"").contains("two phases"));
     assert!(refused("commands = [\"wc -w draft.md\"]\nchecklist = \"style.md\"\n", "").contains("nothing to check"));
     assert!(refused("default = \"article\"", "default = \"blog\"").contains("not a workflow"));
+}
+
+/// Every route out of a phase is a path to another phase or to Done, read from today's file: the
+/// next phase, and for the way back, `on_fail` or else the nearest agent phase before.
+#[test]
+fn paths_are_derived_from_the_phases_of_todays_file() {
+    let file = parse(DEFAULT_WORKFLOW).unwrap();
+    let flow = &file.workflows[&file.default];
+    let names: Vec<&str> = flow.phases.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Planning", "Building", "Proving", "Review", "Merge"]);
+
+    let at = |name: &str| flow.index_of(name).unwrap();
+    let path = |kind, to| factory_board_engine::workflow::Path { kind, to, when: None };
+
+    assert_eq!(flow.paths_from(at("Planning")), vec![path(PathKind::Next, PathTo::Phase(1))]);
+    assert_eq!(flow.paths_from(at("Building")), vec![path(PathKind::Next, PathTo::Phase(2))]);
+    assert_eq!(
+        flow.paths_from(at("Proving")),
+        vec![path(PathKind::Next, PathTo::Phase(3)), path(PathKind::Fail, PathTo::Phase(1))]
+    );
+    // The delivery is the board's own act: the path out of Review ends at Done.
+    assert_eq!(
+        flow.paths_from(at("Review")),
+        vec![path(PathKind::Next, PathTo::Done), path(PathKind::Fail, PathTo::Phase(1))]
+    );
 }
