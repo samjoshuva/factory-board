@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::ports::{AgentMessage, RunOutcome};
+use factory_board_engine::fakes::{Attempt, FakeAgentRunner, Fakes, ScriptedRun};
+use factory_board_engine::ports::{AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult};
 use factory_board_engine::review::parse_review;
 use factory_board_engine::workflow::DEFAULT_WORKFLOW;
 use factory_board_engine::{
@@ -317,7 +317,12 @@ fn a_missing_broken_or_unfinished_answer_is_never_a_pass() {
         ("pass with findings", done(Ok(ReviewAnswer { result: ReviewResult::Pass, findings: vec![finding] }))),
         ("fail with none", done(Ok(ReviewAnswer { result: ReviewResult::Fail, findings: vec![] }))),
         ("run failed", answered(vec![AgentMessage::Review(Ok(pass.clone()))], RunOutcome::Failed { reason: "not signed in".into() })),
-        ("cost cap", answered(vec![AgentMessage::Review(Ok(pass))], RunOutcome::HitCostCap)),
+        ("cost cap", answered(vec![AgentMessage::Review(Ok(pass.clone()))], RunOutcome::HitCostCap)),
+        ("turn cap", answered(vec![], RunOutcome::HitTurnCap)),
+        ("stopped", answered(vec![AgentMessage::Review(Ok(pass))], RunOutcome::Stopped)),
+        ("no where", done(parsed(r#"{"result": "fail", "findings": [{"tried": "x", "happened": "y"}]}"#))),
+        ("no tried", done(parsed(r#"{"result": "fail", "findings": [{"where": "a.rs:1", "happened": "y"}]}"#))),
+        ("no happened", done(parsed(r#"{"result": "fail", "findings": [{"where": "a.rs:1", "tried": "x"}]}"#))),
     ];
     for (name, answer) in cases {
         let fakes = Fakes::new();
@@ -330,11 +335,27 @@ fn a_missing_broken_or_unfinished_answer_is_never_a_pass() {
         let run = last_run(&engine);
         assert!(!run.passed, "{name}");
         assert_eq!(run.failure, Some(FailureClass::Environment), "{name}");
-        assert_eq!(run.review.unwrap().status, ReviewStatus::NoVerdict, "{name}");
-        assert_eq!(page(&engine).proving.unwrap().retries_used, 0, "{name}");
-        assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::NeedsYou), "{name}");
+        assert_stopped(&engine, &run, name);
         assert!(refused_for_checks(&mut engine), "{name}");
     }
+}
+
+/// The reviewer's answer as the real runner would read it from this block.
+fn parsed(json: &str) -> Result<ReviewAnswer, String> {
+    parse_review(&format!("```factory-review\n{json}\n```")).unwrap()
+}
+
+/// Stopped for the founder with a plain reason and the fix, and no retry spent.
+fn assert_stopped(engine: &Engine, run: &ProvingRun, name: &str) {
+    assert!(!run.passed, "{name}");
+    assert_eq!(run.failure, Some(FailureClass::Environment), "{name}");
+    let review = run.review.as_ref().unwrap();
+    assert_eq!(review.status, ReviewStatus::NoVerdict, "{name}");
+    assert!(review.reason.starts_with("The reviewer") && review.reason.contains(" Fix: "), "{name}: {}", review.reason);
+    let stopped = page(engine).proving.unwrap().stopped.unwrap();
+    assert!(stopped.contains(&review.reason), "{name}: {stopped}");
+    assert_eq!(page(engine).proving.unwrap().retries_used, 0, "{name}");
+    assert_eq!(card_at(engine), (Phase::new("Proving"), Status::NeedsYou), "{name}");
 }
 
 #[test]
@@ -346,8 +367,73 @@ fn an_empty_change_is_never_a_pass() {
 
     prove(&mut engine);
 
-    assert!(!last_run(&engine).passed);
-    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::NoVerdict);
+    assert_stopped(&engine, &last_run(&engine), "empty change");
+}
+
+/// An agent runner that cannot start the reviewer, and runs everything else as scripted.
+struct NoReviewer(Arc<FakeAgentRunner>);
+impl AgentRunner for NoReviewer {
+    fn run(&self, request: &RunRequest, sink: &mut dyn FnMut(AgentMessage) -> bool) -> Result<RunResult, EngineError> {
+        if request.prompt.starts_with("Review the change") {
+            return Err(EngineError::Environment("claude was not found".into()));
+        }
+        self.0.run(request, sink)
+    }
+    fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
+        self.0.gate_canary(request)
+    }
+    fn agents(&self) -> Vec<AgentInfo> {
+        self.0.agents()
+    }
+    fn agent_status(&self, agent: &str) -> AgentStatus {
+        self.0.agent_status(agent)
+    }
+}
+
+#[test]
+fn a_reviewer_that_cannot_start_stops_the_card() {
+    let fakes = Fakes::new();
+    drop(built(&fakes));
+    let mut ports = fakes.ports(200);
+    ports.agent = Arc::new(NoReviewer(fakes.agent.clone()));
+    let mut engine = Engine::new(ports).unwrap();
+    engine.register_proof_runner(Arc::new(Shots));
+    shows(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert_stopped(&engine, &run, "cannot start");
+    assert!(run.review.unwrap().reason.contains("claude was not found"));
+    assert!(!engine.state().ledger.iter().any(|e| e.kind == LedgerKind::Review), "no session, no spend");
+    assert!(refused_for_checks(&mut engine));
+}
+
+#[test]
+fn the_orchestrator_cannot_retry_a_stopped_review_and_reads_why() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    script(&fakes, ScriptedRun::attempting("review", vec![]));
+    prove(&mut engine);
+    let stopped = page(&engine).proving.unwrap().stopped.unwrap();
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    let before = requests(&fakes);
+
+    let call = |tool: &str| Attempt::board(tool, serde_json::json!({ "card": 7, "feedback": "Try again." }));
+    let read = Attempt::board("read_stuck", serde_json::json!({}));
+    script(&fakes, ScriptedRun::attempting("orch", vec![call("run_proving"), call("resume_worker"), call("open_pull_request"), read]));
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+
+    let replies = fakes.agent.replies();
+    let [run_proving, resume_worker, _, stuck] = &replies[..] else { panic!("{replies:#?}") };
+    for reply in [run_proving, resume_worker] {
+        assert!(reply.is_error && reply.text.contains(&stopped), "{}", reply.text);
+    }
+    let reason = "The reviewer finished without a factory-review block. Fix: ";
+    assert!(!stuck.is_error && stuck.text.contains(reason), "{}", stuck.text);
+    assert_eq!(requests(&fakes), before + 1, "only the Orchestrator's own turn");
+    assert_eq!(page(&engine).proving.unwrap().runs.len(), 1);
 }
 
 #[test]
