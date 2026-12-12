@@ -49,6 +49,9 @@ pub struct Engine {
     connected: bool,
     /// Cards already announced as needing the founder (see `recovery.rs`).
     pub(crate) notified: std::collections::BTreeSet<CardId>,
+    /// Cards whose pull request is being pushed right now, with no engine held: no run may start
+    /// on them until it is recorded.
+    pub(crate) sending_pr: std::collections::BTreeSet<CardId>,
     auth: Arc<crate::auth::GithubAuthService>,
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
@@ -72,7 +75,7 @@ impl Engine {
             state.github.client_id.clone(),
         ));
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None, workers: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None, workers: Default::default(), sending_pr: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();

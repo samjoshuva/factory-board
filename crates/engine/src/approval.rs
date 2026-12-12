@@ -105,6 +105,11 @@ impl Engine {
         self.not_checked_refusal(state, card)
     }
 
+    /// [`Engine::not_checked_refusal`] for the first of these tickets that has one.
+    pub(crate) fn not_checked_any(&self, state: &BoardState, tickets: &[crate::CardId]) -> Option<String> {
+        state.cards.iter().filter(|c| tickets.contains(&c.id)).find_map(|c| self.not_checked_refusal(state, c))
+    }
+
     /// Why the card's work may not go towards delivery: the Workflow has a checks phase and they
     /// have not passed since an agent last worked on it. A test Card delivers nothing, so there
     /// is nothing to protect.

@@ -573,3 +573,47 @@ fn checks_inherit_only_listed_variables_and_run_sandboxed_unless_named() {
     assert_eq!(of("cargo build").expect("sandboxed").domains, ["index.crates.io"]);
     assert!(of("docker build .").is_none());
 }
+
+/// The Orchestrator's `open_pull_request` for card #7, asked for and not yet started.
+fn asked_to_send(fakes: &Fakes, engine: &mut Engine) -> Vec<factory_board_engine::WorkerStart> {
+    orch(fakes, vec![call("open_pull_request", 7)]);
+    let turn = engine.prepare_turn("/repo").unwrap();
+    let report = turn.execute(&mut |_| {}, &mut |command| engine.dispatch(command).unwrap_or_default());
+    engine.finish_turn(report).unwrap();
+    engine.take_workers()
+}
+
+#[test]
+fn a_run_resumed_after_the_pull_request_was_asked_for_stops_it_being_sent() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    delivered(&fakes, &mut engine, vec![read_board()]);
+    let starts = asked_to_send(&fakes, &mut engine);
+    engine.prepare_run(7, "/repo", None, true).unwrap();
+
+    let prepared = engine.prepare_worker(&starts[0]).unwrap();
+    let report = prepared.execute(&mut |_| {});
+    engine.finish_work(&prepared, report).unwrap();
+
+    assert!(fakes.github.pull_requests().is_empty());
+    assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
+}
+
+#[test]
+fn no_run_starts_while_the_pull_request_is_being_sent() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 7);
+    let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
+    delivered(&fakes, &mut engine, vec![read_board()]);
+    let starts = asked_to_send(&fakes, &mut engine);
+    let prepared = engine.prepare_worker(&starts[0]).unwrap();
+    let report = prepared.execute(&mut |_| {});
+
+    let refused = engine.prepare_run(7, "/repo", None, true).map(|_| ()).expect_err("a run started").to_string();
+
+    assert!(refused.contains("pull request"), "{refused}");
+    engine.finish_work(&prepared, report).unwrap();
+    assert_eq!(at(&engine, 7).0, Phase::new("Review"));
+    engine.prepare_run(7, "/repo", None, true).unwrap();
+}

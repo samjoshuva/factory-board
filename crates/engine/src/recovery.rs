@@ -52,7 +52,7 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
                 return stopped;
             }
             let passed = record.and_then(|p| p.runs.last()).is_some_and(|r| {
-                r.passed && r.checks.iter().all(|c| c.status == ResultStatus::Passed)
+                r.passed && !r.superseded && r.checks.iter().all(|c| c.status == ResultStatus::Passed)
             });
             let open = crate::proving::unproved_criteria(state, id);
             if passed && open.is_empty() {

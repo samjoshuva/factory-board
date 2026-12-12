@@ -44,6 +44,8 @@ Only a checks phase (on a failure) and an approval (on changes asked for) have a
 
 The founder is held to the second rule too: a Card an agent has worked on since the checks last passed cannot be moved into the approval that leads to delivery, nor delivered from any approval (by a move, a merge or a save to a folder). A person's override that passes a Proving run counts as the checks passing, unless an agent has run on the Card since that run.
 
+Agent work counts from the moment its run starts, so a run the app loses counts too; restoring a kept version of a Card's folder counts the same way. A version a Card takes on brings its checks to the work already done: moving to a newer version that asks for more, or taking the current one again after the Inbox, means the checks have to pass again. The Orchestrator does not send a pull request for unchecked work, and no run starts while one is being sent.
+
 A Workflow that declares no path may still put an agent phase after its checks, as it could before; that work goes to the person who approves. Applying the checks rule to it would have refused files that run today.
 
 In a Workflow that declares paths, going back means going to a phase the Card has already been in, not to one written earlier. Columns stay in file order. The diagram, which has no Card, marks a path back when every route to where it starts has been through where it ends. A Card that goes back into an agent phase by any path needs new work there before it moves on.

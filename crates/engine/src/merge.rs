@@ -103,10 +103,8 @@ impl Engine {
     ) -> Result<Vec<Event>, EngineError> {
         let pr = Self::open_review(next, review)?;
         Self::require_in_review(next, &pr.tickets)?;
-        for card in next.cards.iter().filter(|c| pr.tickets.contains(&c.id)) {
-            if let Some(reason) = self.not_checked_refusal(next, card) {
-                return Err(EngineError::Invalid(reason));
-            }
+        if let Some(reason) = self.not_checked_any(next, &pr.tickets) {
+            return Err(EngineError::Invalid(reason));
         }
         let unapproved: Vec<String> = {
             let approved = next.merge_approvals.get(&review);

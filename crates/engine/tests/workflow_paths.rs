@@ -515,3 +515,92 @@ fn an_agent_does_not_finish_a_card_past_a_pull_request_still_open() {
     assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { .. })), "{events:?}");
     assert_eq!(here(&engine), "Building");
 }
+
+// Agent work counts from the moment its run starts, however the run ends.
+
+/// The app is closed while a resumed run is going, and opened again.
+fn closed_during_a_resumed_run(fakes: &Fakes, mut engine: Engine) -> Engine {
+    engine.prepare_run(7, "/repo", None, true).unwrap();
+    drop(engine);
+    Engine::new(fakes.ports(200)).unwrap()
+}
+
+#[test]
+fn a_run_cut_off_by_a_restart_has_to_pass_the_checks_before_delivery() {
+    let (fakes, mut engine) = card_in("Building", true, DEFAULT_WORKFLOW);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+    moved(&mut engine, "Review");
+    let mut engine = closed_during_a_resumed_run(&fakes, engine);
+
+    let events = moved(&mut engine, "Done");
+
+    assert!(refused_for_checks(&events), "{events:?}");
+}
+
+#[test]
+fn an_override_after_a_run_cut_off_by_a_restart_does_not_count_as_the_checks_passing() {
+    let workflow = DEFAULT_WORKFLOW.replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
+    let (fakes, mut engine) = card_in("Building", true, &workflow);
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    moved(&mut engine, "Proving");
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: false, reason: "not there".into() }])],
+        outcome: RunOutcome::Completed,
+        attempts: vec![],
+    });
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+    if here(&engine) != "Proving" {
+        moved(&mut engine, "Proving");
+    }
+    let mut engine = closed_during_a_resumed_run(&fakes, engine);
+
+    engine.dispatch(Command::OverrideChecklist { card: 7, run: 1, item: 1, note: "It is in the help.".into() }).unwrap();
+
+    let events = moved(&mut engine, "Review");
+    assert!(refused_for_checks(&events), "{events:?}");
+}
+
+// The floor of the version a card takes on applies to the work it already has.
+
+/// The built-in Workflow before anyone added checks to it.
+fn without_checks() -> String {
+    DEFAULT_WORKFLOW.replace(
+        "[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\non_fail = { back_to = \"Building\" }\n\n",
+        "",
+    )
+}
+
+/// Card #7 built under `without_checks`, then the file gains its checks.
+fn built_before_the_checks() -> (Fakes, Engine) {
+    let (fakes, mut engine) = card_in("Building", true, &without_checks());
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    (fakes, engine)
+}
+
+#[test]
+fn moving_a_card_to_a_newer_version_with_checks_holds_its_work_to_them() {
+    let (fakes, mut engine) = built_before_the_checks();
+    moved(&mut engine, "Review");
+    fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    engine.dispatch(Command::UseCurrentWorkflow { card: 7 }).unwrap();
+    assert_eq!(here(&engine), "Review");
+
+    let events = moved(&mut engine, "Done");
+
+    assert!(refused_for_checks(&events), "{events:?}");
+}
+
+#[test]
+fn a_card_that_takes_the_current_version_again_from_the_inbox_is_held_to_its_checks() {
+    let (fakes, mut engine) = built_before_the_checks();
+    moved(&mut engine, "Inbox");
+    fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+
+    let events = moved(&mut engine, "Review");
+
+    assert!(refused_for_checks(&events), "{events:?}");
+}
