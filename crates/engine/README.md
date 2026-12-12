@@ -129,6 +129,8 @@ migration of a board saved before part 1 (`placement::legacy_phase`: `planning`,
 per phase by the card's own phase names, so a team's names appear as they wrote them; `avg_inbox_to_shipped_secs`
 means Inbox to Done. Tests: `tests/activity.rs` (`activity_follows_a_teams_own_phase_names`), `tests/placement.rs`.
 
+Routes between phases are paths (`workflow::Path`, `PathKind::Next` and `PathKind::Fail`, to `PathTo::Phase(index)` or `PathTo::Done`): `Workflow::paths_from(at)` derives them from the file today, and `placement.rs` (`path_dests`, `next_dest`, `back_dest`), holds and agent moves read only that list. Tests: `tests/workflow_file.rs`.
+
 `Card.phase` is the name of one of its Workflow's phases ("Inbox" and "Done" are reserved and the Workflow may not
 use them); `Card.waiting` means queued at the start of an agent phase (it replaces Ready; order in
 `BoardState.waiting_order`). What a card may do follows the phase's step type and position, not its name: `Stage`
