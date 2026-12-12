@@ -780,12 +780,17 @@ with `proof_readable`): Read, Glob, Grep and LS refuse anything else, so no sear
 and memory under the agent's home, another Card's worktree or the board's own data. A direct read of `~/.claude` was
 already refused for every run.
 
-A pass in one checks phase does not stand for another's review. `BoardState.reviews` holds, by card and phase name,
-the reviewing phases the card owes: those every route from the last agent phase to delivery goes through, and those it
-has been reviewed in and can still reach. A run in that phase that passes, or an override of its review, clears it;
-any agent work (and taking on a version with different checks) makes it owed again. While one is owed the card is
-refused wherever unchecked work is (moves to the approval before delivery and to Done, merge, save to a folder, the
-Orchestrator's pull request), naming the phase. `ProvingRun.phase` records where each run was.
+A pass in one checks phase does not stand for another's review. `BoardState.reviews` holds the cards whose work
+needs a review before delivery, each with its reviewing phases by name (true: cleared since the last agent work;
+false: owed). A card needs one once an agent has worked on it and some reviewing phase is on every route to delivery,
+or every route enters one of several (`Workflow::reviews_after`, followed from the agent phase and from the Inbox);
+later work needs one again. Delivery asks for no owed phase and at least one cleared one. Owed are the phases every
+route goes through, and any whose review failed or never finished: that mark stays until that phase passes or its
+review is overridden, wherever the card moves. A passed review is forgotten on the next agent work, so rework may
+take another branch. So a Workflow with an agent phase after its only review, and checks after that, needs the card
+moved back to the review before delivery. While a review is wanting the card is refused wherever unchecked work is
+(moves to the approval before delivery and to Done, merge, save to a folder, the Orchestrator's pull request), naming
+the phase or phases to move it to. `ProvingRun.phase` records where each run was.
 
 The reviewer is skipped when the judge or the checklist fails, so overriding that failure cannot pass the run. In a
 reviewing phase the next Proving run therefore keeps the founder's criterion and checklist overrides (`judge::Kept`):

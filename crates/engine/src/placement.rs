@@ -411,37 +411,45 @@ impl BoardState {
     }
 
     /// The card's work changed in the agent phase called `phase`: no review of it counts any
-    /// more. Still owed are the reviewing phases every route from there to delivery goes through,
-    /// and those the card has been reviewed in that it can still reach.
+    /// more. A review that failed or never ran stays owed, wherever the card has got to.
     fn owe_reviews(&mut self, card: crate::CardId, flow: &Workflow, phase: &str) {
         let Some(at) = flow.index_of(phase) else { return };
-        let (reachable, required) = flow.reviews_after(at);
+        let (required, some) = flow.reviews_after(at);
+        // Once a card has needed a review, later work on it needs one too.
+        if !some && required.is_empty() && !self.reviews.contains_key(&card) {
+            return;
+        }
         let marks = self.reviews.entry(card).or_default();
-        marks.retain(|name, _| reachable.contains(name));
+        marks.retain(|_, cleared| !*cleared);
         marks.extend(required.into_iter().map(|name| (name, false)));
-        marks.values_mut().for_each(|cleared| *cleared = false);
-        if marks.is_empty() {
-            self.reviews.remove(&card);
-        }
     }
 
-    /// A review in the phase called `phase` cleared the card's work, where one is kept track of.
+    /// A review in the phase called `phase` cleared the card's work, where the card needs one.
     pub(crate) fn clear_review(&mut self, card: crate::CardId, phase: &str) {
-        if let Some(cleared) = self.reviews.get_mut(&card).and_then(|marks| marks.get_mut(phase)) {
-            *cleared = true;
+        let reviews = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)?.phase(phase)).is_some_and(|p| p.reviews());
+        if let Some(marks) = self.reviews.get_mut(&card).filter(|_| reviews) {
+            marks.insert(phase.to_string(), true);
         }
     }
 
-    /// The first reviewing phase of the card's Workflow that still has to clear its work.
-    pub(crate) fn owed_review(&self, card: &Card) -> Option<&str> {
-        let marks = self.reviews.get(&card.id)?;
-        let owed = |p: &&crate::workflow::WorkflowPhase| p.reviews() && marks.get(&p.name) == Some(&false);
-        self.flow_of(card)?.phases.iter().find(owed).map(|p| p.name.as_str())
+    /// The reviewing phases, any of which the card still has to get through: the first whose
+    /// review failed or is owed; else, when nothing has reviewed the work as it is, all of them.
+    pub(crate) fn owed_reviews(&self, card: &Card) -> Vec<&str> {
+        let (Some(marks), Some(flow)) = (self.reviews.get(&card.id), self.flow_of(card)) else { return vec![] };
+        let reviewing: Vec<&str> = flow.phases.iter().filter(|p| p.reviews()).map(|p| p.name.as_str()).collect();
+        if let Some(owed) = reviewing.iter().find(|name| marks.get(**name) == Some(&false)) {
+            return vec![owed];
+        }
+        if reviewing.iter().any(|name| marks.get(*name) == Some(&true)) {
+            return vec![];
+        }
+        reviewing
     }
 
-    /// Whether the card sits in a reviewing phase that has not cleared its work.
+    /// Whether the card sits in a reviewing phase it still has to get through.
     pub(crate) fn owes_review_here(&self, card: &Card) -> bool {
-        self.reviews.get(&card.id).and_then(|marks| marks.get(card.phase.as_str())) == Some(&false)
+        let failed_here = self.reviews.get(&card.id).and_then(|marks| marks.get(card.phase.as_str())) == Some(&false);
+        failed_here || self.owed_reviews(card).contains(&card.phase.as_str())
     }
 
     /// An agent has run on the card. A run can be resumed while the card sits in a later phase,

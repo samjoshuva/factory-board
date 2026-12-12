@@ -200,9 +200,10 @@ pub struct BoardState {
     /// founder may not move one into the approval before delivery.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unchecked: std::collections::BTreeSet<CardId>,
-    /// The reviewing checks phases each card has to get through, or has started a review in:
-    /// by phase name, true once a review there has cleared the card's work since an agent last
-    /// worked on it. A pass in any other phase changes nothing here.
+    /// The cards whose work needs a review before delivery, with their reviewing checks phases
+    /// by name: true when a review there has cleared the work since an agent last worked on the
+    /// card, false when it is owed (it failed, never finished, or every route goes through it).
+    /// Delivery needs no false and at least one true. A pass in any other phase changes nothing.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub reviews: std::collections::BTreeMap<CardId, std::collections::BTreeMap<String, bool>>,
     /// How often each card's work, or what it is held to, has changed. A Proving run that sees
