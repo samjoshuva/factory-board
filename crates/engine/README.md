@@ -706,8 +706,8 @@ Workflow version it is pinned to.
 
 An answer about a criterion Proof did not claim is ignored. The judge is skipped, and the timeline says so, when an
 earlier step failed or no criterion has evidence. `OverrideCriterion { card, run, criterion, note }` (a person; no
-agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden;
-the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
+agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden
+(with a reviewer, the next run does; see below); the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
 `update_pull_request` are refused while a judged run leaves a criterion unproved.
 
 ### Reviewer (`review.rs`)
@@ -750,8 +750,22 @@ A reviewer that cannot start, errors or gives no usable answer stops the card as
 a "Fix: ..." sentence, the Orchestrator's `run_proving` and `resume_worker` are refused with it, and `read_stuck` shows it.
 
 A review that failed or never ran leaves the card in `BoardState.unchecked`. That is set when the run starts, so a
-restart in the middle holds too, and it takes back an earlier pass. No override of a check item or a criterion passes a
-run whose review is not `off` or `passed` (`Review::clears`, asked by `settle_override`). Tests: `tests/reviewer.rs`.
+restart in the middle holds too, and it takes back an earlier pass. While the card is unchecked the Orchestrator's
+`open_pull_request` and `update_pull_request` are refused. No override of a check item or a criterion passes a run
+whose review did not clear it (`Review::clears`, asked by `settle_override`).
+
+`OverrideReview { card, run, note }` (a person; note required; no agent or Orchestrator tool) overrides a failed review.
+It keeps the findings, records the note in `Review.overridden` and on the timeline, passes a run with nothing else
+failing and records the criteria that run would have proved (`Review.held`). It is refused while the card is running,
+for a run that is superseded or not the latest, when the card is not in its checks phase (a failed run sends it back:
+move it there first), and when the reviewer gave no verdict, including a run failed by the end-to-end suite alone
+(`Review.no_answer`). The next Proving run reviews afresh.
+
+The reviewer is skipped when the judge or the checklist fails, so overriding that failure cannot pass the run. In a
+reviewing phase the next Proving run therefore keeps the founder's criterion and checklist overrides (`judge::Kept`):
+those of runs that are not superseded, for the criterion with the same number and words or the checklist item with the
+same words. A kept rejection no longer fails the run, so it reaches the reviewer, which must still clear it. Any agent
+run on the card drops them. Tests: `tests/reviewer.rs`.
 
 Spend: the reviewer's cost is `LedgerKind::Review`, counted like the judge's, and it may spend only what the judge and
 scorer of the same run left of the cap.

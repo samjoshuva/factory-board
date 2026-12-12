@@ -1547,7 +1547,7 @@ export function createMock() {
         found.checklist.some((c) => c.status === "failed" && !c.overridden) ||
         found.failure === "environment" ||
         // Overriding anything else never stands in for the reviewer.
-        (found.review != null && found.review.status !== "off" && found.review.status !== "passed");
+        (found.review != null && found.review.status !== "off" && found.review.status !== "passed" && !found.review.overridden);
       if (!otherFailure && !found.passed && found.verdicts.every((v) => v.verdict !== "does_not_show" || v.overridden)) {
         found.passed = true;
         found.explanation = null;
@@ -1568,6 +1568,45 @@ export function createMock() {
             if (r.card.status === "needs_you") r.card.status = "idle";
           }
         }
+      }
+      return delay(undefined);
+    },
+    overrideReview: async (card, run, note) => {
+      const r = get(card);
+      const found = r.proving?.runs.find((x) => x.number === run);
+      const review = found?.review;
+      if (!note.trim()) throw new Error("An override needs a note saying why.");
+      if (r.card.status === "running") throw new Error(`Card #${card} is running. Fix: wait for the run to end.`);
+      if (!found || !review || review.status !== "failed") throw new Error(`The review of run ${run} did not fail, so there is nothing to override.`);
+      if (review.overridden) throw new Error(`The review of run ${run} is already overridden.`);
+      if (review.no_answer) throw new Error(`The reviewer gave no verdict on run ${run}, so nobody has read this work. Fix: run Proving again.`);
+      if (found.superseded) throw new Error(`The card's work has changed since run ${run}. Fix: run Proving again.`);
+      if (r.proving?.runs[r.proving.runs.length - 1] !== found) throw new Error(`Run ${run} is not the latest Proving run.`);
+      if (r.card.phase !== nm("proving")) throw new Error(`Card #${card} is not in ${nm("proving")}. Fix: move it there, then override.`);
+      review.overridden = { note: note.trim(), at: nowSec() };
+      log(r, { type: "proof_recorded" }, `You overrode the failed review of run ${run}: ${note.trim()}`);
+      const otherFailure =
+        found.checks.some((c) => c.status === "failed") ||
+        found.proofs.some((p) => p.status === "failed") ||
+        found.checklist.some((c) => c.status === "failed" && !c.overridden) ||
+        found.verdicts.some((v) => v.verdict === "does_not_show" && !v.overridden);
+      if (!otherFailure) {
+        found.passed = true;
+        found.explanation = null;
+        found.failure = null;
+        for (const [number, link] of review.held ?? []) {
+          const c = r.criteria.find((x) => x.number === number);
+          if (c) {
+            c.state = "proved";
+            c.evidence = link;
+          }
+        }
+        if (r.proving.stopped) {
+          r.proving.stopped = null;
+          r.proving.retries_used = 0;
+          if (r.card.status === "needs_you") r.card.status = "idle";
+        }
+        log(r, { type: "proving_passed" }, `Proving run ${run} passed with your override`);
       }
       return delay(undefined);
     },

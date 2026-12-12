@@ -354,6 +354,9 @@ pub enum Verdict {
 pub struct CriterionJudgement {
     /// The criterion's number on the card, from 1.
     pub number: u32,
+    /// The criterion's words as they were judged (set by the board, not the agent).
+    #[serde(default)]
+    pub criterion: String,
     pub verdict: Verdict,
     pub reason: String,
     /// The evidence link Proof claimed for it (set by the board, not the agent).
@@ -418,13 +421,29 @@ pub struct Review {
     /// when no command is configured. `None` when the reviewer was not started.
     #[serde(default)]
     pub e2e: Option<CheckResult>,
+    /// A person's override of a failed review. The findings stay as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overridden: Option<ChecklistOverride>,
+    /// The review failed on the end-to-end suite alone: the reviewer gave no verdict, so nobody
+    /// read the work and there is nothing a person may override.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_answer: bool,
+    /// Criteria this run would have proved, with their evidence, had the review not failed. An
+    /// override of the review records them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<(u32, String)>,
 }
 
 impl Review {
-    /// Whether this leaves the run free to pass: the reviewer was not asked for, or it ran and
-    /// found nothing. Everything that can turn a failed run into a passed one asks this.
+    /// Whether this leaves the run free to pass: the reviewer was not asked for, it ran and
+    /// found nothing, or a person overrode what it found. Everything that can turn a failed run
+    /// into a passed one asks this.
     pub fn clears(&self) -> bool {
-        matches!(self.status, ReviewStatus::Off | ReviewStatus::Passed)
+        match self.status {
+            ReviewStatus::Off | ReviewStatus::Passed => true,
+            ReviewStatus::Failed => self.overridden.is_some() && !self.no_answer,
+            ReviewStatus::Skipped | ReviewStatus::NoVerdict => false,
+        }
     }
 }
 
@@ -1460,6 +1479,11 @@ pub enum Command {
     /// overridden passes and the criteria judged `shows` are proved. Only a person can: no agent
     /// or Orchestrator tool does this.
     OverrideCriterion { card: CardId, run: u32, criterion: u32, note: String },
+    /// A person overrides the failed review of a Proving run, with a note (required). The findings
+    /// are kept and the override recorded; a run with nothing else failing passes. Only the latest
+    /// run, not superseded, with the card in its checks phase and not running. Only a person can:
+    /// no agent or Orchestrator tool does this, and the next Proving run reviews afresh.
+    OverrideReview { card: CardId, run: u32, note: String },
     /// A person approves the commands of one phase as they stand in `workflow.toml`. Refused when
     /// the file no longer lists exactly these, so what is approved is what was shown. Until then
     /// the board runs none of them.

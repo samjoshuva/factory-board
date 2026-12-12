@@ -10,9 +10,10 @@
 
 use std::sync::Arc;
 
+use crate::placement::Stage;
 use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest};
 use crate::{
-    BoardState, CardId, ChecklistOverride, CriterionJudgement, CriterionProgress, CriterionState, Engine, EngineError, Event,
+    BoardState, CardId, ChecklistOverride, ChecklistResult, CriterionJudgement, CriterionProgress, CriterionState, Engine, EngineError, Event,
     ProvingRun, ResultStatus, ReviewStatus, Status, TimelineKind, Verdict,
 };
 
@@ -152,7 +153,8 @@ what you saw.\n\n{list}End with one fenced block exactly like this, one entry pe
                     Some(v) => (v.verdict, v.reason.clone()),
                     None => (Verdict::CannotTell, "The criteria judge gave no verdict on this criterion.".to_string()),
                 };
-                CriterionJudgement { number: *number, verdict, reason, evidence: Some(link.clone()), overridden: None }
+                let criterion = number.checked_sub(1).and_then(|i| self.criteria.get(i as usize)).cloned().unwrap_or_default();
+                CriterionJudgement { number: *number, criterion, verdict, reason, evidence: Some(link.clone()), overridden: None }
             })
             .collect();
         Judged { verdicts, failure, notes, cost_usd, turns }
@@ -163,10 +165,60 @@ what you saw.\n\n{list}End with one fenced block exactly like this, one entry pe
 pub(crate) fn rejection_text(verdicts: &[CriterionJudgement]) -> Option<String> {
     let rejected: Vec<String> = verdicts
         .iter()
-        .filter(|v| v.verdict == Verdict::DoesNotShow)
+        .filter(|v| v.verdict == Verdict::DoesNotShow && v.overridden.is_none())
         .map(|v| format!("criterion {}: {}", v.number, v.reason))
         .collect();
     (!rejected.is_empty()).then(|| format!("The criteria judge says the evidence does not show {}", rejected.join("; ")))
+}
+
+/// What a person has already overridden on the card's work as it stands: overrides of runs no agent
+/// has worked since. A later run keeps them, so that it can reach the reviewer. The reviewer's own
+/// override is never kept.
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// By criterion number and its words.
+    criteria: Vec<(u32, String, ChecklistOverride)>,
+    /// By the item's words.
+    checklist: Vec<(String, ChecklistOverride)>,
+}
+
+impl Kept {
+    pub(crate) fn of(state: &BoardState, card: CardId) -> Kept {
+        let mut kept = Kept::default();
+        // Latest first, so the latest note on a thing is the one found.
+        for run in state.proving.get(&card).into_iter().flat_map(|p| p.runs.iter().rev()).filter(|r| !r.superseded) {
+            let criteria = run.verdicts.iter().filter_map(|v| Some((v.number, v.criterion.clone(), v.overridden.clone()?)));
+            kept.criteria.extend(criteria);
+            let items = run.checklist.iter().filter_map(|c| Some((c.item.clone(), c.overridden.clone()?)));
+            kept.checklist.extend(items);
+        }
+        kept
+    }
+
+    /// Mark the rejections a person has already overridden, saying which in the lines returned.
+    pub(crate) fn on_verdicts(&self, verdicts: &mut [CriterionJudgement]) -> Vec<String> {
+        let mut lines = vec![];
+        for v in verdicts.iter_mut().filter(|v| v.verdict == Verdict::DoesNotShow) {
+            let found = self.criteria.iter().find(|(n, words, _)| *n == v.number && *words == v.criterion);
+            if let Some((_, _, o)) = found {
+                lines.push(format!("Your override of criterion {} still stands: {}", v.number, o.note));
+                v.overridden = Some(o.clone());
+            }
+        }
+        lines
+    }
+
+    /// The same for failed checklist items.
+    pub(crate) fn on_checklist(&self, results: &mut [ChecklistResult]) -> Vec<String> {
+        let mut lines = vec![];
+        for c in results.iter_mut().filter(|c| c.status == ResultStatus::Failed) {
+            if let Some((_, o)) = self.checklist.iter().find(|(item, _)| *item == c.item) {
+                lines.push(format!("Your override of checklist item {} \"{}\" still stands: {}", c.number, c.item, o.note));
+                c.overridden = Some(o.clone());
+            }
+        }
+        lines
+    }
 }
 
 /// Whether nothing but the reviewer still holds this run back.
@@ -183,8 +235,9 @@ fn settled_but_for_review(run: &ProvingRun) -> bool {
 pub(crate) fn unread_by_reviewer(state: &BoardState, card: CardId, run: u32) -> Option<String> {
     let found = state.proving.get(&card)?.runs.iter().find(|r| r.number == run)?;
     let skipped = found.review.as_ref().is_some_and(|r| r.status == ReviewStatus::Skipped);
-    (skipped && settled_but_for_review(found))
-        .then(|| format!("Run {run} still does not pass: the reviewer has not read this work. Fix: run Proving again."))
+    (skipped && settled_but_for_review(found)).then(|| {
+        format!("Run {run} still does not pass: the reviewer has not read this work. Fix: run Proving again. Your override is kept until an agent works on the card, so that run reaches the reviewer.")
+    })
 }
 
 /// After a person overrides a failed item or a rejected criterion of `run`: when nothing else
@@ -202,8 +255,10 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
     found.passed = true;
     found.explanation = None;
     found.failure = None;
-    let shown: Vec<(u32, String)> =
+    let mut shown: Vec<(u32, String)> =
         found.verdicts.iter().filter(|v| v.verdict == Verdict::Shows).filter_map(|v| Some((v.number, v.evidence.clone()?))).collect();
+    // What the run proved before the review failed it.
+    shown.extend(found.review.iter().flat_map(|r| r.held.clone()));
     // A run older than the agent's latest work says nothing about that work.
     let latest = record.runs.last().is_some_and(|r| r.number == run && !r.superseded);
     // An override that passes the latest run counts as the checks passing, while the card is
@@ -213,6 +268,10 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
         next.unchecked.remove(&card);
     }
     let Some(record) = next.proving.get_mut(&card) else { return false };
+    // The failure the person accepted is not handed to the next build.
+    if latest && in_checks {
+        record.feedback = None;
+    }
     if latest && record.stopped.take().is_some() {
         record.retries_used = 0;
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -270,16 +329,78 @@ impl Engine {
         }
         entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
 
+        let text = format!("You overrode the criteria judge's rejection of criterion {criterion} in run {run}: {note}");
+        Ok(self.finish_override(next, card, run, text))
+    }
+
+    /// A person overrides the failed review of a Proving run, with a note. The findings are kept.
+    /// It takes the latest run only, while its work is still what is there and the card waits in
+    /// its checks phase, so an override always counts or is refused.
+    pub(crate) fn override_review(
+        &self,
+        next: &mut BoardState,
+        card: CardId,
+        run: u32,
+        note: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        let invalid = |m: String| EngineError::Invalid(m);
+        let note = note.trim();
+        if note.is_empty() {
+            return Err(invalid("an override needs a note saying why. Fix: write one line.".into()));
+        }
+        let at = self.ports.clock.now_unix();
+        let found = next.cards.iter().find(|c| c.id == card).ok_or_else(|| invalid(format!("card #{card} is not on the board")))?;
+        if found.status == Status::Running {
+            return Err(invalid(format!("card #{card} is running. Fix: wait for the run to end.")));
+        }
+        let in_checks = next.stage_of(found) == Stage::Prove;
+        let checks = next.flow_of(found).and_then(|f| f.checks_phase()).map(|p| p.name.clone()).unwrap_or_default();
+        let record = next.proving.get_mut(&card).ok_or_else(|| invalid(format!("card #{card} has no Proving run")))?;
+        let latest = record.runs.last().map(|r| r.number);
+        let entry = record
+            .runs
+            .iter_mut()
+            .find(|r| r.number == run)
+            .ok_or_else(|| invalid(format!("card #{card} has no Proving run {run}")))?;
+        let superseded = entry.superseded;
+        let review = entry
+            .review
+            .as_mut()
+            .filter(|r| r.status == ReviewStatus::Failed)
+            .ok_or_else(|| invalid(format!("the review of run {run} did not fail, so there is nothing to override")))?;
+        if review.overridden.is_some() {
+            return Err(invalid(format!("the review of run {run} is already overridden")));
+        }
+        if review.no_answer {
+            return Err(invalid(format!("the reviewer gave no verdict on run {run}, so nobody has read this work. Fix: run Proving again.")));
+        }
+        if superseded {
+            return Err(invalid(format!("the card's work has changed since run {run}, so its review says nothing about it. Fix: run Proving again.")));
+        }
+        if latest != Some(run) {
+            return Err(invalid(format!("run {run} is not the latest Proving run. Fix: override the latest one, or run Proving again.")));
+        }
+        if !in_checks {
+            return Err(invalid(format!("card #{card} is not in {checks}, so the override would not count. Fix: move it to {checks}, then override.")));
+        }
+        review.overridden = Some(ChecklistOverride { note: note.to_string(), at });
+
+        Ok(self.finish_override(next, card, run, format!("You overrode the failed review of run {run}: {note}")))
+    }
+
+    /// What every override ends with: settle the run, record what was done, and, when that made
+    /// the card's checks pass, leave the phase as a passing run would.
+    pub(crate) fn finish_override(&self, next: &mut BoardState, card: CardId, run: u32, text: String) -> Vec<Event> {
         let passed = settle_override(next, card, run);
-        self.record(
-            next,
-            card,
-            TimelineKind::ProofRecorded,
-            format!("You overrode the criteria judge's rejection of criterion {criterion} in run {run}: {note}"),
-        );
+        self.record(next, card, TimelineKind::ProofRecorded, text);
         if let Some(held) = unread_by_reviewer(next, card, run) {
             self.record(next, card, TimelineKind::ProofRecorded, held);
         }
-        Ok(if passed { self.leave_finished_phase(next, card) } else { vec![] })
+        if !passed {
+            return vec![];
+        }
+        // The Orchestrator reads this to know the current build has passed.
+        self.record(next, card, TimelineKind::ProvingPassed, format!("Proving run {run} passed with your override"));
+        self.leave_finished_phase(next, card)
     }
 }

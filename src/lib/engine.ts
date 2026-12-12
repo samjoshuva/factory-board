@@ -532,6 +532,8 @@ export type CriterionVerdict = "shows" | "does_not_show" | "cannot_tell";
 /** The criteria judge's verdict on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
 export interface CriterionJudgement {
   number: number;
+  /** The criterion's words as judged; absent or empty for runs saved before they were kept. */
+  criterion?: string;
   verdict: CriterionVerdict;
   /** One sentence naming what was seen. */
   reason: string;
@@ -557,6 +559,12 @@ export interface Review {
   findings: ReviewFinding[];
   /** The board's own run of the end-to-end suite; skipped when none is configured. Absent when the reviewer was not started. */
   e2e?: CheckResult | null;
+  /** A person's override of a failed review. The findings stay. */
+  overridden?: ChecklistOverride | null;
+  /** The suite failed and the reviewer gave no verdict: nobody read the work, so it cannot be overridden. */
+  no_answer?: boolean;
+  /** Criteria (number, evidence link) the run would have proved had the review not failed. */
+  held?: [number, string][];
 }
 
 export interface ProvingRun {
@@ -952,6 +960,9 @@ const tauriEngine = {
   /** A person's override of a `does_not_show` verdict, with a note. The engine refuses it from an agent or the Orchestrator. */
   overrideCriterion: (card: number, run: number, criterion: number, note: string) =>
     invoke("dispatch", { command: { type: "override_criterion", card, run, criterion, note } }),
+  /** A person's override of a failed review, with a note. Only the latest run, with the card in its checks phase and not running. */
+  overrideReview: (card: number, run: number, note: string) =>
+    invoke("dispatch", { command: { type: "override_review", card, run, note } }),
   overrideChecklist: (card: number, run: number, item: number, note: string) =>
     invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
