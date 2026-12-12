@@ -196,6 +196,18 @@ pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_bo
     engine.lock().skills(folder.trim()).map_err(|e| e.to_string())
 }
 
+/// The skills installed on this machine that can be copied into the Project. Reads only.
+#[tauri::command(async)]
+pub fn installed_skills(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::InstalledSkill> {
+    engine.lock().installed_skills(folder.trim())
+}
+
+/// The workflow text with one phase's old-style skill moved over to the Project's skills. Writes nothing.
+#[tauri::command(async)]
+pub fn move_skill_over_text(engine: State<AppEngine>, folder: String, text: String, workflow: String, phase: usize) -> Result<String, String> {
+    engine.lock().move_skill_over_text(folder.trim(), &text, &workflow, phase)
+}
+
 /// Open a skill's folder in the machine's file manager or default editor. The engine names the
 /// folder, so only a skill folder of the project can be opened.
 #[tauri::command(async)]

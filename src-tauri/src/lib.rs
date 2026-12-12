@@ -18,6 +18,7 @@ mod local_repos;
 mod oauth_http;
 mod orchestrator;
 mod proof_folder;
+mod installed_skills;
 mod repo_files;
 mod schedules;
 mod sync;
@@ -79,6 +80,7 @@ pub fn run() {
             app.manage(gh);
             app.manage(Arc::new(clone::CloneJob::default()));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
+            ports.installed = Arc::new(installed_skills::FsInstalledSkills::new());
             ports.clock = Arc::new(SystemClock);
             let runner = Arc::new(ClaudeRunner::default());
             ports.agent = runner.clone();
@@ -157,6 +159,8 @@ pub fn run() {
             commands::project::add_workflow_from_template,
             commands::project::command_approvals,
             commands::project::skills,
+            commands::project::installed_skills,
+            commands::project::move_skill_over_text,
             commands::project::open_skill_folder,
             commands::project::secrets,
             commands::project::export_workflow,

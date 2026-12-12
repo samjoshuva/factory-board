@@ -19,6 +19,7 @@ mod workflow_share;
 mod phase_proof;
 mod secrets;
 mod skills;
+mod skills_installed;
 mod placement;
 mod plans;
 pub mod pr;
@@ -64,6 +65,7 @@ pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use secrets::{Secret, SecretStatus};
 pub use skills::{PinnedSkill, Skill, SkillTexts};
+pub use skills_installed::{InstalledSkill, LegacySkill, LegacySkillState};
 pub use workflow_share::{ImportLabelConflict, ImportPhase, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
