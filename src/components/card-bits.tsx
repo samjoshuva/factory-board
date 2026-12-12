@@ -60,12 +60,22 @@ export function KindChip({ kind, className }: { kind: CardKind; className?: stri
   );
 }
 
+/** The dot for running work: a ring keeps growing outward from it. */
+export function RunningDot() {
+  return (
+    <span className="relative flex size-2 shrink-0" aria-hidden>
+      <span className="absolute inset-0 rounded-full border-2 border-status-info motion-safe:animate-ping" />
+      <span className="size-2 rounded-full bg-status-info" />
+    </span>
+  );
+}
+
 /** A status dot that always carries its text label. */
 export function StatusDot({ status, className }: { status: Status; className?: string }) {
   const s = STATUS_META[status];
   return (
     <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs", s.text, className)}>
-      <span className={cn("size-2 rounded-full", s.dot, status === "running" && "motion-safe:animate-pulse")} aria-hidden />
+      {status === "running" ? <RunningDot /> : <span className={cn("size-2 rounded-full", s.dot)} aria-hidden />}
       {s.label}
     </span>
   );

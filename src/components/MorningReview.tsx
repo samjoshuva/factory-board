@@ -9,7 +9,7 @@ import { Activity } from "lucide-react";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { QuestionsBand } from "@/components/QuestionsPanel";
 import { CaptureBox } from "@/components/CaptureBox";
-import { ErrorState } from "@/components/card-bits";
+import { ErrorState, RunningDot } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
 import { ImportHint } from "@/components/SyncRow";
 import { useActions } from "@/lib/actions";
@@ -104,7 +104,7 @@ export function MorningReview() {
                   onClick={() => jump(band)}
                   className="h-auto min-h-6 gap-1.5 p-0 align-baseline text-sm font-normal text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
                 >
-                  <span className={cn("size-2 rounded-full", band.dot)} aria-hidden />
+                  {band.key === "running" ? <RunningDot /> : <span className={cn("size-2 rounded-full", band.dot)} aria-hidden />}
                   {band.clause(n)}
                 </Button>
                 {i < counts.length - 1 ? "," : "."}

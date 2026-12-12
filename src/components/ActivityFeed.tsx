@@ -1,4 +1,5 @@
 import { Markdown } from "@/components/Markdown";
+import { RunningDot } from "@/components/card-bits";
 import { useState } from "react";
 import { Bot, CircleDot, FlaskConical, GitPullRequest, Send, TriangleAlert, User, type LucideIcon } from "lucide-react";
 import { ResultBadge } from "@/components/ProvingPanel";
@@ -160,7 +161,7 @@ function BuildRun({ item, running }: { item: Item; running: boolean }) {
     <>
       <div className="flex min-h-7 items-center gap-2 text-sm">
         <h4 className="font-semibold">Agent build</h4>
-        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg">Running</Badge>}
+        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg"><span className="mr-1.5 inline-flex"><RunningDot /></span>Running</Badge>}
         {item.end === "run_cap_reached" && <Badge variant="outline" className="border-transparent bg-status-warning-muted text-status-warning-fg">Cap reached</Badge>}
         {item.end === "recovered" && <Badge variant="outline" className="border-transparent bg-status-warning-muted text-status-warning-fg">Cut off</Badge>}
         <Time>
@@ -195,7 +196,7 @@ function ProvingRun({ item, running }: { item: Item; running: boolean }) {
       <div className="flex min-h-7 items-center gap-2 text-sm">
         <h4 className="font-semibold">Proving run {item.number}</h4>
         {item.end && <ResultBadge status={item.end === "proving_passed" ? "passed" : "failed"} />}
-        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg">Running</Badge>}
+        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg"><span className="mr-1.5 inline-flex"><RunningDot /></span>Running</Badge>}
         <Time>
           {time(first.at)}
           {item.end && ` · ${spanOf(last(item).at - first.at)}`}
