@@ -8,12 +8,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { engine, type ImportSkill, type WorkflowImportPreview } from "@/lib/engine";
+import { message } from "@/lib/message";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Save one Workflow out as a file to give to another team. */
-export function ShareWorkflowButton({ folder, workflow }: { folder: string; workflow: string }) {
+export function ShareWorkflowButton({ folder, workflow, disabled }: { folder: string; workflow: string; disabled?: boolean }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = () => {
@@ -31,7 +31,7 @@ export function ShareWorkflowButton({ folder, workflow }: { folder: string; work
   };
   return (
     <>
-      <Button size="sm" variant="outline" onClick={open}>
+      <Button size="sm" variant="outline" disabled={disabled} onClick={open}>
         <Share2 /> Share
       </Button>
       {error && <p role="alert" className="text-sm text-status-danger-fg">{error}</p>}
@@ -68,7 +68,7 @@ export function ShareWorkflowButton({ folder, workflow }: { folder: string; work
 }
 
 /** Bring a shared Workflow file into this Project: read it, show every phase and command, then add it. */
-export function ImportWorkflowButton({ folder, onImported }: { folder: string; onImported: () => void }) {
+export function ImportWorkflowButton({ folder, onImported, disabled }: { folder: string; onImported: () => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<WorkflowImportPreview | null>(null);
@@ -115,7 +115,7 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
 
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+      <Button size="sm" variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
         <FileUp /> Import
       </Button>
       <Dialog
@@ -270,7 +270,7 @@ function SkillBlock({ skill }: { skill: ImportSkill }) {
         </p>
       )}
       {skill.problems.map((p) => (
-        <p key={p} className="mt-1 text-sm text-muted-foreground">{p}</p>
+        <p key={p} role="note" className="mt-1 text-sm text-status-warning-fg">{p}</p>
       ))}
       <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{skill.content}</pre>
       {skill.files.map((f) => (

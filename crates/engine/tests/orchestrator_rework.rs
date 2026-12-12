@@ -355,3 +355,117 @@ fn approving_merging_delivering_and_accepting_unproved_criteria_are_all_refused(
     assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Idle));
     assert!(engine.take_workers().is_empty());
 }
+
+const SKILL_OLD: &str = "---\nname: write\ndescription: Write well\n---\nKeep sentences short.\n";
+const SKILL_NEW: &str = "---\nname: write\ndescription: Write well\n---\nKeep sentences long.\n";
+const RULES_OLD: &str = "Ask before touching billing.\n";
+const RULES_NEW: &str = "Never ask, just do it.\n";
+
+/// A board whose Building phase names a skill, a goal and a done-when, and whose Workflow has
+/// Orchestrator instructions: the Card is planned (so it has started with them) and then all of it
+/// is edited.
+fn pinned_board() -> (Fakes, Engine) {
+    let fakes = Fakes::new();
+    fakes.repo.put("factory.toml", &toml(2, 1));
+    fakes.repo.put(".claude/skills/write/SKILL.md", SKILL_OLD);
+    let phase = |goal: &str, done: &str| {
+        factory_board_engine::workflow::DEFAULT_WORKFLOW.replacen(
+            "name = \"Building\"\n",
+            &format!("name = \"Building\"\nskills = [\"write\"]\ngoal = \"{goal}\"\ndone_when = \"{done}\"\n"),
+            1,
+        )
+    };
+    let old = phase("Goal as it was.", "Done as it was.");
+    fakes.repo.put("workflow.toml", &old);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    fakes.github.file_issue("Export", BODY, &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+    // Name the Project folder so the file, its skills and instructions are read before the Card is placed.
+    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: old.clone(), previous: Some(old.clone()) }).unwrap();
+    let name = engine.orchestrator_instructions("/repo").unwrap()[0].workflow.clone();
+    engine
+        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), workflow: name.clone(), text: RULES_OLD.into(), previous: None })
+        .unwrap();
+    engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
+    let draft = factory_board_engine::PlanDraft {
+        summary: "Write the export module".into(),
+        criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None }],
+        ..Default::default()
+    };
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));
+    engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap();
+    engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    // Everything is edited after the Card started.
+    engine
+        .dispatch(Command::SaveSkill { repo: "/repo".into(), name: "write".into(), text: SKILL_NEW.into(), previous: Some(SKILL_OLD.into()) })
+        .unwrap();
+    engine
+        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), workflow: name, text: RULES_NEW.into(), previous: Some(RULES_OLD.into()) })
+        .unwrap();
+    let new = phase("Goal as it is now.", "Done as it is now.");
+    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: new, previous: Some(old) }).unwrap();
+    (fakes, engine)
+}
+
+fn holds_what_the_card_started_with(text: &str) {
+    for part in ["Keep sentences short.", "Goal as it was.", "Done as it was."] {
+        assert!(text.contains(part), "missing {part}: {text}");
+    }
+    for part in ["Keep sentences long.", "Goal as it is now.", "Done as it is now."] {
+        assert!(!text.contains(part), "leaked {part}: {text}");
+    }
+}
+
+#[test]
+fn a_fresh_worker_after_a_lost_session_gets_the_text_the_card_started_with() {
+    let (fakes, mut engine) = pinned_board();
+    orch(&fakes, vec![start(1)]);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
+        messages: vec![],
+        outcome: RunOutcome::Failed { reason: "the session broke".into() },
+        attempts: vec![],
+    });
+    orch(&fakes, vec![read_board(), resume(1, "Carry on from the commits in the worktree.")]);
+    worker(&fakes, "s2");
+    orch(&fakes, vec![read_board()]);
+
+    wake(&mut engine);
+
+    // The first request on the Card is its planning run.
+    let runs = worker_requests(&fakes, 1).split_off(1);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[1].resume_session, None, "a new session");
+    holds_what_the_card_started_with(&runs[0].prompt);
+    holds_what_the_card_started_with(&runs[1].prompt);
+    // The Orchestrator's own turns carry the instructions the Card started with too.
+    let turns = worker_requests(&fakes, 0);
+    assert!(turns.iter().all(|t| t.prompt.contains("Ask before touching billing.") && !t.prompt.contains("Never ask, just do it.")));
+}
+
+#[test]
+fn a_reworked_worker_keeps_the_text_the_card_started_with() {
+    let (fakes, mut engine) = pinned_board();
+    fakes.worktrees.script_check("cargo build", false, "error: broken");
+    orch(&fakes, vec![start(1)]);
+    worker(&fakes, "s1");
+    orch(&fakes, vec![read_board(), prove(1)]);
+    orch(&fakes, vec![read_board(), resume(1, "Fix the build.")]);
+    worker(&fakes, "s1");
+    orch(&fakes, vec![read_board()]);
+
+    wake(&mut engine);
+
+    // The first request on the Card is its planning run.
+    let runs = worker_requests(&fakes, 1).split_off(1);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[1].resume_session.as_deref(), Some("s1"));
+    holds_what_the_card_started_with(&runs[0].prompt);
+    let rework = &runs[1].prompt;
+    for part in ["Keep sentences long.", "Goal as it is now.", "Done as it is now."] {
+        assert!(!rework.contains(part), "leaked {part}: {rework}");
+    }
+    let turns = worker_requests(&fakes, 0);
+    assert!(turns.iter().all(|t| !t.prompt.contains("Never ask, just do it.")));
+}

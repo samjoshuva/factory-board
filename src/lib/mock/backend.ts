@@ -248,7 +248,7 @@ export function createMock() {
   // --- Skills installed on this machine, which can be copied into the Project ---
   type Installed = { name: string; invoked_as: string; source: string; content: string; files: string[] };
   const installedSkills: Installed[] = [
-    { name: "review-diff", invoked_as: "review-diff", source: "~/.claude/skills", content: "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\nInstalled copy, differs from the project's.\n", files: [] },
+    { name: "review-diff", invoked_as: "review-diff", source: "~/.claude/skills", content: "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\nInstalled copy, differs from the Project's.\n", files: [] },
     { name: "brandkit", invoked_as: "brandkit", source: "~/.claude/skills", content: "---\nname: brandkit\ndescription: Make a brand kit from a short brief\n---\n\n# Brand kit\n\nStart from the brief.\n", files: ["palette.md", "refs/fonts.md"] },
     { name: "tdd", invoked_as: "mattpocock-skills:tdd", source: "plugin mattpocock-skills", content: "---\nname: tdd\ndescription: Test-driven development, one failing test at a time\n---\n\n# TDD\n\nRed, then green.\n", files: ["tests.md"] },
     { name: "find-skills", invoked_as: "find-skills", source: "~/.agents/skills", content: "---\nname: find-skills\ndescription: Help find an installable skill\n---\n\nSearch first.\n", files: [] },
@@ -1546,7 +1546,7 @@ export function createMock() {
         if (l.startsWith("[")) keep = mine(l);
         if (keep) out.push(raw);
       }
-      if (!out.length) throw new Error(`this project has no workflow "${workflow}". Fix: pick one from the Workflow view.`);
+      if (!out.length) throw new Error(`this Project has no workflow "${workflow}". Fix: pick one from the Workflow view.`);
       const named = (outlineOf(text).workflows.find((w) => w.name === workflow)?.phases ?? []).flatMap((p) => p.skills ?? []);
       const parts = [
         BUNDLE_HEADER,
@@ -1641,15 +1641,15 @@ export function createMock() {
       if (preview.problems.length) throw new Error(preview.problems.join("\n"));
       const target = name?.trim() || preview.workflow!;
       if (outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.some((w) => w.name === target))
-        throw new Error(`a workflow named "${target}" already exists in this project. Fix: import it under another name; nothing was changed.`);
+        throw new Error(`a workflow named "${target}" already exists in this Project. Fix: import it under another name; nothing was changed.`);
       if (!withoutLabels && preview.label_conflicts.length)
         throw new Error(
           `${preview.label_conflicts.map((c) => `label "${c.label}" is already used by workflow "${c.workflow}"`).join("; ")}. Fix: import it without its labels; nothing was changed.`,
         );
       const clashes = [
-        ...preview.skills.filter((k) => k.taken).map((k) => `a skill named "${k.name}" already exists in this project with other text`),
+        ...preview.skills.filter((k) => k.taken).map((k) => `a skill named "${k.name}" already exists in this Project with other text`),
         ...(preview.instructions && instructionFiles.has(target) && instructionFiles.get(target)!.trimEnd() !== preview.instructions.content.trimEnd()
-          ? [`the workflow "${target}" already has instructions in this project with other text`]
+          ? [`the workflow "${target}" already has instructions in this Project with other text`]
           : []),
       ];
       if (clashes.length)
@@ -1690,7 +1690,7 @@ export function createMock() {
         throw new Error(`"${name}" is not a usable skill name. Fix: use lowercase letters, digits, - and _ (up to 64), for example "write-article".`);
       const current = skillFiles.get(name);
       if (previous === null && current)
-        throw new Error(`a skill named "${name}" already exists in this project. Fix: choose another name, or edit that one; nothing was changed.`);
+        throw new Error(`a skill named "${name}" already exists in this Project. Fix: choose another name, or edit that one; nothing was changed.`);
       if (previous !== null && current?.content !== previous)
         throw new Error(`the skill "${name}" changed on disk since you opened it. Fix: reload it, then make your edit again.`);
       const refused = skillProblems(text).filter((p) => p.includes("credential") || p.includes("empty"));
@@ -1709,7 +1709,7 @@ export function createMock() {
       return delay([{ type: "skill_saved", repo: _repo, name }], 60);
     },
     deleteSkill: async (_repo, name, evenIfUsed) => {
-      if (!skillFiles.has(name)) throw new Error(`this project has no skill "${name}". Fix: reload the Skills page.`);
+      if (!skillFiles.has(name)) throw new Error(`this Project has no skill "${name}". Fix: reload the Skills page.`);
       const users = skillUsers(name);
       if (users.length && !evenIfUsed)
         throw new Error(`the skill "${name}" is used by ${users.join(", ")}. Fix: change those phases first, or delete it anyway; nothing was changed.`);
@@ -1731,7 +1731,7 @@ export function createMock() {
       ),
     saveOrchestratorInstructions: async (_repo, workflow, text, previous) => {
       if (!outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.some((w) => w.name === workflow))
-        throw new Error(`this project has no workflow "${workflow}". Fix: pick one from the Workflows page; nothing was changed.`);
+        throw new Error(`this Project has no workflow "${workflow}". Fix: pick one from the Workflows page; nothing was changed.`);
       const current = instructionFiles.get(workflow);
       if (previous === null && current !== undefined)
         throw new Error(`the workflow "${workflow}" already has instructions. Fix: edit those instead; nothing was changed.`);
@@ -1772,7 +1772,7 @@ export function createMock() {
       const found = installedSkills.find((i) => (i.name === wanted || i.invoked_as === wanted) && (!source || i.source === source));
       if (!found) throw new Error(`no skill "${wanted}" is installed on this machine. Fix: pick one from the list; nothing was copied.`);
       if (skillFiles.has(found.name))
-        throw new Error(`this project already has a skill named "${found.name}", so the installed one was not copied over it. Fix: keep the project's, or delete or rename it first; nothing was changed.`);
+        throw new Error(`this Project already has a skill named "${found.name}", so the installed one was not copied over it. Fix: keep the Project's, or delete or rename it first; nothing was changed.`);
       const refused = skillProblems(found.content).filter((p) => p.includes("credential") || p.includes("empty"));
       if (refused.length) throw new Error(`the skill "${found.name}" was not copied: ${refused.join(" ")}`);
       skillFiles.set(found.name, { content: found.content, files: found.files.filter((f) => !f.includes("/")) });

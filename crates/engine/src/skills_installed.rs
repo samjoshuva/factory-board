@@ -147,7 +147,7 @@ impl Engine {
         }
         if self.ports.repo.exists(repo, &format!("{SKILLS_DIR}/{name}"))? {
             return Err(EngineError::Invalid(format!(
-                "this project already has a skill named \"{name}\", so the installed one was not copied over it. Fix: keep the project's, or delete or rename it first; nothing was changed."
+                "this Project already has a skill named \"{name}\", so the installed one was not copied over it. Fix: keep the Project's, or delete or rename it first; nothing was changed."
             )));
         }
         let mut paths = self.ports.installed.files(&entry.id)?;

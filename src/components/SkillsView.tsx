@@ -20,10 +20,10 @@ import { Tray, TrayHeader } from "@/components/ui/card";
 import { ErrorState } from "@/components/card-bits";
 import { Markdown } from "@/components/Markdown";
 import { engine, type InstalledSkill, type Skill } from "@/lib/engine";
+import { message } from "@/lib/message";
 import { repoForRun } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const STARTER = (name: string) =>
   `---\nname: ${name || "my-skill"}\ndescription: Say when an agent should use this skill\n---\n\n# ${name || "My skill"}\n\nWrite the instructions here.\n`;
@@ -84,9 +84,9 @@ export function SkillsView() {
         ) : skills.length === 0 ? (
           <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-20 text-center">
             <BookOpenText className="size-6 text-muted-foreground" aria-hidden />
-            <p className="text-base font-medium">{folder ? "No skills in this project yet." : "Connect a project to keep skills in it."}</p>
+            <p className="text-base font-medium">{folder ? "No skills in this Project yet." : "Connect a Project to keep skills in it."}</p>
             <p className="text-sm text-muted-foreground">
-              A skill is a folder with a SKILL.md that tells an agent how to do one kind of work. It is kept in the project, in the same format Claude Code reads.
+              A skill is a folder with a SKILL.md that tells an agent how to do one kind of work. It is kept in the Project, in the same format Claude Code reads.
             </p>
             {folder && (
               <div className="flex flex-wrap justify-center gap-2">
@@ -103,7 +103,7 @@ export function SkillsView() {
           <div className="mx-auto flex max-w-[1200px] flex-col gap-6 lg:flex-row">
             <Tray className="shrink-0 lg:w-72 lg:self-start">
               <TrayHeader>
-                <h2>In this project</h2>
+                <h2>In this Project</h2>
                 <span>{skills.length}</span>
               </TrayHeader>
               <ul className="flex flex-col gap-1 rounded-lg border bg-card p-1" aria-label="Skills">
@@ -274,7 +274,7 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
               {skill.used_by.length > 0
                 ? `It is used by ${skill.used_by.join(", ")}. Those phases will report a missing skill until you change them. `
                 : ""}
-              The skill's folder and its supporting files are removed from the project.
+              The skill's folder and its supporting files are removed from the Project.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -323,7 +323,7 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>New skill</DialogTitle>
-          <DialogDescription>It is saved as a folder in the project, with this text as its SKILL.md.</DialogDescription>
+          <DialogDescription>It is saved as a folder in the Project, with this text as its SKILL.md.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="skill-name">Name</Label>
@@ -392,7 +392,7 @@ function CopyInSkill({ open, folder, onClose, onCopied }: { open: boolean; folde
     setError(null);
     try {
       await engine.copySkill(folder, s.name, s.source);
-      toast.success(`Copied ${s.name} into the project`);
+      toast.success(`Copied ${s.name} into the Project`);
       onCopied(s.name);
       await load();
     } catch (e) {
@@ -409,7 +409,7 @@ function CopyInSkill({ open, folder, onClose, onCopied }: { open: boolean; folde
         <DialogHeader>
           <DialogTitle>Copy in an installed skill</DialogTitle>
           <DialogDescription>
-            These are installed on this machine. A copy goes into the project with its supporting files and is not kept in step with the original. It never replaces a skill of the same name.
+            These are installed on this machine. A copy goes into the Project with its supporting files and is not kept in step with the original. It never replaces a skill of the same name.
           </DialogDescription>
         </DialogHeader>
         <Input aria-label="Filter installed skills" placeholder="Filter by name or place" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -432,9 +432,9 @@ function CopyInSkill({ open, folder, onClose, onCopied }: { open: boolean; folde
                     {s.files.length > 0 && <span className="font-mono text-xs text-muted-foreground">With {s.files.join(", ")}</span>}
                   </div>
                   {s.in_project ? (
-                    <span className="shrink-0 pt-1.5 text-xs text-muted-foreground">Already in this project</span>
+                    <span className="shrink-0 pt-1.5 text-xs text-muted-foreground">Already in this Project</span>
                   ) : (
-                    <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void copy(s)} aria-label={`Copy ${s.name} into the project`}>
+                    <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void copy(s)} aria-label={`Copy ${s.name} into the Project`}>
                       Copy in
                     </Button>
                   )}

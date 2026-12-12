@@ -348,7 +348,7 @@ impl Engine {
             return Err(bad_name(name));
         }
         if !self.ports.repo.exists(repo, &format!("{SKILLS_DIR}/{name}"))? {
-            return Err(EngineError::Invalid(format!("this project has no skill \"{name}\". Fix: pick one from the Skills page.")));
+            return Err(EngineError::Invalid(format!("this Project has no skill \"{name}\". Fix: pick one from the Skills page.")));
         }
         Ok(format!("{}/{SKILLS_DIR}/{name}", repo.trim_end_matches('/')))
     }
@@ -362,7 +362,7 @@ impl Engine {
         match &previous {
             None if self.ports.repo.exists(repo, &format!("{SKILLS_DIR}/{name}"))? => {
                 return Err(EngineError::Invalid(format!(
-                    "a skill named \"{name}\" already exists in this project. Fix: choose another name, or edit that one; nothing was changed."
+                    "a skill named \"{name}\" already exists in this Project. Fix: choose another name, or edit that one; nothing was changed."
                 )));
             }
             Some(p) if current.as_ref() != Some(p) => {
@@ -409,7 +409,7 @@ impl Engine {
         }
         let dir = format!("{SKILLS_DIR}/{name}");
         if !self.ports.repo.exists(repo, &dir)? {
-            return Err(EngineError::Invalid(format!("this project has no skill \"{name}\". Fix: reload the Skills page.")));
+            return Err(EngineError::Invalid(format!("this Project has no skill \"{name}\". Fix: reload the Skills page.")));
         }
         let users: Vec<String> = self.skill_usage(repo).into_iter().filter(|(s, _)| s == name).map(|(_, p)| p).collect();
         if !users.is_empty() && !even_if_used {
