@@ -1299,10 +1299,26 @@ export function createMock() {
         found.proofs.some((p) => p.status === "failed") ||
         found.checklist.some((c) => c.status === "failed" && !c.overridden) ||
         found.failure === "environment";
-      if (!otherFailure && found.verdicts.every((v) => v.verdict !== "does_not_show" || v.overridden)) {
+      if (!otherFailure && !found.passed && found.verdicts.every((v) => v.verdict !== "does_not_show" || v.overridden)) {
         found.passed = true;
         found.explanation = null;
         found.failure = null;
+        const latest = r.proving?.runs[r.proving.runs.length - 1]?.number === run;
+        if (latest && r.proving) {
+          // Mirror the engine: what the judge showed is proved, and a card the retry limit stopped is released.
+          for (const v of found.verdicts) {
+            const c = r.criteria.find((x) => x.number === v.number);
+            if (v.verdict === "shows" && c && v.evidence) {
+              c.state = "proved";
+              c.evidence = v.evidence;
+            }
+          }
+          if (r.proving.stopped) {
+            r.proving.stopped = null;
+            r.proving.retries_used = 0;
+            if (r.card.status === "needs_you") r.card.status = "idle";
+          }
+        }
       }
       return delay(undefined);
     },

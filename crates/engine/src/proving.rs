@@ -656,10 +656,10 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::CheckFinished, text);
         }
         for v in &run.verdicts {
-            let text = match (v.verdict, &v.overridden) {
-                (crate::Verdict::Shows, _) => format!("Criteria judge: criterion {} is shown: {}", v.number, v.reason),
-                (crate::Verdict::DoesNotShow, _) => format!("Criteria judge: criterion {} is not shown: {}", v.number, v.reason),
-                (crate::Verdict::CannotTell, _) => format!("Criteria judge: cannot tell for criterion {}: {}", v.number, v.reason),
+            let text = match v.verdict {
+                crate::Verdict::Shows => format!("Criteria judge: criterion {} is shown: {}", v.number, v.reason),
+                crate::Verdict::DoesNotShow => format!("Criteria judge: criterion {} is not shown: {}", v.number, v.reason),
+                crate::Verdict::CannotTell => format!("Criteria judge: cannot tell for criterion {}: {}", v.number, v.reason),
             };
             self.record(&mut next, card, TimelineKind::CheckFinished, text);
         }
@@ -671,9 +671,7 @@ impl Engine {
         }
         for (kind, cost, turns) in &report.spend {
             self.ledger_push(&mut next, card, *kind, *cost, *turns);
-            if let Some(record) = next.runs.get_mut(&card) {
-                record.side_cost_usd += cost.max(0.0);
-            }
+            next.runs.entry(card).or_default().side_cost_usd += cost.max(0.0);
         }
         let mut proof_note = None;
         if run.passed {

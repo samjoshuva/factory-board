@@ -675,7 +675,7 @@ the criteria judged `shows` are then proved, the overridden one is not. The Orch
 
 Spend: the judge's and the checklist scorer's cost is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`;
 the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, which counts against
-`cost_usd_per_card` when a build resumes. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
+`cost_usd_per_card` when a build resumes. A fresh (non-resume) build session resets it to zero. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
 
 ## Pull request and generated body
 

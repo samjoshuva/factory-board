@@ -358,6 +358,46 @@ fn a_person_overrides_a_rejection_with_a_note_and_the_run_passes() {
 }
 
 #[test]
+fn overriding_only_a_failed_checklist_item_does_not_pass_a_run_with_an_unoverridden_rejection() {
+    use factory_board_engine::{ChecklistResult, FailureClass};
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes, "");
+    script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::DoesNotShow, "Lists nothing")]));
+    prove(&mut engine);
+    {
+        let mut saved = fakes.store.saved.lock().unwrap();
+        let run = &mut saved.proving.get_mut(&7).unwrap().runs[0];
+        run.checklist.push(ChecklistResult { number: 1, item: "Cites".into(), status: ResultStatus::Failed, reason: "no".into(), overridden: None });
+        run.failure = Some(FailureClass::Wrong);
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+
+    engine.dispatch(Command::OverrideChecklist { card: 7, run: 1, item: 1, note: "fine".into() }).unwrap();
+    assert!(!run_of(&engine, 0).passed, "the judge's rejection still stands");
+
+    engine.dispatch(Command::OverrideCriterion { card: 7, run: 1, criterion: 2, note: "fine".into() }).unwrap();
+    let run = run_of(&engine, 0);
+    assert!(run.passed && run.failure.is_none());
+    assert_eq!(state_of(&engine, 1), CriterionState::Proved);
+}
+
+#[test]
+fn the_last_verdict_block_wins() {
+    let text = "```factory-criteria\n[{\"number\":1,\"verdict\":\"shows\",\"reason\":\"a\"}]\n```\nfinal:\n```factory-criteria\n[{\"number\":1,\"verdict\":\"does_not_show\",\"reason\":\"b\"}]\n```";
+    let parsed = factory_board_engine::judge::parse_verdicts(text).unwrap();
+    assert_eq!(parsed[0].verdict, Verdict::DoesNotShow);
+}
+
+#[test]
+fn the_judges_spend_is_kept_on_the_run_record() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes, "");
+    script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::Shows, "ok")]));
+    prove(&mut engine);
+    assert!((engine.state().runs[&7].side_cost_usd - 0.2).abs() < 1e-9);
+}
+
+#[test]
 fn neither_an_agent_nor_the_orchestrator_holds_a_tool_that_overrides() {
     let mut names = vec![];
     for actor in [Actor::Orchestrator, Actor::Worker { card: 7 }] {

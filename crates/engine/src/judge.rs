@@ -19,7 +19,7 @@ use crate::{
 /// The judgements in an agent's text: a fenced block starting with ```factory-criteria that holds
 /// a JSON list of `{ "number", "verdict", "reason" }`.
 pub fn parse_verdicts(text: &str) -> Option<Vec<CriterionJudgement>> {
-    let start = text.find("```factory-criteria")?;
+    let start = text.rfind("```factory-criteria")?;
     let rest = &text[start + "```factory-criteria".len()..];
     let end = rest.find("```")?;
     serde_json::from_str(rest[..end].trim()).ok()
@@ -62,7 +62,7 @@ impl JudgeJob {
         match self.store.read(self.card, self.run, name) {
             Ok(Some(bytes)) => match String::from_utf8(bytes) {
                 Ok(text) => {
-                    let shown: String = text.chars().take(EVIDENCE_CHARS).collect();
+                    let shown: String = text.chars().take(EVIDENCE_CHARS).collect::<String>().replace("```factory-criteria", "``` factory-criteria");
                     let cut = if text.chars().count() > EVIDENCE_CHARS { "\n[cut]" } else { "" };
                     format!("{name}:\n{shown}{cut}")
                 }
@@ -91,7 +91,7 @@ impl JudgeJob {
     pub(crate) fn prompt(&self, claimed: &[(u32, String)]) -> String {
         let mut list = String::new();
         for (number, link) in claimed {
-            let text = self.criteria.get(*number as usize - 1).map(String::as_str).unwrap_or("");
+            let text = number.checked_sub(1).and_then(|i| self.criteria.get(i as usize)).map(String::as_str).unwrap_or("");
             list.push_str(&format!("Criterion {number}: {text}\nEvidence: {}\n\n", self.evidence_text(link)));
         }
         format!(
@@ -169,6 +169,44 @@ pub(crate) fn rejection_text(verdicts: &[CriterionJudgement]) -> Option<String> 
     (!rejected.is_empty()).then(|| format!("The criteria judge says the evidence does not show {}", rejected.join("; ")))
 }
 
+/// After a person overrides a failed item or a rejected criterion of `run`: when nothing else
+/// failed that run, it now passes. The criteria the judge said `shows` are proved, and a card the
+/// retry limit stopped is released. Shared by both overrides.
+pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) {
+    let Some(record) = next.proving.get_mut(&card) else { return };
+    let Some(found) = record.runs.iter_mut().find(|r| r.number == run) else { return };
+    let clear = found.checks.iter().all(|c| c.status == ResultStatus::Passed)
+        && found.proofs.iter().all(|p| p.status != ResultStatus::Failed)
+        && found.checklist.iter().all(|c| c.status == ResultStatus::Passed || c.overridden.is_some())
+        && found.verdicts.iter().all(|v| v.verdict != Verdict::DoesNotShow || v.overridden.is_some())
+        && found.failure != Some(crate::FailureClass::Environment);
+    if !clear || found.passed {
+        return;
+    }
+    found.passed = true;
+    found.explanation = None;
+    found.failure = None;
+    let shown: Vec<(u32, String)> =
+        found.verdicts.iter().filter(|v| v.verdict == Verdict::Shows).filter_map(|v| Some((v.number, v.evidence.clone()?))).collect();
+    let latest = record.runs.last().is_some_and(|r| r.number == run);
+    if latest && record.stopped.take().is_some() {
+        record.retries_used = 0;
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            if c.status == Status::NeedsYou {
+                c.status = Status::Idle;
+            }
+        }
+    }
+    if latest {
+        for (number, link) in shown {
+            next.criteria
+                .entry(card)
+                .or_default()
+                .insert(number, CriterionProgress { state: CriterionState::Proved, evidence: Some(link) });
+        }
+    }
+}
+
 impl Engine {
     /// A person overrides a `does_not_show` verdict of a Proving run, with a note. The verdict is
     /// kept and the override recorded. When nothing else failed that run, it now passes: the
@@ -207,38 +245,7 @@ impl Engine {
         }
         entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
 
-        let clear = found.checks.iter().all(|c| c.status == ResultStatus::Passed)
-            && found.proofs.iter().all(|p| p.status != ResultStatus::Failed)
-            && found.checklist.iter().all(|c| c.status == ResultStatus::Passed || c.overridden.is_some())
-            && found.verdicts.iter().all(|v| v.verdict != Verdict::DoesNotShow || v.overridden.is_some())
-            && found.failure != Some(crate::FailureClass::Environment);
-        let newly_passes = clear && !found.passed;
-        let shown: Vec<(u32, String)> = if newly_passes {
-            found.passed = true;
-            found.explanation = None;
-            found.failure = None;
-            found.verdicts.iter().filter(|v| v.verdict == Verdict::Shows).filter_map(|v| Some((v.number, v.evidence.clone()?))).collect()
-        } else {
-            vec![]
-        };
-        let latest = record.runs.last().is_some_and(|r| r.number == run);
-        let released = newly_passes && latest && record.stopped.take().is_some();
-        if released {
-            record.retries_used = 0;
-            if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-                if c.status == Status::NeedsYou {
-                    c.status = Status::Idle;
-                }
-            }
-        }
-        if latest {
-            for (number, link) in shown {
-                next.criteria
-                    .entry(card)
-                    .or_default()
-                    .insert(number, CriterionProgress { state: CriterionState::Proved, evidence: Some(link) });
-            }
-        }
+        settle_override(next, card, run);
         self.record(
             next,
             card,
