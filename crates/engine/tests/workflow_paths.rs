@@ -604,3 +604,30 @@ fn a_card_that_takes_the_current_version_again_from_the_inbox_is_held_to_its_che
 
     assert!(refused_for_checks(&events), "{events:?}");
 }
+
+#[test]
+fn moving_to_a_version_that_reorders_the_checks_holds_the_work_to_them() {
+    let polish = "[[workflows.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\n\n";
+    let before = |phase: &str| {
+        DEFAULT_WORKFLOW.replace(
+            &format!("[[workflows.software.phases]]\nname = \"{phase}\""),
+            &format!("{polish}[[workflows.software.phases]]\nname = \"{phase}\""),
+        )
+    };
+    // Polish comes after the checks, and has worked on the card since they passed.
+    let (fakes, mut engine) = card_in("Building", true, &before("Review"));
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+    moved(&mut engine, "Polish");
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["polished"], 0.1, 3));
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    moved(&mut engine, "Review");
+
+    fakes.repo.put("workflow.toml", &before("Proving"));
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    engine.dispatch(Command::UseCurrentWorkflow { card: 7 }).unwrap();
+
+    let events = moved(&mut engine, "Done");
+    assert!(refused_for_checks(&events), "{events:?}");
+}

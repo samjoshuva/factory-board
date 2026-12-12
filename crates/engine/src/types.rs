@@ -200,6 +200,10 @@ pub struct BoardState {
     /// founder may not move one into the approval before delivery.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unchecked: std::collections::BTreeSet<CardId>,
+    /// How often each card's work, or what it is held to, has changed. A Proving run that sees
+    /// this move while it runs has not proved what is there now.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub work_changes: std::collections::BTreeMap<CardId, u64>,
     /// Proving runs (Checks and Proof) by card, per run.
     #[serde(default)]
     pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,

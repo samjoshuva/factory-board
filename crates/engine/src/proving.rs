@@ -77,6 +77,8 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
 pub struct PreparedProving {
     card: CardId,
     run: u32,
+    /// `BoardState::work_changes` for the card when the run started.
+    changes: u64,
     worktree: String,
     database: String,
     config: ProjectConfig,
@@ -520,6 +522,7 @@ impl Engine {
         Ok(PreparedProving {
             card,
             run: number,
+            changes: self.state.work_changes.get(&card).copied().unwrap_or(0),
             worktree,
             database: database_name(card),
             config,
@@ -635,6 +638,15 @@ impl Engine {
         run.at = now;
         let mut events = vec![];
         let mut next = self.state.clone();
+        // Whatever it found was found on something else: it cannot count as a pass.
+        let changed = next.work_changes.get(&card).copied().unwrap_or(0) != prepared.changes;
+        if changed {
+            run.superseded = true;
+            if run.passed {
+                run.passed = false;
+                run.explanation = Some("The card's work changed while Proving ran, so this pass does not count. Fix: run Proving again.".into());
+            }
+        }
         let back_to = next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)).map(|d| d.phase.to_string());
         let back_name = back_to.clone().unwrap_or_else(|| "the build phase".into());
 
@@ -719,7 +731,9 @@ impl Engine {
             } else {
                 let why = run.explanation.clone().unwrap_or_default();
                 lines.push((TimelineKind::ProvingFailed, format!("Proving run {} failed: {why}", run.number)));
-                if report.nothing_to_run {
+                if changed {
+                    record.feedback = None;
+                } else if report.nothing_to_run {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
                         "Stopped without a retry: {why} Fix: add a [[checks]] entry to factory.toml, then run Proving again."
