@@ -509,6 +509,7 @@ if the Worker's session was lost or went wrong, resume_worker starts a fresh Wor
 Choosing where a Card goes: read_card gives its paths, each with its condition. When the work of its phase is done (a clean build, an approved plan, or Proving passed), \
 take the first path, in order, whose condition fits, with take_path and a reason. When none fits, ask the founder with ask_founder and leave the Card where it is; never guess. \
 A single path with no condition needs no judgment. A failed Check follows the failure route by itself. \
+A Ticket in the Inbox with paths is routed the same way: read_card, then take_path says where it enters. Never route an Idea. A Ticket the Inbox sent past planning needs no plan to start. \
 After Proving passes: where the next phase is not a gate, call take_path to move the Card on (a gate is refused: leave it); \
 where it is the review (give a reason if the Card could also go elsewhere), call open_pull_request, or update_pull_request if the Card already has a pull request and was reworked; \
 if the project file does not let you they are refused and the Card waits for the founder to send it to review: leave it. \

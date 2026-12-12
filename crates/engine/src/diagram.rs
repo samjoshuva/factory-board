@@ -85,8 +85,12 @@ pub(crate) fn of(flow: &Workflow) -> Diagram {
     // A path into the delivery is a path to Done to the board, which delivers on the way. The
     // diagram shows the delivery it goes through.
     let delivery = flow.phases.iter().find(|p| p.step == StepType::Deliver).map(|p| p.name.as_str());
-    let first = flow.phases.first().map_or(Phase::DONE, |p| p.name.as_str());
-    let mut paths = vec![path(Phase::INBOX, first, PathKind::Next, None)];
+    let name = |to: PathTo| match to {
+        PathTo::Phase(to) => flow.phases[to].name.as_str(),
+        PathTo::Done => delivery.unwrap_or(Phase::DONE),
+    };
+    let mut paths: Vec<DiagramPath> =
+        flow.inbox_paths().into_iter().map(|p| path(Phase::INBOX, name(p.to), p.kind, p.when)).collect();
     for (at, phase) in flow.phases.iter().enumerate() {
         if phase.step == StepType::Deliver {
             paths.push(path(&phase.name, Phase::DONE, PathKind::Next, None));
@@ -98,11 +102,7 @@ pub(crate) fn of(flow: &Workflow) -> Diagram {
             if p.kind == PathKind::Fail && !sends_back {
                 continue;
             }
-            let to = match p.to {
-                PathTo::Phase(to) => flow.phases[to].name.as_str(),
-                PathTo::Done => delivery.unwrap_or(Phase::DONE),
-            };
-            paths.push(path(&phase.name, to, p.kind, p.when));
+            paths.push(path(&phase.name, name(p.to), p.kind, p.when));
         }
     }
     Diagram { nodes, paths }

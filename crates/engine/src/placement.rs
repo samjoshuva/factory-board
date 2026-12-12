@@ -189,7 +189,46 @@ impl BoardState {
                 Some(p) if p.step != StepType::Deliver => Self::dest_at(flow, 1, true),
                 _ => Dest::done(),
             },
-            _ => self.first_dest(card),
+            _ => self.next_dest(card).unwrap_or_else(|| self.first_dest(card)),
+        }
+    }
+
+    /// The Inbox's paths, as the places they put a card: queued at the start of an agent phase.
+    fn inbox_dests(&self, card: &Card) -> Vec<(Dest, Option<String>)> {
+        let Some(flow) = self.flow_of(card) else { return vec![(Dest::done(), None)] };
+        flow.inbox_paths()
+            .into_iter()
+            .map(|p| match p.to {
+                workflow::PathTo::Done => (Dest::done(), p.when),
+                workflow::PathTo::Phase(at) => (Self::dest_at(flow, at, true), p.when),
+            })
+            .collect()
+    }
+
+    /// What a card entering `to` from the Inbox lacks, when the board must not send it there by
+    /// itself: a build past the plan phase with a plan that is not approved, or with neither a plan
+    /// nor acceptance criteria to stand for one; checks with nothing built to check.
+    pub(crate) fn entry_need(&self, card: &Card, to: &Dest) -> Option<&'static str> {
+        if !card.phase.is_inbox() {
+            return None;
+        }
+        let flow = self.flow_of(card)?;
+        let at = flow.index_of(to.phase.as_str())?;
+        match flow.phases[at].step {
+            StepType::Agent if flow.plan_phase().is_some() && !flow.is_plan(at) => {
+                let body = self.github.issues.get(&card.id).map(|m| m.body.as_str()).unwrap_or_default();
+                match self.plans.get(&card.id).map(|p| p.state) {
+                    Some(crate::PlanState::Approved) => None,
+                    Some(crate::PlanState::Proposed) => Some("its plan still waits for your approval"),
+                    Some(crate::PlanState::Denied) => Some("you sent its plan back"),
+                    None if crate::engine::parse_criteria(body).is_empty() => Some("it has no plan and no acceptance criteria"),
+                    None => None,
+                }
+            }
+            StepType::Checks if !self.runs.get(&card.id).is_some_and(|r| r.worktree.is_some()) => {
+                Some("nothing has been built for the checks to run on")
+            }
+            _ => None,
         }
     }
 
@@ -243,7 +282,7 @@ impl BoardState {
     /// The paths out of the card's phase, as the places they put it.
     pub(crate) fn path_dests(&self, card: &Card) -> Vec<(workflow::PathKind, Dest)> {
         if card.phase.is_inbox() {
-            return vec![(workflow::PathKind::Next, self.first_dest(card))];
+            return self.inbox_dests(card).into_iter().map(|(d, _)| (workflow::PathKind::Next, d)).collect();
         }
         let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
         flow.paths_from(at).into_iter().map(|p| (p.kind, self.path_dest(card, flow, at, p))).collect()
@@ -257,7 +296,7 @@ impl BoardState {
     /// condition.
     pub(crate) fn next_paths(&self, card: &Card) -> Vec<(Dest, Option<String>)> {
         if card.phase.is_inbox() {
-            return vec![(self.first_dest(card), None)];
+            return self.inbox_dests(card);
         }
         let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
         flow.paths_from(at)
@@ -626,6 +665,52 @@ impl Engine {
         );
         self.wake_for(next, format!("Card #{card} moved on to {to}."), false);
         vec![crate::Event::CardMoved { card, from, to, by: crate::Mover::Agent }]
+    }
+
+    /// A card in the Inbox has just become a Ticket: send it on by the Inbox's one unconditional
+    /// path. With a choice, or without what the phase needs, it stays for the Orchestrator to
+    /// route, or for the founder when that is off. True when it left the Inbox.
+    pub(crate) fn enter_from_inbox(&self, next: &mut BoardState, card: crate::CardId) -> bool {
+        let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else { return false };
+        if let Some(dest) = next.next_dest(&c).filter(|to| next.entry_need(&c, to).is_none()) {
+            self.stand_as_written(next, card, &dest);
+            next.put_card(card, &dest);
+            return true;
+        }
+        if next.orchestrator.enabled {
+            let news = format!("Card #{card} is a Ticket in the Inbox waiting to be routed: read_card, then take_path, or ask_founder if none fits.");
+            self.wake_for(next, news, false);
+        } else {
+            self.wait_for_pick(next, &c);
+        }
+        false
+    }
+
+    /// A Ticket leaving the Inbox past the plan phase, by a Workflow that says its Inbox may:
+    /// its acceptance criteria stand in for a plan, recorded as such so a Worker can start. Call
+    /// before the card moves. Nothing is recorded when it lacks them or already has a plan.
+    pub(crate) fn stand_as_written(&self, next: &mut BoardState, card: crate::CardId, to: &Dest) {
+        let Some(c) = next.cards.iter().find(|c| c.id == card) else { return };
+        let Some(flow) = next.flow_of(c).filter(|f| !f.inbox.is_empty() && f.plan_phase().is_some()) else { return };
+        let builds = flow.index_of(to.phase.as_str()).is_some_and(|at| !flow.is_plan(at) && flow.phases[at].step == StepType::Agent);
+        if !builds || !c.phase.is_inbox() || c.kind != crate::CardKind::Ticket || next.plans.contains_key(&card) || next.entry_need(c, to).is_some() {
+            return;
+        }
+        next.plans.insert(
+            card,
+            crate::Plan {
+                summary: String::new(),
+                proof_kinds: vec![crate::ProofKind::None],
+                criteria: vec![],
+                split: vec![],
+                pr_group: vec![card],
+                state: crate::PlanState::Approved,
+                notes: vec![],
+                approved_at: Some(self.ports.clock.now_unix()),
+            },
+        );
+        let text = format!("No plan: the Inbox of its Workflow leads to {}, so the Ticket is built as written.", to.phase);
+        self.record(next, card, TimelineKind::Decision, text);
     }
 
     /// Stop a card with a choice of paths for the founder, saying what the choice is.

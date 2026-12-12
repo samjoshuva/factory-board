@@ -811,6 +811,7 @@ impl Engine {
                 }
                 let left_checks = next.stage_of(&c) == Stage::Prove;
                 let was_at = next.index_of(&c).unwrap_or(usize::MAX);
+                self.stand_as_written(next, card, &dest);
                 next.put_card(card, &dest);
                 // Sent back by the founder: the finished run no longer stands for the work.
                 let back = next.cards.iter().find(|c| c.id == card).is_some_and(|now| {
@@ -1208,16 +1209,13 @@ impl Engine {
                     next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
                     next.github.outbox.push(Write::SetBody { issue: card, body });
                 }
-                let first = {
-                    let c = next.cards.iter().find(|c| c.id == card).expect("checked above");
-                    next.first_dest(c)
-                };
-                next.put_card(card, &first);
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
-                // A Ticket with no plan is the Orchestrator's to draft one for.
-                self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+                if self.enter_from_inbox(next, card) {
+                    // A Ticket with no plan is the Orchestrator's to draft one for.
+                    self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+                }
                 Ok(vec![])
             }
             Command::AddSubIssue { parent, child } => {
