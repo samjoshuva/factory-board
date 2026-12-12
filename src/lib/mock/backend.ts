@@ -316,7 +316,7 @@ export function createMock() {
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
   const TEMPLATES = [
-    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
+    { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
     { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
   /** Write a Template's skills into the Project; a name the Project already has is kept and reported. */
