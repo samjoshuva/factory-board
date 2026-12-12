@@ -13,6 +13,20 @@ pub struct Template {
     pub name: &'static str,
     pub summary: &'static str,
     pub text: &'static str,
+    /// The skills it ships: each a folder of files written into the Project's `.claude/skills`.
+    pub skills: &'static [ShippedSkill],
+}
+
+/// One skill a Template ships. `files` are paths inside its folder, `SKILL.md` first.
+pub struct ShippedSkill {
+    pub name: &'static str,
+    pub files: &'static [(&'static str, &'static str)],
+}
+
+macro_rules! skill {
+    ($tpl:literal, $name:literal, $($file:literal),+) => {
+        ShippedSkill { name: $name, files: &[$(($file, include_str!(concat!("template_skills/", $tpl, "/", $name, "/", $file)))),+] }
+    };
 }
 
 /// Every Template, in the order the app lists them.
@@ -21,13 +35,15 @@ pub const ALL: &[Template] = &[
         id: "software",
         name: "Software",
         summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.",
-        text: workflow::DEFAULT_WORKFLOW,
+        text: include_str!("software.toml"),
+        skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "build-ticket", "SKILL.md")],
     },
     Template {
         id: "seo-article",
         name: "SEO article",
         summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.",
         text: include_str!("seo_article.toml"),
+        skills: &[skill!("seo-article", "read-seo-brief", "SKILL.md"), skill!("seo-article", "write-seo-article", "SKILL.md", "article-structure.md")],
     },
 ];
 
@@ -38,6 +54,9 @@ pub struct TemplateSummary {
     pub name: String,
     pub summary: String,
     pub phases: Vec<PhaseSummary>,
+    /// The names of the skills adding it writes into the Project.
+    #[serde(default)]
+    pub skills: Vec<String>,
 }
 
 /// The file text with a Template added, and what was changed to fit.
@@ -48,6 +67,14 @@ pub struct TemplateAdded {
     pub workflow: String,
     /// Labels the Template names that another Workflow already claims; the new one does not take them.
     pub dropped_labels: Vec<String>,
+}
+
+/// What adding a Template's skills did: the ones written and the ones the Project already had.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemplateSkillsAdded {
+    pub added: Vec<String>,
+    /// Skills left as they were because the Project already has one of that name.
+    pub clashes: Vec<String>,
 }
 
 pub fn add(existing: &str, id: &str) -> Result<TemplateAdded, String> {

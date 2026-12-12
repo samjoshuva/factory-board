@@ -188,6 +188,8 @@ export interface WorkflowTemplate {
   name: string;
   summary: string;
   phases: PhaseSummary[];
+  /** The skills adding it writes into the Project. */
+  skills: string[];
 }
 
 /** The file text with a Template added as a new Workflow. */
@@ -197,6 +199,14 @@ export interface TemplateAdded {
   workflow: string;
   /** Labels the Template names that another Workflow already has; the new one does not take them. */
   dropped_labels: string[];
+}
+
+/** What adding a Template's skills did. */
+export interface TemplateSkillsAdded {
+  /** The skills written into the Project. */
+  added: string[];
+  /** Skills the Project already had under the same name; they were kept as they are. */
+  clashes: string[];
 }
 
 /** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
@@ -802,6 +812,14 @@ const tauriEngine = {
   /** Add a shared Workflow to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
   importWorkflow: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
     invoke("dispatch", { command: { type: "import_workflow", repo, text, name, without_labels: withoutLabels } }),
+  /** Write a Template's skills into the Project; a skill already there is kept and reported in `clashes`. */
+  addTemplateSkills: async (repo: string, template: string): Promise<TemplateSkillsAdded> => {
+    const events = await invoke<{ type: string; added?: string[]; clashes?: string[] }[]>("dispatch", {
+      command: { type: "add_template_skills", repo, template },
+    });
+    const done = events.find((e) => e.type === "template_skills_added");
+    return { added: done?.added ?? [], clashes: done?.clashes ?? [] };
+  },
   /** The Project's skills, each with its problems and the phases using it. */
   skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
   /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */

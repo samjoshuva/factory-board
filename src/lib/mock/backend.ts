@@ -1,3 +1,9 @@
+import softwareToml from "../../../crates/engine/src/software.toml?raw";
+import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
+import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
+import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
+import readSeoBrief from "../../../crates/engine/src/template_skills/seo-article/read-seo-brief/SKILL.md?raw";
+import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-article/write-seo-article/SKILL.md?raw";
 import type {
   Activity,
   Question,
@@ -95,6 +101,9 @@ const BUILD_TICKS = 3;
  * The in-browser stand-in for the Tauri engine, over a seeded in-memory board. It implements the
  * same `engine` surface, so the whole UI can be driven in a plain browser. Nothing is persisted.
  */
+/** A skill a Template ships: name, SKILL.md and the other files in its folder. */
+type TemplateSkill = [string, string, string[]];
+
 export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
   const empty = new URLSearchParams(location.search).get("demo") === "empty";
@@ -226,23 +235,25 @@ export function createMock() {
   ];
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
-  const SOFTWARE_TEMPLATE =
-    'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
-    '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n\n' +
-    '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\n\n' +
-    '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
-    '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
-    '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
-  const SEO_ARTICLE_TEMPLATE =
-    'version = 1\ndefault = "seo-article"\n\n[workflows.seo-article]\nagent = "claude"\nlabels = ["article", "seo"]\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Drafting"\nstep = "agent"\ndone_when = "article.md has one H1, a closing call to action and a meta description of at most 155 characters."\nprompt = "The card is the brief: topic, audience, target keyword and length. Write the article in article.md in your folder: one H1 title, a short intro, H2 sections, a closing call to action, and a meta description of at most 155 characters on the last line. Use plain words and name your sources. If a note from the writer is attached, change the draft to answer it."\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Checking"\nstep = "checks"\nproject_checks = false\nchecklist = """\n- The title names the target keyword\n- The meta description is at most 155 characters\n- Every section answers the brief for its audience\n- Every claim or figure names a source\n- The length is within what the brief asked for\n"""\non_fail = { back_to = "Drafting", retries = 2 }\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Approval"\nstep = "approval"\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Save"\nstep = "deliver"\nsave_to_folder = true\n';
   const TEMPLATES = [
-    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: SOFTWARE_TEMPLATE },
-    { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: SEO_ARTICLE_TEMPLATE },
+    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
+    { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
+  /** Write a Template's skills into the Project; a name the Project already has is kept and reported. */
+  const addTemplateSkills = (id: string) => {
+    const t = TEMPLATES.find((x) => x.id === id);
+    if (!t) throw new Error(`there is no template "${id}".`);
+    const added: string[] = [];
+    const clashes: string[] = [];
+    for (const [name, content, files] of t.skills) {
+      if (skillFiles.has(name)) clashes.push(name);
+      else {
+        skillFiles.set(name, { content, files });
+        added.push(name);
+      }
+    }
+    return { added, clashes };
+  };
   /** Add a Template to the text the way the engine does: a free name, nothing else touched, no taken label. */
   const addTemplate = (text: string, id: string) => {
     const t = TEMPLATES.find((x) => x.id === id);
@@ -1367,7 +1378,14 @@ export function createMock() {
       }
     },
     workflowTemplates: async () =>
-      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases })), 30),
+      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, skills: t.skills.map(([n]) => n) })), 30),
+    addTemplateSkills: async (_repo, template) => {
+      try {
+        return await delay(addTemplateSkills(template), 60);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
     addWorkflowFromTemplate: async (text, template) => {
       try {
         return await delay(addTemplate(text, template), 30);
