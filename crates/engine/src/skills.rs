@@ -61,7 +61,7 @@ fn bad_name(name: &str) -> EngineError {
 }
 
 /// The front matter value of `key` and the instructions after it.
-fn split(text: &str) -> (Option<String>, Option<String>, String) {
+pub(crate) fn split(text: &str) -> (Option<String>, Option<String>, String) {
     let text = text.trim_start_matches('\u{feff}');
     let mut lines = text.lines();
     let (mut name, mut description) = (None, None);
@@ -151,7 +151,7 @@ pub(crate) fn credential_problems(text: &str) -> Vec<String> {
 }
 
 /// Problems with a `SKILL.md`'s text.
-fn problems_of(text: &str) -> Vec<String> {
+pub(crate) fn problems_of(text: &str) -> Vec<String> {
     let mut out = vec![];
     let (name, description, body) = split(text);
     if name.is_none() {

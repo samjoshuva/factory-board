@@ -930,18 +930,40 @@ sees it: not a checks command, not an agent run. Command output and start errors
 `[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
 the timeline, saved or live state, events or repo files).
 
-## Share and import a Workflow (`workflow_share.rs`)
+## Share and import a Workflow (`workflow_share.rs`, `workflow_bundle.rs`)
 
-`Engine::export_workflow(repo, name)` returns one Workflow as a stand-alone workflow file (a base is folded in; the file's
-`default` is that Workflow). `Engine::preview_workflow_import(repo, text)` reads a file without writing and returns every
-phase with its commands, whether the name is taken, which labels clash (and with whom), and `problems` (does not parse, the
-board cannot run it: the same `parse` and `not_runnable` floor as saving; or the file holds more than one Workflow).
-`Command::ImportWorkflow { repo, text, name, without_labels }` appends the Workflow to `workflow.toml` (starting from the
-built-in file when the repo has none) and emits `WorkflowImported`. It never overwrites: a taken name (after `name`
-renames it) or a label in use (unless `without_labels`) is refused with nothing written. Commands arrive unapproved
-(`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by Workflow,
-phase and exact command, so an import never inherits an approval, not even one left by a Workflow once called the same. Tests:
-`tests/workflow_share.rs`.
+A Workflow is shared as one **bundle**: a single text file a person can read top to bottom before trusting it. It starts
+with the line `# factory-board workflow bundle 1`, then holds files, each begun by a line `=== file: <path> ===` and
+running to the next such line:
+
+```text
+# factory-board workflow bundle 1
+=== file: workflow.toml ===          the Workflow file (a base is folded in; `default` is that Workflow)
+=== file: skills/<name>/SKILL.md === each skill the phases name, then its supporting files
+=== file: skills/<name>/<file> ===
+=== file: instructions.md ===        the Workflow's Orchestrator instructions, when it has any
+```
+
+Only those paths are allowed; anything else, a duplicate, a missing `workflow.toml` or a skill without `SKILL.md` is a
+problem with a Fix. A plain Workflow file shared the old way (no header line) is read as a bundle of `workflow.toml` alone.
+
+`Engine::export_workflow(repo, name)` returns the bundle (a phase's skill that is not in the Project is left out; a
+supporting file that cannot be read as text, a line that looks like a file marker, or a credential refuses the export).
+`Engine::preview_workflow_import(repo, text)` reads a bundle or plain file without writing and returns every phase (with
+commands, skills, goal, done-when), every skill in full (`ImportSkill`: text, supporting files, problems, `taken`, `same`),
+the instructions in full (`ImportInstructions`), whether the name is taken, which labels clash, and `problems` (does not
+parse, the board cannot run it: the same `parse` and `not_runnable` floor as saving; more than one Workflow; empty skill;
+a credential, named by file and line and never repeated, in which case nothing else of the bundle is shown).
+`Command::ImportWorkflow { repo, text, name, without_labels }` writes the Workflow into `workflow.toml` (starting from the
+built-in file when the repo has none), the skills into `.claude/skills/<name>/`, the instructions into
+`.claude/orchestrator/<name>.md` (under the name it is imported as) and emits `WorkflowImported { workflow, skills,
+instructions }`. It never overwrites and writes nothing when it refuses: a taken name (after `name` renames it), a label in
+use (unless `without_labels`), a skill here with other text, or instructions here with other text. A skill or instructions
+already here with the same text is not a clash and is not rewritten. Importing is the founder accepting the preview in the
+app; it is the only way a shared skill or instruction reaches the Project (ADR 0010), and once written they are rule files
+like any other (`gates.rs`). Commands arrive unapproved (`command_approvals`), so nothing runs until a person approves each,
+per "A phase's own commands". Approval is by Workflow, phase and exact command, so an import never inherits an approval, not
+even one left by a Workflow once called the same. Tests: `tests/workflow_share.rs`, `tests/workflow_bundle.rs`.
 
 ## Orchestrator settings
 

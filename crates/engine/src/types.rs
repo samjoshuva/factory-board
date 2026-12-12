@@ -1305,9 +1305,11 @@ pub enum Command {
     SetSecret { repo: String, name: String, value: crate::Secret },
     /// A person removes a stored secret. A delivery that needs it asks again.
     RemoveSecret { repo: String, name: String },
-    /// Add a shared Workflow file to the project's `workflow.toml`, under `name` when given. Refused
-    /// when it does not parse or the board cannot run it, when the name is taken, or when a label
-    /// is in use (unless `without_labels`). Its commands stay unapproved: nothing runs on import.
+    /// Add a shared Workflow bundle (or plain Workflow file) to the project, under `name` when
+    /// given, with its skills and Orchestrator instructions. Refused when it does not parse or the
+    /// board cannot run it, when the name is taken, when a label is in use (unless `without_labels`),
+    /// when a skill or the instructions are already here with other text, or when any file looks
+    /// like it holds a credential; then nothing is written. Its commands stay unapproved.
     ImportWorkflow { repo: String, text: String, name: Option<String>, without_labels: bool },
     /// Create or edit a skill of the project: the folder `.claude/skills/<name>` with its
     /// `SKILL.md`. `previous` is the text the person opened (`None` when creating): creating never
@@ -1430,8 +1432,9 @@ pub enum Event {
     /// A secret was stored or replaced. Never carries the value.
     SecretStored { name: String },
     SecretRemoved { name: String },
-    /// A shared Workflow was added to the project's `workflow.toml`.
-    WorkflowImported { repo: String, workflow: String },
+    /// A shared Workflow was added to the project's `workflow.toml`, with the skills (names) and
+    /// Orchestrator instructions its bundle brought.
+    WorkflowImported { repo: String, workflow: String, skills: Vec<String>, instructions: bool },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
     /// The Orchestrator's instructions for a Workflow were created or edited.

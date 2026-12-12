@@ -164,6 +164,63 @@ export function createMock() {
       out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a file an agent reads.`);
     return out;
   };
+  const BUNDLE_HEADER = "# factory-board workflow bundle 1";
+  const BUNDLE_MARK = "=== file: ";
+  /** Reads a bundle like the engine does; a plain Workflow file is a bundle of one file. */
+  const parseBundle = (
+    text: string,
+  ): { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null } | { problems: string[] } => {
+    const out = { workflow: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null };
+    if (!text.replace(/^\uFEFF/, "").trimStart().startsWith(BUNDLE_HEADER)) return out;
+    const files: [string, string][] = [];
+    for (const line of text.split("\n")) {
+      if (line.startsWith(BUNDLE_MARK) && line.endsWith(" ===")) files.push([line.slice(BUNDLE_MARK.length, -4).trim(), ""]);
+      else if (files.length) files[files.length - 1][1] += `${line}\n`;
+    }
+    const problems: string[] = [];
+    let haveWorkflow = false;
+    out.workflow = "";
+    const seen = new Set<string>();
+    for (const [path, body] of files) {
+      if (seen.has(path)) {
+        problems.push(`the bundle holds "${path}" twice. Fix: ask whoever shared it for a fresh export.`);
+        continue;
+      }
+      seen.add(path);
+      const parts = path.split("/");
+      if (path === "workflow.toml") {
+        out.workflow = body;
+        haveWorkflow = true;
+      } else if (path === "instructions.md") out.instructions = body;
+      else if (parts.length === 3 && parts[0] === "skills" && skillName.test(parts[1]) && parts[2] && !parts[2].startsWith(".") && !parts[2].includes("\\")) {
+        const k = out.skills.get(parts[1]) ?? { content: "", files: new Map<string, string>() };
+        if (parts[2] === "SKILL.md") k.content = body;
+        else k.files.set(parts[2], body);
+        out.skills.set(parts[1], k);
+      } else
+        problems.push(
+          `the bundle holds a file "${path}" it may not. Fix: a bundle holds workflow.toml, instructions.md and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
+        );
+    }
+    if (!haveWorkflow) problems.push("the bundle has no workflow.toml. Fix: ask whoever shared it for a fresh export.");
+    for (const [name, k] of out.skills)
+      if (!k.content) problems.push(`the skill "${name}" in the bundle has no SKILL.md. Fix: ask whoever shared it for a fresh export.`);
+    return problems.length ? { problems } : out;
+  };
+  /** A credential in any file of the bundle, by file and line, never repeating it. */
+  const bundleCredentials = (b: { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null }): string[] => {
+    const out: string[] = [];
+    const scan = (path: string, text: string) => {
+      for (const p of skillProblems(text).filter((x) => x.includes("credential"))) out.push(`${path}: ${p}`);
+    };
+    scan("workflow.toml", b.workflow);
+    for (const [n, k] of b.skills) {
+      scan(`skills/${n}/SKILL.md`, k.content);
+      for (const [f, c] of k.files) scan(`skills/${n}/${f}`, c);
+    }
+    if (b.instructions !== null) scan("instructions.md", b.instructions);
+    return out;
+  };
   /** `workflow / phase` for each phase of the default file naming `skill = "..."`. */
   const skillUsers = (name: string): string[] => {
     const users: string[] = [];
@@ -275,7 +332,7 @@ export function createMock() {
       '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
       '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
     const docs =
-      '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\n\n' +
+      '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\ngoal = "Write the first draft from the brief"\nskills = ["write-article"]\n\n' +
       '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
       '[[workflows.docs.phases]]\nname = "Bank statement"\nstep = "wait"\nprompt = "The March bank statement."\nfile = "statement.pdf"\n\n' +
       '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
@@ -1454,14 +1511,34 @@ export function createMock() {
         if (keep) out.push(raw);
       }
       if (!out.length) throw new Error(`this project has no workflow "${workflow}". Fix: pick one from the Workflow view.`);
-      return delay(`version = 1\ndefault = "${workflow}"\n\n${out.join("\n").trim()}\n`, 40);
+      const named = (outlineOf(text).workflows.find((w) => w.name === workflow)?.phases ?? []).flatMap((p) => p.skills ?? []);
+      const parts = [
+        BUNDLE_HEADER,
+        "# Read every file below before you import it: the skills and instructions steer an agent.",
+        "# Importing adds nothing until you accept it, and no command runs until you approve it.",
+        `${BUNDLE_MARK}workflow.toml ===`,
+        `version = 1\ndefault = "${workflow}"\n\n${out.join("\n").trim()}`,
+      ];
+      for (const name of new Set(named)) {
+        const have = skillFiles.get(name);
+        if (!have) continue;
+        parts.push(`${BUNDLE_MARK}skills/${name}/SKILL.md ===`, have.content.trimEnd());
+        for (const f of have.files) parts.push(`${BUNDLE_MARK}skills/${name}/${f} ===`, `(${f}, a supporting file of ${name})`);
+      }
+      const ins = instructionFiles.get(workflow);
+      if (ins?.trim()) parts.push(`${BUNDLE_MARK}instructions.md ===`, ins.trimEnd());
+      return delay(`${parts.join("\n")}\n`, 40);
     },
     previewWorkflowImport: async (_folder, text): Promise<WorkflowImportPreview> => {
       const mineText = workflowFile ?? defaultWorkflowFull();
       const mine = outlineOf(mineText).workflows;
-      const theirs = outlineOf(text).workflows;
-      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [] };
-      if (!/^\s*version\s*=\s*1\s*$/m.test(text) || theirs.length === 0) {
+      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [], skills: [], instructions: null };
+      const bundle = parseBundle(text);
+      if ("problems" in bundle) return delay({ ...empty, problems: bundle.problems }, 30);
+      const leaked = bundleCredentials(bundle);
+      if (leaked.length) return delay({ ...empty, problems: leaked.map((m) => `${m} The bundle was not read further.`) }, 30);
+      const theirs = outlineOf(bundle.workflow).workflows;
+      if (!/^\s*version\s*=\s*1\s*$/m.test(bundle.workflow) || theirs.length === 0) {
         return delay({ ...empty, problems: ["this is not a workflow file. Fix: choose a file saved with Share."] }, 30);
       }
       if (theirs.length > 1) {
@@ -1473,17 +1550,51 @@ export function createMock() {
         if (p.step === "deliver" && w.phases[i - 1]?.step !== "approval")
           problems.push(`workflow "${w.name}", phase "${p.name}": a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.`);
       });
-      const cmds = commandsOf(text);
+      const cmds = commandsOf(bundle.workflow);
+      const skills = [...bundle.skills.entries()].map(([name, k]) => {
+        const here = skillFiles.get(name);
+        const same = !!here && here.content.trimEnd() === k.content.trimEnd() && [...k.files.keys()].every((f) => here.files.includes(f));
+        const fm = frontMatter(k.content);
+        const own = skillProblems(k.content);
+        for (const p of own.filter((x) => x.includes("empty"))) problems.push(`the skill "${name}" in the bundle: ${p}`);
+        return {
+          name,
+          description: fm.description,
+          content: k.content,
+          files: [...k.files.entries()].map(([n, c]) => ({ name: n, content: c })),
+          problems: own,
+          taken: !!here && !same,
+          same,
+        };
+      });
+      const hereIns = instructionFiles.get(w.name);
+      const instructions =
+        bundle.instructions === null
+          ? null
+          : {
+              content: bundle.instructions,
+              same: hereIns !== undefined && hereIns.trimEnd() === bundle.instructions.trimEnd(),
+              taken: hereIns !== undefined && hereIns.trimEnd() !== bundle.instructions.trimEnd(),
+            };
       return delay(
         {
           workflow: w.name,
           labels: w.labels,
-          phases: w.phases.map((p) => ({ phase: p.name, step: p.step, commands: cmds.find((c) => c.phase === p.name)?.commands.map((c) => c.command) ?? [] })),
+          phases: w.phases.map((p) => ({
+            phase: p.name,
+            step: p.step,
+            commands: cmds.find((c) => c.phase === p.name)?.commands.map((c) => c.command) ?? [],
+            skills: p.skills ?? [],
+            goal: p.goal ?? null,
+            done_when: p.done_when ?? null,
+          })),
           name_taken: mine.some((m) => m.name === w.name),
           label_conflicts: w.labels.flatMap((label) => {
             const owner = mine.find((m) => m.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
             return owner ? [{ label, workflow: owner.name }] : [];
           }),
+          skills,
+          instructions,
           problems,
         },
         40,
@@ -1499,10 +1610,29 @@ export function createMock() {
         throw new Error(
           `${preview.label_conflicts.map((c) => `label "${c.label}" is already used by workflow "${c.workflow}"`).join("; ")}. Fix: import it without its labels; nothing was changed.`,
         );
-      let body = text.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`workflows.${preview.workflow}`, `workflows.${target}`);
+      const clashes = [
+        ...preview.skills.filter((k) => k.taken).map((k) => `a skill named "${k.name}" already exists in this project with other text`),
+        ...(preview.instructions && instructionFiles.has(target) && instructionFiles.get(target)!.trimEnd() !== preview.instructions.content.trimEnd()
+          ? [`the workflow "${target}" already has instructions in this project with other text`]
+          : []),
+      ];
+      if (clashes.length)
+        throw new Error(`${clashes.join("; ")}. Fix: rename or remove yours first, or import without this bundle's version; nothing was changed.`);
+      const bundle = parseBundle(text) as { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null };
+      let body = bundle.workflow.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`workflows.${preview.workflow}`, `workflows.${target}`);
       if (withoutLabels) body = body.replace(/^labels\s*=.*\n/m, "");
+      const added: string[] = [];
+      for (const k of preview.skills.filter((x) => !x.same)) {
+        skillFiles.set(k.name, { content: k.content, files: k.files.map((f) => f.name) });
+        added.push(k.name);
+      }
+      let instructionsAdded = false;
+      if (bundle.instructions !== null && !instructionFiles.has(target)) {
+        instructionFiles.set(target, bundle.instructions);
+        instructionsAdded = true;
+      }
       workflowFile = `${(workflowFile ?? defaultWorkflowFull()).trimEnd()}\n\n${body.trim()}\n`;
-      return delay([{ type: "workflow_imported", repo: _repo, workflow: target }], 60);
+      return delay([{ type: "workflow_imported", repo: _repo, workflow: target, skills: added, instructions: instructionsAdded }], 60);
     },
     skills: async () =>
       delay(

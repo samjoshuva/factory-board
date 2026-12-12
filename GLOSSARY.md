@@ -49,6 +49,9 @@ _Avoid_: Node, action
 A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission.
 _Avoid_: Prompt, plugin, slash command
 
+**Bundle**:
+One text file that shares a Workflow whole: the Workflow file, the skills its phases name with their supporting files, and its Orchestrator instructions. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Project is never replaced. A Workflow file shared on its own still imports.
+
 **Source**:
 A system Cards come from and report back to, such as GitHub or dpaperwork.
 _Avoid_: Integration, tracker

@@ -231,16 +231,41 @@ export interface SecretStatus {
   used_by: string[];
 }
 
+/** A skill in a bundle, shown in full before it is written. */
+export interface ImportSkill {
+  name: string;
+  description: string;
+  /** The whole SKILL.md. */
+  content: string;
+  files: { name: string; content: string }[];
+  problems: string[];
+  /** A skill of this name is here with other text: not replaced, and the import is refused. */
+  taken: boolean;
+  /** The Project already has exactly this skill. */
+  same: boolean;
+}
+
+export interface ImportInstructions {
+  content: string;
+  /** The Workflow already has instructions here with other text: not replaced, and the import is refused. */
+  taken: boolean;
+  same: boolean;
+}
+
 /** What importing a shared Workflow file would do, read without writing anything. */
 export interface WorkflowImportPreview {
   /** The Workflow's name in the file, when it has exactly one. */
   workflow: string | null;
   labels: string[];
   /** Every phase with every command it would run once a person approves it. */
-  phases: { phase: string; step: StepType; commands: string[] }[];
+  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null }[];
   /** A Workflow of that name already exists in this project. */
   name_taken: boolean;
   label_conflicts: { label: string; workflow: string }[];
+  /** The skills a bundle brings, each in full. Empty for a plain Workflow file. */
+  skills: ImportSkill[];
+  /** The bundle's Orchestrator instructions, in full. */
+  instructions: ImportInstructions | null;
   /** Why the file cannot be imported at all (does not parse, or the board cannot run it). */
   problems: string[];
 }
