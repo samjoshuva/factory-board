@@ -69,6 +69,14 @@ _Avoid_: Backlog, snoozed
 One step of a Workflow, and the column a card in it sits in. The Workflow names them, and their number and order are its own; only Inbox and Done are fixed on every board. Its Step type decides who moves the card on. A card waiting to start an agent phase sits inside that phase; there is no separate Ready column.
 _Avoid_: Stage, lane
 
+**Goal**:
+What an agent phase is for. It is given to the Worker with the card and the Orchestrator judges the result against it. It replaces the phase's older prompt, which is still read and shown as the goal.
+_Avoid_: Prompt, instructions
+
+**Done when**:
+How to tell an agent phase is done, in the phase's own words. The Worker is told it and the Orchestrator judges the result against it, naming what fell short when sending work back. It is never a Check: it passes nothing and changes no approval.
+_Avoid_: Check, acceptance criteria
+
 **Status**:
 A card's condition inside its phase: idle, running, needs you, failed, blocked or later. Separate from the phase.
 _Avoid_: State

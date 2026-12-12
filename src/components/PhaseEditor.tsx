@@ -302,6 +302,18 @@ function PhaseRow({
           <p className="text-xs text-muted-foreground">A slash command the run starts with. It still runs as before; clear it and pick Project skills instead.</p>
         </Field>
       )}
+      {offers("goal") && (
+        <Field label="Goal">
+          <TextField multiline label={`Goal of ${p.name}`} value={p.goal ?? ""} onCommit={(v) => onChange({ field: "goal", value: v || null })} />
+          <p className="text-xs text-muted-foreground">What this phase is for. The run is given it with the card, and the Orchestrator judges the result against it.</p>
+        </Field>
+      )}
+      {offers("done_when") && (
+        <Field label="Done when">
+          <TextField multiline label={`Done when of ${p.name}`} value={p.done_when ?? ""} onCommit={(v) => onChange({ field: "done_when", value: v || null })} />
+          <p className="text-xs text-muted-foreground">How to tell it is done. The Orchestrator uses it to send work back with what fell short. It is not a Check and approves nothing.</p>
+        </Field>
+      )}
       {offers("prompt") && (
         <Field label="Instructions">
           <TextField multiline label={`Instructions of ${p.name}`} value={p.prompt ?? ""} onCommit={(v) => onChange({ field: "prompt", value: v || null })} />

@@ -366,8 +366,11 @@ impl Engine {
             Some(skill) => format!("/{skill} {prompt}"),
             None => prompt,
         };
-        if let Some(extra) = &phase.prompt {
-            out.push_str(&format!("\n{extra}\n"));
+        if let Some(goal) = phase.goal_text() {
+            out.push_str(&format!("\nThe goal of this phase:\n{goal}\n"));
+        }
+        if let Some(done) = phase.done_when_text() {
+            out.push_str(&format!("\nThis phase is done when:\n{done}\n"));
         }
         let (_, brief) = self.skills_brief_for_card(card, repo, &phase.name, &phase.skills)?;
         if !brief.is_empty() {
