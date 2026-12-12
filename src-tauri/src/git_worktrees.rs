@@ -295,9 +295,15 @@ fn serve_and_run(
 /// Run `sh -c` in a folder and return what it printed, whether it passed or not.
 fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
     let out = shell(dir, command, env)?;
-    // The shell's own "command not found": the program is not installed, which no rebuild fixes.
-    if out.status.code() == Some(127) {
-        return Err(EngineError::Environment(format!("`{command}` ended with command not found: {}.", stderr(&out))));
+    // The shell's own "command not found" (127) and "not executable" (126): the program is not
+    // installed or cannot be run, which no rebuild fixes.
+    let not_run = match out.status.code() {
+        Some(127) => Some("ended with command not found"),
+        Some(126) => Some("could not be executed"),
+        _ => None,
+    };
+    if let Some(how) = not_run {
+        return Err(EngineError::Environment(format!("`{command}` {how}: {}.", stderr(&out))));
     }
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -733,6 +739,19 @@ mod tests {
         let out = GitWorktrees.run_check(dir.to_str().unwrap(), "echo hello; echo bad >&2; exit 2", &test_env()).unwrap();
         assert!(!out.success);
         assert!(out.output.contains("hello") && out.output.contains("bad"), "{}", out.output);
+    }
+
+    #[test]
+    fn a_command_the_shell_cannot_execute_could_not_start() {
+        let dir = std::env::temp_dir().join(format!("factory-board-noexec-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("e2e.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+
+        let e = GitWorktrees.run_check(dir.to_str().unwrap(), "./e2e.sh", &test_env()).unwrap_err();
+
+        assert!(matches!(e, EngineError::Environment(_)), "{e:?}");
+        assert!(e.to_string().contains("could not be executed"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

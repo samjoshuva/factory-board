@@ -466,7 +466,19 @@ impl Engine {
                     brief: r.brief.clone(),
                 }
             }),
-            proving: self.state.proving.get(&card).cloned(),
+            proving: self.state.proving.get(&card).cloned().map(|mut record| {
+                for run in &mut record.runs {
+                    let bar = crate::judge::review_override_bar(&self.state, card, run.number);
+                    if let Some(review) = &mut run.review {
+                        review.can_override = bar.is_none();
+                        review.override_in = match bar {
+                            Some(crate::judge::OverrideBar::MoveTo(phase)) => Some(phase),
+                            _ => None,
+                        };
+                    }
+                }
+                record
+            }),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),

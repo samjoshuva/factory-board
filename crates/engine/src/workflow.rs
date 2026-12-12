@@ -308,6 +308,11 @@ impl Workflow {
 }
 
 impl WorkflowPhase {
+    /// Whether a reviewer reads the work in this phase.
+    pub(crate) fn reviews(&self) -> bool {
+        self.step == StepType::Checks && self.review
+    }
+
     /// An agent phase's goal: `goal`, or the older `prompt` when there is no goal. Blank is none.
     pub fn goal_text(&self) -> Option<&str> {
         self.goal.as_deref().or(self.prompt.as_deref()).map(str::trim).filter(|s| !s.is_empty())
@@ -789,6 +794,31 @@ impl Workflow {
         } else {
             self.phases.iter().skip(at + 1).any(checks)
         }
+    }
+
+    /// The reviewing checks phases a Card can still reach going forward from the phase at
+    /// `from`, and those of them that every route from there to delivery goes through.
+    pub(crate) fn reviews_after(&self, from: usize) -> (BTreeSet<String>, BTreeSet<String>) {
+        // The phases reached along the ways forward without going through `wall`, and whether
+        // the end of the Workflow is among them.
+        let walk = |wall: Option<usize>| {
+            let (mut seen, mut todo, mut done) = (BTreeSet::new(), vec![from], false);
+            while let Some(at) = todo.pop() {
+                for path in self.paths_from(at).into_iter().filter(|p| p.kind == PathKind::Next) {
+                    match path.to {
+                        PathTo::Done => done = true,
+                        PathTo::Phase(to) if Some(to) != wall && seen.insert(to) => todo.push(to),
+                        _ => {}
+                    }
+                }
+            }
+            (seen, done)
+        };
+        let (reached, delivers) = walk(None);
+        let reviewing: Vec<usize> = reached.into_iter().filter(|i| self.phases[*i].reviews()).collect();
+        let name = |i: &usize| self.phases[*i].name.clone();
+        let required = reviewing.iter().filter(|i| delivers && !walk(Some(**i)).1).map(name).collect();
+        (reviewing.iter().map(name).collect(), required)
     }
 
     /// The first checks phase.

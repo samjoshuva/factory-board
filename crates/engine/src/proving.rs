@@ -78,6 +78,8 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
 pub struct PreparedProving {
     card: CardId,
     run: u32,
+    /// The checks phase the card is in.
+    phase: String,
     /// `BoardState::work_changes` for the card when the run started.
     changes: u64,
     worktree: String,
@@ -170,6 +172,7 @@ impl PreparedProving {
         let mut run = ProvingRun {
             number: self.run,
             at: 0,
+            phase: self.phase.clone(),
             checks: vec![],
             proofs: vec![],
             checklist: vec![],
@@ -318,7 +321,11 @@ impl PreparedProving {
                 let before: f64 = spend.iter().map(|(_, cost, _): &(crate::LedgerKind, f64, u32)| cost.max(0.0)).sum();
                 let (suite, note) = self.run_suite(&env);
                 review_notes.extend(note);
-                let done = job.run(before, suite);
+                // What this run itself stored: its Check logs and Proof. Never an earlier run's.
+                let own = crate::ports::proof_link(self.card, self.run, "");
+                let links = run.checks.iter().map(|c| &c.log).chain(run.proofs.iter().flat_map(|p| &p.files));
+                let evidence: Vec<&str> = links.filter_map(|l| l.strip_prefix(&own)).collect();
+                let done = job.run(before, suite, &evidence);
                 scorer_notes.extend(done.guard_notes);
                 review_notes.extend(done.store_note);
                 if let Some((cost, turns)) = done.spent {
@@ -564,6 +571,7 @@ impl Engine {
             .ok_or_else(|| {
                 invalid(format!("card #{card} has no worktree to prove in. Fix: run the build first; teardown happens after review."))
             })?;
+        let phase = found.phase.to_string();
         let config = self.card_config(card, repo)?;
         let PhaseAsks { project_checks, checklist, judges, reviews } = self.phase_asks(card, repo, &config, &worktree)?;
         let next_run = number_of_next_run(&self.state, card);
@@ -600,6 +608,7 @@ impl Engine {
         // Held from the start: a review that is cut off leaves no run behind to say it failed.
         if reviewer.is_some() {
             next.unchecked.insert(card);
+            next.reviews.entry(card).or_default().insert(phase.clone(), false);
         }
         if next.criteria.remove(&card).is_some_and(|c| !c.is_empty()) {
             self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criteria reset for Proving run {number}"));
@@ -610,6 +619,7 @@ impl Engine {
         Ok(PreparedProving {
             card,
             run: number,
+            phase,
             changes: self.state.work_changes.get(&card).copied().unwrap_or(0),
             worktree,
             database: database_name(card),
@@ -718,7 +728,11 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: agent_allowed_env(config),
             env: agent_env(card),
-            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+            gate: crate::gates::GatePolicy {
+                read_only: true,
+                read_within: Some(worktree.to_string()),
+                ..crate::runs::gate_policy(card, config, &gates)
+            },
             tools: vec![],
         }
     }
@@ -946,6 +960,7 @@ impl Engine {
         if run.passed {
             next.orchestrator.restarts.remove(&card);
             next.unchecked.remove(&card);
+            next.clear_review(card, &run.phase);
         } else if prepared.reviewer.is_some() {
             // A review that failed or never ran leaves the card unchecked, whatever passed before.
             next.unchecked.insert(card);

@@ -73,6 +73,7 @@ fn seeded(fakes: &Fakes) {
         2,
         ProvingRecord {
             runs: vec![ProvingRun {
+                phase: String::new(),
                 number: 1,
                 at: 4 * DAY,
                 checklist: vec![],

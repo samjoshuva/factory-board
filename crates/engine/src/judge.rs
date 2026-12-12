@@ -230,6 +230,49 @@ fn settled_but_for_review(run: &ProvingRun) -> bool {
         && run.failure != Some(crate::FailureClass::Environment)
 }
 
+/// Why a person may not override the review of a run now.
+pub(crate) enum OverrideBar {
+    Refused(String),
+    /// Only where the card is: the checks phase it has to be moved to first.
+    MoveTo(String),
+}
+
+/// What stands in the way of overriding the failed review of `run`, or `None` when a person may.
+/// It takes the latest run only, while its work is still what is there and the card waits in the
+/// phase that run was in, so an override always counts or is refused.
+pub(crate) fn review_override_bar(state: &BoardState, card: CardId, run: u32) -> Option<OverrideBar> {
+    let no = |why: String| Some(OverrideBar::Refused(why));
+    let Some(found) = state.cards.iter().find(|c| c.id == card) else { return no(format!("card #{card} is not on the board")) };
+    if found.status == Status::Running {
+        return no(format!("card #{card} is running. Fix: wait for the run to end."));
+    }
+    let Some(record) = state.proving.get(&card) else { return no(format!("card #{card} has no Proving run")) };
+    let Some(entry) = record.runs.iter().find(|r| r.number == run) else { return no(format!("card #{card} has no Proving run {run}")) };
+    let Some(review) = entry.review.as_ref().filter(|r| r.status == ReviewStatus::Failed) else {
+        return no(format!("the review of run {run} did not fail, so there is nothing to override"));
+    };
+    if review.overridden.is_some() {
+        return no(format!("the review of run {run} is already overridden"));
+    }
+    if review.no_answer {
+        return no(format!("the reviewer gave no verdict on run {run}, so nobody has read this work. Fix: run Proving again."));
+    }
+    if entry.superseded {
+        return no(format!("the card's work has changed since run {run}, so its review says nothing about it. Fix: run Proving again."));
+    }
+    if record.runs.last().is_none_or(|r| r.number != run) {
+        return no(format!("run {run} is not the latest Proving run. Fix: override the latest one, or run Proving again."));
+    }
+    // A run saved before its phase was recorded counts in any checks phase.
+    let (there, phase) = if entry.phase.is_empty() {
+        let first = state.flow_of(found).and_then(|f| f.checks_phase()).map(|p| p.name.clone()).unwrap_or_default();
+        (state.stage_of(found) == Stage::Prove, first)
+    } else {
+        (found.phase == entry.phase.as_str(), entry.phase.clone())
+    };
+    (!there).then_some(OverrideBar::MoveTo(phase))
+}
+
 /// What to say after an override that leaves only a review that never ran: overriding the other
 /// failures cannot pass work no reviewer has read.
 pub(crate) fn unread_by_reviewer(state: &BoardState, card: CardId, run: u32) -> Option<String> {
@@ -255,6 +298,7 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
     found.passed = true;
     found.explanation = None;
     found.failure = None;
+    let ran_in = found.phase.clone();
     let mut shown: Vec<(u32, String)> =
         found.verdicts.iter().filter(|v| v.verdict == Verdict::Shows).filter_map(|v| Some((v.number, v.evidence.clone()?))).collect();
     // What the run proved before the review failed it.
@@ -262,10 +306,14 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
     // A run older than the agent's latest work says nothing about that work.
     let latest = record.runs.last().is_some_and(|r| r.number == run && !r.superseded);
     // An override that passes the latest run counts as the checks passing, while the card is
-    // still in its checks phase (not sent back to an agent since).
-    let in_checks = next.cards.iter().find(|c| c.id == card).and_then(|c| next.flow_of(c).and_then(|f| f.phase(c.phase.as_str()))).is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+    // still in the phase that run was in (not sent back to an agent, or moved on, since).
+    let in_checks = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
+        let checks = next.flow_of(c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+        checks && (ran_in.is_empty() || c.phase == ran_in.as_str())
+    });
     if latest && in_checks {
         next.unchecked.remove(&card);
+        next.clear_review(card, &ran_in);
     }
     let Some(record) = next.proving.get_mut(&card) else { return false };
     // The failure the person accepted is not handed to the next build.
@@ -334,8 +382,7 @@ impl Engine {
     }
 
     /// A person overrides the failed review of a Proving run, with a note. The findings are kept.
-    /// It takes the latest run only, while its work is still what is there and the card waits in
-    /// its checks phase, so an override always counts or is refused.
+    /// Refused for whatever [`review_override_bar`] names.
     pub(crate) fn override_review(
         &self,
         next: &mut BoardState,
@@ -348,41 +395,15 @@ impl Engine {
         if note.is_empty() {
             return Err(invalid("an override needs a note saying why. Fix: write one line.".into()));
         }
+        if let Some(bar) = review_override_bar(next, card, run) {
+            return Err(invalid(match bar {
+                OverrideBar::Refused(why) => why,
+                OverrideBar::MoveTo(phase) => format!("card #{card} is not in {phase}, so the override would not count. Fix: move it to {phase}, then override."),
+            }));
+        }
         let at = self.ports.clock.now_unix();
-        let found = next.cards.iter().find(|c| c.id == card).ok_or_else(|| invalid(format!("card #{card} is not on the board")))?;
-        if found.status == Status::Running {
-            return Err(invalid(format!("card #{card} is running. Fix: wait for the run to end.")));
-        }
-        let in_checks = next.stage_of(found) == Stage::Prove;
-        let checks = next.flow_of(found).and_then(|f| f.checks_phase()).map(|p| p.name.clone()).unwrap_or_default();
-        let record = next.proving.get_mut(&card).ok_or_else(|| invalid(format!("card #{card} has no Proving run")))?;
-        let latest = record.runs.last().map(|r| r.number);
-        let entry = record
-            .runs
-            .iter_mut()
-            .find(|r| r.number == run)
-            .ok_or_else(|| invalid(format!("card #{card} has no Proving run {run}")))?;
-        let superseded = entry.superseded;
-        let review = entry
-            .review
-            .as_mut()
-            .filter(|r| r.status == ReviewStatus::Failed)
-            .ok_or_else(|| invalid(format!("the review of run {run} did not fail, so there is nothing to override")))?;
-        if review.overridden.is_some() {
-            return Err(invalid(format!("the review of run {run} is already overridden")));
-        }
-        if review.no_answer {
-            return Err(invalid(format!("the reviewer gave no verdict on run {run}, so nobody has read this work. Fix: run Proving again.")));
-        }
-        if superseded {
-            return Err(invalid(format!("the card's work has changed since run {run}, so its review says nothing about it. Fix: run Proving again.")));
-        }
-        if latest != Some(run) {
-            return Err(invalid(format!("run {run} is not the latest Proving run. Fix: override the latest one, or run Proving again.")));
-        }
-        if !in_checks {
-            return Err(invalid(format!("card #{card} is not in {checks}, so the override would not count. Fix: move it to {checks}, then override.")));
-        }
+        let runs = next.proving.get_mut(&card).into_iter().flat_map(|p| p.runs.iter_mut());
+        let review = runs.filter(|r| r.number == run).find_map(|r| r.review.as_mut()).ok_or_else(|| invalid(format!("card #{card} has no Proving run {run}")))?;
         review.overridden = Some(ChecklistOverride { note: note.to_string(), at });
 
         Ok(self.finish_override(next, card, run, format!("You overrode the failed review of run {run}: {note}")))

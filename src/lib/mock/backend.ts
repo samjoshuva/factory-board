@@ -944,6 +944,19 @@ export function createMock() {
   /** What the Orchestrator decided on a card, on that card's timeline. */
   const did = (r: Rec, text: string) => log(r, { type: "decision" }, text);
 
+  /** What stands in the way of overriding a run's failed review, as the engine decides it. */
+  const reviewOverrideBar = (r: Rec, run: number): { why: string } | { moveTo: string } | null => {
+    const found = r.proving?.runs.find((x) => x.number === run);
+    const review = found?.review;
+    if (r.card.status === "running") return { why: `Card #${r.card.id} is running. Fix: wait for the run to end.` };
+    if (!found || !review || review.status !== "failed") return { why: `The review of run ${run} did not fail, so there is nothing to override.` };
+    if (review.overridden) return { why: `The review of run ${run} is already overridden.` };
+    if (review.no_answer) return { why: `The reviewer gave no verdict on run ${run}, so nobody has read this work. Fix: run Proving again.` };
+    if (found.superseded) return { why: `The card's work has changed since run ${run}. Fix: run Proving again.` };
+    if (r.proving?.runs[r.proving.runs.length - 1] !== found) return { why: `Run ${run} is not the latest Proving run.` };
+    return r.card.phase === nm("proving") ? null : { moveTo: nm("proving") };
+  };
+
   /**
    * One Proving run; true when it passed. With the reviewer on, a card's first review finds
    * something and sends it back, and a later one finds nothing. The founder's criterion and
@@ -1509,7 +1522,15 @@ export function createMock() {
       page.questions = questions.filter((q) => q.card === card);
       page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null && !q.withdrawn);
       page.questions_earlier = page.questions.filter((q) => !page.questions_for_founder.includes(q) && !q.withdrawn && !(q.from === "worker" && q.passed && q.answer === null));
-      return delay(clone(page), 110);
+      // As the engine does: the page says whether a failed review can be overridden.
+      const shown = clone(page);
+      for (const run of shown.proving?.runs ?? []) {
+        if (!run.review) continue;
+        const bar = reviewOverrideBar(r, run.number);
+        run.review.can_override = bar === null;
+        run.review.override_in = bar && "moveTo" in bar ? bar.moveTo : null;
+      }
+      return delay(shown, 110);
     },
     stopRun: async (card) => {
       const r = get(card);
@@ -1607,13 +1628,9 @@ export function createMock() {
       const found = r.proving?.runs.find((x) => x.number === run);
       const review = found?.review;
       if (!note.trim()) throw new Error("An override needs a note saying why.");
-      if (r.card.status === "running") throw new Error(`Card #${card} is running. Fix: wait for the run to end.`);
-      if (!found || !review || review.status !== "failed") throw new Error(`The review of run ${run} did not fail, so there is nothing to override.`);
-      if (review.overridden) throw new Error(`The review of run ${run} is already overridden.`);
-      if (review.no_answer) throw new Error(`The reviewer gave no verdict on run ${run}, so nobody has read this work. Fix: run Proving again.`);
-      if (found.superseded) throw new Error(`The card's work has changed since run ${run}. Fix: run Proving again.`);
-      if (r.proving?.runs[r.proving.runs.length - 1] !== found) throw new Error(`Run ${run} is not the latest Proving run.`);
-      if (r.card.phase !== nm("proving")) throw new Error(`Card #${card} is not in ${nm("proving")}. Fix: move it there, then override.`);
+      const bar = reviewOverrideBar(r, run);
+      if (bar) throw new Error("why" in bar ? bar.why : `Card #${card} is not in ${bar.moveTo}. Fix: move it there, then override.`);
+      if (!r.proving || !found || !review) throw new Error(`Card #${card} has no Proving run ${run}.`);
       review.overridden = { note: note.trim(), at: nowSec() };
       log(r, { type: "proof_recorded" }, `You overrode the failed review of run ${run}: ${note.trim()}`);
       const otherFailure =

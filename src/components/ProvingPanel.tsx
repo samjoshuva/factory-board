@@ -252,13 +252,9 @@ function ReviewBadge({ review }: { review: Review }) {
   );
 }
 
-/**
- * The reviewer's part of a run. `current` is the latest run over the card's present work, the only
- * one whose failed review can still be overridden, and only while the card sits in its checks phase.
- */
-function ReviewRow({ card, run, review, current, inProving, running }: { card: number; run: number; review: Review; current: boolean; inProving: boolean; running: boolean }) {
+/** The reviewer's part of a run. The engine says whether a failed review can be overridden. */
+function ReviewerRow({ card, run, review }: { card: number; run: number; review: Review }) {
   const actions = useActions();
-  const open = review.status === "failed" && !review.overridden && !review.no_answer && current;
   // The reason for a plain pass or failure only repeats the badge.
   const explains = review.status === "skipped" || review.status === "no_verdict" || review.no_answer;
   return (
@@ -270,7 +266,7 @@ function ReviewRow({ card, run, review, current, inProving, running }: { card: n
         </>
       }
       overridden={review.overridden}
-      canOverride={open && inProving && !running}
+      canOverride={!!review.can_override}
       placeholder="Why the change is fine despite these findings"
       noteLabel={`Note for overriding the review of run ${run}`}
       onOverride={(note) => actions.overrideReview(card, run, note)}
@@ -292,7 +288,7 @@ function ReviewRow({ card, run, review, current, inProving, running }: { card: n
           ))}
         </ol>
       )}
-      {open && !inProving && <p className="text-xs text-muted-foreground">To override, move the card back to its checks phase.</p>}
+      {review.override_in && <p className="text-xs text-muted-foreground">To override, move the card to {review.override_in}.</p>}
     </Overridable>
   );
 }
@@ -391,7 +387,7 @@ export function ProvingPanel({ page }: { page: CardPage }) {
             )}
             {r.review && r.review.status !== "off" && (
               <ul className="mt-2 border-t" aria-label="Reviewer">
-                <ReviewRow card={card.id} run={r.number} review={r.review} current={i === 0 && !r.superseded} inProving={inProving} running={card.status === "running"} />
+                <ReviewerRow card={card.id} run={r.number} review={r.review} />
               </ul>
             )}
             {r.proofs.length > 0 && (
