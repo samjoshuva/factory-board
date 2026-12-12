@@ -3,7 +3,8 @@ import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ConnectRepo } from "@/components/ConnectRepo";
-import { ProjectFileDialog } from "@/components/ProjectFileDialog";
+import { WorkflowsView } from "@/components/WorkflowsView";
+import { ProjectSettingsView } from "@/components/ProjectSettingsView";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
@@ -65,6 +66,8 @@ function Shell() {
           {view === "activity" && <ActivityView />}
           {view === "retro" && <RetroView />}
           {view === "skills" && <SkillsView />}
+          {view === "project" && <ProjectSettingsView />}
+          {view === "workflows" && <WorkflowsView />}
         </main>
         {activityOpen && <RunActivity />}
       </div>
@@ -72,7 +75,6 @@ function Shell() {
       <CommandPalette />
       <ShortcutSheet />
       <ConnectRepo />
-      <ProjectFileDialog />
       <Toaster theme={theme.resolved} />
     </div>
   );

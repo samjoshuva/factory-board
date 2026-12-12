@@ -46,6 +46,16 @@ pub fn check_config(engine: State<AppEngine>, text: String) -> Vec<String> {
 }
 
 #[tauri::command(async)]
+pub fn config_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::ConfigOutline {
+    engine.lock().config_outline_of(&text)
+}
+
+#[tauri::command(async)]
+pub fn edit_config_text(engine: State<AppEngine>, text: String, change: factory_board_engine::ConfigChange) -> Result<String, String> {
+    engine.lock().edit_config_text(&text, &change)
+}
+
+#[tauri::command(async)]
 pub fn check_workflow(engine: State<AppEngine>, folder: String) -> Option<String> {
     engine.lock().workflow_problem(folder.trim())
 }

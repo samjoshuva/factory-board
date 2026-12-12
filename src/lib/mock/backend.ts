@@ -43,6 +43,7 @@ import type {
   TimelineKind,
   RunSummary,
 } from "../engine";
+import { configEdit, configOutline } from "@/lib/mock/config";
 import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
@@ -1450,6 +1451,8 @@ export function createMock() {
           : null,
         30,
       ),
+    configOutlineOf: async (text) => delay(configOutline(text), 30),
+    editConfigText: async (text, change) => delay(configEdit(text, change), 30),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
     readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null }, 80),
     workflowOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),

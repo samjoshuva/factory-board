@@ -296,6 +296,16 @@ impl Engine {
         config::parse(text).err().unwrap_or_default().iter().map(ToString::to_string).collect()
     }
 
+    /// A project file's text as form fields, saved or not.
+    pub fn config_outline_of(&self, text: &str) -> crate::ConfigOutline {
+        crate::config_edit::outline(text)
+    }
+
+    /// The text with one setting changed; the reason when it cannot be.
+    pub fn edit_config_text(&self, text: &str, change: &crate::ConfigChange) -> Result<String, String> {
+        crate::config_edit::edit(text, change)
+    }
+
     /// The Morning review queue, derived from the board. Status wins over phase.
     pub fn morning_review(&self) -> MorningReview {
         let mut review = MorningReview::default();

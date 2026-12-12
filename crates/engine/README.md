@@ -258,6 +258,10 @@ come with it, and a command whose job starts a service or uses a CI expression i
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
 
+The Project settings page edits that text as fields: `config_outline_of(text)` returns the values, which settings are
+written in the text and the problems by section; `edit_config_text(text, change)` rewrites one setting and keeps
+comments (`config_edit.rs`). Saving is `Command::SaveConfig`.
+
 ## Skills
 
 A skill is a folder `.claude/skills/<name>/` with a `SKILL.md` (front matter `name` and `description`, then the

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileCog,
+import { FileCog, Workflow,
   Activity,
   Bot,
   ChartColumnBig,
@@ -46,11 +46,13 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
   { view: "skills", label: "Skills", icon: BookOpenText, keys: "g l" },
+  { view: "project", label: "Project settings", icon: FileCog, keys: "g p" },
+  { view: "workflows", label: "Workflows", icon: Workflow, keys: "g w" },
 ];
 
 /** Cmd+K: search cards by number or title, jump to views, run quick actions. */
 export function CommandPalette() {
-  const { paletteOpen, setPaletteOpen, setConnectOpen, setConfigOpen, setConfigKind, setSheetOpen, toggleActivity } = useUi();
+  const { paletteOpen, setPaletteOpen, setConnectOpen, setSheetOpen, toggleActivity } = useUi();
   const { cards, capture } = useBoard();
   const actions = useActions();
   const orchestrator = useOrchestrator();
@@ -96,7 +98,7 @@ export function CommandPalette() {
         </CommandGroup>
         <CommandGroup heading="Go to">
           {GO.map((g) => (
-            <CommandItem key={g.view} value={`go to ${g.label}`} onSelect={done(() => navigate(g.view))}>
+            <CommandItem key={g.view} value={`go to ${g.label}${g.view === "project" ? " factory.toml checks agent limits" : g.view === "workflows" ? " workflow.toml phases" : ""}`} onSelect={done(() => navigate(g.view))}>
               <g.icon aria-hidden />
               {g.label}
               <CommandShortcut>{g.keys}</CommandShortcut>
@@ -140,13 +142,6 @@ export function CommandPalette() {
           <CommandItem value="connect repo" onSelect={done(() => setConnectOpen(true))}>
             <Plug aria-hidden />
             Connect repo
-          </CommandItem>
-          <CommandItem value="edit project file factory.toml settings checks agent" onSelect={done(() => {
-            setConfigKind("factory");
-            setConfigOpen(true);
-          })}>
-            <FileCog aria-hidden />
-            Edit project file
           </CommandItem>
           <CommandItem value="choose which github issues to import filter labels" onSelect={done(() => setImportPanelOpen(true))}>
             <Download aria-hidden />

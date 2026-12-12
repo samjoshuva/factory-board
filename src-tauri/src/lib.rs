@@ -148,6 +148,8 @@ pub fn run() {
             commands::project::inspect_repo,
             commands::project::read_config,
             commands::project::check_config,
+            commands::project::config_outline_of,
+            commands::project::edit_config_text,
             commands::project::check_workflow,
             commands::project::read_workflow,
             commands::project::check_workflow_text,
