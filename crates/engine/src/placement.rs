@@ -818,7 +818,8 @@ impl Engine {
             card,
             crate::Plan {
                 summary: String::new(),
-                proof_kinds: vec![crate::ProofKind::None],
+                // Left to the project's own default, settled when the build starts.
+                proof_kinds: vec![],
                 criteria: vec![],
                 split: vec![],
                 pr_group: vec![card],

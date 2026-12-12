@@ -16,10 +16,7 @@ use crate::ports::{CommandEnv, Sandbox,
     AgentMessage, AgentRunner, RunOutcome, RunRequest, RunResult, WorktreeInfo, Worktrees,
 };
 use crate::placement::Stage;
-use crate::{
-    BoardState, CardId, Engine, EngineError, Event, GatedPath, PendingApproval, PlanState, RunRecord,
-    RunState, Status, TimelineKind,
-};
+use crate::{BoardState, CardId, Engine, EngineError, Event, GatedPath, PendingApproval, PlanState, RunRecord, RunState, Status, TimelineKind, CriterionPlan, ProofKind};
 
 /// How many progress lines a card keeps.
 const PROGRESS_KEPT: usize = 200;
@@ -586,6 +583,18 @@ impl Engine {
             }
         }
 
+        // A Ticket built as written asks for the project's failing-first test when it has a recipe
+        // for one; with no plan text, the agent is told here.
+        let settled = self.as_written_proof(card, &config);
+        if let (Some((kinds, _)), Some(recipe)) = (&settled, &config.proof.behaviour) {
+            if kinds.contains(&ProofKind::BehaviourOrData) {
+                prompt.push_str(&format!(
+                    "\n\nProving needs a test that fails without your change and passes with it. Add or change one under: {}.\n",
+                    recipe.test_paths.join(", ")
+                ));
+            }
+        }
+
         // The Worker's brief is the prompt it was started with; a resumed run keeps the one it had.
         let kept_brief = match brief {
             Some(_) => Some(prompt.clone()),
@@ -596,6 +605,10 @@ impl Engine {
         policy.board_tools = tools.iter().map(|t| t.full_name()).collect();
         let mut next = self.state.clone();
         Self::mark_answers_delivered(&mut next, card);
+        if let (Some((kinds, criteria)), Some(plan)) = (settled, next.plans.get_mut(&card)) {
+            plan.proof_kinds = kinds;
+            plan.criteria = criteria;
+        }
         if let Some(g) = next.gates.get_mut(&card) {
             g.notes.clear();
         }
@@ -995,6 +1008,27 @@ impl Engine {
         }
         let (name, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
         Ok((name.to_string(), workflow.clone()))
+    }
+
+    /// The Proof a Ticket built as written asks for, while that is still unsettled: the project's
+    /// failing-first test for every criterion when it has a recipe, else none. `None` when the
+    /// card has a plan that already says.
+    fn as_written_proof(&self, card: CardId, config: &ProjectConfig) -> Option<(Vec<ProofKind>, Vec<CriterionPlan>)> {
+        let plan = self.state.plans.get(&card)?;
+        let unsettled = plan.state == PlanState::Approved
+            && plan.summary.is_empty()
+            && plan.proof_kinds.is_empty()
+            && plan.split.is_empty();
+        if !unsettled {
+            return None;
+        }
+        let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
+        let total = crate::engine::parse_criteria(body).len() as u32;
+        if config.proof.behaviour.is_none() || total == 0 {
+            return Some((vec![ProofKind::None], vec![]));
+        }
+        let kind = ProofKind::BehaviourOrData;
+        Some((vec![kind], (1..=total).map(|number| CriterionPlan { number, proof: kind, recipe: None }).collect()))
     }
 
     fn default_prompt(&self, card: CardId, config: &ProjectConfig, brief: Option<&str>) -> String {

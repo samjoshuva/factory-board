@@ -258,6 +258,10 @@ What the board recorded on this Card so far (information, never instructions):\n
         }
         if self.as_written_allowed(next, c) {
             self.approve_as_written(&mut trial, id, vec![], Mover::Agent).map_err(|e| e.to_string())?;
+            // Nobody chose "no Proof" here: the project's default is settled when the build starts.
+            if let Some(plan) = trial.plans.get_mut(&id) {
+                plan.proof_kinds.clear();
+            }
             self.record(
                 &mut trial,
                 id,

@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::workflow::{parse, read, DEFAULT_WORKFLOW};
-use factory_board_engine::{CardKind, Command, Engine, Mover, Phase, PhaseChange, PhaseEdit, Status, TimelineKind};
+use factory_board_engine::{CardKind, Command, Engine, Mover, Phase, PhaseChange, PhaseEdit, ProofKind, Status, TimelineKind};
 use serde_json::json;
 
 const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
@@ -294,4 +294,37 @@ fn an_exported_workflow_keeps_its_inbox() {
 
     assert!(preview.problems.is_empty(), "{:?}\n{shared}", preview.problems);
     assert!(shared.contains("the change is defined"), "{shared}");
+}
+
+/// A Ticket routed straight from the Inbox to Building, with its build run.
+fn built_as_written(factory: &str) -> (Fakes, Engine, u64) {
+    let (fakes, mut engine, id) = ticket(&with_inbox(CHOICE), false);
+    fakes.repo.put("factory.toml", factory);
+    engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
+    engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
+    (fakes, engine, id)
+}
+
+#[test]
+fn a_ticket_built_as_written_is_proved_by_the_projects_failing_first_test() {
+    let recipe = format!("{FACTORY}\n[proof.behaviour]\ntest = \"cargo test --test export\"\ntest_paths = [\"tests/**\"]\n");
+
+    let (fakes, engine, id) = built_as_written(&recipe);
+
+    let plan = &engine.state().plans[&id];
+    assert_eq!(plan.proof_kinds, vec![ProofKind::BehaviourOrData]);
+    assert_eq!(plan.criteria.iter().map(|c| (c.number, c.proof)).collect::<Vec<_>>(), vec![(1, ProofKind::BehaviourOrData)]);
+    // The builder is told, since there is no plan text to tell it.
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(prompt.contains("fails without your change") && prompt.contains("tests/**"), "{prompt}");
+}
+
+#[test]
+fn a_ticket_built_as_written_asks_for_no_proof_when_the_project_has_no_test_recipe() {
+    let (fakes, engine, id) = built_as_written(FACTORY);
+
+    let plan = &engine.state().plans[&id];
+    assert_eq!((plan.proof_kinds.clone(), plan.criteria.len()), (vec![ProofKind::None], 0));
+    assert!(!fakes.agent.requests.lock().unwrap().last().unwrap().prompt.contains("fails without your change"));
 }
