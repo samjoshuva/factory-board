@@ -277,6 +277,18 @@ Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with
 - `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
 - `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
   changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.
+- Moving over (`skills_installed.rs`, tests `tests/skill_move_over.rs`): the skills installed on this machine come from the
+  `InstalledSkills` port (`list`, `files`, `read`; fake `FakeInstalledSkills`, real `FsInstalledSkills` reading
+  `~/.claude/skills`, `~/.agents/skills` and each plugin's newest `skills`). `engine.installed_skills(repo)` lists them and
+  says which names the Project already has. `CopySkill { repo, name, source }` (name is the folder name or the name Claude
+  Code invokes it by, such as `plugin:tdd`) copies `SKILL.md` and every supporting file, nested ones included, when the person
+  accepts; it never overwrites a Project skill of the same name (refused, nothing written), and refuses a skill with
+  credential-like text in any file without repeating it. Event `SkillCopied { files, skipped }` (skipped = not text).
+  The old single `skill = "x"` is a slash command; once moved it is `skills`. `PhaseSummary.legacy_skill` (with a folder) says
+  where it stands: `in_project`, `installed` or `not_found` (flagged on the phase). `engine.move_skill_over_text(repo, text,
+  workflow, phase)` returns the text with `skill` swapped for `skills`, comments and the prompt kept (the prompt already
+  shows as the goal until saved); it needs the skill in the Project (copy it first) and writes nothing. A file is only
+  rewritten when the person saves the text, and reading or listing never writes.
 - `DeleteSkill { repo, name, even_if_used }` removes the folder; refused while a phase uses it, naming the phases, unless
   `even_if_used`. Event `SkillDeleted`.
 

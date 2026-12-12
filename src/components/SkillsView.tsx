@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, BookOpenText, FolderOpen, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, BookOpenText, Download, FolderOpen, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tray, TrayHeader } from "@/components/ui/card";
 import { ErrorState } from "@/components/card-bits";
 import { Markdown } from "@/components/Markdown";
-import { engine, type Skill } from "@/lib/engine";
+import { engine, type InstalledSkill, type Skill } from "@/lib/engine";
 import { repoForRun } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 
@@ -37,6 +37,7 @@ export function SkillsView() {
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [copying, setCopying] = useState(false);
 
   const load = useCallback(async () => {
     if (!folder) {
@@ -64,6 +65,9 @@ export function SkillsView() {
           {skills ? `${skills.length} ${skills.length === 1 ? "skill" : "skills"}` : ""}
         </span>
         <span className="flex-1" />
+        <Button variant="outline" onClick={() => setCopying(true)} disabled={!folder}>
+          <Download /> Copy in an installed skill
+        </Button>
         <Button variant="outline" onClick={() => setCreating(true)} disabled={!folder}>
           <Plus /> New skill
         </Button>
@@ -85,9 +89,14 @@ export function SkillsView() {
               A skill is a folder with a SKILL.md that tells an agent how to do one kind of work. It is kept in the project, in the same format Claude Code reads.
             </p>
             {folder && (
-              <Button onClick={() => setCreating(true)}>
-                <Plus /> Write the first skill
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={() => setCreating(true)}>
+                  <Plus /> Write the first skill
+                </Button>
+                <Button variant="outline" onClick={() => setCopying(true)}>
+                  <Download /> Copy in an installed skill
+                </Button>
+              </div>
             )}
           </div>
         ) : (
@@ -131,6 +140,15 @@ export function SkillsView() {
           </div>
         )}
       </div>
+      <CopyInSkill
+        open={copying}
+        folder={folder}
+        onClose={() => setCopying(false)}
+        onCopied={(name) => {
+          setPicked(name);
+          void load();
+        }}
+      />
       <NewSkill
         open={creating}
         folder={folder}
@@ -340,6 +358,94 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
           </Button>
           <Button onClick={() => void create()} disabled={busy || !name.trim()}>
             Create skill
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Skills installed on this machine, each with a button to copy it (and its supporting files) into the Project. A name the Project already has is never overwritten. */
+function CopyInSkill({ open, folder, onClose, onCopied }: { open: boolean; folder: string; onClose: () => void; onCopied: (name: string) => void }) {
+  const [list, setList] = useState<InstalledSkill[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setList(await engine.installedSkills(folder));
+      setError(null);
+    } catch (e) {
+      setError(message(e));
+    }
+  }, [folder]);
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setError(null);
+    void load();
+  }, [open, load]);
+
+  const copy = async (s: InstalledSkill) => {
+    setBusy(`${s.source}/${s.name}`);
+    setError(null);
+    try {
+      await engine.copySkill(folder, s.name, s.source);
+      toast.success(`Copied ${s.name} into the project`);
+      onCopied(s.name);
+      await load();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const shown = (list ?? []).filter((s) => `${s.name} ${s.description} ${s.source}`.toLowerCase().includes(query.trim().toLowerCase()));
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Copy in an installed skill</DialogTitle>
+          <DialogDescription>
+            These are installed on this machine. A copy goes into the project with its supporting files and is not kept in step with the original. It never replaces a skill of the same name.
+          </DialogDescription>
+        </DialogHeader>
+        <Input aria-label="Filter installed skills" placeholder="Filter by name or place" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {error && <ErrorState message={error} />}
+        <div className="max-h-80 overflow-y-auto">
+          {!list ? (
+            <Skeleton className="h-24 w-full" />
+          ) : shown.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">{list.length === 0 ? "No skills are installed on this machine." : "No installed skill matches."}</p>
+          ) : (
+            <ul className="flex flex-col gap-1" aria-label="Installed skills">
+              {shown.map((s) => (
+                <li key={`${s.source}/${s.name}`} className="flex items-start gap-3 rounded-md border bg-card px-3 py-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="font-mono text-sm font-medium">{s.name}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{s.source}</span>
+                    </span>
+                    <span className="line-clamp-2 text-xs text-muted-foreground">{s.description || "No description"}</span>
+                    {s.files.length > 0 && <span className="font-mono text-xs text-muted-foreground">With {s.files.join(", ")}</span>}
+                  </div>
+                  {s.in_project ? (
+                    <span className="shrink-0 pt-1.5 text-xs text-muted-foreground">Already in this project</span>
+                  ) : (
+                    <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void copy(s)} aria-label={`Copy ${s.name} into the project`}>
+                      Copy in
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Done
           </Button>
         </DialogFooter>
       </DialogContent>

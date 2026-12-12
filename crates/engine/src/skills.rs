@@ -43,7 +43,7 @@ pub struct PinnedSkill {
 /// The skills a Workflow version holds, by skill name.
 pub type SkillTexts = std::collections::BTreeMap<String, PinnedSkill>;
 
-fn path_of(name: &str) -> String {
+pub(crate) fn path_of(name: &str) -> String {
     format!("{SKILLS_DIR}/{name}/{SKILL_FILE}")
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && !name.starts_with(['-', '_'])
 }
 
-fn bad_name(name: &str) -> EngineError {
+pub(crate) fn bad_name(name: &str) -> EngineError {
     EngineError::Invalid(format!(
         "\"{name}\" is not a usable skill name. Fix: use lowercase letters, digits, - and _ (up to 64), for example \"write-article\"."
     ))
@@ -96,7 +96,7 @@ pub(crate) fn split(text: &str) -> (Option<String>, Option<String>, String) {
 }
 
 /// What kind of credential a line looks like, never the credential itself.
-fn credential_kind(line: &str) -> Option<&'static str> {
+pub(crate) fn credential_kind(line: &str) -> Option<&'static str> {
     if line.contains("-----BEGIN") && line.contains("PRIVATE KEY") {
         return Some("a private key");
     }

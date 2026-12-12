@@ -23,6 +23,8 @@ pub struct Ports {
     pub clock: Arc<dyn Clock>,
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
+    /// The skills installed on this machine, which can be copied into a Project.
+    pub installed: Arc<dyn crate::ports::InstalledSkills>,
     pub worktrees: Arc<dyn Worktrees>,
     /// The board's own headless browser (UI proof without a capture command).
     pub browser: Arc<dyn crate::ports::Browser>,
@@ -169,6 +171,7 @@ impl Engine {
             for p in &mut w.phases {
                 let blockers = self.skill_blockers(repo, &p.skills);
                 p.problems.extend(blockers);
+                p.legacy_skill = p.skill.as_deref().filter(|s| !s.trim().is_empty()).map(|s| self.legacy_skill(repo, s));
             }
         }
         out
@@ -207,6 +210,7 @@ impl Engine {
                             waits: p.waits(),
                             on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
                             skill: p.skill.clone(),
+                            legacy_skill: None,
                             skills: p.skills.clone(),
                             prompt: p.prompt.clone(),
                             goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
@@ -810,6 +814,7 @@ impl Engine {
             }
             Command::AddTemplateSkills { repo, template } => self.add_template_skills(&repo, &template),
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
+            Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
                 if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {

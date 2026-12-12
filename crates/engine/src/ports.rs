@@ -518,6 +518,31 @@ pub trait RepoFiles: Send + Sync {
     fn remove_dir(&self, repo: &str, path: &str) -> Result<(), EngineError>;
 }
 
+/// One skill installed on this machine (outside any Project), as a place found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledEntry {
+    /// Opaque; names this entry for `files` and `read`.
+    pub id: String,
+    /// Where it was found, in words for a person, for example `~/.claude/skills` or
+    /// `plugin mattpocock-skills`.
+    pub source: String,
+    /// The skill's folder name.
+    pub name: String,
+    /// How Claude Code invokes it: the name, or `plugin:name` for a plugin's.
+    pub invoked_as: String,
+}
+
+/// The skills installed on this machine: the user folder Claude Code reads, its plugins and the
+/// other places it installs to. Read only.
+pub trait InstalledSkills: Send + Sync {
+    /// Every skill found, in a stable order. Nothing found is fine.
+    fn list(&self) -> Result<Vec<InstalledEntry>, EngineError>;
+    /// Paths relative to the skill's folder of every file in it, nested ones included, `SKILL.md` among them.
+    fn files(&self, id: &str) -> Result<Vec<String>, EngineError>;
+    /// A file's text; `None` when it is missing or not text.
+    fn read(&self, id: &str, path: &str) -> Result<Option<String>, EngineError>;
+}
+
 /// Durable board state.
 pub trait Store: Send + Sync {
     fn load(&self) -> Result<BoardState, EngineError>;

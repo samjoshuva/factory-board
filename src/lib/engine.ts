@@ -114,6 +114,8 @@ export interface PhaseSummary {
   on_fail: { back_to: string; retries: number | null } | null;
   /** The older single setting: a slash command the run starts with. Still runs as before. */
   skill?: string | null;
+  /** Where that older skill stands once the Project is looked at (only with a folder): flagged when found nowhere. */
+  legacy_skill?: LegacySkill | null;
   /** The Project's skills whose full text the run is given. */
   skills?: string[];
   prompt?: string | null;
@@ -279,6 +281,32 @@ export interface WorkflowInstructions {
   content: string | null;
   /** What is wrong with it, in words that never repeat the text. */
   problems: string[];
+}
+
+/** What a phase's older `skill` comes to: a skill of the Project, one installed on this machine, or found nowhere (flagged). */
+export interface LegacySkill {
+  name: string;
+  /** What it is called in the Project once moved over; null when found nowhere. */
+  project_name: string | null;
+  state: "in_project" | "installed" | "not_found";
+  /** Where the installed one was found. */
+  source: string | null;
+  message: string;
+}
+
+/** A skill installed on this machine that can be copied into the Project. */
+export interface InstalledSkill {
+  /** The folder name; what the copy is called in the Project. */
+  name: string;
+  /** How Claude Code invokes it, for example `plugin:name`. */
+  invoked_as: string;
+  /** Where it was found, in words. */
+  source: string;
+  description: string;
+  /** Its other files, copied with it. */
+  files: string[];
+  /** The Project already has a skill of this name: a copy is refused, never overwrites. */
+  in_project: boolean;
 }
 
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
@@ -858,6 +886,14 @@ const tauriEngine = {
   /** Create (`previous` null) or edit a Workflow's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
   saveOrchestratorInstructions: (repo: string, workflow: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, workflow, text, previous } }),
+  /** The skills installed on this machine (user folder, plugins), each saying whether the Project already has one of that name. */
+  installedSkills: (folder: string) => invoke<InstalledSkill[]>("installed_skills", { folder }),
+  /** Copy an installed skill into the Project with its supporting files. Rejects, writing nothing, when the Project has one of that name or the skill holds a credential (never repeated). */
+  copySkill: (repo: string, name: string, source: string | null) =>
+    invoke("dispatch", { command: { type: "copy_skill", repo, name, source } }),
+  /** The workflow text with a phase's older `skill` replaced by `skills`. Writes nothing; the person saves the text. Rejects while the Project lacks the skill. */
+  moveSkillOverText: (folder: string, text: string, workflow: string, phase: number) =>
+    invoke<string>("move_skill_over_text", { folder, text, workflow, phase }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),

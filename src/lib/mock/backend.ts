@@ -24,6 +24,8 @@ import type {
   PhaseCommands,
   SecretStatus,
   Skill,
+  InstalledSkill,
+  LegacySkill,
   WorkflowOutline,
   WorkflowImportPreview,
   WorkflowTemplate,
@@ -242,6 +244,25 @@ export function createMock() {
     return users;
   };
 
+  // --- Skills installed on this machine, which can be copied into the Project ---
+  type Installed = { name: string; invoked_as: string; source: string; content: string; files: string[] };
+  const installedSkills: Installed[] = [
+    { name: "review-diff", invoked_as: "review-diff", source: "~/.claude/skills", content: "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\nInstalled copy, differs from the project's.\n", files: [] },
+    { name: "brandkit", invoked_as: "brandkit", source: "~/.claude/skills", content: "---\nname: brandkit\ndescription: Make a brand kit from a short brief\n---\n\n# Brand kit\n\nStart from the brief.\n", files: ["palette.md", "refs/fonts.md"] },
+    { name: "tdd", invoked_as: "mattpocock-skills:tdd", source: "plugin mattpocock-skills", content: "---\nname: tdd\ndescription: Test-driven development, one failing test at a time\n---\n\n# TDD\n\nRed, then green.\n", files: ["tests.md"] },
+    { name: "find-skills", invoked_as: "find-skills", source: "~/.agents/skills", content: "---\nname: find-skills\ndescription: Help find an installable skill\n---\n\nSearch first.\n", files: [] },
+  ];
+  const legacyOf = (raw: string): LegacySkill => {
+    const name = raw.trim().replace(/^\//, "");
+    const found = installedSkills.find((i) => i.invoked_as === name || i.name === name);
+    const local = found?.name ?? name;
+    if (skillFiles.has(local))
+      return { name, project_name: local, state: "in_project", source: found?.source ?? null, message: `"${name}" is a skill of this Project. Move it over to give the run its full text.` };
+    if (found)
+      return { name, project_name: found.name, state: "installed", source: found.source, message: `"${name}" is installed on this machine (${found.source}), not in this Project. Copy it in to keep it with the Project.` };
+    return { name, project_name: null, state: "not_found", source: null, message: `"${name}" is not in this Project and not installed on this machine. Fix: write it on the Skills page, copy another in, or clear it.` };
+  };
+
   /** The default Workflow's phases (name and step) read from its text, the way the engine reads the file. */
   const workflowPhases = (): { name: string; step: StepType }[] => {
     const fallback: { name: string; step: StepType }[] = [
@@ -338,6 +359,17 @@ export function createMock() {
       '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
     return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
   };
+  // `?demo=moveover` starts from a Workflow file written before skills lived in the Project: phases
+  // naming a skill that is installed here, one the Project has, and one found nowhere.
+  if (new URLSearchParams(window.location.search).get("demo") === "moveover") {
+    workflowFile =
+      'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
+      '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\nskill = "mattpocock-skills:tdd"\nprompt = "Plan it in small steps."\n\n' +
+      '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\nskill = "review-diff"\nprompt = "Keep the diff small."\n\n' +
+      '[[workflows.software.phases]]\nname = "Polish"\nstep = "agent"\nskill = "ghost-writer"\nprompt = "Tidy the wording."\n\n' +
+      '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
+      '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+  }
   /** Read a workflow file's phases the way the engine's outline does (a small reader, not a TOML parser). */
   const outlineOf = (text: string): WorkflowOutline => {
     const found = new Map<string, WorkflowSummary>();
@@ -463,6 +495,7 @@ export function createMock() {
         if (!ph.name.trim()) ph.problems!.push("the name is empty.");
         if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
         if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
+        ph.legacy_skill = ph.skill?.trim() ? legacyOf(ph.skill) : null;
         for (const s of ph.skills ?? []) {
           const have = skillFiles.get(s);
           if (!have) ph.problems!.push(`the skill "${s}" is not in this Project. Fix: write it on the Skills page, or pick another.`);
@@ -1716,6 +1749,41 @@ export function createMock() {
         };
       }
       return delay([{ type: "orchestrator_instructions_saved", repo: _repo, workflow }], 60);
+    },
+    installedSkills: async () =>
+      delay(
+        installedSkills
+          .map((i): InstalledSkill => ({
+            name: i.name,
+            invoked_as: i.invoked_as,
+            source: i.source,
+            description: frontMatter(i.content).description,
+            files: i.files,
+            in_project: skillFiles.has(i.name),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+        70,
+      ),
+    copySkill: async (_repo, name, source) => {
+      const wanted = name.trim().replace(/^\//, "");
+      const found = installedSkills.find((i) => (i.name === wanted || i.invoked_as === wanted) && (!source || i.source === source));
+      if (!found) throw new Error(`no skill "${wanted}" is installed on this machine. Fix: pick one from the list; nothing was copied.`);
+      if (skillFiles.has(found.name))
+        throw new Error(`this project already has a skill named "${found.name}", so the installed one was not copied over it. Fix: keep the project's, or delete or rename it first; nothing was changed.`);
+      const refused = skillProblems(found.content).filter((p) => p.includes("credential") || p.includes("empty"));
+      if (refused.length) throw new Error(`the skill "${found.name}" was not copied: ${refused.join(" ")}`);
+      skillFiles.set(found.name, { content: found.content, files: found.files.filter((f) => !f.includes("/")) });
+      return delay([{ type: "skill_copied", repo: _repo, name: found.name, files: found.files, skipped: [] }], 80);
+    },
+    moveSkillOverText: async (_folder, text, workflow, phase) => {
+      const p = outlineOf(text).workflows.find((w) => w.name === workflow)?.phases[phase];
+      if (!p?.skill?.trim()) throw new Error("this phase has no old-style skill to move over.");
+      const l = legacyOf(p.skill);
+      if (l.state === "installed") throw new Error(`"${l.name}" is installed here but not in this Project. Fix: copy it in first, then move the phase over.`);
+      if (l.state === "not_found") throw new Error(`"${l.name}" is not in this Project and not installed here. Fix: write it on the Skills page first.`);
+      const names = [...new Set([...(p.skills ?? []), l.project_name!])];
+      const once = editText(text, workflow, phase, { field: "skills", value: names });
+      return delay(editText(once, workflow, phase, { field: "skill", value: null }), 40);
     },
     openSkillFolder: async () => delay(undefined, 40),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),

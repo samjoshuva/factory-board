@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -91,6 +92,20 @@ export function PhaseEditor({ text, onChange, folder }: { text: string; onChange
       setRefusal(e instanceof Error ? e.message : String(e));
     }
   };
+  /** Copy the installed skill in when the Project lacks it (the person pressed the button, so they accept), then swap `skill` for `skills` in the text. Nothing is saved to the file here. */
+  const moveOver = async (index: number) => {
+    if (!shown || !folder) return;
+    setRefusal(null);
+    try {
+      const legacy = shown.phases[index].legacy_skill;
+      if (legacy?.state === "installed") await engine.copySkill(folder, legacy.name, legacy.source);
+      onChange(await engine.moveSkillOverText(folder, text, shown.name, index));
+      setSaid(`${shown.phases[index].name} now uses the Project skill. Save the Workflow to keep it.`);
+      engine.skills(folder).then(setSkills, () => {});
+    } catch (e) {
+      setRefusal(e instanceof Error ? e.message : String(e));
+    }
+  };
   const move = (from: number, to: number) => {
     if (!shown || from === to || to < 0 || to >= shown.phases.length) return;
     void reshape({ change: "move", from, to }, `${shown.phases[from].name} is now phase ${to + 1} of ${shown.phases.length}.`);
@@ -136,6 +151,7 @@ export function PhaseEditor({ text, onChange, folder }: { text: string; onChange
                 onMove={(to) => move(i, to)}
                 onRemove={() => void reshape({ change: "remove", phase: i }, `${p.name} removed.`)}
                 skills={skills}
+                onMoveOver={folder ? () => void moveOver(i) : undefined}
                 dragging={dragging === i}
                 dropHere={over === i && dragging !== null && dragging !== i}
                 onDragStart={() => setDragging(i)}
@@ -227,6 +243,7 @@ function PhaseRow({
   onMove,
   onRemove,
   skills,
+  onMoveOver,
   dragging,
   dropHere,
   onDragStart,
@@ -243,6 +260,8 @@ function PhaseRow({
   onRemove: () => void;
   /** The Project's skills, offered as a list. */
   skills: Skill[];
+  /** Move the older `skill` over to the Project's skills (copying an installed one in first). Absent without a Project. */
+  onMoveOver?: () => void;
   dragging: boolean;
   dropHere: boolean;
   onDragStart: () => void;
@@ -300,7 +319,28 @@ function PhaseRow({
       {offers("skill") && p.skill && (
         <Field label="Older skill setting">
           <TextField label={`Older skill setting of ${p.name}`} value={p.skill} onCommit={(v) => onChange({ field: "skill", value: v || null })} />
-          <p className="text-xs text-muted-foreground">A slash command the run starts with. It still runs as before; clear it and pick Project skills instead.</p>
+          <p className="text-xs text-muted-foreground">A slash command the run starts with. It still runs as before until you move it over.</p>
+          {p.legacy_skill && (
+            <div
+              role={p.legacy_skill.state === "not_found" ? "alert" : "status"}
+              className={cn(
+                "flex flex-col gap-2 rounded-md border px-3 py-2 text-sm",
+                p.legacy_skill.state === "not_found"
+                  ? "border-status-warning-border bg-status-warning-muted text-status-warning-fg"
+                  : "border bg-muted text-foreground",
+              )}
+            >
+              <p className="flex gap-2">
+                {p.legacy_skill.state === "not_found" && <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />}
+                <span>{p.legacy_skill.message}</span>
+              </p>
+              {p.legacy_skill.state !== "not_found" && onMoveOver && (
+                <Button size="sm" variant="outline" className="w-fit" onClick={onMoveOver}>
+                  {p.legacy_skill.state === "installed" ? "Copy in and move over" : "Move over"}
+                </Button>
+              )}
+            </div>
+          )}
         </Field>
       )}
       {offers("goal") && (
