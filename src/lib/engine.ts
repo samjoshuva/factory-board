@@ -539,6 +539,23 @@ export interface CriterionJudgement {
   overridden: ChecklistOverride | null;
 }
 
+/** One thing the reviewer found wrong. */
+export interface ReviewFinding {
+  where: string;
+  tried: string;
+  happened: string;
+}
+
+/** `off`: the phase does not review. `skipped`: an earlier step failed. `no_verdict`: no usable answer, never a pass. */
+export type ReviewStatus = "off" | "skipped" | "passed" | "failed" | "no_verdict";
+
+/** The reviewer's part of a Proving run. A pass means nothing was found, not that the change is proved. */
+export interface Review {
+  status: ReviewStatus;
+  reason: string;
+  findings: ReviewFinding[];
+}
+
 export interface ProvingRun {
   number: number;
   at: number;
@@ -547,6 +564,8 @@ export interface ProvingRun {
   checklist: ChecklistResult[];
   /** Empty when the phase does not judge, the judge did not run, or the run is older than judging. */
   verdicts: CriterionJudgement[];
+  /** Absent for a phase that is not a checks phase and for runs older than the reviewer. */
+  review?: Review;
   passed: boolean;
   explanation: string | null;
   /** Set when the run failed. */

@@ -102,6 +102,27 @@ impl ScriptedRun {
         }
     }
 
+    /// A reviewer run that answers with this result and these findings (where, tried, happened),
+    /// costing `cost_usd` over 4 turns.
+    pub fn reviewing(result: crate::ReviewResult, findings: &[(&str, &str, &str)], cost_usd: f64) -> Self {
+        let findings = findings
+            .iter()
+            .map(|(location, tried, happened)| crate::ReviewFinding {
+                location: (*location).into(),
+                tried: (*tried).into(),
+                happened: (*happened).into(),
+            })
+            .collect();
+        Self {
+            messages: vec![
+                AgentMessage::Review(Ok(crate::ReviewAnswer { result, findings })),
+                AgentMessage::Usage { cost_usd, turns: 4 },
+            ],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
     /// A run that opens a session and then tries these tool calls through the guard.
     pub fn attempting(session: &str, attempts: Vec<Attempt>) -> Self {
         Self {
@@ -221,6 +242,7 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Retro(_)
                 | AgentMessage::Scores(_)
                 | AgentMessage::Verdicts(_)
+                | AgentMessage::Review(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
             }
@@ -310,6 +332,8 @@ struct FakeWorktreeState {
     base_capture_error: Option<String>,
     /// What `branch_state` reports; `None` means clean, one commit ahead.
     branch_state: Option<BranchState>,
+    /// What `diff` reports; `None` means a small change to one file.
+    diff: Option<String>,
     merge_conflict: Option<String>,
     merged: Vec<(String, String)>,
     checkouts: Vec<String>,
@@ -421,6 +445,10 @@ impl FakeWorktrees {
             values: values.to_vec(),
             used: 0,
         });
+    }
+    /// Set the patch `diff` reports.
+    pub fn set_diff(&self, patch: &str) {
+        self.inner.lock().unwrap().diff = Some(patch.into());
     }
     /// Set what `branch_state` reports: uncommitted files and commits beyond the base.
     pub fn set_branch_state(&self, uncommitted: &[&str], commits_ahead: u32) {
@@ -560,6 +588,11 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
     }
+    fn diff(&self, _worktree: &str, _base: &str) -> Result<String, EngineError> {
+        let set = self.inner.lock().unwrap().diff.clone();
+        Ok(set.unwrap_or_else(|| "diff --git a/export.rs b/export.rs\n+fn export() {}\n".into()))
+    }
+
     fn branch_state(&self, _worktree: &str, _base: &str) -> Result<BranchState, EngineError> {
         let s = self.inner.lock().unwrap();
         Ok(s.branch_state.clone().unwrap_or(BranchState { uncommitted: vec![], commits_ahead: 1 }))

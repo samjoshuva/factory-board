@@ -364,6 +364,66 @@ pub struct CriterionJudgement {
     pub overridden: Option<ChecklistOverride>,
 }
 
+/// The reviewer's answer on the change as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewResult {
+    /// Nothing found. This is not proof that the change is right.
+    Pass,
+    Fail,
+}
+
+/// One thing the reviewer found wrong, so the builder can reproduce it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewFinding {
+    #[serde(rename = "where")]
+    pub location: String,
+    pub tried: String,
+    pub happened: String,
+}
+
+/// The reviewer's `factory-review` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewAnswer {
+    pub result: ReviewResult,
+    #[serde(default)]
+    pub findings: Vec<ReviewFinding>,
+}
+
+/// Where the reviewer stands for one Proving run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    /// The phase does not ask for a review.
+    Off,
+    /// The phase asks for one and it did not run, because an earlier step failed.
+    Skipped,
+    /// It ran and found nothing.
+    Passed,
+    /// It ran and found something wrong.
+    Failed,
+    /// It ran, or tried to, and gave no usable answer. Never a pass.
+    NoVerdict,
+}
+
+/// The reviewer's part of one Proving run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub status: ReviewStatus,
+    /// Plain words: nothing found, why it was skipped, or why there is no verdict.
+    pub reason: String,
+    #[serde(default)]
+    pub findings: Vec<ReviewFinding>,
+}
+
+impl Review {
+    /// Whether this leaves the run free to pass: the reviewer was not asked for, or it ran and
+    /// found nothing. Everything that can turn a failed run into a passed one asks this.
+    pub fn clears(&self) -> bool {
+        matches!(self.status, ReviewStatus::Off | ReviewStatus::Passed)
+    }
+}
+
 /// One Proving attempt: its ordered Check results and its Proof. Runs are numbered from 1 per card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvingRun {
@@ -378,6 +438,10 @@ pub struct ProvingRun {
     /// phase does not judge, the judge did not run, or the run was saved before judging existed.
     #[serde(default)]
     pub verdicts: Vec<CriterionJudgement>,
+    /// The reviewer's part. `None` for a phase that is not a checks phase and for runs saved
+    /// before there was a reviewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
     /// True only when every Check passed and no Proof failed.
     pub passed: bool,
     /// Plain words on what failed. Set when `passed` is false.

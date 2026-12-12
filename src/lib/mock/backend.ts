@@ -1545,7 +1545,9 @@ export function createMock() {
         found.checks.some((c) => c.status === "failed") ||
         found.proofs.some((p) => p.status === "failed") ||
         found.checklist.some((c) => c.status === "failed" && !c.overridden) ||
-        found.failure === "environment";
+        found.failure === "environment" ||
+        // Overriding anything else never stands in for the reviewer.
+        (found.review != null && found.review.status !== "off" && found.review.status !== "passed");
       if (!otherFailure && !found.passed && found.verdicts.every((v) => v.verdict !== "does_not_show" || v.overridden)) {
         found.passed = true;
         found.explanation = null;
