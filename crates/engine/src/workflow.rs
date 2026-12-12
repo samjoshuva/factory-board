@@ -43,6 +43,11 @@ pub struct Workflow {
     /// inherited) and changes only what `override` names. Kept after the file is read, so the app
     /// can say what differs.
     pub base: Option<String>,
+    /// Where a Card can enter from the Inbox, in order, each with an optional condition; only the
+    /// last may have none. Absent: the first phase. A Workflow with a base takes the base's
+    /// unless it lists its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox: Vec<PhasePath>,
     /// Creates a Card now and then. Not inherited from a base.
     pub schedule: Option<crate::schedule::Schedule>,
     /// Per phase of the base, the settings that differ. Only read from the file; once read, the
@@ -383,7 +388,11 @@ fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
             open.remove(&name);
             let base_name = file.workflows[&name].base.clone().unwrap_or_default();
             let mut phases = file.workflows[&base_name].phases.clone();
+            let inbox = file.workflows[&base_name].inbox.clone();
             let w = file.workflows.get_mut(&name).expect("listed above");
+            if w.inbox.is_empty() {
+                w.inbox = inbox;
+            }
             for (phase_name, over) in std::mem::take(&mut w.overrides) {
                 match phases.iter_mut().find(|p| p.name == phase_name) {
                     Some(phase) => over.apply(phase),
@@ -465,28 +474,26 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
                 no(format!("the path to \"{to}\" leads back to the phase itself. Fix: name another phase."));
             }
         }
-        for (i, declared) in phase.paths.iter().enumerate() {
-            if declared.when.as_deref().is_some_and(|w| w.trim().is_empty()) {
-                no(format!("the condition on the path to \"{}\" is empty. Fix: say in words when it applies, or leave it out.", declared.to));
-            }
-            if declared.when.as_deref().is_some_and(text_holds_secret) {
-                no(format!("the condition on the path to \"{}\" looks like it holds a password or key. Fix: keep credentials out of this file.", declared.to));
-            }
-            if declared.when.is_none() && i + 1 < phase.paths.len() {
-                no(format!("only the last destination may have no condition, but the path to \"{}\" comes before others. Fix: add when = \"...\" to it, or move it last.", declared.to));
-            }
-            if phase.paths[..i].iter().any(|p| p.to == declared.to) {
-                no(format!("the destination \"{}\" is listed twice.", declared.to));
-            }
+        list_problems(&phase.paths, &mut no);
+    }
+    let at = format!("workflow \"{name}\", the Inbox");
+    let mut no = |what: String| out.push(format!("{at}: {what}"));
+    for declared in &workflow.inbox {
+        if declared.to != "Done" && workflow.index_of(&declared.to).is_none() {
+            no(format!("the destination \"{}\" is not a phase of this workflow. Fix: name one of its phases, or Done.", declared.to));
         }
     }
+    list_problems(&workflow.inbox, &mut no);
     if workflow.phases.is_empty() {
         return;
     }
     let count = workflow.phases.len();
     let edges: Vec<Vec<PathTo>> = (0..count).map(|i| workflow.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
     let mut seen = vec![false; count];
-    let mut todo = vec![0];
+    let mut todo: Vec<usize> = workflow.inbox_paths().into_iter().filter_map(|p| match p.to {
+        PathTo::Phase(i) => Some(i),
+        PathTo::Done => None,
+    }).collect();
     while let Some(i) = todo.pop() {
         if std::mem::replace(&mut seen[i], true) {
             continue;
@@ -510,6 +517,25 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
             stuck.join(", "),
             if stuck.len() == 1 { "has" } else { "have" }
         ));
+    }
+}
+
+/// What is wrong with one list of destinations: a condition that is empty, out of place or holds a
+/// secret, and a destination listed twice.
+fn list_problems(list: &[PhasePath], no: &mut impl FnMut(String)) {
+    for (i, declared) in list.iter().enumerate() {
+        if declared.when.as_deref().is_some_and(|w| w.trim().is_empty()) {
+            no(format!("the condition on the path to \"{}\" is empty. Fix: say in words when it applies, or leave it out.", declared.to));
+        }
+        if declared.when.as_deref().is_some_and(text_holds_secret) {
+            no(format!("the condition on the path to \"{}\" looks like it holds a password or key. Fix: keep credentials out of this file.", declared.to));
+        }
+        if declared.when.is_none() && i + 1 < list.len() {
+            no(format!("only the last destination may have no condition, but the path to \"{}\" comes before others. Fix: add when = \"...\" to it, or move it last.", declared.to));
+        }
+        if list[..i].iter().any(|p| p.to == declared.to) {
+            no(format!("the destination \"{}\" is listed twice.", declared.to));
+        }
     }
 }
 
@@ -678,10 +704,21 @@ impl Workflow {
         self.phases.iter().enumerate().find(|(i, p)| p.step == StepType::Agent && !self.is_plan(*i)).map(|(_, p)| p)
     }
 
-    /// Whether any phase says where a card goes (`paths`, `approved` or `changes`), rather than
+    /// Where a Card can enter from the Inbox: the declared destinations in the order of the file,
+    /// else the first phase.
+    pub fn inbox_paths(&self) -> Vec<Path> {
+        let path = |to, when| Path { kind: PathKind::Next, to, when };
+        let out: Vec<Path> = self.inbox.iter().filter_map(|p| Some(path(self.target_of(&p.to)?, p.when.clone()))).collect();
+        if !out.is_empty() {
+            return out;
+        }
+        vec![path(if self.phases.is_empty() { PathTo::Done } else { PathTo::Phase(0) }, None)]
+    }
+
+    /// Whether the file says where a card goes (`inbox`, `paths`, `approved` or `changes`), rather than
     /// leaving the Workflow as one line in file order.
     pub fn declares_paths(&self) -> bool {
-        self.phases.iter().any(|p| !p.paths.is_empty() || p.approved.is_some() || p.changes.is_some())
+        !self.inbox.is_empty() || self.phases.iter().any(|p| !p.paths.is_empty() || p.approved.is_some() || p.changes.is_some())
     }
 
     /// Whether an agent's work in the phase at `at` has to pass the checks before delivery. It
@@ -869,7 +906,19 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
     let mut seen = BTreeSet::new();
     let mut unapproved = BTreeMap::new();
     let mut unchecked = BTreeMap::new();
-    let mut todo = vec![(0, false, false)];
+    let mut todo = vec![];
+    for path in workflow.inbox_paths() {
+        match path.to {
+            PathTo::Phase(to) => todo.push((to, false, false)),
+            // Straight from the Inbox into the delivery: nothing has approved or checked it.
+            PathTo::Done => {
+                let named = workflow.inbox.iter().find(|p| workflow.target_of(&p.to) == Some(PathTo::Done)).map_or("Done", |p| p.to.as_str());
+                out.push(format!(
+                    "workflow \"{name}\", the Inbox: its path to delivery can be taken without an approval after the last agent phase (the path to \"{named}\"). Fix: send it through an approval first."
+                ));
+            }
+        }
+    }
     while let Some((at, approved, checked)) = todo.pop() {
         let Some(phase) = workflow.phases.get(at) else { continue };
         if !seen.insert((at, approved, checked)) {

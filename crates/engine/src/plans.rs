@@ -602,7 +602,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             );
             next.github.outbox.push(Write::SetBody { issue: id, body });
             next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
-            let mut made_card = Card {
+            let made_card = Card {
                 id,
                 title: child.title.trim().to_string(),
                 phase: Phase::inbox(),
@@ -615,11 +615,9 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             if let Some(parent) = next.placements.get(&card).cloned() {
                 next.placements.insert(id, parent);
             }
-            let first = next.first_dest(&made_card);
-            made_card.phase = first.phase;
-            made_card.waiting = first.waiting;
             next.cards.push(made_card);
             self.record(next, id, TimelineKind::Promoted, format!("Created by splitting #{card}"));
+            self.enter_from_inbox(next, id);
             made.push(id);
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
