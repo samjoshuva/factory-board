@@ -36,6 +36,9 @@ fn read_block(rest: &str) -> Result<ReviewAnswer, String> {
     check(answer)
 }
 
+/// The fix for an answer that cannot be used.
+const UNUSABLE: &str = "Fix: if it happens again, set another model under [agent] in factory.toml.";
+
 /// A result and its findings must agree, and a finding must say all three things.
 fn check(answer: ReviewAnswer) -> Result<ReviewAnswer, String> {
     let blank = |f: &ReviewFinding| [&f.location, &f.tried, &f.happened].iter().any(|s| s.trim().is_empty());
@@ -161,10 +164,10 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
         };
         let diff = match self.worktrees.diff(&self.request.cwd, &self.base_branch) {
             Ok(d) if d.trim().is_empty() => {
-                return nothing(format!("The reviewer had nothing to read: the branch changes nothing against {}.", self.base_branch))
+                return nothing(format!("The reviewer had nothing to read: the branch changes nothing against {}. Fix: move the card back to the build phase so the change is committed on its branch.", self.base_branch))
             }
             Ok(d) => d,
-            Err(e) => return nothing(format!("The reviewer could not read the change: {e}.")),
+            Err(e) => return nothing(format!("The reviewer could not read the change: {e}. Fix: check that the base branch in factory.toml exists and the card's worktree is intact.")),
         };
         let mut request = self.request.clone();
         request.max_budget_usd = request.max_budget_usd.map(|b| (b - already).max(0.0));
@@ -177,7 +180,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
         let mut shown: String = diff.chars().take(DIFF_CHARS).collect();
         if diff.chars().count() > DIFF_CHARS {
             let Some(path) = stored.ok().and_then(|_| self.store.local_path(self.card, self.run, name)) else {
-                return nothing("The change is too long to hand to the reviewer whole, and it could not be saved as a file to read.".into());
+                return nothing("The change is too long to hand to the reviewer whole, and it could not be saved as a file to read. Fix: check that the app's proof folder can be written to and the disk has space.".into());
             };
             shown.push_str(&format!("\n[cut here. Read the rest of the change before you answer, in {path}]"));
             request.gate.proof_readable = vec![path];
@@ -198,16 +201,18 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
         });
         let mut spent = None;
         let answer = match outcome {
-            Err(e) => Err(format!("The reviewer could not run: {e}.")),
+            Err(e) => Err(format!("The reviewer could not run: {}. Fix: check that the agent is installed and signed in.", e.to_string().trim_end_matches('.'))),
             Ok(r) => {
                 spent = Some((r.cost_usd, r.turns));
                 match r.outcome {
                     RunOutcome::Completed => match answer {
-                        Some(a) => a.and_then(check).map_err(|e| format!("The reviewer's factory-review block cannot be used: {e}.")),
-                        None => Err("The reviewer finished without a factory-review block.".into()),
+                        Some(a) => a.and_then(check).map_err(|e| format!("The reviewer's factory-review block cannot be used: {e}. {UNUSABLE}")),
+                        None => Err(format!("The reviewer finished without a factory-review block. {UNUSABLE}")),
                     },
-                    RunOutcome::Failed { reason } => Err(format!("The reviewer failed: {reason}")),
-                    _ => Err("The reviewer stopped before it finished.".into()),
+                    RunOutcome::Failed { reason } => Err(format!("The reviewer failed: {}. Fix: check that the agent is signed in and has usage left.", reason.trim_end_matches('.'))),
+                    RunOutcome::HitTurnCap => Err("The reviewer hit the turn limit before it finished. Fix: raise max_turns_per_card in factory.toml.".into()),
+                    RunOutcome::HitCostCap => Err("The reviewer hit the cost limit before it finished. Fix: raise cost_usd_per_card in factory.toml.".into()),
+                    RunOutcome::Stopped => Err("The reviewer was stopped before it finished. Fix: let it run until it answers.".into()),
                 }
             }
         };

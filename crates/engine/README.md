@@ -729,6 +729,9 @@ It answers with a fenced `factory-review` block (`AgentMessage::Review`, `parse_
 | `fail` | fails (wrong result), findings go into the next build prompt once | spends one |
 | none, unreadable, unfinished, or result and findings disagree; empty diff | fails (environment) | none |
 
+A reviewer that cannot start, errors or gives no usable answer stops the card as Needs you. Each such reason ends with
+a "Fix: ..." sentence, the Orchestrator's `run_proving` and `resume_worker` are refused with it, and `read_stuck` shows it.
+
 A review that failed or never ran leaves the card in `BoardState.unchecked`. That is set when the run starts, so a
 restart in the middle holds too, and it takes back an earlier pass. No override of a check item or a criterion passes a
 run whose review is not `off` or `passed` (`Review::clears`, asked by `settle_override`). Tests: `tests/reviewer.rs`.
