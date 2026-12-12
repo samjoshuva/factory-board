@@ -437,3 +437,31 @@ fn the_orchestrator_takes_a_path_to_done_that_delivers_nothing() {
     assert_eq!(phase(&engine), "Done");
     assert!(fakes.github.pull_requests().is_empty() && !timeline(&engine).contains("pull request"), "{}", timeline(&engine));
 }
+
+/// Card #7 built and proved in a project that lets the Orchestrator send the pull request, then
+/// its run resumed by the founder.
+fn resumed_after_passing(fakes: &Fakes, engine: &mut Engine) {
+    fakes.repo.put("factory.toml", &format!("{FACTORY}\n[autopilot]\nopen_pull_request = true\n"));
+    let turn_script = ScriptedRun::attempting("orch", vec![Attempt::board("start_worker", json!({"card": 7, "brief": "Build it."}))]);
+    fakes.agent.scripted.lock().unwrap().extend([turn_script, ScriptedRun::clean("w", &["built"], 0.1, 3)]);
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    turn(fakes, engine, vec![Attempt::board("run_proving", json!({"card": 7}))]);
+    assert_eq!(phase(engine), "Proving");
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("w", &["changed"], 0.1, 3));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+}
+
+#[test]
+fn work_done_after_a_pass_is_not_sent_to_review_until_it_is_proved_again() {
+    let (fakes, mut engine) = board(DEFAULT_WORKFLOW, true);
+    resumed_after_passing(&fakes, &mut engine);
+
+    let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("open_pull_request", json!({"card": 7}))]).remove(0);
+
+    assert!(is_error, "{text}");
+    assert_eq!(phase(&engine), "Proving");
+    assert!(fakes.github.pull_requests().is_empty());
+
+    let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 7}))]).remove(0);
+    assert!(!is_error, "{text}");
+}

@@ -438,6 +438,9 @@ impl Engine {
         if found.status == Status::Running {
             return Err(invalid(format!("card #{card} is already running")));
         }
+        if self.sending_pr.contains(&card) {
+            return Err(invalid(format!("card #{card}'s pull request is being sent. Fix: wait for it, then start the run.")));
+        }
         if by_orchestrator && found.status == Status::Later {
             return Err(invalid(format!("card #{card} is Later. Fix: take it up again first.")));
         }
@@ -614,6 +617,8 @@ impl Engine {
         }
         record.database = Some(database_name(card));
         record.brief = kept_brief.clone();
+        // Counted now: a run the app loses never reaches `finish_run`, and has still worked.
+        next.note_agent_run(card);
         let started = if resume { "Run resumed" } else { "Run started" };
         self.record(&mut next, card, TimelineKind::RunStarted, started);
         if brief.is_some() {
@@ -933,6 +938,7 @@ impl Engine {
         let at = self.ports.clock.now_unix();
         folders.snapshot(&folder, at, &format!("Before restoring {version}"))?;
         folders.restore(&folder, version)?;
+        next.note_agent_run(card);
         self.record(next, card, TimelineKind::VersionRestored, format!("Restored version {version}. Every version is still kept."));
         Ok(vec![Event::VersionRestored { card, version: version.to_string() }])
     }

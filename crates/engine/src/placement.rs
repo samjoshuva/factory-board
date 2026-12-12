@@ -415,6 +415,35 @@ impl BoardState {
         if let Some(phase) = here.or_else(|| flow.build_phase()).map(|p| p.name.clone()) {
             self.note_agent_work(card, &phase);
         }
+        self.supersede_proving(card);
+    }
+
+    /// The card is taking on `new` in place of `old` (none: nothing it was held to is kept or
+    /// can be trusted, as for a card back in the Inbox). Where `new` asks for checks `old` did not, the work an agent has
+    /// already done on it has not passed them.
+    pub(crate) fn hold_to_version(&mut self, card: crate::CardId, old: Option<&Workflow>, new: &Workflow) {
+        fn checks(flow: &Workflow) -> Vec<(bool, &Option<String>, &Vec<String>, bool)> {
+            flow.phases
+                .iter()
+                .filter(|p| p.step == StepType::Checks)
+                .map(|p| (p.project_checks, &p.checklist, &p.commands, p.judge_criteria))
+                .collect()
+        }
+        let asks_more = old.is_none_or(|old| {
+            let had = checks(old);
+            checks(new).iter().any(|c| !had.contains(c)) || (new.declares_paths() && !old.declares_paths())
+        });
+        let applies = new.checks_phase().is_some()
+            && new.phases.iter().enumerate().any(|(at, p)| p.step == StepType::Agent && new.checks_apply_after(at));
+        if !asks_more || !applies || !self.runs.contains_key(&card) {
+            return;
+        }
+        self.unchecked.insert(card);
+        self.supersede_proving(card);
+    }
+
+    /// No Proving run so far counts for the card's work as it now stands.
+    fn supersede_proving(&mut self, card: crate::CardId) {
         for run in self.proving.get_mut(&card).into_iter().flat_map(|p| p.runs.iter_mut()) {
             run.superseded = true;
         }
@@ -791,6 +820,7 @@ impl Engine {
             return Err(EngineError::Invalid(format!("card #{card} already follows the current version of {name}.")));
         }
         let dest = Self::landing(&found, &pinned, &current);
+        next.hold_to_version(card, Some(&pinned), &current);
         if let Some(p) = next.placements.get_mut(&card) {
             p.pinned = Some(current);
             p.pinned_skills = current_skills;
@@ -847,6 +877,8 @@ impl Engine {
         let live: std::collections::BTreeSet<_> = state.cards.iter().map(|c| c.id).collect();
         state.placements.retain(|id, _| live.contains(id));
         let mut placed = std::collections::BTreeMap::new();
+        // Cards with no version kept that holds: back in the Inbox, or the one kept fails the floor.
+        let mut taken_on: Vec<(crate::CardId, Workflow)> = vec![];
         for card in &state.cards {
             let kept = state.placements.get(&card.id).map(|p| p.workflow.clone());
             let workflow = match kept {
@@ -866,6 +898,10 @@ impl Engine {
                 .filter(|p| p.workflow == workflow)
                 .filter(|p| p.pinned.as_ref().is_some_and(|w| workflow::holds_floor(&workflow, w)));
             let (pinned, pinned_skills, skills_read, pinned_instructions) = if card.phase.is_inbox() {
+                // Held to the current version already, so a move out is judged by it.
+                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.workflows.get(&workflow)) {
+                    taken_on.push((card.id, new.clone()));
+                }
                 (None, Default::default(), false, None)
             } else if let Some(p) = kept {
                 (
@@ -875,7 +911,10 @@ impl Engine {
                     p.pinned_instructions.clone().or_else(|| state.workflow_instructions.get(&workflow).cloned()),
                 )
             } else {
-                // First time out of the Inbox: take the current version, skills included.
+                // Out of the Inbox: take the current version, skills included.
+                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.workflows.get(&workflow)) {
+                    taken_on.push((card.id, new.clone()));
+                }
                 (
                     state.workflows.get(&workflow).cloned(),
                     state.workflow_skills.get(&workflow).cloned().unwrap_or_default(),
@@ -895,6 +934,9 @@ impl Engine {
             );
         }
         state.placements = placed;
+        for (card, new) in taken_on {
+            state.hold_to_version(card, None, &new);
+        }
     }
 
     /// Bring a board saved before version 2 up to date: the fixed phase names become the

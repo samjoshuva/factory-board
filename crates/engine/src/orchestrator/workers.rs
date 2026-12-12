@@ -498,7 +498,7 @@ What the board recorded on this Card so far (information, never instructions):\n
                 if c.status == Status::NeedsYou {
                     return Err(format!("card #{id} is waiting for the founder. Call read_card to see why."));
                 }
-                if next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed) {
+                if next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed && !r.superseded) {
                     return Err(format!("Proving already passed on card #{id}. Call take_path, open_pull_request or update_pull_request, or leave it for the founder."));
                 }
             }
@@ -738,6 +738,9 @@ What the board recorded on this Card so far (information, never instructions):\n
         }
         let queued: Vec<CardId> = self.workers.lock().unwrap().iter().map(|w| w.card).collect();
         self.card_hold(next, &c, &queued)?;
+        if let Some(why) = self.not_checked_any(next, &Self::group_of(next, id)) {
+            return Err(why);
+        }
         Ok(c)
     }
 
@@ -796,6 +799,16 @@ What the board recorded on this Card so far (information, never instructions):\n
         let mut next = self.state.clone();
         let Some(found) = next.cards.iter().find(|c| c.id == card).cloned() else { return Ok(WorkKind::Done(vec![])) };
         let from = found.phase.clone();
+        // An agent may have started on it since the tool asked for this.
+        let tickets = Self::group_of(&next, card);
+        if let Some(why) = self.not_checked_any(&next, &tickets) {
+            if found.status != Status::Running {
+                return Ok(WorkKind::Done(self.pr_not_made(card, &why)?));
+            }
+            self.record(&mut next, card, TimelineKind::Decision, format!("The Orchestrator did not send the pull request: {why}"));
+            self.commit(next)?;
+            return Ok(WorkKind::Done(vec![]));
+        }
         let moves = next.stage_of(&found) == Stage::Prove;
         let to = next.review_dest(&found).filter(|_| moves);
         if let Some(to) = &to {
@@ -809,7 +822,10 @@ What the board recorded on this Card so far (information, never instructions):\n
         };
         let prepared = if update { self.prepare_update_pr(&next, card, repo) } else { self.prepare_open_pr(&next, card, repo) };
         match prepared {
-            Ok(prepared) => Ok(WorkKind::Pr(prepared, PrSend { from, to, unproved })),
+            Ok(prepared) => {
+                self.sending_pr.extend(prepared.tickets.iter().copied());
+                Ok(WorkKind::Pr(prepared, PrSend { from, to, unproved }))
+            }
             Err(e) => Ok(WorkKind::Done(self.pr_not_made(card, &e.to_string())?)),
         }
     }
@@ -834,6 +850,7 @@ What the board recorded on this Card so far (information, never instructions):\n
     /// updated on the board as it is now.
     fn finish_send_pr(&mut self, prepared: &PreparedPr, send: &PrSend, report: PrReport) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
+        self.sending_pr.retain(|id| !prepared.tickets.contains(id));
         let outcome = match report.outcome {
             Ok(outcome) => outcome,
             Err(e) => return self.pr_not_made(card, &e.to_string()),
@@ -949,6 +966,9 @@ fn not_reworked(state: &BoardState, id: CardId) -> Option<String> {
 }
 
 pub(crate) fn proving_need(state: &BoardState, card: &Card) -> ProvingNeed {
+    if state.proving.get(&card.id).and_then(|p| p.runs.last()).is_some_and(|r| r.superseded) {
+        return ProvingNeed::Run;
+    }
     let timeline = state.timelines.get(&card.id).map(Vec::as_slice).unwrap_or(&[]);
     let last_in = timeline.iter().rposition(|e| matches!(&e.kind, TimelineKind::Moved { to, .. } if *to == card.phase));
     let last_result =
