@@ -63,6 +63,8 @@ pub struct PhaseOverride {
     pub skill: Option<String>,
     pub skills: Option<Vec<String>>,
     pub prompt: Option<String>,
+    pub goal: Option<String>,
+    pub done_when: Option<String>,
     pub file: Option<String>,
     pub commands: Option<Vec<String>>,
     pub secrets: Option<Vec<String>>,
@@ -92,7 +94,7 @@ impl PhaseOverride {
         set(&mut phase.save_to_folder, &self.save_to_folder);
         set(&mut phase.tools, &self.tools);
         set(&mut phase.proof, &self.proof);
-        for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
+        for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.goal, &self.goal), (&mut phase.done_when, &self.done_when), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
             if from.is_some() {
                 *to = from.clone();
             }
@@ -119,6 +121,8 @@ impl WorkflowPhase {
         check("skill", self.skill != base.skill);
         check("skills", self.skills != base.skills);
         check("prompt", self.prompt != base.prompt);
+        check("goal", self.goal != base.goal);
+        check("done_when", self.done_when != base.done_when);
         check("file", self.file != base.file);
         check("commands", self.commands != base.commands);
         check("secrets", self.secrets != base.secrets);
@@ -170,8 +174,16 @@ pub struct WorkflowPhase {
     /// Agent: skills of the Project (`.claude/skills/<name>`) whose full text the run is given.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
-    /// Agent: instructions added to the card's own text. Task: what the person is to do.
+    /// Agent: the older name for the goal, still read and shown as the goal; the file is only
+    /// rewritten when the goal is saved. Task, wait, approval: what the person is to do or asked.
     pub prompt: Option<String>,
+    /// Agent: what this phase is for, added to the card's own text. Replaces `prompt`.
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// Agent: how to tell the phase is done. Given to the Worker and used by the Orchestrator to
+    /// judge the result. It is never a Check: it passes nothing and changes no approval.
+    #[serde(default)]
+    pub done_when: Option<String>,
     /// Wait: a file whose appearance in the Card's folder ends the wait. Absent: only a person ends it.
     pub file: Option<String>,
     /// Checks or deliver: shell commands, run in order.
@@ -210,6 +222,16 @@ impl Workflow {
 }
 
 impl WorkflowPhase {
+    /// An agent phase's goal: `goal`, or the older `prompt` when there is no goal. Blank is none.
+    pub fn goal_text(&self) -> Option<&str> {
+        self.goal.as_deref().or(self.prompt.as_deref()).map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// An agent phase's done-when. Blank is none.
+    pub fn done_when_text(&self) -> Option<&str> {
+        self.done_when.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
     pub fn waits(&self) -> bool {
         matches!(self.step, StepType::Approval | StepType::Deliver | StepType::Task | StepType::Wait) || self.wait.unwrap_or(false)
     }
@@ -412,12 +434,12 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no(&format!("\"{skill}\" is not a usable skill name. Fix: pick one of the Project's skills."));
         }
     }
-    let texts = phase.prompt.iter().chain(phase.checklist.iter()).chain(phase.commands.iter());
+    let texts = phase.prompt.iter().chain(phase.goal.iter()).chain(phase.done_when.iter()).chain(phase.checklist.iter()).chain(phase.commands.iter());
     if texts.into_iter().any(|t| text_holds_secret(t)) {
         no("this text looks like it holds a password or key. Fix: keep credentials out of this file; name a secret in `secrets` on a deliver step, or leave it in the connection's own settings.");
     }
-    if !agent && (phase.skill.is_some() || !phase.skills.is_empty() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
-        no("skill, skills, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
+    if !agent && (phase.goal.is_some() || phase.done_when.is_some() || phase.skill.is_some() || !phase.skills.is_empty() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
+        no("skill, skills, goal, done_when, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
     }
     if phase.step != StepType::Wait && phase.file.is_some() {
         no("file belongs to a wait step.");

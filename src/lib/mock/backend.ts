@@ -232,7 +232,7 @@ export function createMock() {
     '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
   const SEO_ARTICLE_TEMPLATE =
     'version = 1\ndefault = "seo-article"\n\n[workflows.seo-article]\nagent = "claude"\nlabels = ["article", "seo"]\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Drafting"\nstep = "agent"\nprompt = "The card is the brief: topic, audience, target keyword and length. Write the article in article.md in your folder: one H1 title, a short intro, H2 sections, a closing call to action, and a meta description of at most 155 characters on the last line. Use plain words and name your sources. If a note from the writer is attached, change the draft to answer it."\n\n' +
+    '[[workflows.seo-article.phases]]\nname = "Drafting"\nstep = "agent"\ndone_when = "article.md has one H1, a closing call to action and a meta description of at most 155 characters."\nprompt = "The card is the brief: topic, audience, target keyword and length. Write the article in article.md in your folder: one H1 title, a short intro, H2 sections, a closing call to action, and a meta description of at most 155 characters on the last line. Use plain words and name your sources. If a note from the writer is attached, change the draft to answer it."\n\n' +
     '[[workflows.seo-article.phases]]\nname = "Checking"\nstep = "checks"\nproject_checks = false\nchecklist = """\n- The title names the target keyword\n- The meta description is at most 155 characters\n- Every section answers the brief for its audience\n- Every claim or figure names a source\n- The length is within what the brief asked for\n"""\non_fail = { back_to = "Drafting", retries = 2 }\n\n' +
     '[[workflows.seo-article.phases]]\nname = "Approval"\nstep = "approval"\n\n' +
     '[[workflows.seo-article.phases]]\nname = "Save"\nstep = "deliver"\nsave_to_folder = true\n';
@@ -302,7 +302,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, skills: [], prompt: null, editable: [], problems: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, skills: [], prompt: null, goal: null, done_when: null, editable: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -316,6 +316,8 @@ export function createMock() {
         if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "skills") phase.skills = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "goal") phase.goal = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "done_when") phase.done_when = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "file") phase.file = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "on_fail") {
           const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
@@ -356,6 +358,9 @@ export function createMock() {
         }
         p.changed = Object.keys(o.keys);
         if (o.keys.skills) p.skills = [...o.keys.skills.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+        if (o.keys.goal) p.goal = o.keys.goal.replace(/^"|"$/g, "");
+        if (o.keys.prompt && !o.keys.goal) p.goal = o.keys.prompt.replace(/^"|"$/g, "");
+        if (o.keys.done_when) p.done_when = o.keys.done_when.replace(/^"|"$/g, "");
         if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
         if (o.keys.wait) p.waits = o.keys.wait === "true";
         if (p.step === "approval" || p.step === "deliver" || p.step === "task" || p.step === "wait") p.waits = true;
@@ -380,6 +385,9 @@ export function createMock() {
         : problemsFound;
     for (const w of list) {
       w.phases.forEach((ph, i) => {
+        // An older prompt on an agent phase shows as its goal; the text changes only when saved.
+        if (ph.step === "agent" && !ph.goal && ph.prompt) ph.goal = ph.prompt;
+        if (ph.step !== "agent") ph.goal = null;
         ph.editable = w.base ? [] : EDITABLE[ph.step];
         if (!ph.name.trim()) ph.problems!.push("the name is empty.");
         if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
@@ -401,7 +409,7 @@ export function createMock() {
     };
   };
   const EDITABLE: Record<StepType, PhaseField[]> = {
-    agent: ["name", "skill", "skills", "prompt", "wait"],
+    agent: ["name", "skill", "skills", "goal", "done_when", "wait"],
     checks: ["name", "return_to", "retries"],
     approval: ["name", "prompt"],
     task: ["name", "prompt"],
@@ -451,6 +459,11 @@ export function createMock() {
       case "skills":
         set("skills", change.value.length ? `skills = [${change.value.map(q).join(", ")}]` : null);
         break;
+      case "goal":
+        set("prompt", null);
+        set("goal", change.value?.trim() ? `goal = ${q(change.value.trim())}` : null);
+        break;
+      case "done_when":
       case "skill":
       case "file":
       case "prompt":

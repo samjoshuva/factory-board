@@ -520,8 +520,11 @@ impl Engine {
             let flow = self.card_workflow(card, repo)?;
             let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
             let phase = here.or(flow.build_phase());
-            if let Some(extra) = phase.and_then(|p| p.prompt.clone()) {
-                prompt.push_str(&format!("\n\n{extra}\n"));
+            if let Some(goal) = phase.and_then(|p| p.goal_text()) {
+                prompt.push_str(&format!("\n\nThe goal of this phase:\n{goal}\n"));
+            }
+            if let Some(done) = phase.and_then(|p| p.done_when_text()) {
+                prompt.push_str(&format!("\nThis phase is done when:\n{done}\n"));
             }
             if let Some(p) = phase {
                 // The text itself, so every coding agent gets the same content. A missing or

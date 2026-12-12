@@ -209,6 +209,8 @@ impl Engine {
                             skill: p.skill.clone(),
                             skills: p.skills.clone(),
                             prompt: p.prompt.clone(),
+                            goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
+                            done_when: p.done_when.clone(),
                             file: p.file.clone(),
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w

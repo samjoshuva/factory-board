@@ -1077,6 +1077,12 @@ pub struct PhaseSummary {
     /// The instructions an agent phase adds to the card's text.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// What an agent phase is for. An older `prompt` shows here until the goal is saved.
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// How to tell an agent phase is done. Judged by the Orchestrator; never a Check.
+    #[serde(default)]
+    pub done_when: Option<String>,
     /// The file a wait phase ends on.
     #[serde(default)]
     pub file: Option<String>,
@@ -1100,6 +1106,10 @@ pub enum PhaseField {
     Skill,
     Skills,
     Prompt,
+    /// What an agent phase is for.
+    Goal,
+    /// How to tell an agent phase is done.
+    DoneWhen,
     /// The file a wait phase ends on.
     File,
     /// Whether a person must say so before the card leaves.
@@ -1143,6 +1153,8 @@ pub enum PhaseChange {
     /// The Project skills an agent phase gives its run; empty removes the setting.
     Skills(Vec<String>),
     Prompt(Option<String>),
+    Goal(Option<String>),
+    DoneWhen(Option<String>),
     File(Option<String>),
     Wait(bool),
     ReturnTo(Option<String>),

@@ -133,7 +133,7 @@ impl Tool {
     pub fn description(self) -> &'static str {
         match self {
             Tool::ReadBoard => "Every open Card with its phase, status and blockers, and the order of those waiting.",
-            Tool::ReadCard => "One Card: its text, acceptance criteria, plan and recent timeline.",
+            Tool::ReadCard => "One Card: its text, acceptance criteria, the goal and done-when of its phase, plan and recent timeline.",
             Tool::RecordDecision => "Record on a Card what you would do next and why. It changes nothing else.",
             Tool::StartWorker => "Start a Worker on one waiting Card with a brief: what to do and why. Refused, with the reason, for a Card that is blocked, Later, running, without an approved plan or over a cap, or when the concurrency limit is full.",
             Tool::DraftPlan => "Draft a plan for a Ticket that has none, for the founder to approve. Never approves it. Refused, with the reason, for an Idea (the founder decides what becomes a Ticket), a Card that already has a plan, is blocked, Later, closed or running, or when the concurrency limit is full.",
@@ -370,8 +370,14 @@ impl Engine {
             let retries = self.state_retries(state, id);
             json!({"runs": p.runs.len(), "last": last, "retries_used": p.retries_used, "retries_allowed": retries, "stopped": p.stopped})
         });
+        let phase = state.orchestrator.repo.clone().and_then(|repo| self.card_workflow(id, &repo).ok()).and_then(|flow| {
+            let p = flow.phase(card.phase.as_str())?.clone();
+            (p.step == crate::workflow::StepType::Agent)
+                .then(|| json!({"name": p.name, "goal": p.goal_text(), "done_when": p.done_when_text()}))
+        });
         Ok(json!({
             "card": card_line(state, card),
+            "phase": phase,
             "run": run,
             "proving": proving,
             "body": body,

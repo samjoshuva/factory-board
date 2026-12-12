@@ -117,6 +117,10 @@ export interface PhaseSummary {
   /** The Project's skills whose full text the run is given. */
   skills?: string[];
   prompt?: string | null;
+  /** What an agent phase is for. An older prompt shows here until the goal is saved. */
+  goal?: string | null;
+  /** How to tell an agent phase is done. The Orchestrator judges against it; it is never a Check. */
+  done_when?: string | null;
   /** The file a wait phase ends on. */
   file?: string | null;
   /** The settings the editor offers: only what this Step type uses. */
@@ -127,7 +131,7 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "skills" | "prompt" | "file" | "wait" | "return_to" | "retries";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries";
 
 /** One change to one phase, applied to the file's text by the engine. */
 export type PhaseChange =
@@ -135,6 +139,8 @@ export type PhaseChange =
   | { field: "skill"; value: string | null }
   | { field: "skills"; value: string[] }
   | { field: "prompt"; value: string | null }
+  | { field: "goal"; value: string | null }
+  | { field: "done_when"; value: string | null }
   | { field: "file"; value: string | null }
   | { field: "wait"; value: boolean }
   | { field: "return_to"; value: string | null }
