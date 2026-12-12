@@ -478,6 +478,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             return self.split_ticket(next, card);
         }
         let to = self.approved_dest(next, card);
+        next.return_counts.remove(&card);
         next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;

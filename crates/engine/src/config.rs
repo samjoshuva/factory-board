@@ -306,7 +306,7 @@ fn default_max_turns() -> Option<u32> {
 fn default_concurrency() -> u32 {
     1
 }
-fn default_retries() -> u32 {
+pub(crate) fn default_retries() -> u32 {
     2
 }
 

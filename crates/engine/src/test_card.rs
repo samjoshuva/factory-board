@@ -110,6 +110,7 @@ impl Engine {
         next.carries.remove(&card);
         next.plans.remove(&card);
         next.proving.remove(&card);
+        next.return_counts.remove(&card);
         next.pull_requests.remove(&card);
         next.merge_approvals.remove(&card);
         next.cap_overrides.remove(&card);
