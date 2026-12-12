@@ -268,7 +268,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
         };
         let tests: Vec<String> = match self.worktrees.changed_files(&self.request.cwd, &self.base_branch) {
             Ok(files) => files.into_iter().filter(|f| is_test_file(f, &self.test_paths)).collect(),
-            Err(e) => return nothing(format!("The reviewer could not list the changed files: {e}.")),
+            Err(e) => return nothing(format!("The reviewer could not list the changed files: {e}. Fix: check that the base branch in factory.toml exists and the card's worktree is intact.")),
         };
         let (suite_text, suite_log) = self.suite_text(suite);
         let mut request = self.request.clone();
