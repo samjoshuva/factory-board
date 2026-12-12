@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Hammer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -45,7 +46,7 @@ function RunItem({ card, running, spent }: { card: Card; running: RunningCard | 
       ) : shown.length === 0 ? (
         <p className="text-xs text-muted-foreground">Waiting for the first progress line.</p>
       ) : (
-        <ol className="flex flex-col gap-1 border-l pl-3" aria-label={`Progress on #${card.id}`}>
+        <ol className="flex flex-col gap-1 border-l pl-3" aria-label={`Progress on ${cardRef(card.id)}`}>
           {shown.map((e, i) => (
             <li key={`${e.at}-${i}`} className="text-xs">
               <span className="mr-2 font-mono tabular-nums text-muted-foreground">{clock(e.at)}</span>

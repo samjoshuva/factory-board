@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
@@ -494,7 +495,7 @@ function PhaseField({ page }: { page: Page }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Move #{card.id} to {asking?.phase}?
+              Move {cardRef(card.id)} to {asking?.phase}?
             </AlertDialogTitle>
             <AlertDialogDescription>
               {asking && asking.skips.length > 0

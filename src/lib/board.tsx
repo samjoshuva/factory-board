@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from "sonner";
 import { useRawPref, writePref } from "@/lib/prefs";
 import { askForDeliverySecrets, DeliverySecretsDialog } from "@/components/DeliverySecrets";
-import { engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
+import { cardRef, engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
 /**
  * What a card is doing, by its phase's step type: the Workflow names the phases, the board decides
@@ -243,19 +243,19 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
       if (to === "Done") await askForDeliverySecrets();
       const result = await moveOnce(id, to);
       if (!result.ok) {
-        toast.error(`Could not move #${id} to ${to}`, {
+        toast.error(`Could not move ${cardRef(id)} to ${to}`, {
           description: `${result.error} The card stays in ${from}.`,
         });
         return false;
       }
-      toast.success(`#${id} moved to ${to}`, {
+      toast.success(`${cardRef(id)} moved to ${to}`, {
         action: {
           label: "Undo",
           onClick: () => {
             void moveOnce(id, from).then((r) =>
               r.ok
-                ? toast.success(`#${id} is back in ${from}`)
-                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${to}.` }),
+                ? toast.success(`${cardRef(id)} is back in ${from}`)
+                : toast.error(`Could not undo the move of ${cardRef(id)}`, { description: `${r.error} The card is still in ${to}.` }),
             );
           },
         },
@@ -289,17 +289,17 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         () => engine.moveToColumn(id, column),
       );
       if (!result.ok) {
-        toast.error(`Could not move #${id} to ${target.name}`, { description: `${result.error} The card stays in ${fromColumn.name}.` });
+        toast.error(`Could not move ${cardRef(id)} to ${target.name}`, { description: `${result.error} The card stays in ${fromColumn.name}.` });
         return false;
       }
-      toast.success(`#${id} moved to ${target.name}`, {
+      toast.success(`${cardRef(id)} moved to ${target.name}`, {
         action: {
           label: "Undo",
           onClick: () => {
             void moveOnce(id, card.phase).then((r) =>
               r.ok
-                ? toast.success(`#${id} is back in ${fromColumn.name}`)
-                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${target.name}.` }),
+                ? toast.success(`${cardRef(id)} is back in ${fromColumn.name}`)
+                : toast.error(`Could not undo the move of ${cardRef(id)}`, { description: `${r.error} The card is still in ${target.name}.` }),
             );
           },
         },
@@ -342,8 +342,8 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
           for (let i = 0; i < steps; i += 1) await engine.moveInReady(id, direction);
         },
       );
-      if (result.ok) toast.success(`#${id} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in the build queue`);
-      else toast.error(`Could not reorder #${id}`, { description: `${result.error} The order is unchanged.` });
+      if (result.ok) toast.success(`${cardRef(id)} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in the build queue`);
+      else toast.error(`Could not reorder ${cardRef(id)}`, { description: `${result.error} The order is unchanged.` });
       return result.ok;
     },
     [review, optimistic],

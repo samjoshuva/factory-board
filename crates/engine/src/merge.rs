@@ -10,8 +10,9 @@
 //! sent is queued for the next sync), their worktrees torn down, and the Review card is Shipped.
 
 use crate::placement::Stage;
+use crate::workflow::StepType;
 use crate::{
-    BoardState, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
+    BoardState, Card, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
 };
 
 /// The gated paths the Tickets of a pull request touch, each once, in ticket order.
@@ -48,7 +49,97 @@ pub(crate) fn gated_delivery_refusal(paths: &[String]) -> String {
     )
 }
 
+impl BoardState {
+    /// Whether the card's coming delivery is the founder's merge into the local base branch: it
+    /// waits for approval before a pull request phase, there is no repo to open one on, and it
+    /// has a branch.
+    pub(crate) fn merges_locally(&self, card: &Card) -> bool {
+        self.github.repo.is_none()
+            && self.stage_of(card) == Stage::Review
+            && self.runs.get(&card.id).is_some_and(|r| r.branch.is_some())
+            && self.flow_of(card).is_some_and(|flow| {
+                flow.index_of(card.phase.as_str())
+                    .and_then(|at| flow.phases.get(at + 1))
+                    .is_some_and(|p| p.step == StepType::Deliver && p.pull_request)
+            })
+    }
+}
+
 impl Engine {
+    pub(crate) fn merge_locally(&mut self, next: &mut BoardState, card: CardId, repo: &str) -> Result<Vec<Event>, EngineError> {
+        let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
+            return Err(Self::no_card(card));
+        };
+        if !next.merges_locally(&c) {
+            return Err(EngineError::Invalid(
+                "this card is not waiting to be merged here. Fix: build it, send it to review, and merge with no GitHub repo connected (with one, merge its pull request).".into(),
+            ));
+        }
+        let tickets = Self::group_of(next, card);
+        Self::require_in_review(next, &tickets)?;
+        if let Some(reason) = self.not_checked_any(next, &tickets) {
+            return Err(EngineError::Invalid(reason));
+        }
+        let unapproved: Vec<String> = tickets.iter().flat_map(|t| unapproved_gated_paths(next, *t)).collect();
+        if !unapproved.is_empty() {
+            return Err(EngineError::Invalid(gated_delivery_refusal(&unapproved)));
+        }
+        let branches = tickets
+            .iter()
+            .map(|t| {
+                let branch = next.runs.get(t).and_then(|r| r.branch.clone()).ok_or_else(|| {
+                    EngineError::Invalid("a card in this group has no branch, so its code cannot be merged. Fix: build it first.".into())
+                })?;
+                let title = next.cards.iter().find(|c| c.id == *t).map(|c| c.title.clone()).unwrap_or_default();
+                Ok((branch, title))
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
+        let settings = self.project_config(repo)?.repo;
+        let base = settings.base_branch.clone();
+        let method = settings.merge_method_of(&base);
+
+        if let Err(e) = self.ports.worktrees.merge_into_base(repo, &base, &branches, method) {
+            let reason = match e {
+                EngineError::Invalid(m) => m,
+                other => other.to_string(),
+            };
+            let text = format!("Could not merge into {base}: {reason} Nothing was merged and nothing moved.");
+            for t in &tickets {
+                self.record(next, *t, TimelineKind::MergeRefused, text.clone());
+            }
+            return Ok(vec![Event::MergeRefused { review: card, reason }]);
+        }
+
+        // Merged. From here nothing may fail the command, or the board would disagree.
+        let text = format!("Merged by the founder into {base} ({})", method.as_str());
+        let mut events = vec![Event::MergedLocally {
+            card,
+            base,
+            method: method.as_str().to_string(),
+            tickets: tickets.clone(),
+        }];
+        for t in &tickets {
+            let Some(c) = next.cards.iter_mut().find(|c| c.id == *t) else { continue };
+            let from = c.phase.clone();
+            c.phase = Phase::done();
+            c.waiting = false;
+            c.status = Status::Idle;
+            self.record(next, *t, TimelineKind::MergedLocally, text.clone());
+            self.record(next, *t, TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder }, format!("Moved from {from} to Done"));
+            events.push(Event::CardMoved { card: *t, from, to: Phase::done(), by: Mover::Founder });
+        }
+        for t in &tickets {
+            if !next.runs.get(t).is_some_and(|r| r.worktree.is_some()) {
+                continue;
+            }
+            match self.teardown(next, *t, repo) {
+                Ok(more) => events.extend(more),
+                Err(e) => self.record(next, *t, TimelineKind::TeardownFailed, format!("Merged, but not torn down: {e}")),
+            }
+        }
+        Ok(events)
+    }
+
     fn open_review(state: &BoardState, review: CardId) -> Result<crate::PullRequest, EngineError> {
         let Some(pr) = state.pull_requests.get(&review) else {
             return Err(EngineError::Invalid(format!(
@@ -163,7 +254,7 @@ impl Engine {
             });
             events.push(Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder });
         }
-        for t in &pr.tickets {
+        for t in pr.tickets.iter().filter(|t| **t < crate::LOCAL_ID_BASE) {
             let closed = self.ports.github.close_issue(*t);
             if closed.is_err() && !next.github.outbox.iter().any(|w| matches!(w, Write::CloseIssue { issue } if issue == t)) {
                 next.github.outbox.push(Write::CloseIssue { issue: *t });

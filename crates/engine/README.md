@@ -203,6 +203,15 @@ that does not parse gives no Workflows and its `problems`; a file that parses bu
 
 Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `software.toml`, the built-in `default_workflow.toml`'s phases plus skills, goals, done-when and paths: the Inbox sends a small, spelled-out change to Building and everything else to Planning, Planning asks its question when the request or the plan leaves something open, and Review's `changes` returns to Building; the built-in one names no skills because a Project may have none, and no paths, so a Project without a file is unchanged. A Project that added the Template earlier keeps its own copy of the file and skills. Tests: `tests/software_template.rs`; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases (shown before anything is written); `add_workflow_from_template(text, id)` appends one as a new Workflow named `id`, `id-2`... (never an existing name), keeps the existing text untouched, and drops from the new Workflow any `labels` another Workflow already has (`dropped_labels`). Empty text becomes the Template itself. Tests: `tests/workflow_templates.rs`. A Template also ships skills (`ShippedSkill`, folders under `src/template_skills/<template>/<skill>/`, `SKILL.md` plus supporting files; the phases name them with `skills`, and carry `goal` and `done_when` instead of a prompt). `Command::AddTemplateSkills { repo, template }` writes them into `.claude/skills` and returns `SkillSaved` per skill and `TemplateSkillsAdded { added, clashes }`; a skill the Project already has under that name is left exactly as it is and listed in `clashes`. It is a founder action in the app (adding a Template), so it needs no approval. Tests: `tests/template_skills.rs`.
 
+## Delivery without GitHub: `MergeLocally`
+
+With no repo connected, a Card in Review before a `pull_request` delivery phase is merged by the founder
+(`CardPage.local_merge`, `Command::MergeLocally`; agents have no such tool). The gates and gated-path approval of a
+pull request merge apply. `Worktrees::merge_into_base` builds the result in a throwaway checkout by the project's merge
+method, then fast-forwards the local base branch, so a conflict or a diverged base changes nothing; nothing is pushed.
+A refusal is a `merge_refused` entry. Local Cards keep their issue text on the board and queue no GitHub writes.
+Tests: `tests/local_delivery.rs`.
+
 ## Projects without Git: a Card's own folder (`CardFolders` port)
 
 `ConnectFolder { folder }` connects any folder as the Project (`BoardState.project`, event `FolderConnected { git }`).

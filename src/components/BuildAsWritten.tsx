@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Switch } from "@/components/ui/switch";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
-import { engine, type AsWrittenCandidate } from "@/lib/engine";
+import { cardRef, engine, type AsWrittenCandidate } from "@/lib/engine";
 
 /** Approve several complete Tickets at once. Renders nothing when no card qualifies. */
 export function BuildAsWritten() {
@@ -68,7 +68,7 @@ export function BuildAsWritten() {
                   onCheckedChange={(on) => setChoice((v) => ({ ...v, [c.id]: on }))}
                 />
                 <label htmlFor={`as-written-${c.id}`} className="min-w-0 flex-1 cursor-pointer">
-                  <span className="font-mono text-xs text-muted-foreground">#{c.id}</span> {c.title}
+                  <span className="font-mono text-xs text-muted-foreground">{cardRef(c.id)}</span> {c.title}
                   <span className="block text-xs text-muted-foreground">
                     {c.criteria} {c.criteria === 1 ? "criterion" : "criteria"}
                     {c.has_plan ? ". Has a drafted plan, which this would drop." : ""}

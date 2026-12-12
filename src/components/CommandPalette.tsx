@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { useState } from "react";
 import { FileCog, Workflow,
   Activity,
@@ -87,7 +88,7 @@ export function CommandPalette() {
           {list.map((c) => {
             const Icon = KIND_META[c.kind].icon;
             return (
-              <CommandItem key={c.id} value={`#${c.id} ${c.title} ${c.kind} ${c.status}`} onSelect={done(() => openCard(c.id))}>
+              <CommandItem key={c.id} value={`${cardRef(c.id)} ${c.title} ${c.kind} ${c.status}`} onSelect={done(() => openCard(c.id))}>
                 <Icon aria-hidden />
                 <CardNumber id={c.id} />
                 <span className="min-w-0 flex-1 truncate">{c.title}</span>

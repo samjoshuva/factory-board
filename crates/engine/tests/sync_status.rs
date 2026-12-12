@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::{
-    Command, Engine, ImportFilter, ImportMode, IssueState, Phase, RepoLabel, SyncResult, LOCAL_ID_BASE,
+    CardKind, Command, Engine, ImportFilter, ImportMode, IssueState, Mover, Phase, RepoLabel, SyncResult, LOCAL_ID_BASE,
 };
 
 const REPO: &str = "me/app";
@@ -241,6 +241,65 @@ fn an_idea_captured_before_connecting_gets_a_local_id_that_no_issue_can_have() {
     let card = &engine.state().cards[0];
     assert!(card.id >= LOCAL_ID_BASE);
     assert!(engine.state().github.local_cards.contains(&card.id));
+}
+
+fn capture_local(fakes: &Fakes, engine: &mut Engine, title: &str) -> u64 {
+    fakes.github.local_issue_numbers(true);
+    engine.dispatch(Command::CaptureIdea { title: title.into() }).unwrap();
+    engine.state().cards.iter().find(|c| c.title == title).unwrap().id
+}
+
+fn promote(engine: &mut Engine, card: u64) {
+    let criteria = vec!["it says hello".to_string()];
+    engine.dispatch(Command::PromoteToTicket { card, criteria }).unwrap();
+}
+
+#[test]
+fn a_local_idea_is_promoted_and_keeps_its_criteria_on_the_board() {
+    let fakes = Fakes::new();
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    let card = capture_local(&fakes, &mut engine, "fix the greeting");
+
+    promote(&mut engine, card);
+
+    let page = engine.card_page(card).unwrap();
+    assert_eq!(page.card.kind, CardKind::Ticket);
+    assert_eq!(page.criteria.len(), 1);
+    assert_eq!(page.issue_url, None);
+    assert!(engine.state().github.outbox.is_empty());
+}
+
+#[test]
+fn nothing_about_a_local_ticket_is_ever_sent_to_github() {
+    let fakes = Fakes::new();
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    let card = capture_local(&fakes, &mut engine, "fix the greeting");
+    promote(&mut engine, card);
+    engine.dispatch(Command::ConnectRepo { repo: REPO.into() }).unwrap();
+
+    engine.dispatch(Command::AddLabel { card, label: "bug".into() }).unwrap();
+    engine.dispatch(Command::SetBody { card, body: "## Acceptance criteria\n1. it waves".into() }).unwrap();
+    engine.dispatch(Command::Sync).unwrap();
+
+    assert!(engine.state().github.outbox.is_empty());
+    assert!(matches!(engine.state().github.sync_status.last_result, Some(SyncResult::Unchanged | SyncResult::Imported(_))));
+    assert_eq!(engine.card_page(card).unwrap().criteria.len(), 1);
+}
+
+#[test]
+fn a_finished_local_blocker_no_longer_blocks() {
+    let fakes = Fakes::new();
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    let blocker = capture_local(&fakes, &mut engine, "first");
+    let card = capture_local(&fakes, &mut engine, "second");
+    promote(&mut engine, blocker);
+    promote(&mut engine, card);
+    engine.dispatch(Command::AddBlockedBy { card, blocker }).unwrap();
+
+    engine.dispatch(Command::MoveCard { card: blocker, to: Phase::done(), by: Mover::Founder }).unwrap();
+
+    assert_eq!(engine.state().github.issues[&blocker].state, IssueState::Closed);
+    assert!(engine.state().github.outbox.is_empty());
 }
 
 #[test]

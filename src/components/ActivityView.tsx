@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -253,7 +254,7 @@ function RunningNow({ data }: { data: Activity }) {
                     </span>
                   </span>
                   {r.progress.length > 0 && (
-                    <ol className="flex flex-col gap-0.5 border-l pl-3 text-xs text-muted-foreground" aria-label={`Latest progress on #${r.card}`}>
+                    <ol className="flex flex-col gap-0.5 border-l pl-3 text-xs text-muted-foreground" aria-label={`Latest progress on ${cardRef(r.card)}`}>
                       {r.progress.map((p, i) => (
                         <li key={i} className={i === r.progress.length - 1 ? "text-foreground" : undefined}>
                           {p}

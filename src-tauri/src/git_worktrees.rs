@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use factory_board_engine::ports::{
     BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
 };
+use factory_board_engine::config::MergeMethod;
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -42,6 +43,52 @@ fn stderr(out: &std::process::Output) -> String {
 
 fn nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+}
+
+/// Run git and give back what it printed, or what it complained of.
+fn said(dir: &str, args: &[&str]) -> Result<String, EngineError> {
+    let out = git(dir, args)?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() {
+        return Ok(stdout);
+    }
+    Err(err(format!("{stdout} {}", stderr(&out)).trim().to_string()))
+}
+
+/// Put each branch on top of the checkout's HEAD and return the commit that results.
+fn merge_each(dir: &str, branches: &[(String, String)], method: MergeMethod) -> Result<String, EngineError> {
+    for (branch, message) in branches {
+        let done = match method {
+            MergeMethod::Merge => said(dir, &["merge", "--no-ff", "-m", message, branch]),
+            MergeMethod::Squash => said(dir, &["merge", "--squash", branch]).and_then(|_| {
+                // A branch that changes nothing leaves nothing to commit.
+                match said(dir, &["diff", "--cached", "--quiet"]) {
+                    Ok(out) => Ok(out),
+                    Err(_) => said(dir, &["commit", "-m", message]),
+                }
+            }),
+            MergeMethod::Rebase => said(dir, &["rev-parse", "HEAD"]).and_then(|head| {
+                let tip = said(dir, &["rev-parse", "--verify", branch])?;
+                said(dir, &["rebase", &head, &tip])
+            }),
+        };
+        done.map_err(|e| err(format!("{branch} does not merge cleanly: {e}")))?;
+    }
+    said(dir, &["rev-parse", "HEAD"])
+}
+
+/// The folder that has this branch checked out, if any.
+fn checked_out_at(repo: &str, branch_ref: &str) -> Result<Option<String>, EngineError> {
+    let list = said(repo, &["worktree", "list", "--porcelain"])?;
+    let mut folder = None;
+    for line in list.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            folder = Some(path.to_string());
+        } else if line.strip_prefix("branch ") == Some(branch_ref) {
+            return Ok(folder);
+        }
+    }
+    Ok(None)
 }
 
 /// Bring `origin/<base>` up to date. Best effort: offline, or with no `origin`, the board works
@@ -480,6 +527,34 @@ impl Worktrees for GitWorktrees {
         Err(err(format!("could not merge {branch} into this branch, so nothing was changed: {}", said.trim())))
     }
 
+    fn merge_into_base(
+        &self,
+        repo: &str,
+        base_branch: &str,
+        branches: &[(String, String)],
+        method: MergeMethod,
+    ) -> Result<(), EngineError> {
+        let local = format!("refs/heads/{base_branch}");
+        let old = said(repo, &["rev-parse", "--verify", &local])?;
+        // Built in a checkout of its own, so a conflict leaves the founder's folder untouched.
+        let checkout = add_base_checkout(repo, base_branch, "merge")?.to_string_lossy().into_owned();
+        let merged = merge_each(&checkout, branches, method);
+        drop_checkout(repo, &checkout);
+        let new = merged?;
+        if said(repo, &["merge-base", "--is-ancestor", &old, &new]).is_err() {
+            return Err(err(format!(
+                "your local {base_branch} and origin/{base_branch} have diverged. Fix: bring them together, then merge."
+            )));
+        }
+        match checked_out_at(repo, &local)? {
+            // Fast-forward only: git refuses rather than overwrite uncommitted work.
+            Some(folder) => said(&folder, &["merge", "--ff-only", "--quiet", &new])
+                .map_err(|e| err(format!("could not move {base_branch} in {folder}: {e}")))?,
+            None => said(repo, &["update-ref", &local, &new, &old])?,
+        };
+        Ok(())
+    }
+
     fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError> {
         Ok(add_base_checkout(repo, base_branch, "read")?.to_string_lossy().into_owned())
     }
@@ -774,6 +849,38 @@ mod tests {
             .capture_screenshot(d, None, &shot("printf \"$FACTORY_SHOT_THEME\" > \"$FACTORY_SHOT_OUT\""), &test_env())
             .unwrap();
         assert_eq!(bytes, b"dark");
+    }
+
+    #[test]
+    fn merging_into_the_base_moves_it_or_changes_nothing() {
+        for (method, checked_out) in [MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase]
+            .into_iter()
+            .flat_map(|m| [(m, true), (m, false)])
+        {
+            let tmp = std::env::temp_dir().join(format!("fb-merge-{}-{}", std::process::id(), nanos()));
+            std::fs::create_dir_all(&tmp).unwrap();
+            let dir = tmp.to_string_lossy().into_owned();
+            let run = |c: &str| assert!(shell(&dir, c, &test_env()).unwrap().status.success(), "{c}");
+            run("git init -q -b main && git config user.email t@t.test && git config user.name t");
+            run("echo a > a && git add a && git commit -qm a");
+            run("git checkout -qb work && echo b > b && git add b && git commit -qm b");
+            run("git checkout -qb clash main && echo other > b && git add b && git commit -qm clash");
+            run(if checked_out { "git checkout -q main && echo loose > loose" } else { "git checkout -q work" });
+            let on_main = |file: &str| said(&dir, &["show", &format!("main:{file}")]);
+            let branches = |b: &str| [(b.to_string(), "Land it".to_string())];
+
+            GitWorktrees.merge_into_base(&dir, "main", &branches("work"), method).unwrap();
+            assert_eq!(on_main("b").unwrap(), "b", "{method:?} {checked_out}");
+            let after = said(&dir, &["rev-parse", "main"]).unwrap();
+
+            assert!(GitWorktrees.merge_into_base(&dir, "main", &branches("clash"), method).is_err());
+            assert_eq!(said(&dir, &["rev-parse", "main"]).unwrap(), after, "a conflict moves nothing");
+            if checked_out {
+                assert!(tmp.join("b").exists() && tmp.join("loose").exists(), "the folder follows and keeps its own work");
+                assert_eq!(said(&dir, &["status", "--porcelain"]).unwrap(), "?? loose");
+            }
+            std::fs::remove_dir_all(&tmp).unwrap();
+        }
     }
 
     #[test]

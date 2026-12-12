@@ -9,7 +9,7 @@ import { repoName, writeConnection } from "@/lib/repoFolder";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Use any folder as the Project, with or without Git. Without Git each card works in its own folder beside it. */
-export function ConnectFolder({ onConnected }: { onConnected: (folder: string) => void }) {
+export function ConnectFolder({ onConnected }: { onConnected: (folder: string, git: boolean) => void }) {
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,11 +28,11 @@ export function ConnectFolder({ onConnected }: { onConnected: (folder: string) =
     if (!folder) return;
     setBusy(true);
     try {
-      await engine.connectFolder(folder);
+      const git = await engine.connectFolder(folder);
       writeConnection(repoName(folder), folder);
       setError(null);
-      toast.success("Folder connected. Typed cards run in a folder of their own.");
-      onConnected(folder);
+      toast.success(git ? "Folder connected." : "Folder connected. Typed cards run in a folder of their own.");
+      onConnected(folder, git);
     } catch (e) {
       setError(message(e));
     } finally {
