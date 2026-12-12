@@ -798,3 +798,30 @@ fn a_run_given_proof_files_reads_those_and_nothing_else_in_the_proof_folder() {
         assert!(matches!(read(tool, key, path), Verdict::Deny { .. }), "{tool} {path}");
     }
 }
+
+#[test]
+fn the_proof_folder_guard_resists_dotdot_relative_paths_and_searches_from_above() {
+    let policy = GatePolicy {
+        read_only: true,
+        proof_root: Some("/data/proof".into()),
+        proof_readable: vec!["/data/proof/card-7/run-1/ui/a.png".into()],
+        workspace: Some("/work/tree".into()),
+        ..Default::default()
+    };
+    let read = |tool: &str, key: &str, path: &str| guard(&policy, &call(tool, serde_json::json!({ key: path })));
+    assert_eq!(read("Read", "file_path", "/data/proof/card-7/run-1/../run-1/ui/a.png"), Verdict::Allow);
+    for (tool, key, path) in [
+        ("Read", "file_path", "/data/other/../proof/card-7/run-1/ui/unclaimed.png"),
+        ("Read", "file_path", "/data/proof/card-7/run-1/ui/a.png/../b.png"),
+        ("Read", "file_path", "../../data/proof/card-8/x.png"),
+        ("Glob", "path", "/data"),
+        ("Glob", "path", "/"),
+        ("Grep", "path", "/data/proof/../proof"),
+        ("LS", "path", "/data"),
+        ("Glob", "pattern", "/data/**/*.png"),
+        ("Glob", "pattern", "/**/a.png"),
+    ] {
+        assert!(matches!(read(tool, key, path), Verdict::Deny { .. }), "{tool} {path}");
+    }
+    assert_eq!(read("Read", "file_path", "/data/proof-extra/x"), Verdict::Allow, "a sibling folder is not inside the root");
+}

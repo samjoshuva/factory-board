@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest};
 use crate::{
-    BoardState, CardId, ChecklistOverride, ChecklistResult, Engine, EngineError, Event, ItemScore, ResultStatus, Status,
+    BoardState, CardId, ChecklistOverride, ChecklistResult, Engine, EngineError, Event, ItemScore, ResultStatus,
     TimelineKind,
 };
 
@@ -189,24 +189,7 @@ impl Engine {
         entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
         let name = entry.item.clone();
 
-        let clear = found.checks.iter().all(|c| c.status == ResultStatus::Passed)
-            && found.proofs.iter().all(|p| p.status != ResultStatus::Failed)
-            && found.checklist.iter().all(|c| c.status == ResultStatus::Passed || c.overridden.is_some());
-        let newly_passes = clear && !found.passed;
-        if newly_passes {
-            found.passed = true;
-            found.explanation = None;
-        }
-        let latest = record.runs.last().is_some_and(|r| r.number == run);
-        let released = newly_passes && latest && record.stopped.take().is_some();
-        if released {
-            record.retries_used = 0;
-            if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-                if c.status == Status::NeedsYou {
-                    c.status = Status::Idle;
-                }
-            }
-        }
+        crate::judge::settle_override(next, card, run);
         self.record(
             next,
             card,

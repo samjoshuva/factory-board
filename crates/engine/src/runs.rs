@@ -490,7 +490,10 @@ impl Engine {
             Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),
             _ => (0.0, 0),
         };
-        let side_cost = self.state.runs.get(&card).map(|r| r.side_cost_usd).unwrap_or(0.0);
+        // A fresh build session starts its own count; the judge's and scorer's spend of earlier
+        // sessions is not carried into it.
+        let fresh = !resume && resume_from.is_none();
+        let side_cost = if fresh { 0.0 } else { self.state.runs.get(&card).map(|r| r.side_cost_usd).unwrap_or(0.0) };
         if resume {
             if let Some(cap) = config.limits.cost_usd_per_card {
                 if spent_cost + side_cost >= cap {
@@ -577,6 +580,9 @@ impl Engine {
         record.state = RunState::Running;
         record.reason = None;
         record.rework = false;
+        if fresh {
+            record.side_cost_usd = 0.0;
+        }
         record.database = Some(database_name(card));
         record.brief = kept_brief.clone();
         let started = if resume { "Run resumed" } else { "Run started" };
