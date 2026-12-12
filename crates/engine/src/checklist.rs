@@ -189,13 +189,13 @@ impl Engine {
         entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
         let name = entry.item.clone();
 
-        crate::judge::settle_override(next, card, run);
+        let passed = crate::judge::settle_override(next, card, run);
         self.record(
             next,
             card,
             TimelineKind::ProofRecorded,
             format!("You overrode checklist item {item} \"{name}\" of run {run}: {note}"),
         );
-        Ok(vec![])
+        Ok(if passed { self.leave_finished_phase(next, card) } else { vec![] })
     }
 }

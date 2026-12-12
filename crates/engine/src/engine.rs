@@ -524,13 +524,23 @@ impl Engine {
         next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
     }
 
+    /// A person's task or a wait with a choice of paths is left by moving the card.
+    fn pick_first(state: &BoardState, c: &Card) -> EngineError {
+        EngineError::Invalid(format!(
+            "{} can lead to {}. Fix: move card #{} to the one that fits.",
+            c.phase,
+            state.choice_words(c),
+            c.id
+        ))
+    }
+
     /// End the wait `c` is in: it moves to the next phase. `file` is the file that appeared, none
     /// when a person marked it done.
     fn end_wait(&mut self, next: &mut BoardState, c: &Card, file: Option<String>) -> Result<Vec<Event>, EngineError> {
         if next.stage_of(c) != Stage::Wait {
             return Err(EngineError::Invalid(format!("card #{} is not in a wait. Fix: only a card waiting on something can be marked done.", c.id)));
         }
-        let to = next.next_dest(c).phase;
+        let to = next.next_dest(c).ok_or_else(|| Self::pick_first(next, c))?.phase;
         let mut events = self.apply(next, Command::MoveCard { card: c.id, to, by: Mover::Founder })?;
         if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
             let text = match &file {
@@ -1023,7 +1033,7 @@ impl Engine {
                 if next.stage_of(&c) != Stage::Task {
                     return Err(EngineError::Invalid(format!("card #{card} is not in a person's task. Fix: only a card waiting on a task can be marked done.")));
                 }
-                let to = next.next_dest(&c).phase;
+                let to = next.next_dest(&c).ok_or_else(|| Self::pick_first(next, &c))?.phase;
                 let mut events = self.apply(next, Command::MoveCard { card, to, by: Mover::Founder })?;
                 if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
                     self.record(next, card, TimelineKind::TaskDone { phase: c.phase.clone() }, format!("Task done in {}", c.phase));
@@ -1048,6 +1058,13 @@ impl Engine {
                     let Some(file) = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).and_then(|p| p.file.clone()) else { continue };
                     let folder = crate::ports::card_folder(&project, c.id);
                     if self.ports.folders.has_file(&folder, &file).unwrap_or(false) {
+                        if next.has_choice(&c) {
+                            // Said once: after that the card is already waiting for the founder.
+                            if c.status != Status::NeedsYou {
+                                self.wait_for_pick(next, &c);
+                            }
+                            continue;
+                        }
                         events.extend(self.end_wait(next, &c, Some(file))?);
                     }
                 }

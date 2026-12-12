@@ -267,7 +267,7 @@ mod tests {
         }
         for name in [
             "read_board", "read_card", "record_decision", "start_worker", "draft_plan", "run_proving", "resume_worker",
-            "open_pull_request", "update_pull_request", "advance_card", "ask_founder", "answer_worker", "read_stuck",
+            "open_pull_request", "update_pull_request", "take_path", "ask_founder", "answer_worker", "read_stuck",
             "reply_to_founder", "hold_back", "record_lesson", "report_progress", "ask_orchestrator",
         ] {
             assert!(Tool::from_name(name).is_some_and(|t| seen.contains(&t)), "{name} is not offered");

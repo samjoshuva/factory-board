@@ -754,9 +754,12 @@ impl Engine {
             None => format!("Run ended ({state:?})"),
         };
         self.record(&mut next, card, TimelineKind::RunEnded, ended);
+        let building = next.cards.iter().any(|c| c.id == card && next.stage_of(c) == crate::placement::Stage::Build);
+        let moved = if state == RunState::Completed && building { self.leave_finished_phase(&mut next, card) } else { vec![] };
         self.commit(next)?;
         // The notice comes first so the run's own closing event stays last.
         let mut events = self.notices();
+        events.extend(moved);
         events.push(Event::RunEnded { card, state, reason });
         Ok(events)
     }
@@ -774,7 +777,7 @@ impl Engine {
         if !finished {
             return Ok(None);
         }
-        let Some(next) = self.state.cards.iter().find(|c| c.id == card).map(|c| self.state.next_dest(c)) else { return Ok(None) };
+        let Some(next) = self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.next_dest(c)) else { return Ok(None) };
         let leaves_to_checks = self
             .state
             .cards

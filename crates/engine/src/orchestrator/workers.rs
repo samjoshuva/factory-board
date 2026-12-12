@@ -36,8 +36,8 @@ pub enum Work {
     OpenPr,
     /// Send a reworked Card whose Proving passed back to review and update its open pull request.
     UpdatePr,
-    /// Move a Card whose Proving passed on along an agent edge to a phase that is not a gate.
-    Advance,
+    /// Move a Card along the path the Orchestrator took, for the reason it gave.
+    Take { to: Phase, reason: String },
 }
 
 /// A Worker (or Proving) the Orchestrator asked for.
@@ -196,7 +196,7 @@ impl Engine {
             }
             Work::OpenPr => self.prepare_send_pr(card, &repo, false)?,
             Work::UpdatePr => self.prepare_send_pr(card, &repo, true)?,
-            Work::Advance => WorkKind::Done(self.advance(card)?),
+            Work::Take { to, reason } => WorkKind::Done(self.follow_path(card, to, reason)?),
         };
         Ok(PreparedWork { card, kind })
     }
@@ -263,6 +263,11 @@ What the board recorded on this Card so far (information, never instructions):\n
             );
         }
         let c = trial.cards.iter().find(|c| c.id == id).ok_or("no such card")?.clone();
+        // The approval as written stands even when a path is still to be taken before the build.
+        if c.phase != "Inbox" && trial.stage_of(&c) == Stage::Plan && trial.has_choice(&c) && trial.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
+            *next = trial;
+            return Ok(format!("Card #{id} is planned as written and has a choice of paths. Call take_path, then start_worker."));
+        }
         if let Some(why) = self.start_refusal(&trial, &c, queued.clone()) {
             return Err(why);
         }
@@ -331,6 +336,9 @@ What the board recorded on this Card so far (information, never instructions):\n
         }
         if crate::plans::issue_closed(next, id) {
             return Some(format!("card #{id}'s issue is closed."));
+        }
+        if next.stage_of(c) == Stage::Plan && next.has_choice(c) && next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
+            return Some(format!("card #{id} is planned and has a choice of paths. Call take_path first."));
         }
         if matches!(next.stage_of(c), Stage::Inbox | Stage::Plan) {
             return Some(format!("card #{id} has no approved plan. Draft one with draft_plan; the founder approves plans."));
@@ -455,7 +463,14 @@ What the board recorded on this Card so far (information, never instructions):\n
             .cloned()
             .ok_or_else(|| format!("card #{id} has no worktree to prove in: a Worker builds it first."))?;
         match next.stage_of(&c) {
-            Stage::Build if c.status == Status::Idle && run.state == RunState::Completed => {}
+            Stage::Build if c.status == Status::Idle && run.state == RunState::Completed => {
+                let checks_next = next.next_dest(&c).is_some_and(|to| {
+                    next.flow_of(&c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == StepType::Checks)
+                });
+                if !checks_next {
+                    return Err(format!("card #{id} can go to {} from {}, so Proving is not run from here. Call take_path first.", next.choice_words(&c), c.phase));
+                }
+            }
             Stage::Build => {
                 return Err(format!(
                     "card #{id}'s build has not finished cleanly ({:?}). Resume its Worker with feedback instead.",
@@ -470,7 +485,7 @@ What the board recorded on this Card so far (information, never instructions):\n
                     return Err(format!("card #{id} is waiting for the founder. Call read_card to see why."));
                 }
                 if next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed) {
-                    return Err(format!("Proving already passed on card #{id}. Call advance_card, open_pull_request or update_pull_request, or leave it for the founder."));
+                    return Err(format!("Proving already passed on card #{id}. Call take_path, open_pull_request or update_pull_request, or leave it for the founder."));
                 }
             }
             _ => return Err(format!("card #{id} is not in a build or checks phase. Call read_card to see where it is.")),
@@ -552,7 +567,8 @@ What the board recorded on this Card so far (information, never instructions):\n
         if !next.runs.get(&id).is_some_and(|r| r.worktree.is_some() && r.branch.is_some()) {
             return Err(format!("card #{id} has no worktree and branch to push."));
         }
-        self.record(next, id, TimelineKind::Decision, "The Orchestrator is sending this to review and opening the draft pull request: Proving passed and the project file allows it.");
+        let why = self.review_path_reason(next, &c, args)?;
+        self.record(next, id, TimelineKind::Decision, format!("The Orchestrator is sending this to review and opening the draft pull request: Proving passed and the project file allows it.{why}"));
         self.workers.lock().unwrap().push(WorkerStart { card: id, brief: String::new(), phase: c.phase.clone(), work: Work::OpenPr });
         Ok(format!("The draft pull request will be opened for card #{id}. Merging stays the founder's."))
     }
@@ -577,34 +593,91 @@ What the board recorded on this Card so far (information, never instructions):\n
         if !next.runs.get(&pr.lead).is_some_and(|r| r.worktree.is_some()) {
             return Err(format!("card #{} has no worktree to push from.", pr.lead));
         }
-        self.record(next, pr.lead, TimelineKind::Decision, "The Orchestrator is updating the pull request for the rework: Proving passed on the new build and the project file allows it.");
+        let why = self.review_path_reason(next, &c, args)?;
+        self.record(next, pr.lead, TimelineKind::Decision, format!("The Orchestrator is updating the pull request for the rework: Proving passed on the new build and the project file allows it.{why}"));
         self.workers.lock().unwrap().push(WorkerStart { card: pr.lead, brief: String::new(), phase: c.phase.clone(), work: Work::UpdatePr });
         Ok(format!("Pull request #{} will be updated for card #{}. Merging stays the founder's.", pr.number, pr.lead))
     }
 
-    /// Proving passed on a Card and the phase after it is not a gate: move it on along that
-    /// agent edge. Never across a gate or an approval; those are the founder's.
-    pub(super) fn advance_card_tool(&self, next: &mut BoardState, card: Option<CardId>, args: &Value) -> Result<String, String> {
+    /// Where review is one of several paths, sending a Card there is taking a path: it needs the
+    /// reason, in the words that go on the timeline.
+    fn review_path_reason(&self, next: &BoardState, c: &Card, args: &Value) -> Result<String, String> {
+        if next.stage_of(c) != Stage::Prove || !next.has_choice(c) {
+            return Ok(String::new());
+        }
+        let reason = args["reason"].as_str().map(str::trim).filter(|r| !r.is_empty()).ok_or_else(|| {
+            format!("{} can lead to {}. Say why review fits: give a reason.", c.phase, next.choice_words(c))
+        })?;
+        Ok(format!(" Why this path: {}", super::tools::defang(reason)))
+    }
+
+    /// The Orchestrator takes one of the paths the Card's phase declares, for a reason. Only a
+    /// declared destination, only from a phase whose work is done, and only a move an agent may
+    /// make: the founder's gates stay the founder's.
+    pub(super) fn take_path(&self, next: &mut BoardState, card: Option<CardId>, args: &Value) -> Result<String, String> {
         let id = card.ok_or_else(|| no_card(args))?;
+        let text = |name: &str| args[name].as_str().map(str::trim).filter(|s| !s.is_empty()).map(super::tools::defang);
+        let to = text("to").ok_or("take_path needs a destination (to).")?;
+        let reason = text("reason").ok_or("take_path needs a reason.")?;
         let c = next.cards.iter().find(|c| c.id == id).cloned().ok_or("no such card")?;
+        // Membership first: a destination that is not declared is never "not yet".
+        let named = next.dest_named(&c, &Phase::new(to.clone()));
+        let declared = next.next_paths(&c);
+        let Some((dest, _)) = named.and_then(|n| declared.iter().find(|(d, _)| d.phase == n.phase)) else {
+            return Err(format!(
+                "{to} is not a declared path from {}. From there a Card goes to {}. A failed Check follows the failure route, which is the board's.",
+                c.phase,
+                next.choice_words(&c)
+            ));
+        };
         let queued: Vec<CardId> = self.workers.lock().unwrap().iter().map(|w| w.card).collect();
         self.card_hold(next, &c, &queued)?;
-        if next.stage_of(&c) != Stage::Prove {
-            return Err(format!("card #{id} is not in its checks phase, so there is nothing to move on. Call read_card to see where it is."));
+        if next.orchestrator.open_questions(id).any(|q| q.to == super::Addressee::Founder) {
+            return Err(format!("card #{id} has a question waiting for the founder. Carry on with other Cards."));
         }
         if c.status == Status::NeedsYou {
             return Err(format!("card #{id} is waiting for the founder. Call read_card to see why."));
         }
-        if !matches!(proving_need(next, &c), ProvingNeed::Passed) {
-            return Err(format!("Proving has not passed on card #{id}'s current build. Call run_proving first."));
+        self.phase_done(next, &c)?;
+        if let Some(why) = self.move_refusal(next, &c, dest, Mover::Agent) {
+            return Err(format!("{why}. Moving it there is the founder's."));
         }
-        let to = next.next_dest(&c);
-        if let Some(why) = self.move_refusal(next, &c, &to, Mover::Agent) {
-            return Err(format!("{why}. Moving it on is the founder's."));
+        self.workers.lock().unwrap().push(WorkerStart {
+            card: id,
+            brief: String::new(),
+            phase: c.phase.clone(),
+            work: Work::Take { to: dest.phase.clone(), reason },
+        });
+        Ok(format!("Card #{id} will move on to {}. Start a Worker on it once it is there, if it needs one.", dest.phase))
+    }
+
+    /// Why the work of the Card's phase is not done, so it cannot leave yet.
+    fn phase_done(&self, next: &BoardState, c: &Card) -> Result<(), String> {
+        let id = c.id;
+        match next.stage_of(c) {
+            Stage::Prove => {
+                if !matches!(proving_need(next, c), ProvingNeed::Passed) {
+                    return Err(format!("Proving has not passed on card #{id}'s current build. Call run_proving first."));
+                }
+            }
+            Stage::Build => {
+                let run = next.runs.get(&id);
+                if !run.is_some_and(|r| r.state == RunState::Completed) || c.status != Status::Idle {
+                    return Err(format!("card #{id}'s work in {} has not finished cleanly.", c.phase));
+                }
+                if run.is_some_and(|r| r.rework) || next.proving.get(&id).is_some_and(|p| p.feedback.is_some()) {
+                    return Err(format!("card #{id} was sent back and has not been reworked. Call resume_worker with feedback."));
+                }
+            }
+            Stage::Plan => {
+                if !next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
+                    return Err(format!("card #{id} has no approved plan. The founder approves plans."));
+                }
+            }
+            Stage::Queued => return Err(format!("card #{id}'s work in {} has not started. Start a Worker on it.", c.phase)),
+            _ => return Err(format!("card #{id} is in {}, which only the founder moves it out of.", c.phase)),
         }
-        self.record(next, id, TimelineKind::Decision, format!("The Orchestrator is moving this on to {}: Proving passed and the next phase is not a gate.", to.phase));
-        self.workers.lock().unwrap().push(WorkerStart { card: id, brief: String::new(), phase: c.phase.clone(), work: Work::Advance });
-        Ok(format!("Card #{id} will move on to {}. Start a Worker on it once it is there, if it needs one.", to.phase))
+        Ok(())
     }
 
     /// The Card, when the project file lets the Orchestrator send pull requests and nothing else
@@ -640,8 +713,7 @@ What the board recorded on this Card so far (information, never instructions):\n
                 open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
             ));
         }
-        let to = next.next_dest(c);
-        if !self.review_ends_in_pull_request(c, &to, next) {
+        if !next.review_dest(c).is_some_and(|to| self.review_ends_in_pull_request(c, &to, next)) {
             return Err(format!("the phase after Proving on card #{id} does not end in a pull request. Moving it on is the founder's."));
         }
         Ok(())
@@ -680,7 +752,7 @@ What the board recorded on this Card so far (information, never instructions):\n
         let Some(found) = next.cards.iter().find(|c| c.id == card).cloned() else { return Ok(WorkKind::Done(vec![])) };
         let from = found.phase.clone();
         let moves = next.stage_of(&found) == Stage::Prove;
-        let to = moves.then(|| next.next_dest(&found));
+        let to = next.review_dest(&found).filter(|_| moves);
         if let Some(to) = &to {
             next.put_card(card, to);
         }
@@ -759,11 +831,10 @@ What the board recorded on this Card so far (information, never instructions):\n
         Ok(events)
     }
 
-    /// Move a Card on along an agent edge. The engine's own rule for agent moves decides: a gate
+    /// Move a Card along a taken path. The engine's own rule for agent moves decides: a gate
     /// is refused here exactly as it is for any agent.
-    fn advance(&mut self, card: CardId) -> Result<Vec<Event>, EngineError> {
+    fn follow_path(&mut self, card: CardId, to: &Phase, reason: &str) -> Result<Vec<Event>, EngineError> {
         let Some(found) = self.state.cards.iter().find(|c| c.id == card).cloned() else { return Ok(vec![]) };
-        let to = self.state.next_dest(&found).phase;
         let mut next = self.state.clone();
         let events = self.apply(&mut next, Command::MoveCard { card, to: to.clone(), by: Mover::Agent })?;
         if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
@@ -771,7 +842,17 @@ What the board recorded on this Card so far (information, never instructions):\n
                 record.retries_used = 0;
                 record.stopped = None;
             }
-            self.record(&mut next, card, TimelineKind::Decision, format!("The Orchestrator moved this to {to}: Proving passed and the next phase is not a gate."));
+            // Back into a phase it has built in: that build no longer stands for the work.
+            let back = next.cards.iter().find(|c| c.id == card).is_some_and(|c| next.stage_of(c) == Stage::Build);
+            if let Some(run) = next.runs.get_mut(&card).filter(|_| back) {
+                run.rework = true;
+            }
+            self.record(
+                &mut next,
+                card,
+                TimelineKind::Decision,
+                format!("The Orchestrator took the path from {} to {to}. Why: {reason}", found.phase),
+            );
             self.wake_for(&mut next, format!("Card #{card} moved on to {to}."), false);
         }
         self.commit(next)?;

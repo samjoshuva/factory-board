@@ -37,7 +37,7 @@ Use a Ticket whose Proving passes, in a repo with a connected GitHub remote.
 3. Remove `open_pull_request` from the project file and repeat step 2: `update_pull_request` is refused on
    the Card's timeline and the Card waits as Needs you.
 4. In a Workflow with an agent phase between Proving and Review, a proved Card is moved there by the
-   Orchestrator (`advance_card`, Decision on the timeline). Where the next phase is Review, the Orchestrator
+   Orchestrator (`take_path`, Decision with the reason on the timeline). Where the next phase is Review, the Orchestrator
    leaves the Card for you (a refusal at most).
 5. Disconnect the network and repeat step 1: the Card stays in Proving as Needs you, with the reason.
 
