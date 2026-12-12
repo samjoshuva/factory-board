@@ -31,6 +31,17 @@ pub struct ProjectConfig {
     pub sandbox: SandboxSection,
     #[serde(default)]
     pub autopilot: AutopilotSection,
+    #[serde(default)]
+    pub review: ReviewSection,
+}
+
+/// What the reviewer of a checks phase with `review` is given besides the diff.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewSection {
+    /// The project's agentic end-to-end suite. The board runs it in the card's worktree before
+    /// the reviewer starts; its exit status alone says whether it passed. May use `{db}` and `{card}`.
+    pub e2e: Option<String>,
 }
 
 /// How far the Orchestrator goes on its own in this project. Everything is off unless the file
@@ -477,6 +488,12 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
             ));
         }
         seen.push(check.name.clone());
+    }
+    if c.review.e2e.as_deref().is_some_and(|c| c.trim().is_empty()) {
+        out.push(problem(
+            locate(text, &["e2e"]),
+            "the e2e command in [review] is empty. Fix: give the command that runs your end-to-end suite, or remove the line to skip it.",
+        ));
     }
     for name in &c.agent.allowed_env {
         let ok = !name.is_empty()
