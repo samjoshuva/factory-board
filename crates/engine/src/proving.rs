@@ -308,7 +308,9 @@ impl PreparedProving {
             Some(_) if why.is_some() => crate::review::not_run(crate::ReviewStatus::Skipped, "An earlier step failed."),
             Some(job) => {
                 let before: f64 = spend.iter().map(|(_, cost, _): &(crate::LedgerKind, f64, u32)| cost.max(0.0)).sum();
-                let done = job.run(before);
+                let (suite, note) = self.run_suite(&env);
+                review_notes.extend(note);
+                let done = job.run(before, suite);
                 scorer_notes.extend(done.guard_notes);
                 review_notes.extend(done.store_note);
                 if let Some((cost, turns)) = done.spent {
@@ -326,6 +328,30 @@ impl PreparedProving {
             proved.clear();
         }
         ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes, spend, judge_note, review_notes }
+    }
+
+    /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
+    /// whether it passed. Also returns a note when the log could not be stored.
+    fn run_suite(&self, env: &CommandEnv) -> (crate::review::Suite, Option<String>) {
+        let result = |command: String, status, log, log_tail| CheckResult { name: "End-to-end suite".into(), command, status, log, log_tail };
+        let Some(command) = &self.config.review.e2e else {
+            let why = "No end-to-end command is configured ([review] e2e in factory.toml).".to_string();
+            let result = result(String::new(), ResultStatus::Skipped, String::new(), why);
+            return (crate::review::Suite { result, output: String::new(), could_not_start: false }, None);
+        };
+        let command = expand(command, self.card, &self.database);
+        let (success, output, could_not_start) = match self.worktrees.run_check(&self.worktree, &command, env) {
+            Ok(o) => (o.success, o.output, false),
+            Err(e) => (false, format!("The command could not be started: {e}"), true),
+        };
+        let text = format!("$ {command}\n{output}\n[{}]\n", if success { "passed" } else { "failed" });
+        let (log, note) = match self.folder.write("review/e2e.log", text.as_bytes()) {
+            Ok(link) => (link, None),
+            Err(e) => (String::new(), Some(format!("The end-to-end suite's log could not be stored: {e}."))),
+        };
+        let status = if success { ResultStatus::Passed } else { ResultStatus::Failed };
+        let result = result(command, status, log, tail(&text, LOG_TAIL_CHARS));
+        (crate::review::Suite { result, output, could_not_start }, note)
     }
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
@@ -645,6 +671,7 @@ impl Engine {
             body: self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default(),
             plan: crate::review::plan_text(self.state.plans.get(&card)),
             base_branch: config.repo.base_branch.clone(),
+            test_paths: config.proof.behaviour.as_ref().map(|b| b.test_paths.clone()).unwrap_or_default(),
             request: self.read_only_request(card, config, worktree),
             agent: self.ports.agent.clone(),
             worktrees: self.ports.worktrees.clone(),

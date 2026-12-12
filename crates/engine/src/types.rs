@@ -414,6 +414,10 @@ pub struct Review {
     pub reason: String,
     #[serde(default)]
     pub findings: Vec<ReviewFinding>,
+    /// The board's own run of the project's end-to-end suite just before the reviewer: skipped
+    /// when no command is configured. `None` when the reviewer was not started.
+    #[serde(default)]
+    pub e2e: Option<CheckResult>,
 }
 
 impl Review {

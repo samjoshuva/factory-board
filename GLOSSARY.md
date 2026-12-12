@@ -113,7 +113,7 @@ A fresh read-only agent session that runs after a checks phase's Checks and Proo
 _Avoid_: Verifier, grader
 
 **Reviewer**:
-A fresh read-only agent session that runs after a checks phase's Checks, Proof and Criteria judge pass (when the phase sets `review`). It reads the diff against the Card's title, text and approved plan and answers `pass` or `fail` with findings, each saying where, what was tried and what happened. A pass means nothing found, not proved. It never saw the build, and it cannot approve, merge or deliver. The judge settles criteria; the Reviewer looks for what is wrong.
+A fresh read-only agent session that runs after a checks phase's Checks, Proof and Criteria judge pass (when the phase sets `review`). It reads the diff against the Card's title, text and approved plan audits the changed test files and the end-to-end suite result the board got fresh, and answers `pass` or `fail` with findings, each saying where, what was tried and what happened. A pass means nothing found, not proved. It never saw the build, and it cannot approve, merge or deliver. The judge settles criteria; the Reviewer looks for what is wrong.
 _Avoid_: auditor, second judge
 
 **Board browser**:

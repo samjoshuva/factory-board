@@ -359,6 +359,12 @@ export function seedBoard(now: number): Seed {
               { number: 1, verdict: "shows", reason: "The screenshot shows the sheet open with nine shortcuts in three groups after pressing ?.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
               { number: 2, verdict: "cannot_tell", reason: "The evidence is one still image; it does not show where focus went after Esc.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
             ],
+            review: {
+              status: "passed",
+              reason: "Nothing found.",
+              findings: [],
+              e2e: { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in factory.toml)." },
+            },
             passed: true,
             explanation: null,
           },

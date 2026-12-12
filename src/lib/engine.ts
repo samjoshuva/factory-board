@@ -402,6 +402,7 @@ export interface ConfigValues {
   limits: { concurrency: number; retries: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
   instructions: { files: string[] };
   autopilot: { build_ready_issues: boolean; open_pull_request: boolean };
+  review: { e2e: string | null };
 }
 export interface ConfigOutline {
   /** Null when the text cannot be read as settings. */
@@ -554,6 +555,8 @@ export interface Review {
   status: ReviewStatus;
   reason: string;
   findings: ReviewFinding[];
+  /** The board's own run of the end-to-end suite; skipped when none is configured. Absent when the reviewer was not started. */
+  e2e?: CheckResult | null;
 }
 
 export interface ProvingRun {

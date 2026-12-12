@@ -297,6 +297,7 @@ export function ProvingPanel({ page }: { page: CardPage }) {
               {r.checks.map((c) => (
                 <CheckRow key={c.name} card={card.id} run={r.number} c={c} />
               ))}
+              {r.review?.e2e && <CheckRow key="review-e2e" card={card.id} run={r.number} c={r.review.e2e} />}
             </ul>
             {r.checklist.length > 0 && (
               <ul className="mt-2 divide-y border-t" aria-label="Checklist">

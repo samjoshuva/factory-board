@@ -9,7 +9,7 @@ use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::review::parse_review;
 use factory_board_engine::workflow::DEFAULT_WORKFLOW;
 use factory_board_engine::{
-    Card, CardKind, CardPage, Command, CriterionPlan, Engine, EngineError, Event, FailureClass, LedgerKind, Mover, Phase, Plan, PlanState, ProofContext,
+    Card, CardKind, CardPage, CheckResult, Command, CriterionPlan, Engine, EngineError, Event, FailureClass, LedgerKind, Mover, Phase, Plan, PlanState, ProofContext,
     ProofItem, ProofKind, ProofOutcome, ProofRunner, ProvingRun, ResultStatus, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, Status, Verdict,
 };
 
@@ -529,4 +529,153 @@ fn after_a_review_is_cut_off_the_orchestrator_proves_again_and_cannot_send_the_o
     assert_eq!(page(&engine).proving.unwrap().runs.len(), 2, "{:#?}", timeline(&engine));
     assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Failed);
     assert!(fakes.github.pull_requests().is_empty());
+}
+
+const E2E: &str = "\n[review]\ne2e = \"pnpm e2e\"\n";
+
+/// Card 7 in Proving in a project that names an end-to-end suite.
+fn built_with_suite(fakes: &Fakes) -> Engine {
+    let engine = built(fakes);
+    fakes.repo.put("factory.toml", &format!("{TOML}{E2E}"));
+    engine
+}
+
+fn suite(engine: &Engine) -> CheckResult {
+    last_run(engine).review.unwrap().e2e.unwrap()
+}
+
+fn prompt_of_last_request(fakes: &Fakes) -> String {
+    fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone()
+}
+
+#[test]
+fn the_board_runs_the_suite_before_the_reviewer_and_hands_it_the_result_and_log() {
+    let fakes = Fakes::new();
+    let mut engine = built_with_suite(&fakes);
+    fakes.worktrees.script_check("pnpm e2e", true, "12 journeys walked");
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!(suite(&engine).status, ResultStatus::Passed);
+    assert!(fakes.worktrees.commands().iter().any(|c| c.ends_with(": pnpm e2e")));
+    let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
+    assert!(request.prompt.contains("It passed") && request.prompt.contains("12 journeys walked"), "{}", request.prompt);
+    assert_eq!(request.gate.proof_readable, ["/fake-proof/card-7/run-1/review/e2e.log"]);
+    assert!(fakes.proof.text(7, 1, "review/e2e.log").unwrap().contains("12 journeys walked"));
+    assert!(said(&engine, "End-to-end suite passed."), "{:?}", timeline(&engine));
+}
+
+#[test]
+fn a_failing_suite_is_a_failed_review_whatever_the_reviewer_says() {
+    let fakes = Fakes::new();
+    let mut engine = built_with_suite(&fakes);
+    fakes.worktrees.script_check("pnpm e2e", false, "checkout journey: button never appeared");
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(!run.passed);
+    assert_eq!(run.failure, Some(FailureClass::Wrong));
+    assert_eq!(suite(&engine).status, ResultStatus::Failed);
+    let review = run.review.unwrap();
+    assert_eq!(review.status, ReviewStatus::Failed);
+    assert_eq!(review.findings.len(), 1);
+    assert!(review.findings[0].happened.contains("button never appeared"), "{:?}", review.findings);
+    assert_eq!(page(&engine).proving.unwrap().retries_used, 1);
+    assert!(prompt_of_last_request(&fakes).contains("It failed"));
+}
+
+#[test]
+fn a_failing_suite_stays_failed_when_the_reviewer_adds_findings_or_gives_no_verdict() {
+    for answer in [ScriptedRun::reviewing(ReviewResult::Fail, &[FINDING], 0.3), ScriptedRun::clean("r", &["hm"], 0.3, 1)] {
+        let fakes = Fakes::new();
+        let mut engine = built_with_suite(&fakes);
+        fakes.worktrees.script_check("pnpm e2e", false, "journey broke");
+        shows(&fakes);
+        let found = answer.messages.iter().any(|m| matches!(m, AgentMessage::Review(_)));
+        script(&fakes, answer);
+
+        prove(&mut engine);
+
+        let run = last_run(&engine);
+        assert_eq!(run.failure, Some(FailureClass::Wrong));
+        let review = run.review.unwrap();
+        assert_eq!(review.status, ReviewStatus::Failed);
+        assert!(review.findings[0].happened.contains("journey broke"));
+        assert_eq!(review.findings.len(), if found { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn a_suite_that_cannot_start_is_an_environment_failure_with_no_retry_and_no_reviewer() {
+    let fakes = Fakes::new();
+    let mut engine = built_with_suite(&fakes);
+    fakes.worktrees.script_unstartable("pnpm e2e");
+    shows(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert_eq!(run.failure, Some(FailureClass::Environment));
+    let review = run.review.unwrap();
+    assert_eq!(review.status, ReviewStatus::NoVerdict);
+    assert!(review.reason.contains("could not start") && review.reason.contains("pnpm e2e"), "{}", review.reason);
+    assert_eq!(page(&engine).proving.unwrap().retries_used, 0);
+    assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(requests(&fakes), 2, "build and judge only");
+}
+
+#[test]
+fn with_no_suite_configured_that_part_is_shown_as_skipped() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    assert!(last_run(&engine).passed);
+    assert_eq!(suite(&engine).status, ResultStatus::Skipped);
+    assert!(said(&engine, "End-to-end suite skipped: No end-to-end command is configured"), "{:?}", timeline(&engine));
+    assert!(prompt_of_last_request(&fakes).contains("No end-to-end command is configured"));
+}
+
+#[test]
+fn the_reviewer_is_given_the_changed_test_files_to_audit() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.repo.put(
+        "factory.toml",
+        &format!("{TOML}\n[proof.behaviour]\ntest = \"cargo test\"\ntest_paths = [\"checks/**\"]\n"),
+    );
+    fakes.worktrees.set_changed_files(&["src/export.rs", "tests/export.rs", "src/ui/Export.test.tsx", "checks/export.rb"]);
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let prompt = prompt_of_last_request(&fakes);
+    let listed = prompt.split("=== CHANGED TEST FILES ===").nth(1).unwrap().split("===").next().unwrap();
+    for file in ["tests/export.rs", "src/ui/Export.test.tsx", "checks/export.rb"] {
+        assert!(listed.contains(file), "{listed}");
+    }
+    assert!(!listed.contains("src/export.rs"), "{listed}");
+    for audit in ["assert nothing", "copy the implementation", "skip the case that matters"] {
+        assert!(prompt.contains(audit), "{prompt}");
+    }
+}
+
+#[test]
+fn the_suite_command_is_checked_like_the_projects_other_commands() {
+    for (line, why) in [("e2e = \"  \"", "empty"), ("e2e = \"API_TOKEN=abc123 pnpm e2e\"", "secret")] {
+        let text = format!("[repo]\nbase_branch = \"main\"\n\n[review]\n{line}\n");
+        let problems = factory_board_engine::config::describe(&factory_board_engine::config::parse(&text).unwrap_err());
+        assert!(problems.contains("line 5") && problems.contains(why), "{problems}");
+    }
 }

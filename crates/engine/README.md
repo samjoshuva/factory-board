@@ -717,7 +717,24 @@ started with, as for `judge_criteria`. The reviewer runs last: after Checks, Pro
 checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
 resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
 notes) and the diff (`Worktrees::diff`: committed work, every file as text). The diff is kept as `review/diff.patch`
-in the run's proof folder; one too long for the prompt is cut there and the reviewer is given that one file to read.
+in the run's proof folder; one too long for the prompt is cut there and the reviewer is given that file to read.
+
+It is also given the changed test files to audit (changed files under `tests/`, `test/`, `__tests__/`, `e2e/`, named
+`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py` or `*_spec.rb`, or matching `[proof.behaviour] test_paths`), and the
+result of the end-to-end suite, which the board runs itself in the worktree just before (`PreparedProving::run_suite`,
+sandboxed like a Check, only when the reviewer is about to start):
+
+```toml
+[review]
+e2e = "pnpm e2e"   # may use {db} and {card}
+```
+
+The log is kept as `review/e2e.log`, and the reviewer may read it. Its exit status alone decides: a failing suite makes
+the review `failed` with the output as its first finding, whatever the reviewer answers (even nothing). A suite that
+cannot start (`run_check` returns `Err`, which includes the shell's "command not found") starts no reviewer and is
+`no_verdict`: an environment failure, no retry. With no command the part is skipped. `Review.e2e` holds the result
+(`skipped` when none is configured) and the timeline says it. `factory.toml` is a rule file and is scanned for secrets,
+so this command is gated like the others. Scenarios script it with `FakeWorktrees::script_check`.
 
 It answers with a fenced `factory-review` block (`AgentMessage::Review`, `parse_review`): `result` and `findings`
 (`where`, `tried`, `happened`). `ProvingRun.review` records `off`, `skipped`, `passed` (nothing found), `failed` or
