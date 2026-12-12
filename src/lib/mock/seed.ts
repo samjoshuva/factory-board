@@ -289,6 +289,10 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(5, 6), { type: "captured" }, "Captured: Fix the flaky timeline sort test"),
         entry(ago(4, 20), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+        entry(ago(4, 19), { type: "moved", from: "Planning", to: "Building", by: "founder" }, "Moved from Planning to Building by you."),
+        entry(ago(1, 5), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(1, 4) + 1, { type: "moved", from: "Proving", to: "Building", by: "agent" }, "Moved from Proving to Building by the agent."),
+        entry(ago(1, 2) + 900, { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
         entry(ago(1, 4) - 180, { type: "proving_started" }, "Proving run 1 started"),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "cargo test" failed'),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "lint" passed'),

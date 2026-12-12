@@ -196,6 +196,7 @@ impl Engine {
                 labels: w.labels.clone(),
                 base: w.base.clone(),
                 schedule: w.schedule.as_ref().map(|s| self.schedule_summary(name, s)),
+                diagram: crate::diagram::of(w),
                 phases: w
                     .phases
                     .iter()
@@ -251,12 +252,14 @@ impl Engine {
     pub fn workflow_templates(&self) -> Vec<crate::TemplateSummary> {
         crate::templates::ALL
             .iter()
-            .map(|t| crate::TemplateSummary {
+            .map(|t| (t, self.workflow_outline_of(t.text).workflows.into_iter().next()))
+            .map(|(t, flow)| crate::TemplateSummary {
                 id: t.id.into(),
                 name: t.name.into(),
                 summary: t.summary.into(),
                 skills: t.skills.iter().map(|s| s.name.to_string()).collect(),
-                phases: self.workflow_outline_of(t.text).workflows.into_iter().next().map(|w| w.phases).unwrap_or_default(),
+                diagram: flow.as_ref().map(|w| w.diagram.clone()).unwrap_or_default(),
+                phases: flow.map(|w| w.phases).unwrap_or_default(),
             })
             .collect()
     }
@@ -395,6 +398,11 @@ impl Engine {
             .unwrap_or_default();
         Ok(CardPage {
             card: c.clone(),
+            diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
+                workflow: self.flow_name_of(card),
+                diagram: crate::diagram::of(flow),
+                route: crate::diagram::route(flow, c, self.timeline(card)),
+            }),
             moves: self.move_options(c),
             since: self.since_of(c),
             body: body.to_string(),

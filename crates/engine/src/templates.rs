@@ -54,6 +54,9 @@ pub struct TemplateSummary {
     pub name: String,
     pub summary: String,
     pub phases: Vec<PhaseSummary>,
+    /// The phases and the paths between them, to draw.
+    #[serde(default)]
+    pub diagram: crate::Diagram,
     /// The names of the skills adding it writes into the Project.
     #[serde(default)]
     pub skills: Vec<String>,

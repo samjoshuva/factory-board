@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
 import { PhaseEditor } from "@/components/PhaseEditor";
+import { WorkflowDiagramView } from "@/components/WorkflowDiagram";
 import { ImportWorkflowButton, ShareWorkflowButton } from "@/components/WorkflowShare";
 import { engine } from "@/lib/engine";
 import { message } from "@/lib/message";
@@ -43,7 +44,7 @@ export function WorkflowsView() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [view, setView] = useState<"phases" | "text">("phases");
+  const [view, setView] = useState<"phases" | "diagram" | "text">("phases");
 
   const load = useCallback(
     async (fromDisk: boolean) => {
@@ -135,6 +136,7 @@ export function WorkflowsView() {
               onChange={setView}
               options={[
                 { value: "phases", label: "Phases" },
+                { value: "diagram", label: "Diagram" },
                 { value: "text", label: "Text" },
               ]}
             />
@@ -177,6 +179,8 @@ export function WorkflowsView() {
                   </>
                 )}
               />
+            ) : view === "diagram" ? (
+              <WorkflowDiagramView text={text} />
             ) : (
               <div className="flex flex-col gap-2">
                 {saved === null && (
