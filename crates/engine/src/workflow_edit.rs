@@ -13,7 +13,7 @@ pub fn fields_for(step: StepType) -> &'static [PhaseField] {
     use PhaseField::*;
     match step {
         StepType::Agent => &[Name, Skill, Skills, Goal, DoneWhen, Wait, Paths, Question],
-        StepType::Checks => &[Name, ReturnTo, Retries, Paths, Question],
+        StepType::Checks => &[Name, Review, ReturnTo, Retries, Paths, Question],
         StepType::Task => &[Name, Prompt, Paths],
         StepType::Wait => &[Name, Prompt, File, Paths],
         StepType::Approval => &[Name, Prompt, Approved, Changes],
@@ -37,6 +37,7 @@ fn field_of(change: &PhaseChange) -> PhaseField {
         PhaseChange::Approved(_) => PhaseField::Approved,
         PhaseChange::Changes(_) => PhaseField::Changes,
         PhaseChange::Question(_) => PhaseField::Question,
+        PhaseChange::Review(_) => PhaseField::Review,
     }
 }
 
@@ -85,6 +86,7 @@ pub fn edit(text: &str, e: &PhaseEdit) -> Result<String, String> {
         PhaseChange::DoneWhen(v) => doc.set(&e.workflow, e.phase, "done_when", text_line("done_when", v))?,
         PhaseChange::File(v) => doc.set(&e.workflow, e.phase, "file", text_line("file", v))?,
         PhaseChange::Wait(on) => doc.set(&e.workflow, e.phase, "wait", on.then(|| "wait = true".to_string()))?,
+        PhaseChange::Review(on) => doc.set(&e.workflow, e.phase, "review", on.then(|| "review = true".to_string()))?,
         PhaseChange::ReturnTo(back) => {
             let line = back
                 .as_deref()

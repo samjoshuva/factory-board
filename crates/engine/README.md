@@ -712,7 +712,7 @@ agent or Orchestrator tool) keeps a rejection, records the note, and passes a ru
 
 ### Reviewer (`review.rs`)
 
-A checks phase takes `review` (false when absent; no shipped Workflow sets it yet). A Card judges by the version it
+A checks phase takes `review` (false when absent; no shipped Workflow sets it yet). The phase editor switches it with `PhaseChange::Review` (off removes the line). A Card judges by the version it
 started with, as for `judge_criteria`. The reviewer runs last: after Checks, Proof, the criteria judge and the
 checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
 resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
