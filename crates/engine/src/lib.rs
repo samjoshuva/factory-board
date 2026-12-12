@@ -9,6 +9,7 @@ mod activity;
 mod approval;
 pub mod auth;
 pub mod config;
+mod config_edit;
 mod connect;
 mod engine;
 mod merge;
@@ -47,6 +48,7 @@ pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, PreparedWork, Question, StatusKind, Wake, Work, WorkReport, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
+pub use config_edit::{ConfigChange, ConfigOutline, ConfigValue, OutlineProblem};
 pub use templates::{TemplateAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{

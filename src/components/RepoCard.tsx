@@ -1,4 +1,4 @@
-import { FileCog, Plug } from "lucide-react";
+import { Plug } from "lucide-react";
 import { SyncRow } from "@/components/SyncRow";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 /** The connected repo and its GitHub sync, in one sidebar card. */
 export function RepoCard({ collapsed }: { collapsed: boolean }) {
-  const { setConnectOpen, setConfigOpen } = useUi();
+  const { setConnectOpen } = useUi();
   const folder = useRepoFolder();
   const slug = useRepoSlug();
   const auth = useGithubAuth();
@@ -23,11 +23,6 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
         <IconButton label={`${folder ? `Connected: ${slug || name}` : "Connect a repo"}. ${signIn}`} tooltipSide="right" onClick={() => setConnectOpen(true)}>
           <Plug />
         </IconButton>
-        {folder && (
-          <IconButton label="Edit project file" tooltipSide="right" onClick={() => setConfigOpen(true)}>
-            <FileCog />
-          </IconButton>
-        )}
         <SyncRow collapsed />
       </div>
     );
@@ -55,11 +50,6 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
             <span className="block">{signIn}</span>
           </TooltipContent>
         </Tooltip>
-        {folder && (
-          <IconButton dense label="Edit factory.toml" tooltipSide="right" onClick={() => setConfigOpen(true)}>
-            <FileCog />
-          </IconButton>
-        )}
       </div>
       <div className="border-t">
         <SyncRow collapsed={false} />

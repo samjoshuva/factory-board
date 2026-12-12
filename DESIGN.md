@@ -15,6 +15,8 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 | Specs | How far along is each Spec? |
 | Activity | What ran, and what did it cost? |
 | Retro | What should change? |
+| Project settings | How does the board work on this repo? |
+| Workflows | What steps does a card go through? |
 
 ## Principles
 
@@ -53,6 +55,14 @@ A row shows the number, kind, title, one line saying why it is here, how long it
 ### Kanban
 
 Columns are the Workflow's phases between Inbox and Done. They share the width (144px to 256px), so a usual Workflow fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
+
+### Project settings
+
+`factory.toml` as a form with instructions, or as text; both edit the same file. A section index on the left (hidden below 1024px) jumps to each section and counts its problems. Every setting shows its name, the key it writes, one line of help and its control, stacked. Placeholders show a default, or an example starting "For example:". Proof recipes and sandbox are written as text. Save is off while the file has a problem; unsaved edits stay when you leave the page.
+
+### Workflows
+
+`workflow.toml` as a page: the phases as fields, or the text. Both edit the same file. Same header as Project settings (state, view switch, Reload from disk, Save); unsaved edits stay when you leave the page.
 
 ### Card
 

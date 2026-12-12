@@ -24,8 +24,6 @@ export function focusCapture() {
   navigate("review");
 }
 
-export type ConfigKind = "factory" | "workflow";
-
 interface UiState {
   paletteOpen: boolean;
   setPaletteOpen: (open: boolean) => void;
@@ -33,11 +31,6 @@ interface UiState {
   setSheetOpen: (open: boolean) => void;
   connectOpen: boolean;
   setConnectOpen: (open: boolean) => void;
-  configOpen: boolean;
-  setConfigOpen: (open: boolean) => void;
-  /** Which of the repo's two files the editor shows. */
-  configKind: ConfigKind;
-  setConfigKind: (kind: ConfigKind) => void;
   activityOpen: boolean;
   toggleActivity: () => void;
   sidebarCollapsed: boolean;
@@ -79,8 +72,6 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
-  const [configOpen, setConfigOpen] = useState(false);
-  const [configKind, setConfigKind] = useState<ConfigKind>("factory");
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const queue = useRef<number[]>([]);
   const focused = useRef<number | null>(null);
@@ -125,7 +116,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       const key = e.key === "/" && e.shiftKey ? "?" : e.key;
       if (chord && Date.now() - chord < 1200) {
         chord = 0;
-        const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", a: "activity", t: "retro", l: "skills" };
+        const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", a: "activity", t: "retro", l: "skills", p: "project", w: "workflows" };
         if (target[key]) {
           e.preventDefault();
           navigate(target[key]);
@@ -198,10 +189,6 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setSheetOpen,
       connectOpen,
       setConnectOpen,
-      configOpen,
-      setConfigOpen,
-      configKind,
-      setConfigKind,
       activityOpen: activity === "open",
       toggleActivity,
       sidebarCollapsed: sidebar === "collapsed",
@@ -210,7 +197,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setFocusedId,
       setQueue,
     }),
-    [paletteOpen, sheetOpen, connectOpen, configOpen, configKind, activity, toggleActivity, sidebar, toggleSidebar, focusedId, setQueue],
+    [paletteOpen, sheetOpen, connectOpen, activity, toggleActivity, sidebar, toggleSidebar, focusedId, setQueue],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
