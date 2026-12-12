@@ -395,19 +395,16 @@ impl BoardState {
         card.waiting = false;
     }
 
-    /// An agent is to work on the card in the phase called `phase`: when that work has to pass
-    /// the checks, earlier passes no longer count.
+    /// An agent is to work on the card in the phase called `phase`: no earlier review counts
+    /// any more, and, when that work has to pass the checks, neither do earlier passes.
     pub(crate) fn note_agent_work(&mut self, card: crate::CardId, phase: &str) {
-        let needs = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)).is_some_and(|f| {
-            f.index_of(phase).is_some_and(|at| f.phases[at].step == StepType::Agent && f.checks_apply_after(at))
-        });
-        if needs {
+        let Some(flow) = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)) else { return };
+        let Some(at) = flow.index_of(phase).filter(|at| flow.phases[*at].step == StepType::Agent) else { return };
+        let (flow, checks) = (flow.clone(), flow.checks_apply_after(at));
+        if checks {
             self.unchecked.insert(card);
-            let flow = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)).cloned();
-            if let Some(flow) = flow {
-                self.owe_reviews(card, &flow, phase);
-            }
         }
+        self.owe_reviews(card, &flow, phase);
     }
 
     /// The card's work changed in the agent phase called `phase`: no review of it counts any
