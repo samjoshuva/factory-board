@@ -503,6 +503,7 @@ impl Engine {
             // A rerun on a stopped card is the founder's call to try again: start the count over.
             if record.stopped.take().is_some() {
                 record.retries_used = 0;
+                next.return_counts.remove(&card);
             }
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -694,6 +695,10 @@ impl Engine {
         let mut lines: Vec<(TimelineKind, String)> = vec![];
         let mut card_status = Status::Idle;
         let mut sent_back = false;
+        let at_limit = next.cards.iter().find(|c| c.id == card).and_then(|c| {
+            let back = next.back_dest(c)?;
+            self.return_limit_refusal(&next, c, &back, retries)
+        });
         {
             let record = next.proving.entry(card).or_default();
             record.runs.push(run.clone());
@@ -746,6 +751,12 @@ impl Engine {
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if let Some(limit) = at_limit.filter(|_| record.retries_used < retries) {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!("{limit} Last failure: {why}");
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
                 } else if record.retries_used < retries && back_to.is_some() {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
@@ -778,6 +789,9 @@ impl Engine {
         let from = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
         let back = if sent_back { next.cards.iter().find(|c| c.id == card).and_then(|c| next.back_dest(c)) } else { None };
         if let Some(back) = &back {
+            if let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() {
+                next.count_return(&c, back);
+            }
             next.put_card(card, back);
         }
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -915,6 +929,7 @@ impl Engine {
         record.approved_unproved = unproved;
         record.retries_used = 0;
         record.stopped = None;
+        next.return_counts.remove(&card);
         next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;

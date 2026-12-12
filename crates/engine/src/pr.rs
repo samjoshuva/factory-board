@@ -769,6 +769,7 @@ impl Engine {
         record.feedback = Some(feedback);
         record.retries_used = 0;
         record.stopped = None;
+        next.return_counts.remove(&pr.lead);
         next.put_card(pr.lead, &rework);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == pr.lead) {
             c.status = Status::Idle;
