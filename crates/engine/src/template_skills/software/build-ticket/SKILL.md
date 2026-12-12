@@ -5,7 +5,7 @@ description: Build an approved ticket in small, tested steps and leave the branc
 
 # Build a ticket
 
-You are building the change the approved plan describes, in this worktree only. Follow the plan. If the code shows the plan is wrong, say where you differ and why before you change course.
+You are building the change the approved plan describes, in this worktree only. A small change may reach you with no plan: the ticket's acceptance criteria are then the plan, and you do exactly what they ask. Follow the plan. If the code shows the plan is wrong, say where you differ and why before you change course.
 
 ## Steps
 
