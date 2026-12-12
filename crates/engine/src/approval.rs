@@ -125,7 +125,11 @@ impl Engine {
                 checks.name
             ));
         }
-        let phase = state.owed_review(card)?;
+        let owed = state.owed_reviews(card);
+        if owed.is_empty() {
+            return None;
+        }
+        let phase = owed.join(" or ");
         Some(format!(
             "The checks in {phase}, with their review, have not passed since an agent last worked on this card. Fix: move it to {phase} and let them pass first."
         ))

@@ -796,29 +796,36 @@ impl Workflow {
         }
     }
 
-    /// The reviewing checks phases a Card can still reach going forward from the phase at
-    /// `from`, and those of them that every route from there to delivery goes through.
-    pub(crate) fn reviews_after(&self, from: usize) -> (BTreeSet<String>, BTreeSet<String>) {
-        // The phases reached along the ways forward without going through `wall`, and whether
-        // the end of the Workflow is among them.
-        let walk = |wall: Option<usize>| {
-            let (mut seen, mut todo, mut done) = (BTreeSet::new(), vec![from], false);
-            while let Some(at) = todo.pop() {
-                for path in self.paths_from(at).into_iter().filter(|p| p.kind == PathKind::Next) {
-                    match path.to {
-                        PathTo::Done => done = true,
-                        PathTo::Phase(to) if Some(to) != wall && seen.insert(to) => todo.push(to),
-                        _ => {}
-                    }
+    /// What delivery asks of the reviewing checks phases after an agent's work in the phase at
+    /// `from`: those every route to it goes through, and whether every route goes through one of
+    /// them, though none may be on all. Routes are followed from `from` and from the Inbox, so
+    /// that moving a card past a review does not excuse it.
+    pub(crate) fn reviews_after(&self, from: usize) -> (BTreeSet<String>, bool) {
+        let ways = |paths: Vec<Path>| paths.into_iter().filter(|p| p.kind == PathKind::Next).map(|p| p.to).collect::<Vec<_>>();
+        // Whether any of these starts gets to the end of the Workflow without entering a phase
+        // that `wall` names.
+        let delivers = |start: &[PathTo], wall: &dyn Fn(usize) -> bool| {
+            let (mut seen, mut todo) = (BTreeSet::new(), start.to_vec());
+            while let Some(to) = todo.pop() {
+                match to {
+                    PathTo::Done => return true,
+                    PathTo::Phase(at) if !wall(at) && seen.insert(at) => todo.extend(ways(self.paths_from(at))),
+                    _ => {}
                 }
             }
-            (seen, done)
+            false
         };
-        let (reached, delivers) = walk(None);
-        let reviewing: Vec<usize> = reached.into_iter().filter(|i| self.phases[*i].reviews()).collect();
-        let name = |i: &usize| self.phases[*i].name.clone();
-        let required = reviewing.iter().filter(|i| delivers && !walk(Some(**i)).1).map(name).collect();
-        (reviewing.iter().map(name).collect(), required)
+        let reviewing: Vec<usize> = (0..self.phases.len()).filter(|i| self.phases[*i].reviews()).collect();
+        let mut required = BTreeSet::new();
+        let mut some = false;
+        for start in [ways(self.paths_from(from)), ways(self.inbox_paths())] {
+            if !delivers(&start, &|_| false) {
+                continue;
+            }
+            required.extend(reviewing.iter().filter(|i| !delivers(&start, &|at| at == **i)).map(|i| self.phases[*i].name.clone()));
+            some |= !delivers(&start, &|at| self.phases[at].reviews());
+        }
+        (required, some)
     }
 
     /// The first checks phase.

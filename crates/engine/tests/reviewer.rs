@@ -1490,3 +1490,181 @@ fn the_card_page_says_when_a_failed_review_can_be_overridden() {
     override_review(&mut engine, 2).unwrap();
     assert_eq!(says(&engine), (false, None));
 }
+
+fn phase_toml(name: &str, rest: &str) -> String {
+    format!("[[workflows.software.phases]]\nname = \"{name}\"\n{rest}\n")
+}
+
+/// The shipped Workflow with `phases` between Proving, which does not review, and Review.
+fn with_phases(phases: &[String]) -> String {
+    let review = "[[workflows.software.phases]]\nname = \"Review\"";
+    unreviewed().replace(review, &format!("{}{review}", phases.concat()))
+}
+
+const CHECKS: &str = "step = \"checks\"\nproject_checks = true\non_fail = { back_to = \"Building\" }";
+
+/// Building, Deep (reviews), Polish (an agent), Last (no review), Review.
+fn review_then_more_work() -> String {
+    let workflow = with_phases(&[
+        phase_toml("Deep", &format!("{CHECKS}\nreview = true")),
+        phase_toml("Polish", "step = \"agent\""),
+        phase_toml("Last", CHECKS),
+    ]);
+    // No Proving phase: the build goes to Deep.
+    let from = workflow.find("[[workflows.software.phases]]\nname = \"Proving\"").unwrap();
+    let to = workflow.find("[[workflows.software.phases]]\nname = \"Deep\"").unwrap();
+    format!("{}{}", &workflow[..from], &workflow[to..])
+}
+
+/// Card 7 built and in Deep, on [`review_then_more_work`].
+fn built_to_deep(fakes: &Fakes) -> Engine {
+    fakes.repo.put("factory.toml", TOML);
+    fakes.repo.put("workflow.toml", &review_then_more_work());
+    put_card(fakes);
+    script(fakes, ScriptedRun::clean("build-session", &["Built it"], 0.1, 3));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.register_proof_runner(Arc::new(Shots));
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Deep"), by: Mover::Agent }).unwrap();
+    engine
+}
+
+fn prove_unreviewed(engine: &mut Engine) {
+    prove(engine);
+    assert!(last_run(engine).passed, "{:?}", last_run(engine).explanation);
+}
+
+fn prove_reviewed(fakes: &Fakes, engine: &mut Engine) {
+    nothing_found(fakes);
+    prove_unreviewed(engine);
+}
+
+#[test]
+fn moving_past_a_failed_review_does_not_drop_it() {
+    let fakes = Fakes::new();
+    let mut engine = built_to_deep(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+
+    move_to(&mut engine, "Polish");
+    move_to(&mut engine, "Last");
+    prove_unreviewed(&mut engine);
+
+    assert_owes_deep(&mut engine);
+
+    // It can still be passed.
+    move_to(&mut engine, "Deep");
+    prove_reviewed(&fakes, &mut engine);
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+#[test]
+fn work_after_a_passing_review_needs_a_review_again() {
+    let fakes = Fakes::new();
+    let mut engine = built_to_deep(&fakes);
+    prove_reviewed(&fakes, &mut engine);
+    move_to(&mut engine, "Polish");
+    script(&fakes, ScriptedRun::clean("polish-session", &["Polished"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    move_to(&mut engine, "Last");
+    prove_unreviewed(&mut engine);
+
+    assert_owes_deep(&mut engine);
+
+    move_to(&mut engine, "Deep");
+    prove_reviewed(&fakes, &mut engine);
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+/// Proving (no review), then DeepA or DeepB, both reviewing, then Review.
+fn either_review() -> String {
+    let deep = format!("{CHECKS}\nreview = true\npaths = [{{ to = \"Review\" }}]");
+    with_phases(&[phase_toml("DeepA", &deep), phase_toml("DeepB", &deep)]).replace(
+        "judge_criteria = true\n",
+        "judge_criteria = true\npaths = [{ to = \"DeepA\", when = \"it is small\" }, { to = \"DeepB\" }]\n",
+    )
+}
+
+#[test]
+fn a_choice_between_reviewing_phases_still_needs_one_of_them() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &either_review());
+    prove_proving(&fakes, &mut engine);
+
+    let why = refused_at_review(&mut engine).expect("nothing has reviewed this work");
+    assert!(why.contains("DeepA or DeepB"), "{why}");
+
+    move_to(&mut engine, "DeepB");
+    prove_reviewed(&fakes, &mut engine);
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+#[test]
+fn a_failed_review_on_one_branch_is_not_cleared_on_the_other() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &either_review());
+    prove_proving(&fakes, &mut engine);
+    move_to(&mut engine, "DeepA");
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    script(&fakes, ScriptedRun::clean("rework-session", &["Changed it"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    move_to(&mut engine, "DeepB");
+    prove_reviewed(&fakes, &mut engine);
+
+    let why = refused_at_review(&mut engine).expect("DeepA's finding was never answered");
+    assert!(why.contains("DeepA"), "{why}");
+
+    move_to(&mut engine, "DeepA");
+    prove_reviewed(&fakes, &mut engine);
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+#[test]
+fn a_passed_review_on_one_branch_does_not_tie_the_rework_to_it() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &either_review());
+    prove_proving(&fakes, &mut engine);
+    move_to(&mut engine, "DeepA");
+    prove_reviewed(&fakes, &mut engine);
+    move_to(&mut engine, "Building");
+    script(&fakes, ScriptedRun::clean("rework-session", &["Changed it"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    move_to(&mut engine, "DeepB");
+    prove_reviewed(&fakes, &mut engine);
+
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+/// The Orchestrator is not told a card is proved while a review is still wanting.
+#[test]
+fn the_orchestrator_runs_the_chosen_reviewing_phase() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &either_review());
+    prove_proving(&fakes, &mut engine);
+    move_to(&mut engine, "DeepB");
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    nothing_found(&fakes);
+    script(&fakes, ScriptedRun::attempting("orch", vec![Attempt::board("run_proving", serde_json::json!({ "card": 7 }))]));
+    fakes.agent.scripted.lock().unwrap().reverse();
+
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+
+    assert!(!fakes.agent.replies()[0].is_error, "{}", fakes.agent.replies()[0].text);
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+/// A route the agent's work can take to delivery without any review asks for none.
+#[test]
+fn a_review_that_a_route_can_do_without_is_not_demanded() {
+    let deep = format!("{CHECKS}\nreview = true");
+    let workflow = with_phases(&[phase_toml("Deep", &deep)]).replace(
+        "judge_criteria = true\n",
+        "judge_criteria = true\npaths = [{ to = \"Deep\", when = \"it is risky\" }, { to = \"Review\" }]\n",
+    );
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &workflow);
+    prove_proving(&fakes, &mut engine);
+
+    assert_eq!(refused_at_review(&mut engine), None);
+}
