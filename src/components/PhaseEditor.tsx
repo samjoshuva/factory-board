@@ -516,7 +516,7 @@ function PhaseRow({
             <Switch id={`review-${index}`} checked={p.review} onCheckedChange={(v) => onChange({ field: "review", value: v })} aria-label={`${p.name} runs the reviewer`} />
             <Label htmlFor={`review-${index}`} className="text-sm">Run the reviewer after the checks pass</Label>
           </div>
-          <p className="text-xs text-muted-foreground">A fresh read-only agent reads the diff and tests and tries to break the change. It costs an agent run.</p>
+          <p className="text-xs text-muted-foreground">A fresh read-only agent reads the diff and tests and reports what is wrong with the change. It runs nothing. It costs an agent run.</p>
         </div>
       )}
       {offers("question") && <QuestionField phase={p} onChange={(question) => onChange({ field: "question", value: question })} />}

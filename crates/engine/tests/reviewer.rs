@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use factory_board_engine::fakes::{Attempt, FakeAgentRunner, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult};
+use factory_board_engine::gates::{guard, Verdict as GateVerdict};
 use factory_board_engine::review::parse_review;
 use factory_board_engine::workflow::DEFAULT_WORKFLOW;
 use factory_board_engine::{
@@ -245,7 +246,6 @@ fn the_reviewer_is_a_new_read_only_session_given_the_card_the_plan_and_the_diff_
     assert_eq!(request.resume_session, None);
     assert!(request.tools.is_empty());
     assert_eq!(request.gate.proof_root.as_deref(), Some("/fake-proof"));
-    assert!(request.gate.proof_readable.is_empty(), "nothing from the proof folder");
     let prompt = &request.prompt;
     for given in ["Export", "Export writes a file", "Criterion 1: before and after screenshots", "+fn export_board() {}"] {
         assert!(prompt.contains(given), "missing {given}: {prompt}");
@@ -269,7 +269,7 @@ fn a_change_too_long_to_quote_is_given_whole_as_a_file() {
 
     let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
     assert!(!request.prompt.contains("THE LAST LINE"));
-    assert_eq!(request.gate.proof_readable, ["/fake-proof/card-7/run-1/review/diff.patch"]);
+    assert!(request.gate.proof_readable.iter().any(|p| p == "/fake-proof/card-7/run-1/review/diff.patch"));
     assert!(request.prompt.contains("/fake-proof/card-7/run-1/review/diff.patch"));
     assert!(fakes.proof.text(7, 1, "review/diff.patch").unwrap().contains("THE LAST LINE"));
 }
@@ -721,7 +721,7 @@ fn the_board_runs_the_suite_before_the_reviewer_and_hands_it_the_result_and_log(
     assert!(fakes.worktrees.commands().iter().any(|c| c.ends_with(": pnpm e2e")));
     let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
     assert!(request.prompt.contains("It passed") && request.prompt.contains("12 journeys walked"), "{}", request.prompt);
-    assert_eq!(request.gate.proof_readable, ["/fake-proof/card-7/run-1/review/e2e.log"]);
+    assert!(request.gate.proof_readable.iter().any(|p| p == "/fake-proof/card-7/run-1/review/e2e.log"));
     assert!(fakes.proof.text(7, 1, "review/e2e.log").unwrap().contains("12 journeys walked"));
     assert!(said(&engine, "End-to-end suite passed."), "{:?}", timeline(&engine));
 }
@@ -1232,4 +1232,261 @@ fn with_no_judge_an_overridden_review_proves_what_the_proof_had() {
     override_review(&mut engine, 1).unwrap();
 
     assert!(page(&engine).criteria[0].evidence.is_some());
+}
+
+/// Proving does not review; Deep, after it, does.
+fn two_checks() -> String {
+    unreviewed().replace(
+        "[[workflows.software.phases]]\nname = \"Review\"",
+        "[[workflows.software.phases]]\nname = \"Deep\"\nstep = \"checks\"\nproject_checks = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n[[workflows.software.phases]]\nname = \"Review\"",
+    )
+}
+
+fn move_to(engine: &mut Engine, phase: &str) -> Vec<Event> {
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new(phase), by: Mover::Founder }).unwrap()
+}
+
+/// Why the founder may not move the card to Review, if they may not.
+fn refused_at_review(engine: &mut Engine) -> Option<String> {
+    let from = card_at(engine).0;
+    let events = move_to(engine, "Review");
+    let why = events.iter().find_map(|e| match e {
+        Event::MoveRefused { reason, .. } => Some(reason.clone()),
+        _ => None,
+    });
+    assert_eq!(card_at(engine).0 == from, why.is_some(), "{events:?}");
+    why
+}
+
+fn prove_proving(fakes: &Fakes, engine: &mut Engine) {
+    shows(fakes);
+    prove(engine);
+    assert!(last_run(engine).passed, "{:?}", last_run(engine).explanation);
+}
+
+/// Card 7 with Proving passed and now in Deep.
+fn in_deep(fakes: &Fakes) -> Engine {
+    let mut engine = built_on(fakes, &two_checks());
+    prove_proving(fakes, &mut engine);
+    move_to(&mut engine, "Deep");
+    engine
+}
+
+fn assert_owes_deep(engine: &mut Engine) {
+    let why = refused_at_review(engine).expect("Deep has not reviewed this work");
+    assert!(why.contains("Deep"), "{why}");
+    assert!(engine.dispatch(Command::OpenPullRequest { card: 7, repo: "/repo".into() }).is_err());
+}
+
+#[test]
+fn passing_an_earlier_checks_phase_does_not_stand_for_a_reviewing_one() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &two_checks());
+    prove_proving(&fakes, &mut engine);
+
+    assert_owes_deep(&mut engine);
+    assert!(!engine.card_page(7).unwrap().moves.iter().any(|m| m.phase == Phase::new("Review")));
+}
+
+#[test]
+fn a_failed_review_is_not_cleared_by_a_pass_in_another_checks_phase() {
+    let fakes = Fakes::new();
+    let mut engine = in_deep(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    assert!(!last_run(&engine).passed);
+
+    move_to(&mut engine, "Proving");
+    prove_proving(&fakes, &mut engine);
+
+    assert_owes_deep(&mut engine);
+}
+
+#[test]
+fn a_passing_review_clears_the_way_until_an_agent_works_again() {
+    let fakes = Fakes::new();
+    let mut engine = in_deep(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    assert!(last_run(&engine).passed, "{:?}", last_run(&engine).explanation);
+    assert_eq!(refused_at_review(&mut engine), None);
+
+    move_to(&mut engine, "Building");
+    script(&fakes, ScriptedRun::clean("rework-session", &["Changed it"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    move_to(&mut engine, "Proving");
+    prove_proving(&fakes, &mut engine);
+
+    assert_owes_deep(&mut engine);
+}
+
+#[test]
+fn a_failed_review_is_overridden_only_in_its_own_phase() {
+    let fakes = Fakes::new();
+    let mut engine = in_deep(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+
+    move_to(&mut engine, "Proving");
+    let why = override_review(&mut engine, 2).expect_err("another phase's review").to_string();
+    assert!(why.contains("Deep"), "{why}");
+
+    move_to(&mut engine, "Deep");
+    override_review(&mut engine, 2).unwrap();
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+#[test]
+fn work_done_in_review_without_its_review_is_not_merged_or_moved_to_done() {
+    let fakes = Fakes::new();
+    let mut engine = in_deep(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    assert_eq!(refused_at_review(&mut engine), None);
+    let opened = engine.dispatch(Command::OpenPullRequest { card: 7, repo: "/repo".into() }).unwrap();
+    let review = opened.iter().find_map(|e| match e {
+        Event::PullRequestOpened { review, .. } => Some(*review),
+        _ => None,
+    });
+    let review = review.expect("opened");
+    script(&fakes, ScriptedRun::clean("rework-session", &["Changed it"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+
+    let merged = engine.dispatch(Command::MergePullRequest { card: review, repo: "/repo".into() });
+    assert!(merged.unwrap_err().to_string().contains("checks"));
+    let done = move_to(&mut engine, "Done");
+    assert!(done.iter().any(|e| matches!(e, Event::MoveRefused { .. })), "{done:?}");
+
+    move_to(&mut engine, "Proving");
+    prove_proving(&fakes, &mut engine);
+    let why = refused_at_review(&mut engine).expect("Deep has not reviewed the rework");
+    assert!(why.contains("Deep"), "{why}");
+}
+
+#[test]
+fn the_orchestrator_runs_the_reviewing_phase_a_card_still_owes() {
+    let fakes = Fakes::new();
+    let mut engine = in_deep(&fakes);
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    nothing_found(&fakes);
+    script(&fakes, ScriptedRun::attempting("orch", vec![Attempt::board("run_proving", serde_json::json!({ "card": 7 }))]));
+    // The fake hands out its scripted runs in order: the Orchestrator's turn comes first.
+    fakes.agent.scripted.lock().unwrap().reverse();
+
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+
+    let replies = fakes.agent.replies();
+    assert!(!replies[0].is_error, "{}", replies[0].text);
+    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Passed, "{:?}", timeline(&engine));
+    assert_eq!(refused_at_review(&mut engine), None);
+}
+
+#[test]
+fn taking_on_a_version_with_a_new_reviewing_phase_holds_the_card_to_it() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &unreviewed());
+    prove_proving(&fakes, &mut engine);
+
+    let previous = fakes.repo.get("workflow.toml");
+    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: two_checks(), previous }).unwrap();
+    engine.dispatch(Command::UseCurrentWorkflow { card: 7 }).unwrap();
+    prove_proving(&fakes, &mut engine);
+
+    assert_owes_deep(&mut engine);
+}
+
+/// Whether the guard lets this run make this call.
+fn allowed(request: &RunRequest, tool: &str, input: serde_json::Value) -> bool {
+    let raw = serde_json::json!({ "tool_name": tool, "tool_input": input }).to_string();
+    guard(&request.gate, &raw) == GateVerdict::Allow
+}
+
+fn last_request(fakes: &Fakes) -> RunRequest {
+    fakes.agent.requests.lock().unwrap().last().unwrap().clone()
+}
+
+#[test]
+fn the_reviewer_may_read_this_runs_proof_folder_and_no_earlier_one() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    move_to(&mut engine, "Proving");
+    shows(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+
+    let request = last_request(&fakes);
+    for name in ["ui/a.txt", "checks/01-build.log"] {
+        let now = format!("/fake-proof/card-7/run-2/{name}");
+        assert!(allowed(&request, "Read", serde_json::json!({ "file_path": now })), "{name}");
+        assert!(request.prompt.contains(&now), "the reviewer is told about {name}: {}", request.prompt);
+        let before = format!("/fake-proof/card-7/run-1/{name}");
+        assert!(!allowed(&request, "Read", serde_json::json!({ "file_path": before })), "{name}");
+    }
+    assert!(!allowed(&request, "Grep", serde_json::json!({ "pattern": "x", "path": "/fake-proof/card-7" })));
+}
+
+/// The builder's transcript and memory live under the agent's home, where a search from above
+/// would reach them as well as a direct read.
+#[test]
+fn the_reviewer_and_the_judge_read_only_the_worktree_and_their_evidence() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let requests = fakes.agent.requests.lock().unwrap().clone();
+    let [_, judge, reviewer] = &requests[..] else { panic!("build, judge, reviewer: {}", requests.len()) };
+    for request in [judge, reviewer] {
+        let cwd = &request.cwd;
+        for (tool, input) in [
+            ("Read", serde_json::json!({ "file_path": format!("{cwd}/src/export.rs") })),
+            ("Read", serde_json::json!({ "file_path": "src/export.rs" })),
+            ("Grep", serde_json::json!({ "pattern": "/api/users" })),
+            ("Glob", serde_json::json!({ "pattern": "**/*.rs" })),
+        ] {
+            assert!(allowed(request, tool, input.clone()), "{tool} {input}");
+        }
+        for (tool, input) in [
+            ("Read", serde_json::json!({ "file_path": "/Users/sam/.claude/projects/x/session.jsonl" })),
+            ("Read", serde_json::json!({ "file_path": "/Users/sam/.claude/projects/x/memory/MEMORY.md" })),
+            ("Grep", serde_json::json!({ "pattern": "BUILDER", "path": "/Users/sam" })),
+            ("Grep", serde_json::json!({ "pattern": "BUILDER", "path": "/" })),
+            ("Grep", serde_json::json!({ "pattern": "BUILDER", "path": "~" })),
+            ("Glob", serde_json::json!({ "pattern": "/Users/sam/**/*.jsonl" })),
+            ("Glob", serde_json::json!({ "pattern": "../../**/*.jsonl" })),
+            ("LS", serde_json::json!({ "path": ".." })),
+        ] {
+            assert!(!allowed(request, tool, input.clone()), "{tool} {input}");
+        }
+    }
+}
+
+/// The card page says whether the latest run's failed review can be overridden, and where the
+/// card has to be first, so a client never works out the rules itself.
+#[test]
+fn the_card_page_says_when_a_failed_review_can_be_overridden() {
+    let fakes = Fakes::new();
+    let mut engine = in_deep(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    let says = |engine: &Engine| {
+        let review = last_run(engine).review.unwrap();
+        (review.can_override, review.override_in)
+    };
+    // The failed review sent the card back to Building.
+    assert_eq!(says(&engine), (false, Some("Deep".to_string())));
+
+    move_to(&mut engine, "Proving");
+    assert_eq!(says(&engine), (false, Some("Deep".to_string())));
+
+    move_to(&mut engine, "Deep");
+    assert_eq!(says(&engine), (true, None));
+
+    override_review(&mut engine, 2).unwrap();
+    assert_eq!(says(&engine), (false, None));
 }

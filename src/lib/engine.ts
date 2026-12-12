@@ -568,11 +568,17 @@ export interface Review {
   no_answer?: boolean;
   /** Criteria (number, evidence link) the run would have proved had the review not failed. */
   held?: [number, string][];
+  /** Whether a person may override this review now. Set on the card page. */
+  can_override?: boolean;
+  /** The checks phase to move the card to first, when nothing else stands in the way of an override. */
+  override_in?: string | null;
 }
 
 export interface ProvingRun {
   number: number;
   at: number;
+  /** The checks phase it ran in. Absent for runs saved before this was recorded. */
+  phase?: string;
   checks: CheckResult[];
   proofs: ProofItem[];
   checklist: ChecklistResult[];

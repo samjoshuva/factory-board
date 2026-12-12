@@ -200,6 +200,11 @@ pub struct BoardState {
     /// founder may not move one into the approval before delivery.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unchecked: std::collections::BTreeSet<CardId>,
+    /// The reviewing checks phases each card has to get through, or has started a review in:
+    /// by phase name, true once a review there has cleared the card's work since an agent last
+    /// worked on it. A pass in any other phase changes nothing here.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub reviews: std::collections::BTreeMap<CardId, std::collections::BTreeMap<String, bool>>,
     /// How often each card's work, or what it is held to, has changed. A Proving run that sees
     /// this move while it runs has not proved what is there now.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -433,6 +438,13 @@ pub struct Review {
     /// override of the review records them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<(u32, String)>,
+    /// Whether a person may override this review now. Worked out for the card page only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_override: bool,
+    /// The checks phase the card has to be moved to first, when nothing else stands in the way of
+    /// an override. Worked out for the card page only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_in: Option<String>,
 }
 
 impl Review {
@@ -453,6 +465,9 @@ impl Review {
 pub struct ProvingRun {
     pub number: u32,
     pub at: u64,
+    /// The checks phase it ran in. Empty for runs saved before this was recorded.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phase: String,
     pub checks: Vec<CheckResult>,
     pub proofs: Vec<ProofItem>,
     /// The phase's written checklist, scored by a second agent. Empty when it has none.

@@ -403,7 +403,45 @@ impl BoardState {
         });
         if needs {
             self.unchecked.insert(card);
+            let flow = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)).cloned();
+            if let Some(flow) = flow {
+                self.owe_reviews(card, &flow, phase);
+            }
         }
+    }
+
+    /// The card's work changed in the agent phase called `phase`: no review of it counts any
+    /// more. Still owed are the reviewing phases every route from there to delivery goes through,
+    /// and those the card has been reviewed in that it can still reach.
+    fn owe_reviews(&mut self, card: crate::CardId, flow: &Workflow, phase: &str) {
+        let Some(at) = flow.index_of(phase) else { return };
+        let (reachable, required) = flow.reviews_after(at);
+        let marks = self.reviews.entry(card).or_default();
+        marks.retain(|name, _| reachable.contains(name));
+        marks.extend(required.into_iter().map(|name| (name, false)));
+        marks.values_mut().for_each(|cleared| *cleared = false);
+        if marks.is_empty() {
+            self.reviews.remove(&card);
+        }
+    }
+
+    /// A review in the phase called `phase` cleared the card's work, where one is kept track of.
+    pub(crate) fn clear_review(&mut self, card: crate::CardId, phase: &str) {
+        if let Some(cleared) = self.reviews.get_mut(&card).and_then(|marks| marks.get_mut(phase)) {
+            *cleared = true;
+        }
+    }
+
+    /// The first reviewing phase of the card's Workflow that still has to clear its work.
+    pub(crate) fn owed_review(&self, card: &Card) -> Option<&str> {
+        let marks = self.reviews.get(&card.id)?;
+        let owed = |p: &&crate::workflow::WorkflowPhase| p.reviews() && marks.get(&p.name) == Some(&false);
+        self.flow_of(card)?.phases.iter().find(owed).map(|p| p.name.as_str())
+    }
+
+    /// Whether the card sits in a reviewing phase that has not cleared its work.
+    pub(crate) fn owes_review_here(&self, card: &Card) -> bool {
+        self.reviews.get(&card.id).and_then(|marks| marks.get(card.phase.as_str())) == Some(&false)
     }
 
     /// An agent has run on the card. A run can be resumed while the card sits in a later phase,
@@ -446,6 +484,10 @@ impl BoardState {
             return;
         }
         self.unchecked.insert(card);
+        let here = self.cards.iter().find(|c| c.id == card).and_then(|c| new.phase(c.phase.as_str())).filter(|p| p.step == StepType::Agent);
+        if let Some(phase) = here.or_else(|| new.build_phase()) {
+            self.owe_reviews(card, new, &phase.name);
+        }
         self.supersede_proving(card);
     }
 
