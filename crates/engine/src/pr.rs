@@ -24,7 +24,7 @@ use crate::ports::{GitHub, PrAttachment, PrComment, PrOutcome, PrSpec, Worktrees
 use crate::placement::Stage;
 use crate::{
     BoardState, Card, CardId, CardKind, CriterionState, Engine, EngineError, Event, Mover, Phase, PlanState,
-    ProofKind, ProvingRun, ResultStatus, Status, TimelineKind,
+    ProofKind, ProvingRun, ResultStatus, Status, TimelineKind, Verdict,
 };
 
 /// Environment variable names that carry the board's GitHub login. They are never passed to
@@ -273,6 +273,21 @@ fn run_line(t: &TicketFacts, run: &ProvingRun) -> String {
     line
 }
 
+/// What the criteria judge said about one criterion, and a person's override of it.
+fn judgement_line(j: &crate::CriterionJudgement) -> String {
+    let word = match j.verdict {
+        Verdict::Shows => "shows",
+        Verdict::DoesNotShow => "does not show",
+        Verdict::CannotTell => "cannot tell",
+    };
+    let reason = j.reason.trim().trim_end_matches('.');
+    let mut line = format!("Criteria judge: {word}. {reason}.");
+    if let Some(o) = &j.overridden {
+        line.push_str(&format!(" Overridden by the founder: {}", o.note.trim()));
+    }
+    line
+}
+
 /// The generated body. Pure: the same records give the same text.
 fn render_body(tickets: &[TicketFacts], images: &[(CardId, Vec<(String, String, String)>)]) -> String {
     let many = tickets.len() > 1;
@@ -313,6 +328,9 @@ fn render_body(tickets: &[TicketFacts], images: &[(CardId, Vec<(String, String, 
             };
             out.push_str(&line);
             out.push('\n');
+            if let Some(j) = t.runs.last().and_then(|r| r.verdicts.iter().find(|j| j.number == *n)) {
+                out.push_str(&format!("  - {}\n", judgement_line(j)));
+            }
         }
         out.push('\n');
     }
