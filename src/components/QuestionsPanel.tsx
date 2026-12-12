@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { MessageCircleQuestion } from "lucide-react";
@@ -95,7 +96,7 @@ export function QuestionsBand({ questions: questionsIn, title }: { questions: Qu
           <li key={q.id} className="flex flex-col gap-2 px-3 py-3">
             <div className="flex flex-wrap items-baseline gap-2 text-sm">
               <Button type="button" variant="link" size="sm" className="h-auto p-0 font-mono text-xs text-muted-foreground" onClick={() => openCard(q.card)}>
-                #{q.card}
+                {cardRef(q.card)}
               </Button>
               <span className="font-medium">{title(q.card)}</span>
               <span className="text-xs text-muted-foreground">

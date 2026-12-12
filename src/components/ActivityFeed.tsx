@@ -43,6 +43,7 @@ const YOU: Type[] = [
   "unproved_approved",
   "merge_gate_approved",
   "pull_request_merged",
+  "merged_locally",
   "version_restored",
   "caps_changed",
   "saved_to_folder",

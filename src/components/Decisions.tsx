@@ -13,8 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { NoteList, useProof } from "@/components/ProofReview";
+import { verdictOf } from "@/lib/proof";
 import { useActions } from "@/lib/actions";
-import { isDemo, repos as reposApi, type CardPage, type Criterion } from "@/lib/engine";
+import { cardRef, isDemo, repos as reposApi, type CardPage, type Criterion } from "@/lib/engine";
 
 /** Merge, behind an AlertDialog that names the pull request and what the merge does. */
 export function MergeConfirm({
@@ -69,6 +70,58 @@ export function MergeConfirm({
           >
             <GitMerge aria-hidden />
             Merge #{pr.number}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** With no GitHub repo: merge the card's branch into the local base branch. */
+export function LocalMergeConfirm({
+  open,
+  onOpenChange,
+  page,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  page: CardPage;
+}) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const { gaps } = verdictOf([page], []);
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Merge {cardRef(page.card.id)} into the base branch?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This merges the card's branch into the base branch in your project folder, using the merge method in the
+            project file, and moves the card and any grouped with it to Done. Nothing is pushed. The board cannot undo a
+            merge.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {gaps.length > 0 ? (
+          <div className="max-h-48 overflow-auto rounded-md border border-status-warning-border bg-status-warning-muted p-3">
+            <p className="mb-1 text-sm font-medium text-status-warning-fg">You would merge with these gaps:</p>
+            <NoteList notes={gaps} />
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">The proof has no gaps.</p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              const ok = await actions.mergeLocally(page.card.id);
+              setBusy(false);
+              if (ok) onOpenChange(false);
+            }}
+          >
+            <GitMerge aria-hidden />
+            Merge
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -192,7 +245,7 @@ export function SendAnywayConfirm({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Send #{cardId} to Review without proof?</AlertDialogTitle>
+          <AlertDialogTitle>Send {cardRef(cardId)} to Review without proof?</AlertDialogTitle>
           <AlertDialogDescription>
             {unproved.length === 1 ? `Criterion ${list} is` : `Criteria ${list} are`} not proved. Sending the card
             on records your approval of that on its timeline. You can still move it back from Review.
@@ -209,7 +262,7 @@ export function SendAnywayConfirm({
               if (ok) onOpenChange(false);
             }}
           >
-            Send #{cardId} to Review
+            Send {cardRef(cardId)} to Review
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

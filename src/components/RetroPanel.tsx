@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Check, History, Play, X } from "lucide-react";
@@ -66,7 +67,7 @@ function CardLink({ id, onOpenCard }: { id: number; onOpenCard: (card: number) =
       className="h-6 rounded-md px-1.5 font-mono text-xs underline underline-offset-2"
       onClick={() => onOpenCard(id)}
     >
-      #{id}
+      {cardRef(id)}
     </Button>
   );
 }

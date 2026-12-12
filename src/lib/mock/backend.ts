@@ -1448,6 +1448,12 @@ export function createMock() {
       log(r, { type: "merge_gate_approved" }, "You approved the gated paths for merging.");
       return delay(undefined);
     },
+    mergeLocally: async (card) => {
+      const r = get(card);
+      place(r, "shipped", "idle");
+      log(r, { type: "merged_locally" }, "Merged by the founder into main (squash)");
+      return delay([{ type: "merged_locally" }]);
+    },
     mergePullRequest: async (card) => {
       const r = get(card);
       if (r.testWorkflow) {
@@ -2185,7 +2191,8 @@ export function createMock() {
       if (!folder.trim().startsWith("/")) {
         throw new Error(`${folder.trim()} is not a folder on this computer. Fix: choose a folder that exists.`);
       }
-      return delay(undefined);
+      // The demo's pretend folders with a GitHub origin are the Git ones.
+      return delay(demoFolderSlug(folder.trim()) !== null);
     },
     inspectRepo: async (folder) => {
       const github = demoFolderSlug(folder);

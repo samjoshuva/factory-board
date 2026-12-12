@@ -815,6 +815,8 @@ pub enum TimelineKind {
     MergeGateApproved,
     /// The founder merged the pull request.
     PullRequestMerged,
+    /// The founder's merge into the local base branch, with no GitHub repo.
+    MergedLocally,
     /// A test Card reached delivery; the board delivered nothing.
     DeliverySkipped,
     /// A person delivered the Card by saving its files to a folder.
@@ -985,6 +987,8 @@ pub struct CardPage {
     /// Set while the card waits for a person to deliver it by saving to a folder.
     #[serde(default)]
     pub save_delivery: Option<SaveDelivery>,
+    /// The card waits for the founder to merge it into the local base branch (no GitHub repo).
+    pub local_merge: bool,
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
@@ -1566,6 +1570,9 @@ pub enum Command {
     /// the card and nothing changes. After a merge the carried Tickets are Shipped and their
     /// issues closed.
     MergePullRequest { card: CardId, repo: String },
+    /// The founder's click only, with no GitHub repo connected: merge the card's branch (and its
+    /// group's) into the local base branch.
+    MergeLocally { card: CardId, repo: String },
     /// A person chooses the folder a save-to-folder delivery phase saves to. It is kept on the
     /// board, not in the Workflow file.
     ChooseDestination { phase: String, folder: String },
@@ -1714,6 +1721,7 @@ pub enum Event {
     MergeGateApproved { review: CardId },
     /// The pull request was merged by the founder; these Tickets are Shipped.
     PullRequestMerged { review: CardId, method: String, tickets: Vec<CardId> },
+    MergedLocally { card: CardId, base: String, method: String, tickets: Vec<CardId> },
     /// GitHub refused the merge (branch protection, a failing check). Nothing changed.
     MergeRefused { review: CardId, reason: String },
     /// A pull request was sent back; `card` is the Ticket now in Building.
@@ -1781,6 +1789,7 @@ impl Command {
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }
+            | Command::MergeLocally { repo, .. }
             | Command::SaveToFolder { repo, .. }
             | Command::StartTestCard { repo, .. }
             | Command::RunSchedules { repo }

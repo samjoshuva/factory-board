@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { useMemo, useState } from "react";
 import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
@@ -65,7 +66,7 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
     >
       <Button
         variant="ghost"
-        aria-label={`Open #${card.id}: ${card.title}`}
+        aria-label={`Open ${cardRef(card.id)}: ${card.title}`}
         onClick={() => openCard(card.id)}
         className={cn(
           "h-auto w-full justify-start rounded-md p-2 text-left font-normal hover:bg-accent/50",

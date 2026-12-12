@@ -472,27 +472,32 @@ impl Engine {
     /// left Done reopens it. Called on every save, so every way of moving a card is covered. A
     /// move made by a pull already matches the issue and queues nothing.
     pub(crate) fn push_issue_states(&self, next: &mut BoardState) {
-        let writes: Vec<(CardId, IssueState)> = next
+        let changed: Vec<(CardId, IssueState, bool)> = next
             .cards
             .iter()
             .filter_map(|c| {
                 let before = self.state.cards.iter().find(|b| b.id == c.id)?;
-                if before.phase.is_done() == c.phase.is_done()
-                    || is_local(next, c)
-                    || next.test_cards.contains_key(&c.id)
+                if before.phase.is_done() == c.phase.is_done() || next.test_cards.contains_key(&c.id)
                 {
                     return None;
                 }
                 let want = if c.phase.is_done() { IssueState::Closed } else { IssueState::Open };
-                (next.github.issues.get(&c.id)?.state != want).then_some((c.id, want))
+                (next.github.issues.get(&c.id)?.state != want).then(|| (c.id, want, is_local(next, c)))
             })
             .collect();
-        if writes.is_empty() {
+        if changed.is_empty() {
             return;
         }
         let was_blocked: Vec<CardId> =
             next.cards.iter().map(|c| c.id).filter(|id| crate::plans::has_open_blocker(next, *id)).collect();
-        for (issue, state) in writes {
+        for (issue, state, local) in changed {
+            // A local card's state is only the board's: it unblocks, and nothing is sent.
+            if local {
+                if let Some(m) = next.github.issues.get_mut(&issue) {
+                    m.state = state;
+                }
+                continue;
+            }
             next.github.outbox.retain(|w| {
                 !matches!(w, Write::CloseIssue { issue: i } | Write::ReopenIssue { issue: i } if *i == issue)
             });
@@ -552,6 +557,25 @@ impl Engine {
             events.push(Event::CardMoved { card, from, to, by: Mover::Founder });
         }
         events
+    }
+}
+
+/// Nothing about a local card is ever sent: there is no issue to send it to.
+pub(crate) fn drop_local_writes(next: &mut BoardState) {
+    let crate::GithubSync { outbox, local_cards, .. } = &mut next.github;
+    let local = |id: &CardId| *id >= LOCAL_ID_BASE || local_cards.contains(id);
+    let queued = outbox.len();
+    outbox.retain(|w| match w {
+        Write::SetBody { issue, .. }
+        | Write::AddLabel { issue, .. }
+        | Write::RemoveLabel { issue, .. }
+        | Write::CloseIssue { issue }
+        | Write::ReopenIssue { issue } => !local(issue),
+        Write::AddSubIssue { parent, child } => !local(parent) && !local(child),
+        Write::AddBlockedBy { issue, blocker } => !local(issue) && !local(blocker),
+    });
+    if outbox.len() != queued {
+        next.github.sync_status.pending_writes = outbox.len();
     }
 }
 
@@ -671,6 +695,7 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.return_counts, old, new);
     rekey(&mut next.merge_approvals, old, new);
     rekey(&mut next.carries, old, new);
+    rekey(&mut next.github.issues, old, new);
     next.carries.values_mut().for_each(|v| v.iter_mut().for_each(swap));
     next.waiting_order.iter_mut().for_each(swap);
     next.ledger.iter_mut().filter(|l| l.card == old).for_each(|l| l.card = new);

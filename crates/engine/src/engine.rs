@@ -487,6 +487,7 @@ impl Engine {
             waiting_for: self.waiting_for(c),
             test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
             save_delivery: self.save_delivery_of(c),
+            local_merge: self.state.merges_locally(c),
             proof_files: self.phase_proof_files(c),
             versions: match (&self.state.project, self.state.runs.get(&card).and_then(|r| r.worktree.as_deref())) {
                 (Some(p), Some(folder)) if !p.git => self.ports.folders.versions(folder).unwrap_or_default(),
@@ -515,6 +516,7 @@ impl Engine {
         self.place_cards(&mut next);
         self.stamp_since(&mut next);
         self.push_issue_states(&mut next);
+        crate::sync::drop_local_writes(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
         Ok(())
@@ -1029,7 +1031,7 @@ impl Engine {
             Command::RunSchedules { repo } => self.run_schedules(next, &repo),
             Command::SetSchedulePaused { repo, workflow, paused } => self.set_schedule_paused(next, &repo, &workflow, paused),
             Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
-            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. } | Command::SaveToFolder { card, .. }
+            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. } | Command::MergeLocally { card, .. } | Command::SaveToFolder { card, .. }
                 if next.test_cards.contains_key(&card) =>
             {
                 self.skip_delivery(next, card)
@@ -1039,6 +1041,7 @@ impl Engine {
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
             Command::ApproveMergeGate { card } => self.approve_merge_gate(next, card),
             Command::MergePullRequest { card, repo } => self.merge_pull_request(next, card, &repo),
+            Command::MergeLocally { card, repo } => self.merge_locally(next, card, &repo),
             Command::UpdatePullRequest { card, repo } => self.update_pull_request(next, card, &repo),
             Command::RequestChanges { card, note } => self.request_changes(next, card, &note),
             Command::SetCardCaps { card, cost_cents, max_turns } => {
@@ -1322,6 +1325,15 @@ impl Engine {
     pub(crate) fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
         if next.test_cards.contains_key(&card) {
             return Err(EngineError::Invalid("a test Card has no GitHub issue: nothing it does is sent to GitHub".into()));
+        }
+        // A local card has no issue behind it: the board keeps its text and links itself.
+        if !next.github.issues.contains_key(&card)
+            && next.cards.iter().any(|c| c.id == card && crate::sync::is_local(next, c))
+        {
+            if !next.github.local_cards.contains(&card) {
+                next.github.local_cards.push(card);
+            }
+            next.github.issues.insert(card, IssueMirror::default());
         }
         next.github
             .issues

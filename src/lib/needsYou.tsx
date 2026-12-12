@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { useBoard } from "@/lib/board";
-import { onNeedsYou } from "@/lib/engine";
+import { cardRef, onNeedsYou } from "@/lib/engine";
 import { openCard } from "@/lib/route";
 
 /**
@@ -17,7 +17,7 @@ export function NeedsYouNotices() {
     () =>
       onNeedsYou((n) => {
         const title = titles.current(n.card)?.title;
-        toast(`#${n.card} needs you`, {
+        toast(`${cardRef(n.card)} needs you`, {
           description: title ? `${title}. ${n.reason}` : n.reason,
           action: { label: "Open", onClick: () => openCard(n.card) },
         });

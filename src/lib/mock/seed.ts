@@ -776,6 +776,10 @@ export function pageOf(r: Rec): CardPage {
     approval_question: null,
     waiting_for: null,
     test_workflow: r.testWorkflow ?? null,
+    // `?demo=local`: no GitHub repo, so a Ticket in Review is merged here.
+    local_merge:
+      new URLSearchParams(globalThis.location?.search).get("demo") === "local" &&
+      r.card.kind === "ticket" && r.card.phase === "Review" && !r.pr,
     save_delivery: r.savesToFolder && r.card.phase === "Review" ? { phase: "Save", folder: r.saveFolder ?? null } : null,
     proof_files: r.proofFiles ?? [],
     versions: [...(r.versions ?? [])].reverse(),

@@ -349,6 +349,7 @@ struct FakeWorktreeState {
     diff: Option<String>,
     merge_conflict: Option<String>,
     merged: Vec<(String, String)>,
+    base_merges: Vec<String>,
     checkouts: Vec<String>,
     checkouts_made: usize,
 }
@@ -471,6 +472,10 @@ impl FakeWorktrees {
     /// Make merging this branch fail as a conflict would.
     pub fn conflict_on(&self, branch: &str) {
         self.inner.lock().unwrap().merge_conflict = Some(branch.into());
+    }
+    /// Merges into a local base branch, as `<branch> into <base> (<method>)`.
+    pub fn base_merges(&self) -> Vec<String> {
+        self.inner.lock().unwrap().base_merges.clone()
     }
     /// Branches merged into worktrees, as (worktree, branch).
     pub fn merged(&self) -> Vec<(String, String)> {
@@ -616,6 +621,22 @@ impl Worktrees for FakeWorktrees {
             return Err(EngineError::Invalid(format!("{branch} conflicts with this branch, so nothing was merged")));
         }
         s.merged.push((worktree.into(), branch.into()));
+        Ok(())
+    }
+    fn merge_into_base(
+        &self,
+        _repo: &str,
+        base: &str,
+        branches: &[(String, String)],
+        method: crate::config::MergeMethod,
+    ) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if let Some((b, _)) = branches.iter().find(|(b, _)| s.merge_conflict.as_deref() == Some(b.as_str())) {
+            return Err(EngineError::Invalid(format!("{b} conflicts with {base}.")));
+        }
+        for (b, _) in branches {
+            s.base_merges.push(format!("{b} into {base} ({})", method.as_str()));
+        }
         Ok(())
     }
     fn checkout_base(&self, _repo: &str, base: &str) -> Result<String, EngineError> {

@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AGE_TEXT, ageOf } from "@/lib/age";
 import { cn } from "@/lib/utils";
-import { LOCAL_ID_BASE, type CardKind, type Status } from "@/lib/engine";
+import { cardRef, type CardKind, type Status } from "@/lib/engine";
 
 export const KIND_META: Record<CardKind, { label: string; icon: LucideIcon }> = {
   idea: { label: "Idea", icon: Lightbulb },
@@ -34,11 +34,7 @@ export const STATUS_META: Record<Status, { label: string; icon: LucideIcon; dot:
   later: { label: "Later", icon: Clock, dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
-/** `#12` for an issue, `L-3` for a card that exists only on this board, `new` before it has an id. */
-export function cardRef(id: number): string {
-  if (id < 0) return "new";
-  return id >= LOCAL_ID_BASE ? `L-${id - LOCAL_ID_BASE}` : `#${id}`;
-}
+export { cardRef };
 
 /** The card number as a first-class identifier. */
 export function CardNumber({ id, className }: { id: number; className?: string }) {

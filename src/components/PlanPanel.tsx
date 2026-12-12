@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Check, ClipboardList, Hand, RotateCcw } from "lucide-react";
@@ -127,7 +128,7 @@ export function PlanPanel({ page }: { page: Page }) {
               <p className="text-sm">
                 {others.length === 0
                   ? "Gets its own pull request."
-                  : `Shares one pull request with ${others.map((id) => `#${id}`).join(", ")}.`}
+                  : `Shares one pull request with ${others.map(cardRef).join(", ")}.`}
               </p>
             </div>
           </div>

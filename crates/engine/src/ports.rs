@@ -210,6 +210,15 @@ pub trait Worktrees: Send + Sync {
     /// Merge another card's branch into this worktree's branch (a grouped pull request). On a
     /// conflict nothing changes and the error says so.
     fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
+    /// Merge each `(branch, commit message)` into the local `base_branch` of `repo` by `method`,
+    /// all or nothing: on a conflict, or a base that cannot move, nothing changes. Never pushes.
+    fn merge_into_base(
+        &self,
+        repo: &str,
+        base_branch: &str,
+        branches: &[(String, String)],
+        method: crate::config::MergeMethod,
+    ) -> Result<(), EngineError>;
     /// A throwaway checkout of `base_branch` outside the repo, for a run that only reads.
     /// Returns its folder; remove it with [`Worktrees::remove_checkout`].
     fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError>;

@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { Fragment, useMemo, useState } from "react";
 import { Hammer, Plug, Sparkles } from "lucide-react";
@@ -143,7 +144,7 @@ export function MorningReview() {
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
             <OrchestratorPanel />
-            <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card #${id}`} />
+            <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card ${cardRef(id)}`} />
             {BANDS.map((band) => {
               const cards = review[band.key];
               if (cards.length === 0) {

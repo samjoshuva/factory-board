@@ -403,6 +403,10 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
                     merged += 1;
                     lines.push("pull request merged".into());
                 }
+                TimelineKind::MergedLocally => {
+                    merged += 1;
+                    lines.push("merged into the base branch".into());
+                }
                 TimelineKind::PullRequestUpdated if card.kind == CardKind::Review => {
                     reworks += 1;
                     lines.push("pull request edited after a rework".into());
@@ -1227,7 +1231,7 @@ fn remeasure(next: &mut BoardState, now: u64) -> (Vec<Remeasured>, Vec<(Proposal
         let since = next
             .timelines
             .get(&change)
-            .and_then(|t| t.iter().rev().find(|e| e.kind == TimelineKind::PullRequestMerged))
+            .and_then(|t| t.iter().rev().find(|e| matches!(e.kind, TimelineKind::PullRequestMerged | TimelineKind::MergedLocally)))
             .map(|e| e.at)
             .unwrap_or(p.decided_at.unwrap_or(now));
         if now <= since {

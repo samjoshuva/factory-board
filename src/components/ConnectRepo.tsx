@@ -189,9 +189,9 @@ export function ConnectRepo() {
 
         {showPicker && !selected && (
           <ConnectFolder
-            onConnected={(path) => {
+            onConnected={(path, git) => {
               setChanging(false);
-              setDone(`${repoName(path)} is connected as a folder with no Git.`);
+              setDone(`${repoName(path)} is connected as a folder ${git ? "with Git" : "with no Git"}.`);
             }}
           />
         )}

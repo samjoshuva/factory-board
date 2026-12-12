@@ -62,7 +62,7 @@ export interface Question {
 
 export type Mover = "founder" | "agent";
 
-type EngineEvent = { type: string; reason?: string; card?: { id: number } };
+type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean };
 
 /** The engine answers a refused move with an event, not an error: say why in plain words. */
 function refusal(events: EngineEvent[]): void {
@@ -475,6 +475,7 @@ export type TimelineKind =
   | { type: "pull_request_warning" }
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
+  | { type: "merged_locally" }
   | { type: "delivery_skipped" }
   | { type: "saved_to_folder" }
   | { type: "save_held" }
@@ -813,6 +814,8 @@ export interface CardPage {
   waiting_for: WaitingFor | null;
   /** Set while the card waits for a person to deliver it by saving to a folder. */
   save_delivery: SaveDelivery | null;
+  /** The card waits for the founder to merge it into the local base branch (no GitHub repo). */
+  local_merge: boolean;
 }
 
 /** One kept version of a Card's folder (a project without Git). */
@@ -942,6 +945,9 @@ const tauriEngine = {
    */
   mergePullRequest: (card: number, repo: string) =>
     invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
+  /** Merge into the local base branch (founder's click only, with no repo connected). */
+  mergeLocally: (card: number, repo: string) =>
+    invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_locally", card, repo } }),
   /**
    * Deliver by saving the card's files to a folder (a person's click only). `folder` null uses the
    * one chosen before. A `save_needs_yes` event lists files that would be replaced: nothing was
@@ -1085,7 +1091,11 @@ const tauriEngine = {
   captureIdea: (title: string) => invoke<EngineEvent[]>("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
   /** Connect any folder as the Project, Git or not. Without Git each card works in its own folder beside it (`<folder>-cards/card-<n>`). */
-  connectFolder: (folder: string) => invoke("dispatch", { command: { type: "connect_folder", folder } }),
+  /** Resolves to whether the folder is a Git repository. */
+  connectFolder: (folder: string) =>
+    invoke<EngineEvent[]>("dispatch", { command: { type: "connect_folder", folder } }).then((events) =>
+      events.some((e) => e.type === "folder_connected" && e.git === true),
+    ),
   /** Read-only look at a local folder: its GitHub remote and whether it has a valid project file. */
   inspectRepo: (folder: string) => invoke<RepoInspection>("inspect_repo", { folder }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),
@@ -1305,6 +1315,12 @@ export const githubAuth = {
 
 /** Cards at or above this id are local only (captured before a repo was connected). The UI shows `L-n`. */
 export const LOCAL_ID_BASE = 1_000_000_000_000;
+
+/** `#12` for an issue, `L-3` for a card that exists only on this board, `new` before it has an id. */
+export function cardRef(id: number): string {
+  if (id < 0) return "new";
+  return id >= LOCAL_ID_BASE ? `L-${id - LOCAL_ID_BASE}` : `#${id}`;
+}
 
 export type SyncResult = "unchanged" | { imported: number } | { error: string };
 
