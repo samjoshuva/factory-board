@@ -87,6 +87,7 @@ fn reviewed(fakes: &Fakes, tickets: Vec<(Card, String, Plan)>) -> Engine {
             state.plans.insert(card.id, plan.clone());
         }
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.register_proof_runner(Arc::new(UiShots));
     for (card, _, _) in &tickets {

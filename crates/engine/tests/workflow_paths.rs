@@ -153,7 +153,7 @@ fn a_path_into_delivery_that_gets_round_the_checks_is_refused() {
     assert!(out.contains("without the checks"), "{out}");
     // A Workflow with no checks phase has nothing to get round.
     let no_checks = DEFAULT_WORKFLOW
-        .replace("[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\non_fail = { back_to = \"Building\" }\n\n", "")
+        .replace("[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n", "")
         .replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Review\" }]");
     assert!(not_runnable(&parse(&no_checks).unwrap()).is_empty());
 }
@@ -226,6 +226,7 @@ fn card_in(phase: &str, waiting: bool, text: &str) -> (Fakes, Engine) {
         created_at: 0,
     });
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 3));
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     (fakes, engine)
@@ -522,6 +523,7 @@ fn an_agent_does_not_finish_a_card_past_a_pull_request_still_open() {
 fn closed_during_a_resumed_run(fakes: &Fakes, mut engine: Engine) -> Engine {
     engine.prepare_run(7, "/repo", None, true).unwrap();
     drop(engine);
+    fakes.agent.reviewer_finds_nothing();
     Engine::new(fakes.ports(200)).unwrap()
 }
 
@@ -567,7 +569,7 @@ fn an_override_after_a_run_cut_off_by_a_restart_does_not_count_as_the_checks_pas
 /// The built-in Workflow before anyone added checks to it.
 fn without_checks() -> String {
     DEFAULT_WORKFLOW.replace(
-        "[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\non_fail = { back_to = \"Building\" }\n\n",
+        "[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n",
         "",
     )
 }

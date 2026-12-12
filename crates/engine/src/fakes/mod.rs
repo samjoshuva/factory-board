@@ -147,9 +147,16 @@ pub struct FakeAgentRunner {
     statuses: Mutex<BTreeMap<String, AgentStatus>>,
     replies: Mutex<Vec<ToolReply>>,
     blind: Mutex<bool>,
+    lenient_reviewer: Mutex<bool>,
 }
 
 impl FakeAgentRunner {
+    /// Answer every review that has no scripted answer next in line with "nothing found", at no
+    /// cost and without using up a scripted run. For scenarios about something else than the
+    /// reviewer, which the shipped Workflow switches on. Without it, silence is no verdict.
+    pub fn reviewer_finds_nothing(&self) {
+        *self.lenient_reviewer.lock().unwrap() = true;
+    }
     /// Make the agent unable to open images, as an agent whose read tool takes text only.
     pub fn cannot_read_images(&self) {
         *self.blind.lock().unwrap() = true;
@@ -218,7 +225,12 @@ impl AgentRunner for FakeAgentRunner {
         self.requests.lock().unwrap().push(request.clone());
         let script = {
             let mut s = self.scripted.lock().unwrap();
-            if s.is_empty() {
+            let unscripted_review = *self.lenient_reviewer.lock().unwrap()
+                && request.prompt.starts_with("Review the change made for card #")
+                && !s.first().is_some_and(|r| r.messages.iter().any(|m| matches!(m, AgentMessage::Review(_))));
+            if unscripted_review {
+                ScriptedRun::reviewing(crate::ReviewResult::Pass, &[], 0.0)
+            } else if s.is_empty() {
                 ScriptedRun { messages: vec![], outcome: RunOutcome::Completed, attempts: vec![] }
             } else {
                 s.remove(0)

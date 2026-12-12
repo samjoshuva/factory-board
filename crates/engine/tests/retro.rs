@@ -100,6 +100,7 @@ fn seeded(fakes: &Fakes) {
 }
 
 fn engine_at(fakes: &Fakes, now: u64) -> Engine {
+    fakes.agent.reviewer_finds_nothing();
     Engine::new(fakes.ports(now)).unwrap()
 }
 

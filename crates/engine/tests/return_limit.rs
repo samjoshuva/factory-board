@@ -52,6 +52,7 @@ fn board(workflow: &str) -> (Fakes, Engine) {
         );
         state.waiting_order.push(7);
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
     (fakes, engine)
