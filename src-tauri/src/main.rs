@@ -7,5 +7,9 @@ fn main() {
     if let Some(code) = factory_board_lib::gate_hook::maybe_run_as_hook(&args) {
         std::process::exit(code);
     }
+    // Or as the board's tool server, forwarding an agent's calls to the running app.
+    if let Some(code) = factory_board_lib::board_mcp::maybe_run_as_server(&args) {
+        std::process::exit(code);
+    }
     factory_board_lib::run()
 }

@@ -1,8 +1,6 @@
 import type {
   Activity,
-  AutopilotAction,
-  AutopilotHeld,
-  AutopilotStatus,
+  Question,
   Card,
   CardPage,
   ConfigDraft,
@@ -19,6 +17,7 @@ import type {
   PhaseSummary,
   PhaseCommands,
   SecretStatus,
+  Skill,
   WorkflowOutline,
   WorkflowImportPreview,
   WorkflowTemplate,
@@ -36,6 +35,7 @@ import type {
   TimelineKind,
   RunSummary,
 } from "../engine";
+import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
@@ -108,6 +108,68 @@ export function createMock() {
 
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
+
+  // --- Skills: folders with a SKILL.md, kept in the Project ---
+  const skillFiles = new Map<string, { content: string; files: string[] }>(
+    empty
+      ? []
+      : [
+          [
+            "review-diff",
+            {
+              content:
+                "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\n# Review a diff\n\nRead the **acceptance criteria** first, then the diff.\n\n## What to check\n\n- Every criterion has a test that fails without the change\n- No file outside the card's scope is touched\n- Names match `GLOSSARY.md`\n\n## Output\n\n1. A verdict: ship or rework\n2. One line per problem, with the file and the line\n\n```\nverdict: rework\nsrc/lib/age.ts:12 rounds down, the criterion says up\n```\n",
+              files: ["checklist.md"],
+            },
+          ],
+          [
+            "write-article",
+            {
+              content:
+                "---\nname: write-article\ndescription: Write a search-friendly article from a brief\n---\n\n# Write an article\n\nStart from the brief. Keep paragraphs short.\n\n- One idea per paragraph\n- Plain words\n",
+              files: [],
+            },
+          ],
+          ["legacy-notes", { content: "---\nname: legacy-notes\n---\n\nOld notes copied in by hand.\n", files: [] }],
+        ],
+  );
+  const skillName = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+  const frontMatter = (text: string) => {
+    const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text.replace(/^\uFEFF/, ""));
+    const get = (k: string) => m?.[1].split("\n").map((l) => /^(\w+):\s*(.*)$/.exec(l.trim())).find((x) => x?.[1] === k)?.[2].replace(/^["']|["']$/g, "").trim() ?? "";
+    return { name: get("name"), description: get("description"), body: m ? m[2] : text };
+  };
+  /** The same checks the engine makes: a missing name or description, empty content, credential-like text. The message never repeats the text. */
+  const skillProblems = (text: string): string[] => {
+    const f = frontMatter(text);
+    const out: string[] = [];
+    if (!f.name) out.push("it has no name. Fix: add name: to the front matter at the top of SKILL.md.");
+    if (!f.description) out.push("it has no description. Fix: add description: to the front matter, saying when to use it.");
+    if (!f.body.trim()) out.push("its content is empty. Fix: write the instructions below the front matter.");
+    const secret = /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)/;
+    const at = text.split("\n").findIndex((l) => secret.test(l));
+    if (at >= 0)
+      out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a skill.`);
+    return out;
+  };
+  /** `workflow / phase` for each phase of the default file naming `skill = "..."`. */
+  const skillUsers = (name: string): string[] => {
+    const users: string[] = [];
+    let wf = "";
+    let phase = "";
+    for (const raw of (workflowFile ?? "").split("\n")) {
+      const line = raw.trim();
+      const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
+      if (head) {
+        wf = head[1];
+        phase = "";
+      }
+      const kv = /^(\w+)\s*=\s*"(.*)"$/.exec(line);
+      if (kv?.[1] === "name") phase = kv[2];
+      if (kv?.[1] === "skill" && kv[2].replace(/^\//, "") === name) users.push(`${wf} / ${phase}`);
+    }
+    return users;
+  };
 
   /** The default Workflow's phases (name and step) read from its text, the way the engine reads the file. */
   const workflowPhases = (): { name: string; step: StepType }[] => {
@@ -512,9 +574,8 @@ export function createMock() {
         { card: 20, at: ago(0, 4), kind: "build", cost: 0.31, turns: 12, secs: 800 },
       ];
 
-  // Autopilot: a project switch plus the actions it took; the simulated tick lives further down.
-  const ap = { enabled: false, repo: null as string | null, lastTickAt: null as number | null, did: [] as AutopilotAction[] };
-  const statusListeners = new Set<(s: AutopilotStatus) => void>();
+  // The Orchestrator's switch drives the simulated board; its tick lives further down.
+  const ap = { enabled: false };
   const needsListeners = new Set<(n: NeedsYou) => void>();
 
   /** Files the demo "saved", by destination folder, so a second save to the same place asks first. */
@@ -600,17 +661,19 @@ export function createMock() {
   setInterval(() => {
     for (const r of recs.values()) {
       if (r.card.status !== "running" || ph(r.card) !== "building") continue;
-      // While autopilot drives the board its own tick reports progress.
+      // While the Orchestrator drives the board its own tick reports progress.
       if (ap.enabled) continue;
       log(r, { type: "run_progress" }, progress[tick % progress.length]);
     }
     tick += 1;
   }, 7000);
 
-  /** A docs card sitting in the person's task phase: the agent and Autopilot never move it on. */
+  /** A docs card sitting in the person's task phase: the agent and the Orchestrator never move it on. */
   const taskOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Legal check" ? { phase: c.phase, instructions: "Ask legal to read the terms and reply on the card." } : null);
   /** A docs card in the wait phase: it waits for a file or a person, and no run starts. */
   const waitOf = (c: Card) => (docsCards.has(c.id) && c.phase === "Bank statement" ? { phase: c.phase, description: WAIT_WORDS, file: "statement.pdf" } : null);
+  /** Questions the demo Orchestrator asked; a Worker's go to the Orchestrator, which answers them itself. */
+  const questions: Question[] = [];
   const sinceMap = (list: Card[]) => Object.fromEntries(list.map((c) => [c.id, sinceOf(get(c.id))]));
   const review = (): MorningReview => {
     // Specs are rollups, not cards on the board.
@@ -628,77 +691,22 @@ export function createMock() {
     ready.forEach((c) => taken.add(c.id));
     const in_review = pick((c) => ph(c) === "review" && c.status === "idle");
     const running = pick((c) => c.status === "running");
-    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review });
+    return clone({ since: sinceMap(all), needs_you, failed, inbox_ideas, ready, running, in_review, questions: questions.filter((q) => q.answer === null) });
   };
 
   const unprovedOf = (r: Rec) => r.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
 
-  // --- Autopilot (simulated) ---
+  // --- The Orchestrator (simulated) ---
   const buildTicks = new Map<number, number>();
   const progressNow = (r: Rec) => progress[(buildTicks.get(r.card.id) ?? 0) % progress.length];
   const notice = (r: Rec, reason: string) => needsListeners.forEach((l) => l({ card: r.card.id, reason }));
-  const did = (r: Rec, action: string, text: string) => {
-    log(r, { type: "autopilot" }, text);
-    ap.did.push({ at: nowSec(), card: r.card.id, action, text });
-    if (ap.did.length > 20) ap.did.shift();
-  };
+  /** What the Orchestrator decided on a card, on that card's timeline. */
+  const did = (r: Rec, text: string) => log(r, { type: "decision" }, text);
 
   const activeSlots = () => cards().filter((c) => c.status === "running" && (ph(c) === "building" || ph(c) === "proving")).length;
 
-  const whyWaiting = (r: Rec): string => {
-    if (r.pending) return `Blocked at a gate: ${r.pending.action}. Your decision resumes the run.`;
-    if (r.card.status === "failed") {
-      const last = [...r.timeline].reverse().find((e) => e.kind.type !== "autopilot");
-      return last ? last.text : "A run failed.";
-    }
-    if (r.plan?.state === "proposed") return "Its plan waits for your approval.";
-    if (ph(r.card) === "proving") {
-      const open = unprovedOf(r);
-      return open.length > 0
-        ? `Ready to send to review, but criteria ${open.map((c) => c.number).join(", ")} are not proved.`
-        : "Ready to send to review.";
-    }
-    return "It needs a decision from you.";
-  };
-
-  const heldReason = (r: Rec): string | null => {
-    const { card } = r;
-    if (card.status === "needs_you" || card.status === "failed" || card.status === "running") return null;
-    if (card.kind === "idea") return "An idea: you promote it to a ticket first.";
-    if (card.phase === "ready") return `Waiting for a free slot (${CONCURRENCY} at a time).`;
-    if (card.phase === "review" && r.pr) return `Pull request #${r.pr.number} is open. Merging is yours.`;
-    if (card.phase === "review") return "Waiting for you to send it to a pull request.";
-    return null;
-  };
-
-  const apStatus = (): AutopilotStatus => {
-    const all = [...recs.values()];
-    const waiting_on_you: AutopilotHeld[] = all
-      .filter((r) => r.card.status === "needs_you" || r.card.status === "failed")
-      .map((r) => ({ card: r.card.id, title: r.card.title, reason: whyWaiting(r) }));
-    const held: AutopilotHeld[] = ap.enabled
-      ? all.flatMap((r) => {
-          const reason = heldReason(r);
-          return reason && r.card.kind !== "spec" && r.card.kind !== "retro" ? [{ card: r.card.id, title: r.card.title, reason }] : [];
-        })
-      : [];
-    return clone({
-      enabled: ap.enabled,
-      from_config: false,
-      repo: ap.repo,
-      last_tick_at: ap.lastTickAt,
-      did: ap.did,
-      waiting_on_you,
-      held,
-    });
-  };
-  const pushStatus = () => {
-    const s = apStatus();
-    statusListeners.forEach((l) => l(s));
-  };
-
-  /** One pass: each card gets at most one step, and nothing ever passes a founder gate. */
-  const autopilotTick = () => {
+  /** One turn: each card gets at most one step, and nothing ever passes a founder gate. */
+  const orchestratorTick = () => {
     if (!ap.enabled) return;
     const touched = new Set<number>();
     const all = [...recs.values()];
@@ -718,7 +726,7 @@ export function createMock() {
       });
       r.card.status = "needs_you";
       log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
-      did(r, "proving_passed", "Autopilot stopped here: Proving passed, ready to send to review. Sending it is yours.");
+      did(r, "Proving passed and the project file does not let the Orchestrator open the pull request: ready to send to review. Sending it is yours.");
       notice(r, "Ready to send to review.");
       touched.add(r.card.id);
     }
@@ -737,7 +745,7 @@ export function createMock() {
       log(r, { type: "run_ended" }, "The build finished cleanly.");
       place(r, "proving", "idle");
       log(r, { type: "moved", from: nm("building"), to: nm("proving"), by: "agent" }, `Moved from ${nm("building")} to ${nm("proving")} by the agent.`);
-      did(r, "moved_to_proving", "Autopilot moved this to Proving because the build finished cleanly.");
+      did(r, "The Orchestrator moved this to Proving because the build finished cleanly.");
       touched.add(r.card.id);
     }
 
@@ -746,7 +754,7 @@ export function createMock() {
       if (activeSlots() >= CONCURRENCY) break;
       r.card.status = "running";
       log(r, { type: "proving_started" }, "Proving started: running the Checks.");
-      did(r, "proving_started", "Autopilot ran Proving on the finished build.");
+      did(r, "The Orchestrator ran Proving on the finished build.");
       touched.add(r.card.id);
     }
 
@@ -760,7 +768,7 @@ export function createMock() {
       buildTicks.set(id, 0);
       log(r, { type: "run_started" }, `Building started in worktree card-${id}.`);
       log(r, { type: "run_progress" }, "Reading the plan and the affected files.");
-      did(r, "build_started", "Autopilot started the build.");
+      did(r, "The Orchestrator started a Worker on this card.");
       touched.add(id);
     }
 
@@ -776,12 +784,10 @@ export function createMock() {
       };
       r.card.status = "needs_you";
       log(r, { type: "plan_drafted" }, "The planning agent drafted a plan.");
-      did(r, "plan_drafted", "Autopilot drafted a plan. Approving it is yours.");
+      did(r, "The Orchestrator drafted a plan. Approving it is yours.");
       notice(r, "A plan is ready for your approval.");
     }
 
-    ap.lastTickAt = nowSec();
-    pushStatus();
   };
 
   let apTimer: ReturnType<typeof setInterval> | null = null;
@@ -872,7 +878,7 @@ export function createMock() {
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
       r.card.status = "running";
-      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null };
+      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null };
       r.run = run;
       log(r, { type: "run_started" }, resume ? "Resumed from the stored session." : "Started a fresh run.");
       setTimeout(() => {
@@ -1216,11 +1222,14 @@ export function createMock() {
     cardPage: async (card) => {
       const r = get(card);
       const page: CardPage = pageOf(r);
-      page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null } : null);
+      page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null } : null);
       page.task = taskOf(r.card);
       page.moves = movesOf(r);
       page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
+      page.questions = questions.filter((q) => q.card === card);
+      page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null);
+      page.questions_earlier = page.questions.filter((q) => !page.questions_for_founder.includes(q) && !(q.from === "worker" && q.passed && q.answer === null));
       return delay(clone(page), 110);
     },
     stopRun: async (card) => {
@@ -1228,12 +1237,12 @@ export function createMock() {
       if (r.card.status !== "running") return delay(false);
       const reason = "Stopped. Resume to continue from where it left off.";
       r.card.status = "idle";
-      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason };
+      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason, brief: null };
       log(r, { type: "run_ended" }, `Run ended (Stopped): ${reason}`);
       return delay(true);
     },
     teardownRun: async (card) => {
-      get(card).run = { state: "torn_down", resumable: false, has_worktree: false, discardable: false, reason: null };
+      get(card).run = { state: "torn_down", resumable: false, has_worktree: false, discardable: false, reason: null, brief: null };
       return delay(undefined);
     },
     decideGate: async (card, _repo, decision: GateDecision) => {
@@ -1251,6 +1260,17 @@ export function createMock() {
     },
     addComment: async (card, text) => {
       log(get(card), { type: "comment" }, text, false);
+      orchestrator.hear();
+      return delay(undefined);
+    },
+    answerQuestion: async (question, text) => {
+      const q = questions.find((x) => x.id === question && x.answer === null);
+      if (!q) throw new Error(`Question #${question} is not waiting for an answer. Fix: reload the board.`);
+      if (!text.trim()) throw new Error("An answer is empty. Fix: write the answer first.");
+      q.answer = text.trim();
+      q.answered_at = nowSec();
+      log(get(q.card), { type: "question_answered", id: q.id }, `The founder answered: ${q.answer}`);
+      orchestrator.hear();
       return delay(undefined);
     },
     overrideChecklist: async (card, run, item, note) => {
@@ -1430,6 +1450,42 @@ export function createMock() {
       workflowFile = `${(workflowFile ?? defaultWorkflowFull()).trimEnd()}\n\n${body.trim()}\n`;
       return delay([{ type: "workflow_imported", repo: _repo, workflow: target }], 60);
     },
+    skills: async () =>
+      delay(
+        [...skillFiles.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, v]): Skill => ({
+            name,
+            description: frontMatter(v.content).description,
+            content: v.content,
+            files: v.files,
+            problems: skillProblems(v.content),
+            used_by: skillUsers(name),
+          })),
+        70,
+      ),
+    saveSkill: async (_repo, name, text, previous) => {
+      if (!skillName.test(name))
+        throw new Error(`"${name}" is not a usable skill name. Fix: use lowercase letters, digits, - and _ (up to 64), for example "write-article".`);
+      const current = skillFiles.get(name);
+      if (previous === null && current)
+        throw new Error(`a skill named "${name}" already exists in this project. Fix: choose another name, or edit that one; nothing was changed.`);
+      if (previous !== null && current?.content !== previous)
+        throw new Error(`the skill "${name}" changed on disk since you opened it. Fix: reload it, then make your edit again.`);
+      const refused = skillProblems(text).filter((p) => p.includes("credential") || p.includes("empty"));
+      if (refused.length) throw new Error(`the skill "${name}" was not saved: ${refused.join(" ")}`);
+      skillFiles.set(name, { content: text, files: current?.files ?? [] });
+      return delay([{ type: "skill_saved", repo: _repo, name }], 60);
+    },
+    deleteSkill: async (_repo, name, evenIfUsed) => {
+      if (!skillFiles.has(name)) throw new Error(`this project has no skill "${name}". Fix: reload the Skills page.`);
+      const users = skillUsers(name);
+      if (users.length && !evenIfUsed)
+        throw new Error(`the skill "${name}" is used by ${users.join(", ")}. Fix: change those phases first, or delete it anyway; nothing was changed.`);
+      skillFiles.delete(name);
+      return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
+    },
+    openSkillFolder: async () => delay(undefined, 40),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
       // A card that has started keeps the version it started with: it holds its old phase name and
@@ -1765,31 +1821,65 @@ export function createMock() {
   };
   const repos = createRepos(flag, () => authVia !== "signed_out");
 
+  const orchestrator = createOrchestrator(() => {
+    const r = [...recs.values()].find((c) => c.card.phase === "Inbox" && c.card.kind === "ticket") ?? [...recs.values()][0];
+    if (r) log(r, { type: "decision" }, "The Orchestrator would: draft a plan for this Ticket. Why: it has criteria and nothing blocks it.");
+    // Once, it cannot decide and asks you on the card; the other cards carry on.
+    const ticket = [...recs.values()].find((c) => c.card.kind === "ticket" && c.card.phase !== "Done");
+    if (ticket && questions.length === 0) {
+      const text = "Should this include archived cards, or only open ones?";
+      questions.push({ id: 1, card: ticket.card.id, from: "orchestrator", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
+      log(ticket, { type: "question_asked", id: 1 }, `The Orchestrator asked the founder: ${text}`);
+    }
+  }, () =>
+    [...recs.values()]
+      .filter((r) => r.card.kind !== "spec" && (r.card.status === "failed" || r.card.status === "needs_you"))
+      .map((r) => {
+        const last = [...r.timeline].reverse()[0]?.text ?? "See its timeline.";
+        return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
+      }));
+
+  // The browser the demo "downloads": two seconds, then installed.
+  let browserInfo = { installed: false, version: null as string | null, path: null as string | null, installing: false, error: null as string | null };
+  const browserListeners = new Set<(s: typeof browserInfo) => void>();
+  const browser = {
+    status: async () => delay({ ...browserInfo }, 10),
+    install: async () => {
+      if (!browserInfo.installing) {
+        browserInfo = { ...browserInfo, installing: true, error: null };
+        setTimeout(() => {
+          browserInfo = { installed: true, version: "131.0.6778.85", path: "~/Library/Application Support/factory-board/browser/131.0.6778.85/chrome", installing: false, error: null };
+          browserListeners.forEach((f) => f({ ...browserInfo }));
+        }, 2000);
+      }
+      return { ...browserInfo };
+    },
+    onStatus: (cb: (s: typeof browserInfo) => void) => {
+      browserListeners.add(cb);
+      return () => void browserListeners.delete(cb);
+    },
+  };
+
   return {
     engine,
+    browser,
     sync,
     githubAuth,
     repos,
-    autopilot: {
-      set: async (repo: string, enabled: boolean): Promise<AutopilotStatus> => {
-        if (enabled && !repo.trim()) throw new Error("Connect a repo first: autopilot needs its factory.toml.");
+    orchestrator: {
+      ...orchestrator,
+      // The switch also drives the simulated board: turns come every few seconds while it is on.
+      set: (repo: string, enabled: boolean) => {
         stopTimers();
         ap.enabled = enabled;
-        if (repo.trim()) ap.repo = repo.trim();
         if (enabled) {
-          apKick = setTimeout(autopilotTick, 1200);
-          apTimer = setInterval(autopilotTick, 8000);
+          apKick = setTimeout(orchestratorTick, 1200);
+          apTimer = setInterval(orchestratorTick, 8000);
         }
-        pushStatus();
-        return delay(apStatus(), 60);
+        return orchestrator.set(repo, enabled);
       },
-      status: async () => (broken ? fail() : delay(apStatus(), 40)),
     },
     activity: async () => (broken ? fail() : delay(activityNow(), 80)),
-    onStatus: (cb: (s: AutopilotStatus) => void) => {
-      statusListeners.add(cb);
-      return () => void statusListeners.delete(cb);
-    },
     onNeedsYou: (cb: (n: NeedsYou) => void) => {
       needsListeners.add(cb);
       return () => void needsListeners.delete(cb);

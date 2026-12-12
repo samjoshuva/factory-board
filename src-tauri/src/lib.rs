@@ -1,7 +1,8 @@
 //! Thin Tauri shell. It owns no behaviour: it holds one `Engine`, plugs the real adapters into
-//! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, `autopilot`).
+//! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, the Orchestrator's wakes).
 
-mod autopilot;
+pub mod board_mcp;
+mod browser;
 mod claude_runner;
 mod clone;
 mod commands;
@@ -15,6 +16,7 @@ mod jobs;
 mod keychain;
 mod local_repos;
 mod oauth_http;
+mod orchestrator;
 mod proof_folder;
 mod repo_files;
 mod schedules;
@@ -81,6 +83,10 @@ pub fn run() {
             let runner = Arc::new(ClaudeRunner::default());
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
+            // Downloaded once into the app data folder; Settings shows and installs it.
+            let chrome = Arc::new(browser::ChromeBrowser::new(&dir));
+            ports.browser = chrome.clone();
+            app.manage(chrome);
             ports.folders = Arc::new(card_folders::FsCardFolders);
             // Proof lives in the app data folder, never in a project repo.
             ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
@@ -99,9 +105,9 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(60));
                 run_sync_pass(&handle);
             });
-            // Autopilot loop: every 30 seconds, if it is on for the connected project, one pass
-            // (the first a few seconds after start). Cards the engine has newly put in Needs you or
-            // Failed (a crash recovery, for one) are announced first.
+            // Every 30 seconds (the first a few seconds after start): announce Cards the engine has
+            // newly put in Needs you or Failed (a crash recovery, for one), then wake the
+            // Orchestrator if something it should hear about is waiting.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(3));
@@ -110,7 +116,8 @@ pub fn run() {
                     for e in &notices {
                         publish(&handle, e);
                     }
-                    autopilot::run_pass(&handle);
+                    // Wakes the app kept from before it closed, or that a turn left behind.
+                    orchestrator::wake_if_wanted(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
             });
@@ -149,6 +156,8 @@ pub fn run() {
             commands::project::workflow_templates,
             commands::project::add_workflow_from_template,
             commands::project::command_approvals,
+            commands::project::skills,
+            commands::project::open_skill_folder,
             commands::project::secrets,
             commands::project::export_workflow,
             commands::project::preview_workflow_import,
@@ -166,6 +175,8 @@ pub fn run() {
             commands::github::github_login_cancel,
             commands::github::github_sign_out,
             commands::github::set_github_client_id,
+            commands::browser::browser_status,
+            commands::browser::install_browser,
             commands::runs::start_run,
             commands::runs::plan_card,
             commands::runs::run_retro,
@@ -175,8 +186,10 @@ pub fn run() {
             commands::runs::decide_gate,
             commands::runs::stop_run,
             commands::runs::teardown_run,
-            autopilot::set_autopilot,
-            autopilot::autopilot_status,
+            orchestrator::set_orchestrator,
+            orchestrator::wake_orchestrator,
+            orchestrator::orchestrator_status,
+            orchestrator::orchestrator_agents,
             sync::sync_status,
             sync::sync_now,
             sync::repo_labels,

@@ -24,7 +24,7 @@ use crate::runs::{card_env, command_env, database_name, expand};
 use crate::placement::Stage;
 use crate::{
     BoardState, CardId, CheckResult, CriterionPlan, CriterionProgress, CriterionState, Engine, EngineError, Event, Mover,
-    Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
+    FailureClass, Phase, ProofItem, ProofKind, ProvingRecord, ProvingRun, ResultStatus, Status, TimelineKind,
 };
 
 /// Everything a proof runner may use. Runners never touch engine state.
@@ -42,6 +42,7 @@ pub struct ProofContext<'a> {
     /// Files changed on the card's branch since it left the base branch.
     pub changed_files: &'a [String],
     pub worktrees: &'a dyn Worktrees,
+    pub browser: &'a dyn crate::ports::Browser,
     /// This run's slice of the proof folder. Write originals here; keep the returned links.
     pub folder: &'a RunFolder,
 }
@@ -82,6 +83,7 @@ pub struct PreparedProving {
     criteria: Vec<CriterionPlan>,
     runners: Vec<Arc<dyn ProofRunner>>,
     worktrees: Arc<dyn Worktrees>,
+    browser: Arc<dyn crate::ports::Browser>,
     folder: RunFolder,
     store: Arc<dyn ProofFolder>,
     /// Run the project's `[[checks]]` and the plan's Proof (the phase says so).
@@ -155,11 +157,13 @@ impl PreparedProving {
             checklist: vec![],
             passed: true,
             explanation: None,
+            failure: None,
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
         let mut fails_on_base = None;
         let mut could_not_start = None;
+        let mut environment_proof = false;
         let unfinished = self.unfinished_work();
         let not_run = if unfinished.is_some() {
             "Not run: the work is not committed."
@@ -222,6 +226,10 @@ impl PreparedProving {
 
         if why.is_none() && self.project_checks {
             let (items, claimed, failure) = self.prove_all(&env);
+            if failure.is_some() && items.iter().any(|i| i.failure == Some(FailureClass::Environment)) {
+                // Only the machine's own failure ends the run as one; a wrong result alongside it still counts.
+                environment_proof = !items.iter().any(|i| i.failure == Some(FailureClass::Wrong));
+            }
             run.proofs = items;
             proved = claimed;
             why = failure;
@@ -246,6 +254,7 @@ impl PreparedProving {
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
+            run.failure = Some(if could_not_start.is_some() || environment_proof || nothing_to_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
         ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes }
@@ -311,6 +320,7 @@ impl PreparedProving {
             database: &self.database,
             changed_files: &changed,
             worktrees: self.worktrees.as_ref(),
+            browser: self.browser.as_ref(),
             folder: &self.folder,
         };
         let mut items = vec![];
@@ -329,6 +339,7 @@ impl PreparedProving {
                     status: ResultStatus::Skipped,
                     summary: format!("No {} proof runner is installed yet, so nothing was captured.", kind_label(kind)),
                     files: vec![],
+                    failure: None,
                 });
                 continue;
             };
@@ -351,6 +362,7 @@ impl PreparedProving {
                     items.extend(outcome.items);
                 }
                 Err(e) => {
+                    let class = if matches!(e, EngineError::Environment(_)) { FailureClass::Environment } else { FailureClass::Wrong };
                     let summary = e.to_string();
                     failure.get_or_insert_with(|| format!("{} proof could not run: {summary}", kind_label(kind)));
                     items.push(ProofItem {
@@ -359,6 +371,7 @@ impl PreparedProving {
                         status: ResultStatus::Failed,
                         summary,
                         files: vec![],
+                        failure: Some(class),
                     });
                 }
             }
@@ -456,6 +469,7 @@ impl Engine {
             criteria,
             runners: self.proof_runners.clone(),
             worktrees: self.ports.worktrees.clone(),
+            browser: self.ports.browser.clone(),
             folder: RunFolder::new(self.ports.proof.clone(), card, number),
             store: self.ports.proof.clone(),
             project_checks,
@@ -502,6 +516,7 @@ impl Engine {
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(card, &database_name(card)),
             gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+            tools: vec![],
         };
         Ok((phase.project_checks, Some(ChecklistJob { items, request, agent: self.ports.agent.clone() })))
     }
@@ -595,11 +610,19 @@ impl Engine {
                 } else if let Some(check) = &report.could_not_start {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run Proving again. Last failure: {why}"
+                        "Environment problem, no retry spent: Check \"{check}\" could not start, so rebuilding this card cannot fix it. Fix: make sure the program it runs is installed and on the PATH, then run Proving again. Last failure: {why}"
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
-                    lines.push((TimelineKind::ProvingFailed, stopped));
+                    lines.push((TimelineKind::EnvironmentProblem, stopped));
+                } else if run.failure == Some(FailureClass::Environment) {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Environment problem, no retry spent: rebuilding this card cannot fix it, so it waits for you. {why} Then run Proving again."
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::EnvironmentProblem, stopped));
                 } else if let Some(check) = &report.fails_on_base {
                     let base = &prepared.config.repo.base_branch;
                     card_status = Status::NeedsYou;
@@ -656,6 +679,34 @@ impl Engine {
             events.push(Event::CardMoved { card, from, to: back.phase, by: Mover::Agent });
         }
 
+        if run.passed {
+            next.orchestrator.restarts.remove(&card);
+        }
+        if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+            // Where the project file does not let the Orchestrator open the pull request, a pass
+            // ends here: the card waits as ready to send to review, and that is the founder's call.
+            let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
+                let to = next.next_dest(c);
+                to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval)
+            });
+            // A next phase that is not a gate is the Orchestrator's to move on (advance_card).
+            if run.passed && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
+                let open = unproved_criteria(&next, card);
+                let text = if open.is_empty() {
+                    "Proving passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
+                } else {
+                    format!(
+                        "Proving passed, but criteria {} are not proved: ready to send to review with your approval of those. The project file does not let the Orchestrator open the pull request, so sending it is your call.",
+                        open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                    )
+                };
+                if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                    c.status = Status::NeedsYou;
+                }
+                self.record(&mut next, card, TimelineKind::Decision, text);
+            }
+            self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
+        }
         // The original record of the run, next to its logs. Best effort: the board state is
         // the source for the card page.
         let summary = serde_json::to_vec_pretty(&run).unwrap_or_default();

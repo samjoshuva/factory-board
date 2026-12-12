@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Check, ClipboardList, Hand, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -17,13 +18,12 @@ export const PROOF_LABEL: Record<ProofKind, string> = {
 
 const heading = "font-mono text-xs uppercase tracking-widest";
 
-/** The plan: Proof kinds, PR grouping, and Approve / Deny with a note. */
+/** The plan as a document: summary, Proof kinds and PR grouping. Approving it is `PlanDecision`. */
 export function PlanPanel({ page }: { page: Page }) {
   const { card, plan } = page;
   const actions = useActions();
   const stage = useBoard().stage(card);
   const [busy, setBusy] = useState(false);
-  const [denying, setDenying] = useState(false);
   const [asWritten, setAsWritten] = useState<ProofKind[]>([]);
 
   // A Ticket (or an idea that came with criteria) can be built from what it says, unplanned.
@@ -78,17 +78,19 @@ export function PlanPanel({ page }: { page: Page }) {
 
       {plan ? (
         <>
-          <p className="whitespace-pre-wrap text-sm">{plan.summary || "Approved as written: the ticket itself is the plan."}</p>
+          <Markdown text={plan.summary || "Approved as written: the ticket itself is the plan."} />
           {split.length > 0 && (
             <div>
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Too big for one run: split into</h4>
               <ol className="list-decimal pl-5 text-sm">
                 {split.map((t) => (
                   <li key={t.title}>
-                    {t.title}
+                    <Markdown inline text={t.title} />
                     <ul className="list-disc pl-5 text-muted-foreground">
                       {t.criteria.map((c) => (
-                        <li key={c}>{c}</li>
+                        <li key={c}>
+                          <Markdown inline text={c} />
+                        </li>
                       ))}
                     </ul>
                   </li>
@@ -134,7 +136,9 @@ export function PlanPanel({ page }: { page: Page }) {
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Your notes so far</h4>
               <ul className="list-disc pl-5 text-sm">
                 {plan.notes.map((n, i) => (
-                  <li key={i}>{n}</li>
+                  <li key={i}>
+                    <Markdown inline text={n} />
+                  </li>
                 ))}
               </ul>
             </div>
@@ -145,41 +149,6 @@ export function PlanPanel({ page }: { page: Page }) {
           No plan yet. The planning agent reads the repo and proposes the steps, the Proof kinds and which tickets share
           a pull request.
         </p>
-      )}
-
-      {waiting && (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
-              <Check /> {split.length > 0 ? "Create these tickets" : "Approve plan"}
-            </Button>
-            {!denying && (
-              <Button size="sm" variant="outline" onClick={() => setDenying(true)}>
-                Deny with a note
-              </Button>
-            )}
-          </div>
-          {denying && (
-            <NoteDecision
-              id={`plan-deny-${card.id}`}
-              label="Why deny this plan?"
-              placeholder="For example: split the migration into its own ticket"
-              confirm="Deny"
-              onSubmit={async (note) => {
-                const ok = await actions.denyPlan(card.id, note);
-                if (ok) setDenying(false);
-                return ok;
-              }}
-              onCancel={() => setDenying(false)}
-            />
-          )}
-          <p className="text-xs text-muted-foreground">
-            {split.length > 0
-              ? "Approving creates these as sub-issues in Planning, and this card becomes their Spec."
-              : "Approving moves the card to Ready with these Proof kinds."}{" "}
-            Denying keeps it in Planning; the next plan is written with your note.
-          </p>
-        </div>
       )}
 
       {planning && plan?.state !== "approved" && card.status !== "running" && !waiting && (
@@ -216,6 +185,67 @@ export function PlanPanel({ page }: { page: Page }) {
         <p role="status" className="text-sm text-muted-foreground">
           The planning agent is working. The plan appears here when it finishes.
         </p>
+      )}
+    </section>
+  );
+}
+
+/** A proposed plan waiting for you: Approve, or Deny with a note. Pinned above the card. */
+export function PlanDecision({ page }: { page: Page }) {
+  const { card, plan } = page;
+  const actions = useActions();
+  const stage = useBoard().stage(card);
+  const [busy, setBusy] = useState(false);
+  const [denying, setDenying] = useState(false);
+  if (stage !== "planning" || plan?.state !== "proposed") return null;
+  const split = plan.split ?? [];
+  return (
+    <section aria-label="Plan approval" className="flex flex-col gap-3 rounded-lg border border-status-warning-border bg-status-warning-muted px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 basis-80 flex-col gap-0.5">
+          <h3 className="flex items-center gap-2 text-sm font-medium">
+            <Hand className="size-4 text-status-warning-fg" aria-hidden />
+            The plan is waiting for you
+          </h3>
+          <p className="text-sm">
+            {split.length > 0
+              ? "Approving creates these as sub-issues in Planning, and this card becomes their Spec."
+              : "Approving moves the card to Ready with these Proof kinds."}{" "}
+            Denying keeps it in Planning; the next plan is written with your note.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await actions.approvePlan(card.id);
+              setBusy(false);
+            }}
+          >
+            <Check /> {split.length > 0 ? "Create these tickets" : "Approve plan"}
+          </Button>
+          {!denying && (
+            <Button size="sm" variant="outline" onClick={() => setDenying(true)}>
+              Deny with a note
+            </Button>
+          )}
+        </div>
+      </div>
+      {denying && (
+        <NoteDecision
+          id={`plan-deny-${card.id}`}
+          label="Why deny this plan?"
+          placeholder="For example: split the migration into its own ticket"
+          confirm="Deny"
+          onSubmit={async (note) => {
+            const ok = await actions.denyPlan(card.id, note);
+            if (ok) setDenying(false);
+            return ok;
+          }}
+          onCancel={() => setDenying(false)}
+        />
       )}
     </section>
   );

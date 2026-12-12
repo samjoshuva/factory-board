@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-export type View = "review" | "kanban" | "specs" | "activity" | "retro";
-export const VIEWS: readonly View[] = ["review", "kanban", "specs", "activity", "retro"];
+export type View = "review" | "kanban" | "specs" | "activity" | "retro" | "skills";
+export const VIEWS: readonly View[] = ["review", "kanban", "specs", "activity", "retro", "skills"];
 
 export interface Route {
   view: View;

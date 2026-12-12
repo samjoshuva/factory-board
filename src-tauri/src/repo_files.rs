@@ -45,6 +45,34 @@ impl RepoFiles for FsRepoFiles {
     }
 
     fn write(&self, repo: &str, path: &str, text: &str) -> Result<(), EngineError> {
-        fs::write(resolve(repo, path)?, text).map_err(io)
+        let target = resolve(repo, path)?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(io)?;
+        }
+        fs::write(target, text).map_err(io)
+    }
+
+    fn list_dirs(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError> {
+        match fs::read_dir(resolve(repo, dir)?) {
+            Ok(rd) => {
+                let mut out: Vec<String> = rd
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.path().is_dir())
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect();
+                out.sort();
+                Ok(out)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(io(e)),
+        }
+    }
+
+    fn remove_dir(&self, repo: &str, path: &str) -> Result<(), EngineError> {
+        match fs::remove_dir_all(resolve(repo, path)?) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io(e)),
+        }
     }
 }

@@ -234,7 +234,7 @@ export function useActions() {
         return failed.length === 0;
       },
       requestChanges: (card: number, note: string) =>
-        attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested", description: "Resume the build, or let autopilot do it." }, "Could not request changes", "Try again."),
+        attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested", description: "Resume the build, or let the Orchestrator do it." }, "Could not request changes", "Try again."),
       setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
         attempt(card, () => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for #${card}` }, `Could not set the cap for #${card}`, "Use numbers above zero."),
       runProving: async (card: number) => {
@@ -266,6 +266,8 @@ export function useActions() {
       },
       comment: (card: number, text: string) =>
         attempt(card, () => engine.addComment(card, text), { title: "Comment sent", description: "The agent gets it on its next run." }, "Could not send the comment", "Your text is still in the box; try again."),
+      answerQuestion: (card: number, question: number, text: string) =>
+        attempt(card, () => engine.answerQuestion(question, text), { title: "Answer sent", description: "The Orchestrator carries on from it." }, "Could not send the answer", "Your text is still in the box; try again."),
       overrideChecklist: (card: number, run: number, item: number, note: string) =>
         attempt(card, () => engine.overrideChecklist(card, run, item, note), { title: `Checklist item ${item} overridden` }, `Could not override item ${item}`, "Your note is still in the box; try again."),
       setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>

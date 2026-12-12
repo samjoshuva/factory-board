@@ -1,6 +1,8 @@
 //! Adapter traits the engine depends on. Real implementations live in the shell
 //! (or later crates); `fakes` holds the in-memory ones used by tests.
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::MergeMethod;
 use crate::gates::{Gate, GatePolicy};
 use crate::{BoardState, CardId, EngineError, IssueState};
@@ -20,6 +22,25 @@ pub trait AgentRunner: Send + Sync {
     /// use, with the same policy. Returns true when it was denied. Anything else (allowed,
     /// guard missing or broken) is an error or false, and the run must not start.
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
+
+    /// The agents this runner can start, with the models it suggests for each. Cheap.
+    fn agents(&self) -> Vec<AgentInfo>;
+
+    /// Whether `agent` is installed and signed in here. May ask the agent's command.
+    fn agent_status(&self, agent: &str) -> AgentStatus;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentInfo {
+    pub id: String,
+    pub name: String,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentStatus {
+    pub installed: bool,
+    pub signed_in: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +65,8 @@ pub struct RunRequest {
     /// What the guard enforces for this run: gates, the card's database and branch, and the
     /// founder's decisions so far.
     pub gate: GatePolicy,
+    /// The board tools this run is offered. Empty: none, and the runner starts no server for them.
+    pub tools: Vec<crate::Tool>,
 }
 
 /// Something the agent did, as it happens.
@@ -65,6 +88,11 @@ pub enum AgentMessage {
     Retro(crate::RetroDraft),
     /// A checklist scoring run's verdict on each item.
     Scores(Vec<crate::ItemScore>),
+    /// The agent called a board tool. The sink leaves the answer in `reply` before returning.
+    ToolCall { tool: String, input: String, reply: crate::ReplySlot },
+    /// The agent would not run the model the request asked for (or its default). The run fails
+    /// as usual; this only says why.
+    ModelRejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +213,56 @@ pub trait Worktrees: Send + Sync {
         shot: &ScreenshotRequest,
         env: &CommandEnv,
     ) -> Result<Vec<u8>, EngineError>;
+    /// Start `serve` (sandboxed like any project command) in the card's worktree, or in a
+    /// throwaway checkout of `base_branch`, wait until `ready_url` answers, call `run` with the
+    /// folder it runs in, then stop it, on every path. A server that never answers within
+    /// `timeout_secs`, or that cannot start, is `EngineError::Environment`. `run`'s own error is
+    /// returned as it is.
+    #[allow(clippy::too_many_arguments)]
+    fn with_served_app(
+        &self,
+        worktree: &str,
+        base_branch: Option<&str>,
+        serve: &str,
+        ready_url: &str,
+        timeout_secs: u64,
+        env: &CommandEnv,
+        run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError>;
+}
+
+/// The board's own headless browser. It runs outside the sandbox and opens only the pages on
+/// this machine that a recipe names.
+pub trait Browser: Send + Sync {
+    fn status(&self) -> BrowserStatus;
+    /// Sign in (the requests, in order, cookies kept), open `url` at the viewport and theme and
+    /// return a PNG. A browser that is not installed is `EngineError::Environment`.
+    fn capture(&self, shot: &BrowserShot) -> Result<Vec<u8>, EngineError>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserStatus {
+    pub installed: bool,
+    pub version: Option<String>,
+    pub path: Option<String>,
+}
+
+/// One page for the browser to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserShot {
+    pub url: String,
+    /// Width x height, such as `390x844`.
+    pub viewport: String,
+    pub theme: String,
+    pub login: Vec<LoginRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRequest {
+    pub method: String,
+    pub url: String,
+    /// JSON text.
+    pub body: Option<String>,
 }
 
 /// The folders a Project without Git gives its Cards. Each Card works in a folder of its own,
@@ -434,6 +512,10 @@ pub trait RepoFiles: Send + Sync {
     /// File names directly inside a folder; empty when the folder is missing.
     fn list(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError>;
     fn write(&self, repo: &str, path: &str, text: &str) -> Result<(), EngineError>;
+    /// Folder names directly inside a folder; empty when the folder is missing.
+    fn list_dirs(&self, repo: &str, dir: &str) -> Result<Vec<String>, EngineError>;
+    /// Delete a folder and everything in it. Nothing there is fine.
+    fn remove_dir(&self, repo: &str, path: &str) -> Result<(), EngineError>;
 }
 
 /// Durable board state.

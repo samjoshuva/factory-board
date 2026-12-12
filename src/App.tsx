@@ -12,11 +12,12 @@ import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
 import { SyncBanner } from "@/components/SyncBanner";
 import { SpecsView } from "@/components/SpecsView";
+import { SkillsView } from "@/components/SkillsView";
 import { WorkflowProblem } from "@/components/WorkflowProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { AppTooltipProvider } from "@/components/ui/tooltip";
-import { AutopilotProvider } from "@/lib/autopilot";
+import { NeedsYouNotices } from "@/lib/needsYou";
 import { BoardProvider } from "@/lib/board";
 import { engine } from "@/lib/engine";
 import { readRepoFolder } from "@/lib/repoFolder";
@@ -63,6 +64,7 @@ function Shell() {
           {view === "specs" && <SpecsView />}
           {view === "activity" && <ActivityView />}
           {view === "retro" && <RetroView />}
+          {view === "skills" && <SkillsView />}
         </main>
         {activityOpen && <RunActivity />}
       </div>
@@ -81,9 +83,8 @@ export function App() {
     <AppTooltipProvider>
       <BoardProvider>
         <UiProvider>
-          <AutopilotProvider>
-            <Shell />
-          </AutopilotProvider>
+          <NeedsYouNotices />
+          <Shell />
         </UiProvider>
       </BoardProvider>
     </AppTooltipProvider>

@@ -88,10 +88,20 @@ impl Engine {
             })
             .map(|c| c.id)
             .collect();
-        if lost.is_empty() {
+        let turn_lost = next.orchestrator.working;
+        if lost.is_empty() && !turn_lost {
             return Ok(());
         }
+        if turn_lost {
+            next.orchestrator.return_batch();
+            next.orchestrator.working = false;
+            next.orchestrator.failure = Some("The app closed while the Orchestrator was working. Fix: wake it again.".into());
+        }
         for card in lost {
+            if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+                let text = format!("Card #{card}: the app closed while its Worker was running, so the session is lost.");
+                self.wake_for(&mut next, text, false);
+            }
             if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                 c.status = Status::Failed;
             }

@@ -33,8 +33,8 @@ pub struct ProjectConfig {
     pub autopilot: AutopilotSection,
 }
 
-/// How far autopilot goes on its own in this project. Everything is off unless the file says so,
-/// and merging always stays the founder's.
+/// How far the Orchestrator goes on its own in this project. Everything is off unless the file
+/// says so, and merging always stays the founder's.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotSection {
@@ -42,7 +42,7 @@ pub struct AutopilotSection {
     /// plan to approve. Labelling it is the founder's planning.
     #[serde(default)]
     pub build_ready_issues: bool,
-    /// When Proving passes, send the card to review and open the draft pull request.
+    /// When Proving passes, the Orchestrator may send the card to review and open the draft pull request.
     #[serde(default)]
     pub open_pull_request: bool,
 }
@@ -160,7 +160,9 @@ pub struct ProofSection {
 #[serde(deny_unknown_fields)]
 pub struct BehaviourRecipe {
     /// The test command. It runs against the base branch with the card's new test files on top
-    /// (it must fail), then in the card's worktree (it must pass). May use `{db}` and `{card}`.
+    /// (it must fail), then in the card's worktree (it must pass). May use `{db}`, `{card}` and
+    /// `{files}`: the changed files matching `test_paths`, shell-quoted and space separated.
+    /// Without `{files}` the command runs as written.
     pub test: String,
     /// Globs of test files; the card's changed files matching them are the failing-first tests.
     pub test_paths: Vec<String>,
@@ -190,9 +192,37 @@ pub struct ScreenshotRecipe {
     /// FACTORY_SHOT_OUT (PNG path), FACTORY_SHOT_URL, FACTORY_SHOT_VIEWPORT, FACTORY_SHOT_THEME,
     /// FACTORY_SHOT_ROLE, and FACTORY_SHOT_SERVE / FACTORY_SHOT_SEED when set.
     pub capture: Option<String>,
+    /// Without `capture`: a URL on this machine that answers once `serve` is ready. The board
+    /// waits for it, then opens `url` in its own browser.
+    pub ready_url: Option<String>,
+    /// Seconds to wait for `ready_url` (default 60).
+    pub ready_timeout_secs: Option<u64>,
+    /// Without `capture`: how to sign in before the page is opened. Database statements first,
+    /// then requests; the browser keeps the cookies the requests set.
+    #[serde(default)]
+    pub login: Vec<LoginStep>,
     /// Unused, accepted so older files still load: the approved plan links criteria to Proof.
     #[serde(default)]
     pub criteria: Vec<u32>,
+}
+
+/// One step of a login: either `sql` (run with psql on the card's database) or `request` (an
+/// HTTP request to a page on this machine, `body` as JSON, `method` POST unless named).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginStep {
+    pub sql: Option<String>,
+    pub request: Option<String>,
+    pub method: Option<String>,
+    pub body: Option<String>,
+}
+
+/// Whether `url` is an http page on this machine (`localhost` or `127.0.0.1`).
+pub fn is_local_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once(':').map_or(host, |(h, port)| if port.chars().all(|c| c.is_ascii_digit()) { h } else { host });
+    host == "localhost" || host == "127.0.0.1"
 }
 
 fn default_viewport() -> String {
@@ -254,8 +284,8 @@ pub struct LimitsSection {
     /// Agent turn cap per card. Defaults to `DEFAULT_MAX_TURNS`; raise it in factory.toml for longer work.
     #[serde(default = "default_max_turns")]
     pub max_turns_per_card: Option<u32>,
-    /// Whether autopilot starts on for this project. Only a default: the founder's switch on the
-    /// board (`SetAutopilot`) wins once it has been used.
+    /// Accepted so project files written for the old Autopilot still load. It no longer starts
+    /// anything: the Orchestrator's switch is the founder's and is off until they turn it on.
     #[serde(default)]
     pub autopilot: Option<bool>,
 }
@@ -353,6 +383,52 @@ pub fn describe(problems: &[ConfigProblem]) -> String {
     problems.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("\n")
 }
 
+/// A recipe the board's own browser takes: only pages on this machine, a ready URL when the
+/// app is started, and a login that is one of two steps and in order.
+fn browser_recipe_problems(r: &ScreenshotRecipe, text: &str) -> Vec<ConfigProblem> {
+    let mut out = vec![];
+    let name = &r.name;
+    let line = locate(text, &[&format!("\"{name}\"")]);
+    let local = |what: &str, url: &str| {
+        (!is_local_url(url)).then(|| {
+            problem(line, format!("{what} \"{url}\" of the recipe \"{name}\" is not a page on this machine. Fix: use an http://localhost or http://127.0.0.1 address; the board's browser opens nothing else."))
+        })
+    };
+    out.extend(local("url", &r.url));
+    if let Some(u) = &r.ready_url {
+        out.extend(local("ready_url", u));
+    }
+    if r.serve.is_some() && r.ready_url.is_none() {
+        out.push(problem(line, format!("the recipe \"{name}\" starts the app with `serve` but has no `ready_url`. Fix: add a localhost address that answers when the app is ready, for example http://localhost:3000/.")));
+    }
+    let mut seen_request = false;
+    for step in &r.login {
+        match (&step.sql, &step.request) {
+            (Some(_), None) => {
+                if seen_request {
+                    out.push(problem(line, format!("a login `sql` step of \"{name}\" comes after a request. Fix: put every sql step before the requests.")));
+                }
+            }
+            (None, Some(url)) => {
+                seen_request = true;
+                out.extend(local("login request", url));
+                if let Some(m) = &step.method {
+                    if !matches!(m.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+                        out.push(problem(line, format!("the login method \"{m}\" of \"{name}\" is not GET, POST, PUT, PATCH or DELETE.")));
+                    }
+                }
+                if let Some(b) = &step.body {
+                    if serde_json::from_str::<serde_json::Value>(b).is_err() {
+                        out.push(problem(line, format!("the login body of \"{name}\" is not valid JSON. Fix: write the body as a JSON text, for example '{{\"email\":\"a@b.c\"}}'.")));
+                    }
+                }
+            }
+            _ => out.push(problem(line, format!("a login step of \"{name}\" needs either `sql` or `request`, not both and not neither."))),
+        }
+    }
+    out
+}
+
 fn locate(text: &str, needles: &[&str]) -> Option<usize> {
     text.lines().position(|l| needles.iter().all(|n| l.contains(n))).map(|i| i + 1)
 }
@@ -434,9 +510,18 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
                 "behaviour proof needs test_paths. Fix: list the globs of your test files, for example [\"tests/**\"].",
             ));
         }
+        if b.query.as_deref().is_some_and(|q| q.contains("{files}")) {
+            out.push(problem(
+                locate(text, &["query"]),
+                "{files} only works in `test`, where it stands for the changed test files. Fix: remove it from `query`.",
+            ));
+        }
         if b.criteria.contains(&0) {
             out.push(problem(locate(text, &["criteria"]), "criteria numbers start at 1. Fix: use the numbers shown on the card page."));
         }
+    }
+    for recipe in c.proof.screenshot.iter().filter(|r| r.capture.is_none()) {
+        out.extend(browser_recipe_problems(recipe, text));
     }
     for file in &c.instructions.files {
         if file.starts_with('/') || file.split('/').any(|p| p == "..") {

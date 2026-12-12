@@ -147,14 +147,14 @@ queues the card, backward does not; delivering is only reached through an approv
 A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is the instructions. A card in it is Idle, listed in
 `morning_review().needs_you` and counted in `Kanban.need_you`, and `CardPage.task` carries the phase and instructions. Only
 `CompleteTask { card }` (a person) moves it on, recording `TimelineKind::TaskDone`; the agent's moves out of it are refused and
-Autopilot lists it as held, never completing it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
+The Orchestrator never completes it. A task always waits (`wait = false` is refused). Tests: `tests/person_task.rs`.
 
 An `approval` phase may carry a `prompt`: the question for the person who approves. `CardPage.approval_question` carries it and the card dialog shows it above the evidence files. It changes nothing about who decides: the approval still waits for a person.
 
 A Workflow file refuses a `prompt`, `commands` entry or `checklist` that looks like a credential (a known token prefix with a long key, an AWS key id, a private-key header); the message never repeats the value. A check whose command cannot start (a missing program) stops the Card as Needs you without spending a retry, since rebuilding cannot fix it. Tests: `tests/workflow_hardening.rs`, `tests/proving.rs`.
 
 A `wait` phase (`Stage::Wait`) waits for something from outside; `prompt` says what and the optional `file` (a plain name inside the
-Card's folder, never `..` or absolute) ends it when it appears. No run starts; the agent's moves out are refused and Autopilot lists it
+Card's folder, never `..` or absolute) ends it when it appears. No run starts; the agent's moves out are refused and the Orchestrator leaves it
 as held. `CardPage.waiting_for` and `KanbanColumn.waiting_for` show what is waited for. `CompleteWait { card }` (a person) ends it;
 `CheckWaits` (the shell dispatches it after each sync pass) asks the `CardFolders` port `has_file(card_folder(project, id), file)` and
 moves on each card whose file is there. Both record `TimelineKind::WaitEnded`. Tests: `tests/wait_step.rs` (`fakes.folders.add_file`).
@@ -251,6 +251,21 @@ come with it, and a command whose job starts a service or uses a CI expression i
 into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
 `RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
 
+## Skills
+
+A skill is a folder `.claude/skills/<name>/` with a `SKILL.md` (front matter `name` and `description`, then the
+instructions), read and written through the `RepoFiles` adapter (`list_dirs` and `remove_dir` were added to it), so a
+Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with `fakes.repo`).
+
+- `engine.skills(repo) -> Vec<Skill>`: name, description, whole content, supporting files, `problems` and `used_by`
+  (the `workflow / phase` entries whose `skill` names it). Problems: folder without SKILL.md, no name, no description,
+  empty content, credential-like content. A problem never repeats the text it found, only the line number and kind.
+- `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
+- `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
+  changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.
+- `DeleteSkill { repo, name, even_if_used }` removes the folder; refused while a phase uses it, naming the phases, unless
+  `even_if_used`. Event `SkillDeleted`.
+
 ## Agent runs
 
 `StartRun { card, repo, prompt }`, `ResumeRun { card, repo }` and `TeardownRun { card, repo }`
@@ -289,7 +304,87 @@ that `api_key_switch = true` passes `ANTHROPIC_API_KEY` from the board's own env
 `sh -c`. Tauri commands: `start_run(card, repo, prompt, resume)` (events on `run-event`), `stop_run(card)`, `teardown_run(card, repo)`. `CardPage.run` says whether the card's run can be resumed or its worktree torn down; the UI offers Stop, Resume and Restart from it.
 The child runs in the default permission mode with `--settings <file>` holding the gate hook (next section).
 
-### Manual check with the real command
+### Orchestrator
+
+`src/orchestrator/`. The Project's switch (`SetOrchestrator`), off by default; it replaced Autopilot. One turn is `prepare_turn`, `PreparedTurn::execute` (no engine held) and
+`finish_turn`; `WakeOrchestrator` does all three. It is woken by turning it on or by hand, and a
+turn left running by a crash is reported on the next start.
+
+The run is read-only in a throwaway checkout of the base branch, with the canary first. It is
+offered `read_board`, `read_card` and `record_decision` as a local MCP server (`factory_board`).
+Each call reaches the engine as `Command::ToolCall { actor, tool, input }`, answered by
+`Event::ToolAnswered`; a runner reports one as `AgentMessage::ToolCall` and waits for the sink to
+fill its reply. `Actor::tools()` is the allow-list: anything else is refused, recorded on the
+Card's timeline and in `orchestrator.refused`. The guard allows a run's own board tools by exact
+name (`GatePolicy::board_tools`) and no other under that server name. Replies have the guard's
+block marker removed, and the runner reads a block only from an error result.
+
+Workers (`orchestrator/workers.rs`). `start_worker(card, brief)` checks the request and queues it; the
+caller takes the queue (`take_workers`) after the turn and starts each as an ordinary run
+(`prepare_worker`, then `PreparedRun::execute` and `finish_run`; the shell uses `spawn_build`, so Proving
+follows). It is refused, with the reason on the Card's timeline and in the reply, for a Card that is
+running or already queued, Later, blocked, closed, not waiting, outside an agent phase, without an approved
+plan, over a cost or turn cap, or when `[limits] concurrency` is full. The run keeps its own guard, caps,
+canary and approvals, is offered only `report_progress` (`Actor::Worker { card }`; the Card comes from the
+run, not from the arguments), and is told the brief plus the plan and the Card's text, which sits in a
+`<card-text>` block marked as information. `RunSummary.brief` shows the prompt it started with; a resumed
+run keeps it and its tool, a run the founder starts has neither. Later is `Status::Later`, set by
+`Command::SetLater`; nothing starts a Later Card. Tests: `tests/orchestrator_workers.rs`.
+
+Messages (`orchestrator/messages.rs`). `Command::SendInstruction` records a standing instruction, wakes the Orchestrator and puts
+every instruction (latest 20) in each later turn's prompt, so a fresh session honours it too; it is kept while the Orchestrator is
+off. `Command::AskWhatIsStuck` records the question and answers at once from the board (`Event::StuckReported`, `stuck_cards()`:
+Failed, NeedsYou and blocked Cards with the reason), and wakes it. The Orchestrator holds `read_stuck` and `reply_to_founder`;
+its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). These are recorded messages, not a chat.
+
+Judging a Worker's result (`orchestrator/workers.rs`, `orchestrator/mod.rs`). A Worker's run ending
+(`finish_run`) and Proving ending (`finish_proving`) each add a `Wake` (the same news twice is one) to `orchestrator.wakes`, which is kept
+with the board. A turn takes all of them as its batch (`orchestrator.batch`), so events arriving together or
+during a turn are handled by one later turn, never one turn each, and one turn runs at a time. A batch cut
+short by the app closing goes back to `wakes` on the next start, and a Worker run lost to a close adds a
+`SessionLost` wake. Two more tools: `run_proving(card)` (a cleanly built Card; refused when it already
+passed or Proving stopped it for the founder) and `resume_worker(card, feedback, fresh?)` (a Card Proving
+sent back, or whose run failed or stopped). A failed Check's own text goes to the resumed Worker with the
+Orchestrator's feedback. When the session is lost, failed, or `fresh` is true, a new session starts in the
+same worktree with a brief built from the Card's timeline; those replacements are bounded by
+`[limits] retries` (`orchestrator.restarts`). Rework stops where Proving stops it (the Card is Needs you with
+`ProvingRecord.stopped`); both tools are refused then. `take_workers` returns `WorkerStart { card, phase,
+work }` (`Work::Start`, `Resume`, `Fresh`, `Prove`, `Plan`, `OpenPr`, `UpdatePr`, `Advance`) and drops, with a note on the Card, anything for a Card the
+founder has moved or put in Later since: the founder's move wins. `prepare_worker` gives a `PreparedWork`;
+finish it with `finish_work`. `WakeOrchestrator` chains turns while wakes are pending (bounded). The shell
+calls `wake_if_wanted` after each piece of work and on its 30 second clock. Approve, merge, deliver and
+accept-unproved are not tools, so they are refused like any other name. Tests: `tests/orchestrator_rework.rs`.
+
+Wakes and failures. Besides the above, a sync that imports a new Inbox issue or that unblocks a Card (its last open blocker
+closed) adds a `Wake`, marked as information (issue titles are GitHub text); comments enter only through `AddComment`, which is
+the founder's own, so only those carry the founder's authority. A turn that fails puts its batch back into `wakes` so the founder's
+words reach the next turn, and `orchestrator_wanted()` stays false until a turn works, so a failing agent is not woken in a loop:
+the founder wakes it by hand. `hold_back` is kept in `orchestrator.held_back`; `start_worker` is refused for that Card while the
+Card it waits behind is running. Later refuses only Orchestrator starts (`prepare_run_as`); the founder's own run still works.
+`Engine::directed_by_orchestrator(card)` says whether a Card's run is a Worker's, so the shell does not prove it itself.
+Known limitation: a Worker's question is recorded only when its run ends. A read-only run holding no board tools cannot use
+`ToolSearch`.
+
+Questions (`orchestrator/questions.rs`). The Orchestrator holds `ask_founder` (one open question per Card; `about` passes
+on a Worker's question) and `answer_worker`; a Worker holds `ask_orchestrator`, recorded when its run ends. Questions live in
+`OrchestratorState.questions` and show in `card_page.questions` (all), `card_page.questions_for_founder` and
+`questions_earlier` (the split the UI shows) and `morning_review.questions` (those waiting for the founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open. The founder
+answers with `Command::AnswerQuestion` (never a board tool); an answer to a passed-on question is the Worker's answer too, and a
+Worker is told its answer in the prompt of its next run. An answer, a Worker's question and `AddComment` push a `Wake` onto
+`OrchestratorState.wakes` (only while the Orchestrator is on); `Engine::orchestrator_wanted()` is true while one waits and no
+turn runs, the shell then calls `prepare_turn` (`wake_if_wanted`), and the wakes go into that turn's prompt, the founder's
+words marked as such and a Worker's as information. Tests: `tests/orchestrator_questions.rs`.
+
+Choosing across the board (`orchestrator/lessons.rs`, `start_worker` in `workers.rs`). It chooses among all eligible Cards up to
+`[limits] concurrency`. `start_worker` refuses a Card while an earlier startable Card in the founder's `waiting_order` waits, unless
+the call passes a `reason`, which is kept as a Decision on the Card's timeline. `hold_back(card, behind, reason)` records on a waiting
+Card that it overlaps a running one (refused when `behind` is not running). `record_lesson(lesson, card?)` stores a lesson in
+`OrchestratorState.lessons` (`orchestrator_lessons()`); the latest 20 go in every later turn's prompt and in every Worker's brief,
+fresh or resumed, so a fresh session sees them. Tests: `tests/orchestrator_board.rs`.
+
+Founder's check with the real command: `docs/orchestrator-manual-check.md`.
+
+## Manual check with the real command
 
 Not run in tests or CI; needs a signed-in `claude`.
 
@@ -306,7 +401,7 @@ Not run in tests or CI; needs a signed-in `claude`.
 
 `MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
 it lands idle. No one can move a card that is running. Moving a card back into a build phase marks its run for
-rework (`RunRecord.rework`), so Autopilot resumes the agent before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
+rework (`RunRecord.rework`), so the Orchestrator resumes the Worker before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
 the next phase, or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
 phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
@@ -519,7 +614,19 @@ Needs you without a retry.
   `ProofItem`s plus criteria it proved with evidence links) and add it to `proving::builtin_runners()` or call
   `Engine::register_proof_runner`. `ProofContext` gives the worktree, config, env, private database, changed files,
   the `Worktrees` port and the run's `RunFolder`. A kind in the plan with no runner is recorded `Skipped`.
-- Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): the card's changed
+- Failure classes: `FailureClass` is `Wrong` or `Environment`, on each failed `ProofItem.failure` and on the run
+  (`ProvingRun.failure`). A wrong result (a test fails with the change, a check or capture fails, a test passes without the
+  change) counts toward `[limits] retries` as above. An environment failure never does: a missing recipe (UI,
+  behaviour or performance proof asked for with none), a Check or test command that cannot start (a runner returns
+  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start and exit 127), or
+  nothing to run. It leaves the card in Proving as Needs you, `ProvingRecord.stopped` starts "Environment problem, no
+  retry spent:" and carries the fix, and the timeline gets a `TimelineKind::EnvironmentProblem` entry (the run's own
+  `ProvingFailed` entry stays). Because `stopped` is set, the Orchestrator's `run_proving` and `resume_worker` are refused
+  and `read_stuck` shows the reason, so nothing loops; the founder fixes the machine and runs Proving again.
+- Behaviour or data proof (`[proof.behaviour]`: `test`, `test_paths`, optional `query`, `criteria`): `test` may hold
+  `{files}`, which becomes the changed files matching `test_paths`, shell-quoted (single quotes) and space separated, on
+  the base overlay run and in the worktree run alike; without it the command runs as written (the overlay still
+  applies). `{files}` in `query` is a config problem. The card's changed
   test files are overlaid on the base branch (`Worktrees::run_on_base`) and the test must fail there, then pass in the
   worktree; `query` runs on the card's private database and its output is the record count. A test that passes without
   the change fails the proof. Files: `behaviour/test-before.log`, `test-after.log`, `query.txt`.
@@ -561,7 +668,7 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
 - `RequestChanges { card, note }` gathers the pull request's new review comments (`GitHub::pr_comments`, only from
   owners, members and collaborators, since the text goes into the agent's prompt) and the founder's note, and moves
   the lead Ticket back to Building with them. It resumes the same session. After the founder sends it to review
-  again, `UpdatePullRequest` (or Autopilot) pushes; until then merging is refused.
+  again, `UpdatePullRequest` (the founder's) pushes; until then merging is refused.
 - Credentials: the agent never gets the board's `gh` login (`pr::BOARD_GH_ENV` is stripped from `allowed_env`,
   `GH_CONFIG_DIR` is pinned to a nonexistent folder) and merge is never allowed. See
   `docs/adr/0001-agent-git-credential.md` for the credential type and the open point on branch protection.
@@ -574,13 +681,28 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
   and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
   rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
   `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.
-- UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, `capture`, optional `serve`, `seed`, `viewport`
-  (default phone width 390x844), `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before
-  image on a throwaway checkout of the base branch and an after image in the worktree, via `Worktrees::capture_screenshot`
-  (the real adapter runs the recipe's `capture` command with `FACTORY_SHOT_OUT`, `_URL`, `_VIEWPORT`, `_THEME`, `_ROLE`,
-  `_SERVE`, `_SEED`; no Playwright dependency in the app). PNG only, no video, at most 8 before-and-after pairs per
-  Ticket (extras are ignored with a note item). A base that cannot be captured makes the item `Skipped` with the reason;
-  no before is invented. A failing after capture fails the proof. Files: `ui/<name>-<before|after>-<theme>.png`.
+- UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, optional `viewport` (default phone width 390x844),
+  `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before image on a throwaway checkout
+  of the base branch and an after image in the worktree. Two ways to take it, chosen by the recipe:
+  - `capture`: the recipe's own command, run by `Worktrees::capture_screenshot` (the real adapter sets
+    `FACTORY_SHOT_OUT`, `_URL`, `_VIEWPORT`, `_THEME`, `_ROLE`, `_SERVE`, `_SEED`). Unchanged, the escape hatch.
+  - no `capture`, but `serve` and `ready_url`: the board's own browser (`Browser` port, fake `FakeBrowser`). For each
+    place (base, then worktree) `Worktrees::with_served_app` starts `serve` through the sandboxed command path in its
+    own process group, waits until `ready_url` answers (`ready_timeout_secs`, default 60), calls back, and stops the
+    group on every path. A server that cannot start or never answers is `EngineError::Environment` with a Fix. In the
+    callback the engine runs each login `sql` step once (`psql {db} -v ON_ERROR_STOP=1 -c '<sql>'` through
+    `run_check`, so sandboxed), then `Browser::capture` per theme with the login `request` steps (method POST unless
+    named, JSON `body`; the browser keeps the cookies). The theme is the `prefers-color-scheme` media feature.
+  - `login` is a list of `[[proof.screenshot.login]]` steps, each `sql` or `request`, sql steps before requests.
+    Config refuses a `url`, `ready_url` or login request that is not `http://localhost` or `http://127.0.0.1`, a
+    `serve` without `ready_url`, invalid JSON bodies and steps that are not exactly one of the two.
+  - A browser that is not installed is an environment failure (`Install the browser in Settings`) found before
+    anything is started. The shell's `ChromeBrowser` (`src-tauri/src/browser.rs`) downloads Chrome for Testing into
+    `<app data>/browser/` and drives it over the DevTools protocol (Tauri commands `browser_status`, `install_browser`,
+    event `browser-status`); its calls are untested, see `docs/proof-manual-check.md`.
+  - PNG only, no video, at most 8 before-and-after pairs per Ticket (extras are ignored with a note item). A base that
+    cannot be captured makes the item `Skipped` with the reason; no before is invented. A failing after capture fails
+    the proof. Files: `ui/<name>-<before|after>-<theme>.png`.
 
 ## Merge from the board
 
@@ -628,77 +750,58 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
   (evidence: the change's card plus the incident cards, which must pass the same evidence rule, else `Inconclusive`) joins the
   new Retro's proposals and ships through the same path. Each change is judged once. A change that has not shipped is not judged.
 
-## Autopilot
+## Orchestrator tools and the `[autopilot]` keys
 
-Autopilot takes no step on a card whose GitHub issue is closed. The next sync moves that card to Done; reopening the issue puts it back in Inbox.
+The old fixed Autopilot is gone; the Project's switch is the Orchestrator's (`SetOrchestrator`, off by default) and the
+`[limits] autopilot` key is still read so older files load but starts nothing. Two keys under the project file's
+`[autopilot]` table are still live: they are the project's say on what the Orchestrator may do (the table keeps its
+name, and the timeline kind `autopilot` is kept for older records). The Orchestrator is described under Orchestrator above; tests are `tests/orchestrator_delivery.rs`
+(delivery, plans, as-written issues, a person's task and a wait) beside `tests/orchestrator*.rs`.
 
-`autopilot.rs`; tests in `tests/autopilot.rs`. Autopilot is a project-level switch, off by default, kept in
-`BoardState.autopilot` (`enabled`, the local `repo` the shell ticks, `last_tick_at`, `recent` actions, `held`, `tries`).
-`SetAutopilot { repo, enabled }` sets it (turning it on needs a readable `factory.toml`). `[limits] autopilot = true`
-in the project file is only the default while the switch was never used (`AutopilotStatus.from_config`); a non-boolean
-value is a plain config error naming the setting. `AutopilotTick { repo }` does nothing when it is off.
+What it may do, as board tools (`Command::ToolCall`), and what each refuses:
 
-One pass does, in this order, only what agents and the board may already do:
-
-- update the pull request of a rework the founder has sent to Review again;
-- open the draft pull request for a Ticket the founder has sent to Review (`OpenPullRequest`; the group rules of the
-  pull request section apply, so it waits for the other Tickets of the group to reach Review);
-- Proving cards: when the current build has not been proved yet (the last move into Proving is newer than the last
-  Proving result on the timeline), run Proving; when the last run passed, stop: the card stays in Proving, status
-  Needs you, reason "ready to send to review" (or, with criteria still pending or unproved, that they are not proved);
-- Building cards that are idle: moved back there by the founder (`RunRecord.rework`), resume the agent; sent back from Proving with a failure text and a stored session, resume the agent
-  (`prepare_run` resume, so the failure reaches the prompt once); a clean finished build moves Building to Proving (the
-  agent edge, through `MoveCard` by `Mover::Agent`);
-- Ready cards in the founder's order with no open blocker: start the build (the builder's rules);
-- Tickets in Planning with no plan (or a denied one) get a plan drafted (`PlanCard`); an Inbox Ticket goes to Planning
-  first (agent edge). Ideas are never touched (the founder promotes them).
-
-Before all of that, a card whose run, planning or Proving the app lost by closing (`TimelineKind::Recovered`) is put
-back to work, at most three times per card. A build resumes its session, or starts again in the same worktree when it
-closed before the agent had one.
-
-A Proving card stopped for the founder is proved again, once, when the project's check commands no longer match the
-ones its last run used (a broken Check was edited). Nothing is rebuilt for that.
-
-Two settings in the project file, both off by default, let it go further:
+- `draft_plan(card)`: a Ticket in Planning, or in Inbox when the Workflow plans first, with no plan (or a denied
+  one). An Inbox Ticket is moved to Planning as an agent edge first. The plan is `Proposed`; approving it is the
+  founder's, and the approval wakes the Orchestrator. Refused for an Idea (never promoted), a card that has a
+  plan, is blocked, Later, closed, running or has a question waiting for the founder, and over the concurrency limit.
+- `start_worker`, `run_proving`, `resume_worker` as before. A founder's move back (`RunRecord.rework`) and a
+  request for changes wake it and let `resume_worker` send the same Worker back.
+- `open_pull_request(card)`: refused unless `[autopilot] open_pull_request = true`, Proving passed on the current
+  build and the phase after Proving is an approval followed by a delivery with `pull_request = true`. It queues the
+  send to review and the draft pull request; the board does both (push and `gh` call, never the agent) when the
+  caller takes the queue. Unproved criteria are not approved for the founder and the timeline names them. Without the
+  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`), but only when the next phase is a gate; otherwise the card stays Idle for `advance_card`.
+- `update_pull_request(card)`: after a rework (`RequestChanges`), the same guards as `open_pull_request` (the setting, Proving
+  passed on the current build, the next phase an approval before a `pull_request` delivery), for a Card that already has a
+  pull request (either the Ticket or the Review card). It queues `Work::UpdatePr`: the card goes back to review and the board
+  pushes and rewrites the body (`finish_update_pr`). Also allowed for a Card already in review whose pull request is stale
+  (`pr::is_stale`). Refused for a merged pull request. Never merges or approves.
+- `advance_card(card)`: Proving passed on the current build and the phase after Proving is not a gate. Refused whenever the
+  engine's own agent-move rule (`move_refusal` with `Mover::Agent`) refuses: an approval, a person's task, a wait, a
+  delivery or Done. It queues `Work::Advance`, which is `MoveCard` by `Mover::Agent`, so a gate can never be crossed. The move
+  wakes the Orchestrator so it can start a Worker in the new phase.
+- The pull request has the same three steps as a run, so the engine is not held across the push: `prepare_open_pr` /
+  `prepare_update_pr` check and build the body (`PreparedPr`), `PreparedPr::execute` merges grouped branches, pushes and calls
+  `gh` using only the ports, and `finish_open_pr` / `finish_update_pr` record the answer. `Command::OpenPullRequest` and
+  `UpdatePullRequest` run the three in one go; the Orchestrator's `Work::OpenPr` and `Work::UpdatePr` go through
+  `prepare_worker`, `PreparedWork::execute` and `finish_work`, so the shell holds the engine only to prepare and to finish.
+  A failure leaves the card in Proving as Needs you with the reason. `Tool::all()` lists every tool; the shell's server
+  offers exactly the names the engine gives an actor (tested in `src-tauri/src/board_mcp.rs`).
+- `start_worker` on an Inbox or Planning Ticket (never an Idea) labelled `ready-for-agent` with acceptance criteria and no open
+  blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`.
 
 ```toml
 [autopilot]
 build_ready_issues = true  # an issue labelled ready-for-agent with acceptance criteria is built as written
-open_pull_request = true   # when Proving passes, send to review and open the draft pull request
+open_pull_request = true   # when Proving passes, the Orchestrator may send to review and open the draft pull request
 ```
 
-`build_ready_issues` takes an Inbox card as `ApproveAsWritten` would, with the move and the timeline saying the board
-did it. `open_pull_request` applies only where the approval phase is followed by a delivery with `pull_request = true`;
-unproved criteria are not approved for the founder and the pull request lists them. The approval phase itself and the
-merge stay the founder's.
-
-It never approves a plan, merges, approves a gate or outward action, moves a card back, or retries a run that failed
-on its own. Without `open_pull_request` it never sends to review. Slots: `[limits] concurrency` minus Running cards in Building and Proving (planning has its own, the same
-size). Retries are the existing `[limits] retries`; they are what stops a failing card, and the pass never repeats a
-step for a card (a card gets each step at most once per pass), so it cannot loop. A step that errors is counted per card
-and step; after three tries autopilot gives up, writes why on the timeline and leaves the card Needs you.
-A second tick with nothing new changes nothing but `last_tick_at`.
-
-Every step is a `TimelineKind::Autopilot` entry ("Autopilot moved this to Proving because the build finished
-cleanly") and an `Event::AutopilotActed { card, action, text }`; a pass ends with `Event::AutopilotTicked { did }`.
-`SetAutopilot` answers `Event::AutopilotSet { enabled }`.
-
-`engine.autopilot_status()` returns `AutopilotStatus`: `enabled`, `from_config`, `repo`, `last_tick_at`, `did` (the last
-20 actions), `waiting_on_you` (cards Needs you or Failed now, with why, live) and `held` (cards the last pass left alone,
-each with a plain reason: waiting for a free slot, blocked until #N closes, an Idea to promote, its plan waits for you,
-you stopped the run, a pull request is open and merging is yours, ...). Entries for cards that moved on are dropped.
-
-Stepwise form (what the shell uses, so the engine is never held during a run): `autopilot_begin(repo) -> AutopilotPass`,
-then `autopilot_next(&mut pass)` until `None` (each `AutopilotWork` is `execute`d off the engine, then
-`autopilot_finish_work(&work, report)`; `pass.take_events()` has the events of what autopilot did in place),
-then `autopilot_end(pass)`. `autopilot_target()` says which checkout to tick (on, and known). The dispatch form runs all
-of that blocking. Opening the pull request is a push and a `gh` call made inside `autopilot_next`.
-
-Shell: a background thread runs a pass every 30 seconds (the first three seconds after start) when autopilot is on,
-and again whenever a piece of work ends so a build flows on to Proving; a flag stops two passes overlapping. Tauri
-commands `set_autopilot(repo, enabled)` and `autopilot_status()`; the shell emits `autopilot-status` after a pass and
-forwards engine events on `run-event`.
+Turning the switch off stops it at once: its tool calls are refused and work it queued but had not started is
+dropped (`take_workers`). It never completes a person's task or a wait, approves, merges, passes a gate or approves
+unproved criteria. Every decision is a `Decision` entry on the card's timeline. Two things the old Autopilot did are not
+carried over: it did not need a wake to re-prove a card after a broken Check was edited (the founder runs Proving
+again), and it moved a passed card on by itself where the next phase was not a gate (the founder sends it on).
+The Orchestrator takes no step on a card whose GitHub issue is closed; the next sync moves that card to Done.
 
 ## Activity
 
@@ -729,7 +832,7 @@ no pending approval is recovered. Recovery is saved at once, so it happens once.
 `Event::NeedsYou { card, reason }` is emitted once when a card newly enters Needs you or Failed (an approval, a plan to
 approve, a failed run, proving out of retries, ready to send to review, a crash recovery), whatever caused it. It is
 added to the events of whichever call caused it (`dispatch`, `finish_run`, `finish_proving`, `finish_plan`,
-`finish_retro`, the autopilot steps); the engine remembers in memory which cards it has announced, so a restart does not
+`finish_retro`, the Orchestrator's steps); the engine remembers in memory which cards it has announced, so a restart does not
 repeat old ones, and `Engine::needs_you_events()` returns those not yet announced (cards recovery just failed). The
 shell's `publish` forwards every event on `run-event` and raises a native macOS notification for `needs_you` through
 `tauri-plugin-notification` (capability `notification:default`). Unverified: that macOS shows the notification from an
@@ -740,7 +843,7 @@ unsigned dev build and that the user has granted permission.
 `[agent] build_skill = "plugin:skill"` in `factory.toml` makes every new build start with that
 slash command (it must be installed on the machine running the board). A resumed run does not
 repeat it. A Proving failure that sends a card back resumes the build with the failure text
-(`prepare_rebuild`), until the retry limit; Autopilot does the same on its ticks.
+(`prepare_rebuild`), until the retry limit; the Orchestrator does the same when woken.
 
 ## Base branch
 
@@ -773,7 +876,7 @@ approved the exact text: `Command::ApproveCommands { repo, workflow, phase, comm
 `BoardState.command_approvals` (by Workflow name, phase name and command; an approval saved before Workflows were named has none and applies to nothing until approved again), and is refused when `workflow.toml` no longer lists
 exactly those commands. A new or changed command is unapproved again. `Engine::command_approvals(repo)` lists every
 phase's commands with `approved`, so the app shows the exact text. A checks phase's commands run after the project's
-checks (`prepare_proving` refuses the run, naming the unapproved ones; autopilot leaves the card as Needs you), show up as
+checks (`prepare_proving` refuses the run, naming the unapproved ones; the card is left as Needs you), show up as
 Checks named by their command, and a failure sends the card back like any failed check. A deliver phase's commands run
 when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
 reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
@@ -825,3 +928,11 @@ renames it) or a label in use (unless `without_labels`) is refused with nothing 
 (`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by Workflow,
 phase and exact command, so an import never inherits an approval, not even one left by a Workflow once called the same. Tests:
 `tests/workflow_share.rs`.
+
+## Orchestrator settings
+
+`OrchestratorState.settings` holds the Orchestrator's agent and a model per agent (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent` and `Command::SetOrchestratorModel`, which are not board tools, so no agent can change them. The Workers' model still comes from the project file. A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the UI holds no model list. A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.
+
+## Orchestrator status and spending limit
+
+`Engine::orchestrator_status()` reads the Orchestrator as working, waiting or stopped (`StatusKind`), with the reason when stopped (off, a failed turn, or the daily limit) and its own spend today and in all. `orchestrator_view()` is the state plus that status, which is what the shell sends to the UI. Its spend is kept in `OrchestratorState` (`spend_day`, `spend_today_usd`, `spend_total_usd`), added from each turn's reported cost in `finish_turn`; Worker spend stays on the runs. `Command::SetOrchestratorLimit { cents }` sets `settings.daily_limit_usd` (`None` removes it); like the agent and model it is not a board tool. A turn may spend at most what is left of the day (it lowers `max_budget_usd`). When spend today reaches the limit, `finish_turn` adds `Event::OrchestratorLimitReached`, `prepare_turn` refuses with the reason and the status is stopped. The day is UTC and is read from the clock, so the next day it runs again with nothing to reset. Tests: `tests/orchestrator_settings.rs`.

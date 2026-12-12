@@ -747,6 +747,7 @@ impl Engine {
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(id, &database_name(id)),
             gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, &config, &CardGates::default()) },
+            tools: vec![],
         };
         Ok(Some(PreparedRetro { card: id, request, agent: self.ports.agent.clone() }))
     }

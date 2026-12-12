@@ -147,15 +147,21 @@ fn a_failed_proof_returns_the_card_to_the_agent_phase_and_the_retry_limit_stops_
 }
 
 #[test]
-fn autopilot_builds_and_proves_in_renamed_phases_and_stops_at_the_approval_step() {
+fn the_orchestrator_builds_and_proves_in_renamed_phases_and_stops_at_the_approval_step() {
     let (fakes, mut engine) = renamed_board();
     plan(&mut engine, &fakes);
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
+    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    let turn = |calls: Vec<Attempt>| fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
+    turn(vec![Attempt::board("start_worker", serde_json::json!({"card": 1, "brief": "Build it."}))]);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
-    engine.dispatch(Command::SetAutopilot { repo: REPO.into(), enabled: true }).unwrap();
+    turn(vec![Attempt::board("run_proving", serde_json::json!({"card": 1}))]);
+    turn(vec![Attempt::board("read_board", serde_json::json!({}))]);
 
     for _ in 0..4 {
-        engine.dispatch(Command::AutopilotTick { repo: REPO.into() }).unwrap();
+        if engine.dispatch(Command::WakeOrchestrator { repo: REPO.into() }).is_err() || !engine.orchestrator_wanted() {
+            break;
+        }
     }
 
     // It built and proved the card, and left the approval step to the founder.
@@ -171,11 +177,13 @@ fn a_blocked_card_is_not_started_in_a_renamed_workflow() {
     fakes.github.block(1, 40);
     engine.dispatch(Command::Sync).unwrap();
     let before = prompts(&fakes).len();
-    engine.dispatch(Command::SetAutopilot { repo: REPO.into(), enabled: true }).unwrap();
+    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    let calls = vec![Attempt::board("start_worker", serde_json::json!({"card": 1, "brief": "Build it."}))];
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
 
-    engine.dispatch(Command::AutopilotTick { repo: REPO.into() }).unwrap();
+    engine.dispatch(Command::WakeOrchestrator { repo: REPO.into() }).unwrap();
 
-    assert_eq!(prompts(&fakes).len(), before);
+    assert_eq!(prompts(&fakes).len(), before + 1, "only the Orchestrator's own turn ran");
     let waiting = &engine.state().cards[0];
     assert_eq!((waiting.phase.as_str(), waiting.waiting), ("Make", true));
 }

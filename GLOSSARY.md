@@ -45,6 +45,10 @@ _Avoid_: Preset, boilerplate
 One of the kinds of work a Workflow's phases are built from: agent run, checks and proof, approval, deliver, a person's task or a wait.
 _Avoid_: Node, action
 
+**Skill**:
+A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission.
+_Avoid_: Prompt, plugin, slash command
+
 **Source**:
 A system Cards come from and report back to, such as GitHub or dpaperwork.
 _Avoid_: Integration, tracker
@@ -85,6 +89,10 @@ _Avoid_: Proof type
 The before-and-after screenshots or metrics that show what a ticket changed.
 _Avoid_: Evidence, results
 
+**Board browser**:
+The headless Chrome for Testing the board downloads once into its own data folder and uses to take UI proof screenshots when a recipe names `serve` and `ready_url` instead of a `capture` command. It opens only localhost pages. Settings shows whether it is installed.
+_Avoid_: Playwright, capture script
+
 **Canary**:
 A harmless test action put through the guard before every run. It must be denied, or the run does not start.
 _Avoid_: Smoke test
@@ -101,6 +109,18 @@ _Avoid_: Review, post-mortem
 One change a Retro suggests. It names exactly one target (a rules-file entry, a project setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
 _Avoid_: Suggestion, recommendation
 
+**Orchestrator**:
+A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, moves a proved Card on only along an edge that is not a gate, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
+_Avoid_: Manager, lead agent, supervisor
+
+**Worker**:
+The agent session that does one Card's work, in that Card's own worktree or folder.
+_Avoid_: Subagent, child agent
+
+**Brief**:
+What the Orchestrator writes for a Worker when it starts it: the goal, the approved plan, the criteria and what was learned from other Cards.
+_Avoid_: Prompt, instructions
+
 **Autopilot**:
-A project-level switch, off by default. While on, the board does the steps agents and the board may already do (plan, build, prove, open the draft pull request) and stops at every Gate. The project file may let it do two more: take an issue labelled ready-for-agent as written, and open the draft pull request when Proving passes without waiting to be told. Merging is never its. Each step is on the card's timeline with who did it and why.
+The old name for the Orchestrator's switch. Autopilot walked a fixed list of steps and is gone; say Orchestrator.
 _Avoid_: Auto mode, automation

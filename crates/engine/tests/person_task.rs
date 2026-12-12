@@ -1,7 +1,7 @@
 //! A phase can be a person's task: the board lists it with what needs you and the card moves on
-//! only when a person marks it done. Neither the agent nor Autopilot ever does.
+//! only when a person marks it done. Neither the agent nor the Orchestrator ever does.
 
-use factory_board_engine::fakes::{Fakes, ScriptedRun};
+use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::workflow::{not_runnable, parse, StepType};
 use factory_board_engine::{Command, CriterionPlan, Engine, Event, Mover, Phase, PlanDraft, ProofKind, TimelineKind};
 
@@ -108,12 +108,15 @@ fn the_agent_cannot_move_a_card_out_of_a_task() {
 }
 
 #[test]
-fn autopilot_never_completes_a_task() {
-    let (_fakes, mut engine) = at_the_task();
-    engine.dispatch(Command::SetAutopilot { repo: REPO.into(), enabled: true }).unwrap();
-    for _ in 0..3 {
-        engine.dispatch(Command::AutopilotTick { repo: REPO.into() }).unwrap();
-    }
+fn the_orchestrator_never_completes_a_task() {
+    let (fakes, mut engine) = at_the_task();
+    engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
+    let card = serde_json::json!({"card": 1, "brief": "Do it.", "feedback": "Do it."});
+    let calls = ["read_board", "start_worker", "run_proving", "resume_worker", "draft_plan", "open_pull_request"]
+        .map(|tool| Attempt::board(tool, card.clone()))
+        .to_vec();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("orch", calls));
+    engine.dispatch(Command::WakeOrchestrator { repo: REPO.into() }).unwrap();
     assert_eq!(phase(&engine), Phase::new("Get it signed"));
     assert!(engine.morning_review().needs_you.iter().any(|c| c.id == 1));
 }
