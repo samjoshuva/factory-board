@@ -17,9 +17,11 @@ pub mod orchestrator;
 mod phase_commands;
 mod save_delivery;
 mod workflow_share;
+mod workflow_bundle;
 mod phase_proof;
 mod secrets;
 mod skills;
+mod skills_installed;
 mod placement;
 mod plans;
 pub mod pr;
@@ -49,7 +51,7 @@ pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSetting
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, PreparedWork, Question, StatusKind, Wake, Work, WorkReport, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
 pub use config_edit::{ConfigChange, ConfigOutline, ConfigValue, OutlineProblem};
-pub use templates::{TemplateAdded, TemplateSummary};
+pub use templates::{ShippedSkill, TemplateAdded, TemplateSkillsAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
@@ -65,8 +67,10 @@ pub use runs::{PreparedRun, RunReport};
 pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use secrets::{Secret, SecretStatus};
-pub use skills::Skill;
-pub use workflow_share::{ImportLabelConflict, ImportPhase, WorkflowImportPreview};
+pub use orchestrator::instructions::WorkflowInstructions;
+pub use skills::{PinnedSkill, Skill, SkillTexts};
+pub use skills_installed::{InstalledSkill, LegacySkill, LegacySkillState};
+pub use workflow_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
     FolderVersion,

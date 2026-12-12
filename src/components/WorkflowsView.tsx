@@ -15,11 +15,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
 import { PhaseEditor } from "@/components/PhaseEditor";
+import { ImportWorkflowButton, ShareWorkflowButton } from "@/components/WorkflowShare";
 import { engine } from "@/lib/engine";
+import { message } from "@/lib/message";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const FILE = "workflow.toml";
 
@@ -163,7 +164,19 @@ export function WorkflowsView() {
             {!loaded ? (
               !error && <Skeleton role="status" aria-label="Loading workflow.toml" className="h-72 w-full" />
             ) : view === "phases" ? (
-              <PhaseEditor text={text} onChange={setText} />
+              <PhaseEditor
+                text={text}
+                onChange={setText}
+                folder={folder}
+                toolbar={(workflow) => (
+                  // Share and Import read and write the file on disk, so they wait for the text to match it.
+                  <>
+                    {workflow && <ShareWorkflowButton folder={folder} workflow={workflow} disabled={dirty} />}
+                    <ImportWorkflowButton folder={folder} disabled={dirty} onImported={() => void load(true)} />
+                    {dirty && <span className="text-sm text-muted-foreground">Save your changes to share or import.</span>}
+                  </>
+                )}
+              />
             ) : (
               <div className="flex flex-col gap-2">
                 {saved === null && (

@@ -1,3 +1,9 @@
+import softwareToml from "../../../crates/engine/src/software.toml?raw";
+import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
+import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
+import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
+import readSeoBrief from "../../../crates/engine/src/template_skills/seo-article/read-seo-brief/SKILL.md?raw";
+import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-article/write-seo-article/SKILL.md?raw";
 import type {
   Activity,
   Question,
@@ -18,6 +24,8 @@ import type {
   PhaseCommands,
   SecretStatus,
   Skill,
+  InstalledSkill,
+  LegacySkill,
   WorkflowOutline,
   WorkflowImportPreview,
   WorkflowTemplate,
@@ -96,6 +104,9 @@ const BUILD_TICKS = 3;
  * The in-browser stand-in for the Tauri engine, over a seeded in-memory board. It implements the
  * same `engine` surface, so the whole UI can be driven in a plain browser. Nothing is persisted.
  */
+/** A skill a Template ships: name, SKILL.md and the other files in its folder. */
+type TemplateSkill = [string, string, string[]];
+
 export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
   const empty = new URLSearchParams(location.search).get("demo") === "empty";
@@ -109,6 +120,9 @@ export function createMock() {
 
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
+
+  // --- Orchestrator instructions: one file per Workflow, kept in the Project ---
+  const instructionFiles = new Map<string, string>();
 
   // --- Skills: folders with a SKILL.md, kept in the Project ---
   const skillFiles = new Map<string, { content: string; files: string[] }>(
@@ -150,7 +164,64 @@ export function createMock() {
     const secret = /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)/;
     const at = text.split("\n").findIndex((l) => secret.test(l));
     if (at >= 0)
-      out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a skill.`);
+      out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a file an agent reads.`);
+    return out;
+  };
+  const BUNDLE_HEADER = "# factory-board workflow bundle 1";
+  const BUNDLE_MARK = "=== file: ";
+  /** Reads a bundle like the engine does; a plain Workflow file is a bundle of one file. */
+  const parseBundle = (
+    text: string,
+  ): { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null } | { problems: string[] } => {
+    const out = { workflow: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null };
+    if (!text.replace(/^\uFEFF/, "").trimStart().startsWith(BUNDLE_HEADER)) return out;
+    const files: [string, string][] = [];
+    for (const line of text.split("\n")) {
+      if (line.startsWith(BUNDLE_MARK) && line.endsWith(" ===")) files.push([line.slice(BUNDLE_MARK.length, -4).trim(), ""]);
+      else if (files.length) files[files.length - 1][1] += `${line}\n`;
+    }
+    const problems: string[] = [];
+    let haveWorkflow = false;
+    out.workflow = "";
+    const seen = new Set<string>();
+    for (const [path, body] of files) {
+      if (seen.has(path)) {
+        problems.push(`the bundle holds "${path}" twice. Fix: ask whoever shared it for a fresh export.`);
+        continue;
+      }
+      seen.add(path);
+      const parts = path.split("/");
+      if (path === "workflow.toml") {
+        out.workflow = body;
+        haveWorkflow = true;
+      } else if (path === "instructions.md") out.instructions = body;
+      else if (parts.length === 3 && parts[0] === "skills" && skillName.test(parts[1]) && parts[2] && !parts[2].startsWith(".") && !parts[2].includes("\\")) {
+        const k = out.skills.get(parts[1]) ?? { content: "", files: new Map<string, string>() };
+        if (parts[2] === "SKILL.md") k.content = body;
+        else k.files.set(parts[2], body);
+        out.skills.set(parts[1], k);
+      } else
+        problems.push(
+          `the bundle holds a file "${path}" it may not. Fix: a bundle holds workflow.toml, instructions.md and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
+        );
+    }
+    if (!haveWorkflow) problems.push("the bundle has no workflow.toml. Fix: ask whoever shared it for a fresh export.");
+    for (const [name, k] of out.skills)
+      if (!k.content) problems.push(`the skill "${name}" in the bundle has no SKILL.md. Fix: ask whoever shared it for a fresh export.`);
+    return problems.length ? { problems } : out;
+  };
+  /** A credential in any file of the bundle, by file and line, never repeating it. */
+  const bundleCredentials = (b: { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null }): string[] => {
+    const out: string[] = [];
+    const scan = (path: string, text: string) => {
+      for (const p of skillProblems(text).filter((x) => x.includes("credential"))) out.push(`${path}: ${p}`);
+    };
+    scan("workflow.toml", b.workflow);
+    for (const [n, k] of b.skills) {
+      scan(`skills/${n}/SKILL.md`, k.content);
+      for (const [f, c] of k.files) scan(`skills/${n}/${f}`, c);
+    }
+    if (b.instructions !== null) scan("instructions.md", b.instructions);
     return out;
   };
   /** `workflow / phase` for each phase of the default file naming `skill = "..."`. */
@@ -168,8 +239,29 @@ export function createMock() {
       const kv = /^(\w+)\s*=\s*"(.*)"$/.exec(line);
       if (kv?.[1] === "name") phase = kv[2];
       if (kv?.[1] === "skill" && kv[2].replace(/^\//, "") === name) users.push(`${wf} / ${phase}`);
+      const list = /^skills\s*=\s*\[(.*)\]$/.exec(line);
+      if (list && [...list[1].matchAll(/"([^"]*)"/g)].some((m) => m[1] === name)) users.push(`${wf} / ${phase}`);
     }
     return users;
+  };
+
+  // --- Skills installed on this machine, which can be copied into the Project ---
+  type Installed = { name: string; invoked_as: string; source: string; content: string; files: string[] };
+  const installedSkills: Installed[] = [
+    { name: "review-diff", invoked_as: "review-diff", source: "~/.claude/skills", content: "---\nname: review-diff\ndescription: Review a change against the card's acceptance criteria before it ships\n---\n\nInstalled copy, differs from the Project's.\n", files: [] },
+    { name: "brandkit", invoked_as: "brandkit", source: "~/.claude/skills", content: "---\nname: brandkit\ndescription: Make a brand kit from a short brief\n---\n\n# Brand kit\n\nStart from the brief.\n", files: ["palette.md", "refs/fonts.md"] },
+    { name: "tdd", invoked_as: "mattpocock-skills:tdd", source: "plugin mattpocock-skills", content: "---\nname: tdd\ndescription: Test-driven development, one failing test at a time\n---\n\n# TDD\n\nRed, then green.\n", files: ["tests.md"] },
+    { name: "find-skills", invoked_as: "find-skills", source: "~/.agents/skills", content: "---\nname: find-skills\ndescription: Help find an installable skill\n---\n\nSearch first.\n", files: [] },
+  ];
+  const legacyOf = (raw: string): LegacySkill => {
+    const name = raw.trim().replace(/^\//, "");
+    const found = installedSkills.find((i) => i.invoked_as === name || i.name === name);
+    const local = found?.name ?? name;
+    if (skillFiles.has(local))
+      return { name, project_name: local, state: "in_project", source: found?.source ?? null, message: `"${name}" is a skill of this Project. Move it over to give the run its full text.` };
+    if (found)
+      return { name, project_name: found.name, state: "installed", source: found.source, message: `"${name}" is installed on this machine (${found.source}), not in this Project. Copy it in to keep it with the Project.` };
+    return { name, project_name: null, state: "not_found", source: null, message: `"${name}" is not in this Project and not installed on this machine. Fix: write it on the Skills page, copy another in, or clear it.` };
   };
 
   /** The default Workflow's phases (name and step) read from its text, the way the engine reads the file. */
@@ -222,23 +314,25 @@ export function createMock() {
   ];
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
-  const SOFTWARE_TEMPLATE =
-    'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
-    '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\n\n' +
-    '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\n\n' +
-    '[[workflows.software.phases]]\nname = "Proving"\nstep = "checks"\nproject_checks = true\non_fail = { back_to = "Building" }\n\n' +
-    '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
-    '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
-  const SEO_ARTICLE_TEMPLATE =
-    'version = 1\ndefault = "seo-article"\n\n[workflows.seo-article]\nagent = "claude"\nlabels = ["article", "seo"]\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Drafting"\nstep = "agent"\nprompt = "The card is the brief: topic, audience, target keyword and length. Write the article in article.md in your folder: one H1 title, a short intro, H2 sections, a closing call to action, and a meta description of at most 155 characters on the last line. Use plain words and name your sources. If a note from the writer is attached, change the draft to answer it."\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Checking"\nstep = "checks"\nproject_checks = false\nchecklist = """\n- The title names the target keyword\n- The meta description is at most 155 characters\n- Every section answers the brief for its audience\n- Every claim or figure names a source\n- The length is within what the brief asked for\n"""\non_fail = { back_to = "Drafting", retries = 2 }\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Approval"\nstep = "approval"\n\n' +
-    '[[workflows.seo-article.phases]]\nname = "Save"\nstep = "deliver"\nsave_to_folder = true\n';
   const TEMPLATES = [
-    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: SOFTWARE_TEMPLATE },
-    { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: SEO_ARTICLE_TEMPLATE },
+    { id: "software", name: "Software", summary: "Plan a ticket, build it, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
+    { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
+  /** Write a Template's skills into the Project; a name the Project already has is kept and reported. */
+  const addTemplateSkills = (id: string) => {
+    const t = TEMPLATES.find((x) => x.id === id);
+    if (!t) throw new Error(`there is no template "${id}".`);
+    const added: string[] = [];
+    const clashes: string[] = [];
+    for (const [name, content, files] of t.skills) {
+      if (skillFiles.has(name)) clashes.push(name);
+      else {
+        skillFiles.set(name, { content, files });
+        added.push(name);
+      }
+    }
+    return { added, clashes };
+  };
   /** Add a Template to the text the way the engine does: a free name, nothing else touched, no taken label. */
   const addTemplate = (text: string, id: string) => {
     const t = TEMPLATES.find((x) => x.id === id);
@@ -260,12 +354,23 @@ export function createMock() {
       '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
       '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
     const docs =
-      '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\n\n' +
+      '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\ngoal = "Write the first draft from the brief"\nskills = ["write-article"]\n\n' +
       '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
       '[[workflows.docs.phases]]\nname = "Bank statement"\nstep = "wait"\nprompt = "The March bank statement."\nfile = "statement.pdf"\n\n' +
       '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
     return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
   };
+  // `?demo=moveover` starts from a Workflow file written before skills lived in the Project: phases
+  // naming a skill that is installed here, one the Project has, and one found nowhere.
+  if (new URLSearchParams(window.location.search).get("demo") === "moveover") {
+    workflowFile =
+      'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
+      '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\nskill = "mattpocock-skills:tdd"\nprompt = "Plan it in small steps."\n\n' +
+      '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\nskill = "review-diff"\nprompt = "Keep the diff small."\n\n' +
+      '[[workflows.software.phases]]\nname = "Polish"\nstep = "agent"\nskill = "ghost-writer"\nprompt = "Tidy the wording."\n\n' +
+      '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
+      '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
+  }
   /** Read a workflow file's phases the way the engine's outline does (a small reader, not a TOML parser). */
   const outlineOf = (text: string): WorkflowOutline => {
     const found = new Map<string, WorkflowSummary>();
@@ -301,7 +406,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, prompt: null, editable: [], problems: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, skills: [], prompt: null, goal: null, done_when: null, editable: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -313,7 +418,10 @@ export function createMock() {
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
         if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "skills") phase.skills = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "goal") phase.goal = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "done_when") phase.done_when = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "file") phase.file = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "on_fail") {
           const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
@@ -353,6 +461,10 @@ export function createMock() {
           continue;
         }
         p.changed = Object.keys(o.keys);
+        if (o.keys.skills) p.skills = [...o.keys.skills.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+        if (o.keys.goal) p.goal = o.keys.goal.replace(/^"|"$/g, "");
+        if (o.keys.prompt && !o.keys.goal) p.goal = o.keys.prompt.replace(/^"|"$/g, "");
+        if (o.keys.done_when) p.done_when = o.keys.done_when.replace(/^"|"$/g, "");
         if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
         if (o.keys.wait) p.waits = o.keys.wait === "true";
         if (p.step === "approval" || p.step === "deliver" || p.step === "task" || p.step === "wait") p.waits = true;
@@ -377,10 +489,19 @@ export function createMock() {
         : problemsFound;
     for (const w of list) {
       w.phases.forEach((ph, i) => {
+        // An older prompt on an agent phase shows as its goal; the text changes only when saved.
+        if (ph.step === "agent" && !ph.goal && ph.prompt) ph.goal = ph.prompt;
+        if (ph.step !== "agent") ph.goal = null;
         ph.editable = w.base ? [] : EDITABLE[ph.step];
         if (!ph.name.trim()) ph.problems!.push("the name is empty.");
         if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
         if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
+        ph.legacy_skill = ph.skill?.trim() ? legacyOf(ph.skill) : null;
+        for (const s of ph.skills ?? []) {
+          const have = skillFiles.get(s);
+          if (!have) ph.problems!.push(`the skill "${s}" is not in this Project. Fix: write it on the Skills page, or pick another.`);
+          else for (const p of skillProblems(have.content).filter((x) => x.includes("credential") || x.includes("empty"))) ph.problems!.push(`the skill "${s}" ${p}`);
+        }
         if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
       });
     }
@@ -393,7 +514,7 @@ export function createMock() {
     };
   };
   const EDITABLE: Record<StepType, PhaseField[]> = {
-    agent: ["name", "skill", "prompt", "wait"],
+    agent: ["name", "skill", "skills", "goal", "done_when", "wait"],
     checks: ["name", "return_to", "retries"],
     approval: ["name", "prompt"],
     task: ["name", "prompt"],
@@ -440,6 +561,14 @@ export function createMock() {
         }
         break;
       }
+      case "skills":
+        set("skills", change.value.length ? `skills = [${change.value.map(q).join(", ")}]` : null);
+        break;
+      case "goal":
+        set("prompt", null);
+        set("goal", change.value?.trim() ? `goal = ${q(change.value.trim())}` : null);
+        break;
+      case "done_when":
       case "skill":
       case "file":
       case "prompt":
@@ -878,8 +1007,14 @@ export function createMock() {
   const engine: Engine = {
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
+      // The phase's skills: a missing or invalid one stops the run before it starts, saying which.
+      const here = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.find((w) => w.is_default)?.phases.find((p) => p.name === r.card.phase);
+      const given = resume ? (r.run?.skills ?? []) : (here?.skills ?? []);
+      if (!resume && here?.problems?.some((x) => x.startsWith("the skill "))) {
+        throw new Error(`the phase "${here.name}" cannot run: ${here.problems.filter((x) => x.startsWith("the skill ")).join(" ")}`);
+      }
       r.card.status = "running";
-      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null };
+      const run: RunSummary = { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null, skills: given };
       r.run = run;
       log(r, { type: "run_started" }, resume ? "Resumed from the stored session." : "Started a fresh run.");
       setTimeout(() => {
@@ -998,6 +1133,8 @@ export function createMock() {
       const r = get(card);
       const update = r.workflowUpdate;
       if (!update) throw new Error("This card already follows the current version");
+      if (r.card.status === "running")
+        throw new Error(`card #${card} has a run going. Fix: wait for it to stop, then move it to the new version.`);
       const from = r.card.phase;
       r.card.phase = update.lands_in;
       r.workflowUpdate = null;
@@ -1238,7 +1375,7 @@ export function createMock() {
       if (r.card.status !== "running") return delay(false);
       const reason = "Stopped. Resume to continue from where it left off.";
       r.card.status = "idle";
-      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason, brief: null };
+      r.run = { state: "stopped", resumable: true, has_worktree: true, discardable: true, reason, brief: null, skills: r.run?.skills };
       log(r, { type: "run_ended" }, `Run ended (Stopped): ${reason}`);
       return delay(true);
     },
@@ -1334,7 +1471,14 @@ export function createMock() {
       }
     },
     workflowTemplates: async () =>
-      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases })), 30),
+      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, skills: t.skills.map(([n]) => n) })), 30),
+    addTemplateSkills: async (_repo, template) => {
+      try {
+        return await delay(addTemplateSkills(template), 60);
+      } catch (e) {
+        throw e instanceof Error ? e : new Error(String(e));
+      }
+    },
     addWorkflowFromTemplate: async (text, template) => {
       try {
         return await delay(addTemplate(text, template), 30);
@@ -1402,15 +1546,35 @@ export function createMock() {
         if (l.startsWith("[")) keep = mine(l);
         if (keep) out.push(raw);
       }
-      if (!out.length) throw new Error(`this project has no workflow "${workflow}". Fix: pick one from the Workflow view.`);
-      return delay(`version = 1\ndefault = "${workflow}"\n\n${out.join("\n").trim()}\n`, 40);
+      if (!out.length) throw new Error(`this Project has no workflow "${workflow}". Fix: pick one from the Workflow view.`);
+      const named = (outlineOf(text).workflows.find((w) => w.name === workflow)?.phases ?? []).flatMap((p) => p.skills ?? []);
+      const parts = [
+        BUNDLE_HEADER,
+        "# Read every file below before you import it: the skills and instructions steer an agent.",
+        "# Importing adds nothing until you accept it, and no command runs until you approve it.",
+        `${BUNDLE_MARK}workflow.toml ===`,
+        `version = 1\ndefault = "${workflow}"\n\n${out.join("\n").trim()}`,
+      ];
+      for (const name of new Set(named)) {
+        const have = skillFiles.get(name);
+        if (!have) continue;
+        parts.push(`${BUNDLE_MARK}skills/${name}/SKILL.md ===`, have.content.trimEnd());
+        for (const f of have.files) parts.push(`${BUNDLE_MARK}skills/${name}/${f} ===`, `(${f}, a supporting file of ${name})`);
+      }
+      const ins = instructionFiles.get(workflow);
+      if (ins?.trim()) parts.push(`${BUNDLE_MARK}instructions.md ===`, ins.trimEnd());
+      return delay(`${parts.join("\n")}\n`, 40);
     },
     previewWorkflowImport: async (_folder, text): Promise<WorkflowImportPreview> => {
       const mineText = workflowFile ?? defaultWorkflowFull();
       const mine = outlineOf(mineText).workflows;
-      const theirs = outlineOf(text).workflows;
-      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [] };
-      if (!/^\s*version\s*=\s*1\s*$/m.test(text) || theirs.length === 0) {
+      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [], skills: [], instructions: null };
+      const bundle = parseBundle(text);
+      if ("problems" in bundle) return delay({ ...empty, problems: bundle.problems }, 30);
+      const leaked = bundleCredentials(bundle);
+      if (leaked.length) return delay({ ...empty, problems: leaked.map((m) => `${m} The bundle was not read further.`) }, 30);
+      const theirs = outlineOf(bundle.workflow).workflows;
+      if (!/^\s*version\s*=\s*1\s*$/m.test(bundle.workflow) || theirs.length === 0) {
         return delay({ ...empty, problems: ["this is not a workflow file. Fix: choose a file saved with Share."] }, 30);
       }
       if (theirs.length > 1) {
@@ -1422,17 +1586,51 @@ export function createMock() {
         if (p.step === "deliver" && w.phases[i - 1]?.step !== "approval")
           problems.push(`workflow "${w.name}", phase "${p.name}": a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.`);
       });
-      const cmds = commandsOf(text);
+      const cmds = commandsOf(bundle.workflow);
+      const skills = [...bundle.skills.entries()].map(([name, k]) => {
+        const here = skillFiles.get(name);
+        const same = !!here && here.content.trimEnd() === k.content.trimEnd() && [...k.files.keys()].every((f) => here.files.includes(f));
+        const fm = frontMatter(k.content);
+        const own = skillProblems(k.content);
+        for (const p of own.filter((x) => x.includes("empty"))) problems.push(`the skill "${name}" in the bundle: ${p}`);
+        return {
+          name,
+          description: fm.description,
+          content: k.content,
+          files: [...k.files.entries()].map(([n, c]) => ({ name: n, content: c })),
+          problems: own,
+          taken: !!here && !same,
+          same,
+        };
+      });
+      const hereIns = instructionFiles.get(w.name);
+      const instructions =
+        bundle.instructions === null
+          ? null
+          : {
+              content: bundle.instructions,
+              same: hereIns !== undefined && hereIns.trimEnd() === bundle.instructions.trimEnd(),
+              taken: hereIns !== undefined && hereIns.trimEnd() !== bundle.instructions.trimEnd(),
+            };
       return delay(
         {
           workflow: w.name,
           labels: w.labels,
-          phases: w.phases.map((p) => ({ phase: p.name, step: p.step, commands: cmds.find((c) => c.phase === p.name)?.commands.map((c) => c.command) ?? [] })),
+          phases: w.phases.map((p) => ({
+            phase: p.name,
+            step: p.step,
+            commands: cmds.find((c) => c.phase === p.name)?.commands.map((c) => c.command) ?? [],
+            skills: p.skills ?? [],
+            goal: p.goal ?? null,
+            done_when: p.done_when ?? null,
+          })),
           name_taken: mine.some((m) => m.name === w.name),
           label_conflicts: w.labels.flatMap((label) => {
             const owner = mine.find((m) => m.labels.some((l) => l.toLowerCase() === label.toLowerCase()));
             return owner ? [{ label, workflow: owner.name }] : [];
           }),
+          skills,
+          instructions,
           problems,
         },
         40,
@@ -1443,15 +1641,34 @@ export function createMock() {
       if (preview.problems.length) throw new Error(preview.problems.join("\n"));
       const target = name?.trim() || preview.workflow!;
       if (outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.some((w) => w.name === target))
-        throw new Error(`a workflow named "${target}" already exists in this project. Fix: import it under another name; nothing was changed.`);
+        throw new Error(`a workflow named "${target}" already exists in this Project. Fix: import it under another name; nothing was changed.`);
       if (!withoutLabels && preview.label_conflicts.length)
         throw new Error(
           `${preview.label_conflicts.map((c) => `label "${c.label}" is already used by workflow "${c.workflow}"`).join("; ")}. Fix: import it without its labels; nothing was changed.`,
         );
-      let body = text.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`workflows.${preview.workflow}`, `workflows.${target}`);
+      const clashes = [
+        ...preview.skills.filter((k) => k.taken).map((k) => `a skill named "${k.name}" already exists in this Project with other text`),
+        ...(preview.instructions && instructionFiles.has(target) && instructionFiles.get(target)!.trimEnd() !== preview.instructions.content.trimEnd()
+          ? [`the workflow "${target}" already has instructions in this Project with other text`]
+          : []),
+      ];
+      if (clashes.length)
+        throw new Error(`${clashes.join("; ")}. Fix: rename or remove yours first, or import without this bundle's version; nothing was changed.`);
+      const bundle = parseBundle(text) as { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null };
+      let body = bundle.workflow.replace(/^version\s*=.*\n|^default\s*=.*\n/gm, "").replaceAll(`workflows.${preview.workflow}`, `workflows.${target}`);
       if (withoutLabels) body = body.replace(/^labels\s*=.*\n/m, "");
+      const added: string[] = [];
+      for (const k of preview.skills.filter((x) => !x.same)) {
+        skillFiles.set(k.name, { content: k.content, files: k.files.map((f) => f.name) });
+        added.push(k.name);
+      }
+      let instructionsAdded = false;
+      if (bundle.instructions !== null && !instructionFiles.has(target)) {
+        instructionFiles.set(target, bundle.instructions);
+        instructionsAdded = true;
+      }
       workflowFile = `${(workflowFile ?? defaultWorkflowFull()).trimEnd()}\n\n${body.trim()}\n`;
-      return delay([{ type: "workflow_imported", repo: _repo, workflow: target }], 60);
+      return delay([{ type: "workflow_imported", repo: _repo, workflow: target, skills: added, instructions: instructionsAdded }], 60);
     },
     skills: async () =>
       delay(
@@ -1461,6 +1678,7 @@ export function createMock() {
             name,
             description: frontMatter(v.content).description,
             content: v.content,
+            body: frontMatter(v.content).body,
             files: v.files,
             problems: skillProblems(v.content),
             used_by: skillUsers(name),
@@ -1472,21 +1690,103 @@ export function createMock() {
         throw new Error(`"${name}" is not a usable skill name. Fix: use lowercase letters, digits, - and _ (up to 64), for example "write-article".`);
       const current = skillFiles.get(name);
       if (previous === null && current)
-        throw new Error(`a skill named "${name}" already exists in this project. Fix: choose another name, or edit that one; nothing was changed.`);
+        throw new Error(`a skill named "${name}" already exists in this Project. Fix: choose another name, or edit that one; nothing was changed.`);
       if (previous !== null && current?.content !== previous)
         throw new Error(`the skill "${name}" changed on disk since you opened it. Fix: reload it, then make your edit again.`);
       const refused = skillProblems(text).filter((p) => p.includes("credential") || p.includes("empty"));
       if (refused.length) throw new Error(`the skill "${name}" was not saved: ${refused.join(" ")}`);
       skillFiles.set(name, { content: text, files: current?.files ?? [] });
+      // A started card keeps the skill text it started with; it is offered the new one.
+      if (previous !== null && skillUsers(name).length > 0) {
+        for (const r of recs.values()) {
+          const at = ph(r.card);
+          if (at === "inbox" || at === "shipped") continue;
+          const update = r.workflowUpdate ?? { workflow: "software", lands_in: r.card.phase, changed_skills: [], instructions_changed: false };
+          if (!update.changed_skills.includes(name)) update.changed_skills = [...update.changed_skills, name].sort();
+          r.workflowUpdate = update;
+        }
+      }
       return delay([{ type: "skill_saved", repo: _repo, name }], 60);
     },
     deleteSkill: async (_repo, name, evenIfUsed) => {
-      if (!skillFiles.has(name)) throw new Error(`this project has no skill "${name}". Fix: reload the Skills page.`);
+      if (!skillFiles.has(name)) throw new Error(`this Project has no skill "${name}". Fix: reload the Skills page.`);
       const users = skillUsers(name);
       if (users.length && !evenIfUsed)
         throw new Error(`the skill "${name}" is used by ${users.join(", ")}. Fix: change those phases first, or delete it anyway; nothing was changed.`);
       skillFiles.delete(name);
       return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
+    },
+    orchestratorInstructions: async () =>
+      delay(
+        outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.map((w) => {
+          const content = instructionFiles.get(w.name) ?? null;
+          return {
+            workflow: w.name,
+            path: `.claude/orchestrator/${w.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}.md`,
+            content,
+            problems: content ? skillProblems(content).filter((p) => p.includes("credential")) : [],
+          };
+        }),
+        70,
+      ),
+    saveOrchestratorInstructions: async (_repo, workflow, text, previous) => {
+      if (!outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.some((w) => w.name === workflow))
+        throw new Error(`this Project has no workflow "${workflow}". Fix: pick one from the Workflows page; nothing was changed.`);
+      const current = instructionFiles.get(workflow);
+      if (previous === null && current !== undefined)
+        throw new Error(`the workflow "${workflow}" already has instructions. Fix: edit those instead; nothing was changed.`);
+      if (previous !== null && current !== previous)
+        throw new Error(`the instructions for "${workflow}" changed on disk since you opened them. Fix: reload them, then make your edit again.`);
+      const refused = skillProblems(text).filter((p) => p.includes("credential"));
+      if (refused.length) throw new Error(`the instructions for "${workflow}" were not saved: ${refused.join(" ")}`);
+      instructionFiles.set(workflow, text);
+      // A started card keeps the instructions it started with; it is offered the new ones.
+      for (const r of recs.values()) {
+        const at = ph(r.card);
+        if (at === "inbox" || at === "shipped") continue;
+        r.workflowUpdate = {
+          workflow: "software",
+          lands_in: r.card.phase,
+          changed_skills: r.workflowUpdate?.changed_skills ?? [],
+          instructions_changed: true,
+        };
+      }
+      return delay([{ type: "orchestrator_instructions_saved", repo: _repo, workflow }], 60);
+    },
+    installedSkills: async () =>
+      delay(
+        installedSkills
+          .map((i): InstalledSkill => ({
+            name: i.name,
+            invoked_as: i.invoked_as,
+            source: i.source,
+            description: frontMatter(i.content).description,
+            files: i.files,
+            in_project: skillFiles.has(i.name),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+        70,
+      ),
+    copySkill: async (_repo, name, source) => {
+      const wanted = name.trim().replace(/^\//, "");
+      const found = installedSkills.find((i) => (i.name === wanted || i.invoked_as === wanted) && (!source || i.source === source));
+      if (!found) throw new Error(`no skill "${wanted}" is installed on this machine. Fix: pick one from the list; nothing was copied.`);
+      if (skillFiles.has(found.name))
+        throw new Error(`this Project already has a skill named "${found.name}", so the installed one was not copied over it. Fix: keep the Project's, or delete or rename it first; nothing was changed.`);
+      const refused = skillProblems(found.content).filter((p) => p.includes("credential") || p.includes("empty"));
+      if (refused.length) throw new Error(`the skill "${found.name}" was not copied: ${refused.join(" ")}`);
+      skillFiles.set(found.name, { content: found.content, files: found.files.filter((f) => !f.includes("/")) });
+      return delay([{ type: "skill_copied", repo: _repo, name: found.name, files: found.files, skipped: [] }], 80);
+    },
+    moveSkillOverText: async (_folder, text, workflow, phase) => {
+      const p = outlineOf(text).workflows.find((w) => w.name === workflow)?.phases[phase];
+      if (!p?.skill?.trim()) throw new Error("this phase has no old-style skill to move over.");
+      const l = legacyOf(p.skill);
+      if (l.state === "installed") throw new Error(`"${l.name}" is installed here but not in this Project. Fix: copy it in first, then move the phase over.`);
+      if (l.state === "not_found") throw new Error(`"${l.name}" is not in this Project and not installed here. Fix: write it on the Skills page first.`);
+      const names = [...new Set([...(p.skills ?? []), l.project_name!])];
+      const once = editText(text, workflow, phase, { field: "skills", value: names });
+      return delay(editText(once, workflow, phase, { field: "skill", value: null }), 40);
     },
     openSkillFolder: async () => delay(undefined, 40),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
@@ -1499,7 +1799,7 @@ export function createMock() {
         const started = at !== "inbox" && at !== "shipped";
         if (started && nm(at) !== name) {
           retired.set(name, at);
-          r.workflowUpdate = { workflow: "software", lands_in: nm(at) };
+          r.workflowUpdate = { workflow: "software", lands_in: nm(at), changed_skills: r.workflowUpdate?.changed_skills ?? [], instructions_changed: r.workflowUpdate?.instructions_changed ?? false };
         } else {
           r.card.phase = nm(at);
         }

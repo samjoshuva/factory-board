@@ -112,8 +112,17 @@ export interface PhaseSummary {
   waits: boolean;
   /** Where a failure goes; null means it stops and asks. */
   on_fail: { back_to: string; retries: number | null } | null;
+  /** The older single setting: a slash command the run starts with. Still runs as before. */
   skill?: string | null;
+  /** Where that older skill stands once the Project is looked at (only with a folder): flagged when found nowhere. */
+  legacy_skill?: LegacySkill | null;
+  /** The Project's skills whose full text the run is given. */
+  skills?: string[];
   prompt?: string | null;
+  /** What an agent phase is for. An older prompt shows here until the goal is saved. */
+  goal?: string | null;
+  /** How to tell an agent phase is done. The Orchestrator judges against it; it is never a Check. */
+  done_when?: string | null;
   /** The file a wait phase ends on. */
   file?: string | null;
   /** The settings the editor offers: only what this Step type uses. */
@@ -124,13 +133,16 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "prompt" | "file" | "wait" | "return_to" | "retries";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries";
 
 /** One change to one phase, applied to the file's text by the engine. */
 export type PhaseChange =
   | { field: "name"; value: string }
   | { field: "skill"; value: string | null }
+  | { field: "skills"; value: string[] }
   | { field: "prompt"; value: string | null }
+  | { field: "goal"; value: string | null }
+  | { field: "done_when"; value: string | null }
   | { field: "file"; value: string | null }
   | { field: "wait"; value: boolean }
   | { field: "return_to"; value: string | null }
@@ -178,6 +190,8 @@ export interface WorkflowTemplate {
   name: string;
   summary: string;
   phases: PhaseSummary[];
+  /** The skills adding it writes into the Project. */
+  skills: string[];
 }
 
 /** The file text with a Template added as a new Workflow. */
@@ -187,6 +201,14 @@ export interface TemplateAdded {
   workflow: string;
   /** Labels the Template names that another Workflow already has; the new one does not take them. */
   dropped_labels: string[];
+}
+
+/** What adding a Template's skills did. */
+export interface TemplateSkillsAdded {
+  /** The skills written into the Project. */
+  added: string[];
+  /** Skills the Project already had under the same name; they were kept as they are. */
+  clashes: string[];
 }
 
 /** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
@@ -211,18 +233,80 @@ export interface SecretStatus {
   used_by: string[];
 }
 
+/** A skill in a bundle, shown in full before it is written. */
+export interface ImportSkill {
+  name: string;
+  description: string;
+  /** The whole SKILL.md. */
+  content: string;
+  files: { name: string; content: string }[];
+  problems: string[];
+  /** A skill of this name is here with other text: not replaced, and the import is refused. */
+  taken: boolean;
+  /** The Project already has exactly this skill. */
+  same: boolean;
+}
+
+export interface ImportInstructions {
+  content: string;
+  /** The Workflow already has instructions here with other text: not replaced, and the import is refused. */
+  taken: boolean;
+  same: boolean;
+}
+
 /** What importing a shared Workflow file would do, read without writing anything. */
 export interface WorkflowImportPreview {
   /** The Workflow's name in the file, when it has exactly one. */
   workflow: string | null;
   labels: string[];
   /** Every phase with every command it would run once a person approves it. */
-  phases: { phase: string; step: StepType; commands: string[] }[];
+  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null }[];
   /** A Workflow of that name already exists in this project. */
   name_taken: boolean;
   label_conflicts: { label: string; workflow: string }[];
+  /** The skills a bundle brings, each in full. Empty for a plain Workflow file. */
+  skills: ImportSkill[];
+  /** The bundle's Orchestrator instructions, in full. */
+  instructions: ImportInstructions | null;
   /** Why the file cannot be imported at all (does not parse, or the board cannot run it). */
   problems: string[];
+}
+
+/** The Orchestrator's instructions for one Workflow: a file in the Project, kept with a card's version like its skills. */
+export interface WorkflowInstructions {
+  workflow: string;
+  /** Where the file is, relative to the Project. */
+  path: string;
+  /** The text as written; null when there is no file yet. */
+  content: string | null;
+  /** What is wrong with it, in words that never repeat the text. */
+  problems: string[];
+}
+
+/** What a phase's older `skill` comes to: a skill of the Project, one installed on this machine, or found nowhere (flagged). */
+export interface LegacySkill {
+  name: string;
+  /** What it is called in the Project once moved over; null when found nowhere. */
+  project_name: string | null;
+  state: "in_project" | "installed" | "not_found";
+  /** Where the installed one was found. */
+  source: string | null;
+  message: string;
+}
+
+/** A skill installed on this machine that can be copied into the Project. */
+export interface InstalledSkill {
+  /** The folder name; what the copy is called in the Project. */
+  name: string;
+  /** How Claude Code invokes it, for example `plugin:name`. */
+  invoked_as: string;
+  /** Where it was found, in words. */
+  source: string;
+  description: string;
+  /** Its other files, copied with it. */
+  files: string[];
+  /** The Project already has a skill of this name: a copy is refused, never overwrites. */
+  in_project: boolean;
 }
 
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
@@ -233,6 +317,8 @@ export interface Skill {
   description: string;
   /** The whole SKILL.md as written. */
   content: string;
+  /** The instructions after the front matter. */
+  body: string;
   /** Other files in the folder, copied with the skill. */
   files: string[];
   /** What is wrong with it, in words that never repeat the content. */
@@ -560,6 +646,8 @@ export interface RunSummary {
   has_worktree: boolean;
   discardable: boolean;
   reason: string | null;
+  /** The Project skills this run was given, by name. */
+  skills?: string[];
   /** What the Orchestrator told the Worker to do; null for a run you started. */
   brief: string | null;
 }
@@ -655,6 +743,10 @@ export interface WorkflowUpdate {
   workflow: string;
   /** The phase the card would land in. */
   lands_in: Phase;
+  /** Skills whose text differs between the card's version and the current one. */
+  changed_skills: string[];
+  /** The Orchestrator's instructions for the Workflow differ between the card's version and the current one. */
+  instructions_changed: boolean;
 }
 
 export interface RepoInspection {
@@ -777,7 +869,8 @@ const tauriEngine = {
   /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
   workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
   /** The same list for text being edited, saved or not. */
-  workflowOutlineOf: (text: string) => invoke<WorkflowOutline>("workflow_outline_of", { text }),
+  /** With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
+  workflowOutlineOf: (text: string, folder?: string | null) => invoke<WorkflowOutline>("workflow_outline_of", { text, folder: folder ?? null }),
   /** The text with one phase setting changed; rejects with the reason it cannot be. */
   editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
     invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
@@ -807,6 +900,14 @@ const tauriEngine = {
   /** Add a shared Workflow to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
   importWorkflow: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
     invoke("dispatch", { command: { type: "import_workflow", repo, text, name, without_labels: withoutLabels } }),
+  /** Write a Template's skills into the Project; a skill already there is kept and reported in `clashes`. */
+  addTemplateSkills: async (repo: string, template: string): Promise<TemplateSkillsAdded> => {
+    const events = await invoke<{ type: string; added?: string[]; clashes?: string[] }[]>("dispatch", {
+      command: { type: "add_template_skills", repo, template },
+    });
+    const done = events.find((e) => e.type === "template_skills_added");
+    return { added: done?.added ?? [], clashes: done?.clashes ?? [] };
+  },
   /** The Project's skills, each with its problems and the phases using it. */
   skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
   /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */
@@ -815,6 +916,19 @@ const tauriEngine = {
   /** Delete a skill's folder. Rejects naming the phases that use it unless `evenIfUsed`. */
   deleteSkill: (repo: string, name: string, evenIfUsed: boolean) =>
     invoke("dispatch", { command: { type: "delete_skill", repo, name, even_if_used: evenIfUsed } }),
+  /** The Orchestrator's instructions for each Workflow of the Project. */
+  orchestratorInstructions: (folder: string) => invoke<WorkflowInstructions[]>("orchestrator_instructions", { folder }),
+  /** Create (`previous` null) or edit a Workflow's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
+  saveOrchestratorInstructions: (repo: string, workflow: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, workflow, text, previous } }),
+  /** The skills installed on this machine (user folder, plugins), each saying whether the Project already has one of that name. */
+  installedSkills: (folder: string) => invoke<InstalledSkill[]>("installed_skills", { folder }),
+  /** Copy an installed skill into the Project with its supporting files. Rejects, writing nothing, when the Project has one of that name or the skill holds a credential (never repeated). */
+  copySkill: (repo: string, name: string, source: string | null) =>
+    invoke("dispatch", { command: { type: "copy_skill", repo, name, source } }),
+  /** The workflow text with a phase's older `skill` replaced by `skills`. Writes nothing; the person saves the text. Rejects while the Project lacks the skill. */
+  moveSkillOverText: (folder: string, text: string, workflow: string, phase: number) =>
+    invoke<string>("move_skill_over_text", { folder, text, workflow, phase }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),

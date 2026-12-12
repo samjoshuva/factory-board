@@ -196,6 +196,31 @@ fn delivery_commands_wait_for_the_founders_approval_of_gated_paths() {
 }
 
 #[test]
+fn delivery_commands_wait_for_the_founders_approval_of_a_changed_skill_or_orchestrator_instruction_file() {
+    for path in [".claude/skills/write/SKILL.md", ".claude/orchestrator/writing.md"] {
+        let fakes = Fakes::new();
+        fakes.worktrees.set_changed_files(&[path]);
+        let (fakes, mut engine) = card_in_check_with(fakes, WORKFLOW);
+        approve_checks(&mut engine);
+        prove(&mut engine).unwrap();
+        engine.dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None }).unwrap();
+        engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Founder }).unwrap();
+        engine
+            .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
+            .unwrap();
+
+        let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder }).unwrap();
+        assert!(matches!(&events[0], Event::MoveRefused { reason, .. } if reason.contains("gated paths") && reason.contains(path)), "{events:?}");
+        assert!(!fakes.worktrees.commands().iter().any(|c| c.contains("publish.sh")), "nothing ran");
+
+        engine.dispatch(Command::ApproveMergeGate { card: 1 }).unwrap();
+        engine.dispatch(Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder }).unwrap();
+        assert!(fakes.worktrees.commands().iter().any(|c| c.contains("publish.sh")));
+        assert!(engine.state().cards[0].phase.is_done());
+    }
+}
+
+#[test]
 fn an_approval_belongs_to_its_workflow() {
     let two = format!(
         "{WORKFLOW}\n[workflows.other]\nlabels = [\"other\"]\n\n[[workflows.other.phases]]\nname = \"Draft\"\nstep = \"agent\"\n\n[[workflows.other.phases]]\nname = \"Check\"\nstep = \"checks\"\ncommands = [\"wc -w draft.md\", \"./lint.sh draft.md\"]\non_fail = {{ back_to = \"Draft\", retries = 1 }}\n\n[[workflows.other.phases]]\nname = \"Sign off\"\nstep = \"approval\"\n\n[[workflows.other.phases]]\nname = \"Publish\"\nstep = \"deliver\"\ncommands = [\"./publish.sh draft.md\"]\n"

@@ -117,8 +117,8 @@ claim is refused too, never decided by name order.
 The app shows `workflow_problem(repo)` before a run needs the file, and edits it through `workflow_source`,
 `workflow_text_problems` and `SaveWorkflow`, which writes only a file the board can run.
 
-A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a gated path (`Gate::RuleChange`),
-so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+A diff that changes `factory.toml`, `workflow.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/` and `.claude/orchestrator/`) is a gated path (`Gate::RuleChange`),
+so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. The guard also refuses a run's writes to `.claude/` (skills included) with or without Git; the founder's own edits in the app go through `SaveSkill` and need no approval. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
 ## Phases and placements (`placement.rs`)
 
@@ -141,7 +141,14 @@ its Workflow a Card had when it left the Inbox, which `flow_of` (so `stage_of` a
 started Card. `CardPage.workflow_update` says a newer version exists and the phase the Card would land in (same name,
 else same place and step type, else first of that step type); `UseCurrentWorkflow { card }` moves it (refused while a
 run is going). A pinned version that no longer passes `workflow::holds_floor` is dropped for the current one when
-cards are placed, so an old version cannot loosen the safety floor. Tests: `tests/pinning.rs`. Moving forward into an agent phase
+cards are placed, so an old version cannot loosen the safety floor. The version includes the text of the skills its
+phases name: `BoardState.workflow_skills` holds the current text per Workflow, and a Card copies it into
+`Placement.pinned_skills` when it leaves the Inbox. A run (and a planning run) is given the Card's copy through
+`skills_brief_for_card`, so editing or deleting a skill changes nothing for a started Card; a skill the copy never held
+(missing or invalid then) refuses the run and the Card offers the newer version; it is never read live. The old single
+`skill = "x"` on a phase stays a slash command the run starts with: it is not pinned or checked, and moving it to `skills` is #90. `WorkflowUpdate.changed_skills` names skills that differ, and
+`UseCurrentWorkflow` moves the copy too. Orchestrator instructions (`orchestrator/instructions.rs`, one file `.claude/orchestrator/<workflow>.md` per Workflow, `SaveOrchestratorInstructions`, read with `orchestrator_instructions(repo)`) are kept the same way: `BoardState.workflow_instructions` holds the current text ("" for none), a Card copies it into `Placement.pinned_instructions` when it leaves the Inbox (a board saved before this fills it in at the next save), `WorkflowUpdate.instructions_changed` offers the newer version, and `UseCurrentWorkflow` moves it. `prepare_turn` appends each started Card's own copy, grouped by Workflow, after the Orchestrator's fixed rules and says it cannot widen them; the tool list and guard are built before and without that text, so no instruction can approve, merge, deliver or turn off the guard (`tests/orchestrator_instructions.rs`). Credential-like text is refused without repeating it. Tests:
+`tests/pinning.rs`, `tests/skill_pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 
 A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is the instructions. A card in it is Idle, listed in
@@ -184,7 +191,7 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
 `workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates `back_to` of phases that point at it); the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. `edit_workflow_shape(text, ShapeEdit)` adds a phase (by Step type), removes one or moves one, as whole blocks (comments above a header and sub-tables travel with it). `back_to` is by name and is not repaired: a return left pointing at a missing or later phase shows as a problem on that phase and `SaveWorkflow` refuses it. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
 
-Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `default_workflow.toml`; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases (shown before anything is written); `add_workflow_from_template(text, id)` appends one as a new Workflow named `id`, `id-2`... (never an existing name), keeps the existing text untouched, and drops from the new Workflow any `labels` another Workflow already has (`dropped_labels`). Empty text becomes the Template itself. Tests: `tests/workflow_templates.rs`.
+Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `software.toml`, the built-in `default_workflow.toml` plus skills, goals and done-when; the built-in one names no skills because a Project may have none; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases (shown before anything is written); `add_workflow_from_template(text, id)` appends one as a new Workflow named `id`, `id-2`... (never an existing name), keeps the existing text untouched, and drops from the new Workflow any `labels` another Workflow already has (`dropped_labels`). Empty text becomes the Template itself. Tests: `tests/workflow_templates.rs`. A Template also ships skills (`ShippedSkill`, folders under `src/template_skills/<template>/<skill>/`, `SKILL.md` plus supporting files; the phases name them with `skills`, and carry `goal` and `done_when` instead of a prompt). `Command::AddTemplateSkills { repo, template }` writes them into `.claude/skills` and returns `SkillSaved` per skill and `TemplateSkillsAdded { added, clashes }`; a skill the Project already has under that name is left exactly as it is and listed in `clashes`. It is a founder action in the app (adding a Template), so it needs no approval. Tests: `tests/template_skills.rs`.
 
 ## Projects without Git: a Card's own folder (`CardFolders` port)
 
@@ -264,9 +271,28 @@ Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with
 - `engine.skills(repo) -> Vec<Skill>`: name, description, whole content, supporting files, `problems` and `used_by`
   (the `workflow / phase` entries whose `skill` names it). Problems: folder without SKILL.md, no name, no description,
   empty content, credential-like content. A problem never repeats the text it found, only the line number and kind.
+- Phases use skills: an agent phase takes `skills = ["name", ...]` (an Override can change it; `PhaseChange::Skills` edits it).
+  A new build or planning run is given each skill's whole `SKILL.md` in its prompt, plus the full paths of the skill's
+  supporting files, and does not rely on the coding agent's own skill discovery. A name the Project lacks, a folder with no
+  SKILL.md, empty or credential-like content is a problem on the phase (`workflow_outline(repo)` / `workflow_outline_in(repo, text)`)
+  and refuses the run, naming the skill, before anything changes. `RunSummary.skills` is what the Card's run was given. The old
+  single `skill` still starts the run with `/name` as before. `Skill.used_by` counts both settings, so `DeleteSkill` names the
+  phases. A Retro proposal targeting a skill is refused unless the Project has it. Tests: `tests/phase_skills.rs`.
 - `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
 - `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
   changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.
+- Moving over (`skills_installed.rs`, tests `tests/skill_move_over.rs`): the skills installed on this machine come from the
+  `InstalledSkills` port (`list`, `files`, `read`; fake `FakeInstalledSkills`, real `FsInstalledSkills` reading
+  `~/.claude/skills`, `~/.agents/skills` and each plugin's newest `skills`). `engine.installed_skills(repo)` lists them and
+  says which names the Project already has. `CopySkill { repo, name, source }` (name is the folder name or the name Claude
+  Code invokes it by, such as `plugin:tdd`) copies `SKILL.md` and every supporting file, nested ones included, when the person
+  accepts; it never overwrites a Project skill of the same name (refused, nothing written), and refuses a skill with
+  credential-like text in any file without repeating it. Event `SkillCopied { files, skipped }` (skipped = not text).
+  The old single `skill = "x"` is a slash command; once moved it is `skills`. `PhaseSummary.legacy_skill` (with a folder) says
+  where it stands: `in_project`, `installed` or `not_found` (flagged on the phase). `engine.move_skill_over_text(repo, text,
+  workflow, phase)` returns the text with `skill` swapped for `skills`, comments and the prompt kept (the prompt already
+  shows as the goal until saved); it needs the skill in the Project (copy it first) and writes nothing. A file is only
+  rewritten when the person saves the text, and reading or listing never writes.
 - `DeleteSkill { repo, name, even_if_used }` removes the folder; refused while a phase uses it, naming the phases, unless
   `even_if_used`. Event `SkillDeleted`.
 
@@ -920,18 +946,40 @@ sees it: not a checks command, not an agent run. Command output and start errors
 `[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
 the timeline, saved or live state, events or repo files).
 
-## Share and import a Workflow (`workflow_share.rs`)
+## Share and import a Workflow (`workflow_share.rs`, `workflow_bundle.rs`)
 
-`Engine::export_workflow(repo, name)` returns one Workflow as a stand-alone workflow file (a base is folded in; the file's
-`default` is that Workflow). `Engine::preview_workflow_import(repo, text)` reads a file without writing and returns every
-phase with its commands, whether the name is taken, which labels clash (and with whom), and `problems` (does not parse, the
-board cannot run it: the same `parse` and `not_runnable` floor as saving; or the file holds more than one Workflow).
-`Command::ImportWorkflow { repo, text, name, without_labels }` appends the Workflow to `workflow.toml` (starting from the
-built-in file when the repo has none) and emits `WorkflowImported`. It never overwrites: a taken name (after `name`
-renames it) or a label in use (unless `without_labels`) is refused with nothing written. Commands arrive unapproved
-(`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by Workflow,
-phase and exact command, so an import never inherits an approval, not even one left by a Workflow once called the same. Tests:
-`tests/workflow_share.rs`.
+A Workflow is shared as one **bundle**: a single text file a person can read top to bottom before trusting it. It starts
+with the line `# factory-board workflow bundle 1`, then holds files, each begun by a line `=== file: <path> ===` and
+running to the next such line:
+
+```text
+# factory-board workflow bundle 1
+=== file: workflow.toml ===          the Workflow file (a base is folded in; `default` is that Workflow)
+=== file: skills/<name>/SKILL.md === each skill the phases name, then its supporting files
+=== file: skills/<name>/<file> ===
+=== file: instructions.md ===        the Workflow's Orchestrator instructions, when it has any
+```
+
+Only those paths are allowed; anything else, a duplicate, a missing `workflow.toml` or a skill without `SKILL.md` is a
+problem with a Fix. A plain Workflow file shared the old way (no header line) is read as a bundle of `workflow.toml` alone.
+
+`Engine::export_workflow(repo, name)` returns the bundle (a phase's skill that is not in the Project is left out; a
+supporting file that cannot be read as text, a line that looks like a file marker, or a credential refuses the export).
+`Engine::preview_workflow_import(repo, text)` reads a bundle or plain file without writing and returns every phase (with
+commands, skills, goal, done-when), every skill in full (`ImportSkill`: text, supporting files, problems, `taken`, `same`),
+the instructions in full (`ImportInstructions`), whether the name is taken, which labels clash, and `problems` (does not
+parse, the board cannot run it: the same `parse` and `not_runnable` floor as saving; more than one Workflow; empty skill;
+a credential, named by file and line and never repeated, in which case nothing else of the bundle is shown).
+`Command::ImportWorkflow { repo, text, name, without_labels }` writes the Workflow into `workflow.toml` (starting from the
+built-in file when the repo has none), the skills into `.claude/skills/<name>/`, the instructions into
+`.claude/orchestrator/<name>.md` (under the name it is imported as) and emits `WorkflowImported { workflow, skills,
+instructions }`. It never overwrites and writes nothing when it refuses: a taken name (after `name` renames it), a label in
+use (unless `without_labels`), a skill here with other text, or instructions here with other text. A skill or instructions
+already here with the same text is not a clash and is not rewritten. Importing is the founder accepting the preview in the
+app; it is the only way a shared skill or instruction reaches the Project (ADR 0010), and once written they are rule files
+like any other (`gates.rs`). Commands arrive unapproved (`command_approvals`), so nothing runs until a person approves each,
+per "A phase's own commands". Approval is by Workflow, phase and exact command, so an import never inherits an approval, not
+even one left by a Workflow once called the same. Tests: `tests/workflow_share.rs`, `tests/workflow_bundle.rs`.
 
 ## Orchestrator settings
 

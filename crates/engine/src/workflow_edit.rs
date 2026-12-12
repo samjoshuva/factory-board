@@ -8,7 +8,7 @@ use crate::{PhaseChange, PhaseEdit, PhaseField, ShapeChange, ShapeEdit};
 pub fn fields_for(step: StepType) -> &'static [PhaseField] {
     use PhaseField::*;
     match step {
-        StepType::Agent => &[Name, Skill, Prompt, Wait],
+        StepType::Agent => &[Name, Skill, Skills, Goal, DoneWhen, Wait],
         StepType::Checks => &[Name, ReturnTo, Retries],
         StepType::Task => &[Name, Prompt],
         StepType::Wait => &[Name, Prompt, File],
@@ -21,7 +21,10 @@ fn field_of(change: &PhaseChange) -> PhaseField {
     match change {
         PhaseChange::Name(_) => PhaseField::Name,
         PhaseChange::Skill(_) => PhaseField::Skill,
+        PhaseChange::Skills(_) => PhaseField::Skills,
         PhaseChange::Prompt(_) => PhaseField::Prompt,
+        PhaseChange::Goal(_) => PhaseField::Goal,
+        PhaseChange::DoneWhen(_) => PhaseField::DoneWhen,
         PhaseChange::File(_) => PhaseField::File,
         PhaseChange::Wait(_) => PhaseField::Wait,
         PhaseChange::ReturnTo(_) => PhaseField::ReturnTo,
@@ -65,7 +68,17 @@ pub fn edit(text: &str, e: &PhaseEdit) -> Result<String, String> {
             }
         }
         PhaseChange::Skill(v) => doc.set(&e.workflow, e.phase, "skill", text_line("skill", v))?,
+        PhaseChange::Skills(v) => {
+            let names: Vec<String> = v.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(quote).collect();
+            doc.set(&e.workflow, e.phase, "skills", (!names.is_empty()).then(|| format!("skills = [{}]", names.join(", "))))?
+        }
         PhaseChange::Prompt(v) => doc.set(&e.workflow, e.phase, "prompt", text_line("prompt", v))?,
+        PhaseChange::Goal(v) => {
+            // The goal replaces the older prompt: saving one drops the other.
+            doc.set(&e.workflow, e.phase, "prompt", None)?;
+            doc.set(&e.workflow, e.phase, "goal", text_line("goal", v))?
+        }
+        PhaseChange::DoneWhen(v) => doc.set(&e.workflow, e.phase, "done_when", text_line("done_when", v))?,
         PhaseChange::File(v) => doc.set(&e.workflow, e.phase, "file", text_line("file", v))?,
         PhaseChange::Wait(on) => doc.set(&e.workflow, e.phase, "wait", on.then(|| "wait = true".to_string()))?,
         PhaseChange::ReturnTo(back) => {

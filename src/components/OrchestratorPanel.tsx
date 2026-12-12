@@ -1,6 +1,7 @@
 import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
-import { Settings } from "lucide-react";
+import { NotebookPen, Settings } from "lucide-react";
+import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
 import { OrchestratorSettingsDialog } from "@/components/OrchestratorSettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -44,8 +45,14 @@ export function OrchestratorPanel() {
             {status.status.daily_limit_usd !== null && ` of ${usd(status.status.daily_limit_usd)}`}
           </span>
         )}
+        <OrchestratorInstructionsDialog>
+          <Button size="sm" variant="ghost" className="ml-auto" aria-label="Orchestrator instructions">
+            <NotebookPen className="h-4 w-4" aria-hidden />
+            Instructions
+          </Button>
+        </OrchestratorInstructionsDialog>
         <OrchestratorSettingsDialog>
-          <Button size="sm" variant="ghost" className="ml-auto" aria-label="Orchestrator settings">
+          <Button size="sm" variant="ghost" aria-label="Orchestrator settings">
             <Settings className="h-4 w-4" aria-hidden />
             Settings
           </Button>

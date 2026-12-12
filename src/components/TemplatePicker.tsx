@@ -10,7 +10,7 @@ import { engine, type TemplateAdded, type WorkflowTemplate } from "@/lib/engine"
  * Start a Workflow from a Template. The Template's phases are shown before anything is written;
  * adding appends it to the text as a new Workflow and leaves the rest of the file as it is.
  */
-export function TemplatePicker({ text, onAdded }: { text: string; onAdded: (added: TemplateAdded) => void }) {
+export function TemplatePicker({ text, folder, onAdded }: { text: string; folder?: string | null; onAdded: (added: TemplateAdded) => void }) {
   const [open, setOpen] = useState(false);
   const [templates, setTemplates] = useState<WorkflowTemplate[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -27,9 +27,20 @@ export function TemplatePicker({ text, onAdded }: { text: string; onAdded: (adde
     if (!shown) return;
     setError(null);
     try {
+      const skills = folder ? await engine.addTemplateSkills(folder, shown.id) : null;
       const added = await engine.addWorkflowFromTemplate(text, shown.id);
       onAdded(added);
       setOpen(false);
+      if (skills && skills.added.length > 0) {
+        toast.message(`Added ${skills.added.length === 1 ? "the skill" : "the skills"} ${skills.added.join(", ")}`, {
+          description: "Find them on the Skills page; change them to suit the Project.",
+        });
+      }
+      if (skills && skills.clashes.length > 0) {
+        toast.message(`Kept your ${skills.clashes.length === 1 ? "skill" : "skills"} ${skills.clashes.join(", ")}`, {
+          description: "The Project already had a skill with that name, so the template's was not written.",
+        });
+      }
       if (added.dropped_labels.length > 0) {
         toast.message(`Added ${added.workflow} without the label ${added.dropped_labels.join(", ")}`, {
           description: "Another workflow already has it.",
@@ -71,6 +82,11 @@ export function TemplatePicker({ text, onAdded }: { text: string; onAdded: (adde
           {shown && (
             <div className="flex flex-col gap-2">
               <p className="text-sm text-muted-foreground">{shown.summary}</p>
+              {folder && shown.skills.length > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Also adds {shown.skills.length === 1 ? "this skill" : "these skills"} to the Project: <span className="font-mono text-xs">{shown.skills.join(", ")}</span>. A skill the Project already has is kept.
+                </p>
+              )}
               <ol className="flex flex-col gap-1">
                 {shown.phases.map((p, i) => (
                   <li key={i} className="flex items-center justify-between rounded-md border px-3 py-1.5 text-sm">

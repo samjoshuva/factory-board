@@ -12,6 +12,7 @@
 //! A turn only reads: it works in a throwaway checkout of the base branch under a read-only
 //! guard, which allows the board's tools by exact name and refuses every other connected one.
 
+pub mod instructions;
 pub mod lessons;
 pub mod messages;
 pub mod questions;
@@ -385,8 +386,9 @@ impl Engine {
         let request = RunRequest {
             card: ORCHESTRATOR_RUN,
             prompt: format!(
-                "{}{}{}",
+                "{}{}{}{}",
                 prompt(),
+                self.instructions_notes(),
                 format!("{}{}", messages::instruction_notes(&self.state.orchestrator.messages), lessons::lesson_notes(&self.state.orchestrator.lessons)),
                 questions::wake_notes(&self.state.orchestrator.wakes)
             ),
@@ -501,7 +503,8 @@ Questions: a Worker may ask you one; read_card shows open ones with their number
 otherwise pass it on with ask_founder (give its number as about). When you cannot decide something yourself, ask the founder one clear question on the Card with ask_founder, \
 then carry on with other Cards. A Card with a question waiting for the founder is left alone until they answer. \
 When the founder asks what is stuck, call read_stuck and, if you know more than the board does, tell them with reply_to_founder. \
-Reviewing work: when a Worker has finished, read its Card. If its build ended cleanly, call run_proving. If Proving failed, call resume_worker with feedback that names what failed and what to change; \
+Reviewing work: when a Worker has finished, read its Card. read_card gives the phase's goal and done_when: judge the Worker's result against both, and when it falls short call resume_worker with feedback that names what fell short (which part of the goal, which done_when line) and what to change. \
+done_when is your judgment only: it is not a Check, meeting it passes nothing and moves nothing past an approval. If its build ended cleanly, call run_proving. If Proving failed, call resume_worker with feedback that names what failed and what to change; \
 if the Worker's session was lost or went wrong, resume_worker starts a fresh Worker in the same worktree. The board stops rework at the retry limit and then the founder decides. \
 After Proving passes: where the next phase is not a gate, call advance_card to move the Card on (a gate is refused: leave it); \
 where it is the review, call open_pull_request, or update_pull_request if the Card already has a pull request and was reworked; \

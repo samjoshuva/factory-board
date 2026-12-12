@@ -46,8 +46,11 @@ One of the kinds of work a Workflow's phases are built from: agent run, checks a
 _Avoid_: Node, action
 
 **Skill**:
-A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission.
+A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission. A skill installed on the machine can be copied into the Project (moving over); the copy never replaces a Project skill of the same name and is not kept in step with the original.
 _Avoid_: Prompt, plugin, slash command
+
+**Bundle**:
+One text file that shares a Workflow whole: the Workflow file, the skills its phases name with their supporting files, and its Orchestrator instructions. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Project is never replaced. A Workflow file shared on its own still imports.
 
 **Source**:
 A system Cards come from and report back to, such as GitHub or dpaperwork.
@@ -68,6 +71,14 @@ _Avoid_: Backlog, snoozed
 **Phase**:
 One step of a Workflow, and the column a card in it sits in. The Workflow names them, and their number and order are its own; only Inbox and Done are fixed on every board. Its Step type decides who moves the card on. A card waiting to start an agent phase sits inside that phase; there is no separate Ready column.
 _Avoid_: Stage, lane
+
+**Goal**:
+What an agent phase is for. It is given to the Worker with the card and the Orchestrator judges the result against it. It replaces the phase's older prompt, which is still read and shown as the goal.
+_Avoid_: Prompt, instructions
+
+**Done when**:
+How to tell an agent phase is done, in the phase's own words. The Worker is told it and the Orchestrator judges the result against it, naming what fell short when sending work back. It is never a Check: it passes nothing and changes no approval.
+_Avoid_: Check, acceptance criteria
 
 **Status**:
 A card's condition inside its phase: idle, running, needs you, failed, blocked or later. Separate from the phase.
@@ -108,6 +119,9 @@ _Avoid_: Review, post-mortem
 **Proposal**:
 One change a Retro suggests. It names exactly one target (a rules-file entry, a project setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
 _Avoid_: Suggestion, recommendation
+
+**Orchestrator instructions**:
+A file per Workflow in the Project (`.claude/orchestrator/<workflow>.md`) saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
 A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, moves a proved Card on only along an edge that is not a gate, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.

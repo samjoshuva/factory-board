@@ -515,11 +515,30 @@ impl Engine {
             Some(skill) if !resume => format!("/{skill} {}", self.default_prompt(card, &config, brief)),
             _ => self.default_prompt(card, &config, brief),
         });
+        let mut given_skills: Option<Vec<String>> = None;
         if !resume {
-            let flow = self.card_workflow(card, repo)?;
+            // The version the Card started with, so an edit to the goal or done-when since then
+            // changes nothing here (the skills and instructions are kept the same way). A card not
+            // yet placed reads the file.
+            let live = self.card_workflow(card, repo)?;
+            let flow = self.state.placements.get(&card).and_then(|p| p.pinned.as_ref()).unwrap_or(&live);
             let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
-            if let Some(extra) = here.or(flow.build_phase()).and_then(|p| p.prompt.clone()) {
-                prompt.push_str(&format!("\n\n{extra}\n"));
+            let phase = here.or(flow.build_phase());
+            if let Some(goal) = phase.and_then(|p| p.goal_text()) {
+                prompt.push_str(&format!("\n\nThe goal of this phase:\n{goal}\n"));
+            }
+            if let Some(done) = phase.and_then(|p| p.done_when_text()) {
+                prompt.push_str(&format!("\nThis phase is done when:\n{done}\n"));
+            }
+            if let Some(p) = phase {
+                // The text itself, so every coding agent gets the same content. A missing or
+                // invalid skill stops the run here, before anything is changed.
+                // The Card's version: an edit to a skill since it started changes nothing here.
+                let (names, brief) = self.skills_brief_for_card(card, repo, &p.name, &p.skills)?;
+                if !brief.is_empty() {
+                    prompt.push_str(&format!("\n\n{brief}"));
+                }
+                given_skills = Some(names);
             }
         }
         if !gates.notes.is_empty() {
@@ -571,6 +590,9 @@ impl Engine {
         record.state = RunState::Running;
         record.reason = None;
         record.rework = false;
+        if let Some(skills) = given_skills {
+            record.skills = skills;
+        }
         record.database = Some(database_name(card));
         record.brief = kept_brief.clone();
         let started = if resume { "Run resumed" } else { "Run started" };
@@ -688,7 +710,7 @@ impl Engine {
                 .changed_files
                 .iter()
                 .filter_map(|f| {
-                    let gate = if gates::RULE_FILES.contains(&f.as_str()) {
+                    let gate = if gates::is_rule_path(f) {
                         Gate::RuleChange
                     } else if cfg.migration_paths.iter().chain(&cfg.auth_paths).any(|p| gates::glob_match(p, f)) {
                         Gate::MigrationOrAuth
