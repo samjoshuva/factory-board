@@ -33,7 +33,7 @@ impl Engine {
             Some(Hold::Delivery)
         } else if to_step == Some(StepType::Approval) && matches!(from, Stage::Prove | Stage::Build) {
             Some(Hold::SendToReview)
-        } else if from == Stage::Plan && to.phase == state.next_dest(card).phase {
+        } else if from == Stage::Plan && state.next_paths(card).iter().any(|(d, _)| d.phase == to.phase) {
             Some(Hold::PlanApproval)
         } else if matches!(from, Stage::Queued | Stage::Build) && state.leaves_waiting(card) && !to.phase.is_inbox() {
             Some(Hold::Approval)
@@ -137,13 +137,16 @@ impl Engine {
         let starts = to.phase == card.phase.as_str() && card.waiting;
         let to_step = state.flow_of(card).and_then(|f| f.phase(to.phase.as_str())).map(|p| p.step);
         let along = !to.phase.is_done() && state.path_dests(card).iter().any(|(_, d)| d.phase == to.phase);
-        let waits = matches!(from, Stage::Review | Stage::Task | Stage::Wait) || state.leaves_waiting(card) || from == Stage::Plan;
+        // A planned card whose plan phase leaves a choice has passed the founder's gate already:
+        // what is left is routing.
+        let routing = from == Stage::Plan && state.has_choice(card) && state.plans.get(&card.id).is_some_and(|p| p.state == PlanState::Approved);
+        let waits = !routing && (matches!(from, Stage::Review | Stage::Task | Stage::Wait) || state.leaves_waiting(card) || from == Stage::Plan);
         let allowed = starts || (along && !card.waiting && !waits && to_step != Some(StepType::Approval));
         if allowed {
             return None;
         }
         let (a, b) = (self.phase_label(&card.phase), self.phase_label(&to.phase));
-        if self.hold_between(state, card, to).is_some() || waits || to_step == Some(StepType::Approval) || to.phase.is_done() {
+        if (!routing && self.hold_between(state, card, to).is_some()) || waits || to_step == Some(StepType::Approval) || to.phase.is_done() {
             return Some(format!("{a} to {b} is a gate: only the founder can approve it"));
         }
         Some(format!(

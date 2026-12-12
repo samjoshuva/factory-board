@@ -129,7 +129,7 @@ migration of a board saved before part 1 (`placement::legacy_phase`: `planning`,
 per phase by the card's own phase names, so a team's names appear as they wrote them; `avg_inbox_to_shipped_secs`
 means Inbox to Done. Tests: `tests/activity.rs` (`activity_follows_a_teams_own_phase_names`), `tests/placement.rs`.
 
-Routes between phases are paths (`workflow::Path`, `PathKind::Next` and `PathKind::Fail`, to `PathTo::Phase(index)` or `PathTo::Done`, with `when`): `Workflow::paths_from(at)` gives them, and `placement.rs` (`path_dests`, `next_dest`, `back_dest`), holds and agent moves read only that list. A file declares them with a phase's `paths = [{ to, when }]` (agent, checks, task or wait; a checks phase's apply after a pass) and an approval's `approved` and `changes` (`Next` and `Fail`); absent, they are derived as before. Several `Next` paths keep file order, and `next_dest` (the board's own advance) takes the first: conditions are not evaluated by the engine. `path_problems` reports missing destinations, a condition missing before the last path, unreachable phases and phases with no way to Done; `delivery_problems` (part of `not_runnable`, so also `holds_floor`) refuses a route to delivery without an approval after the last agent phase, or, when the Workflow declares a path and has checks, without the checks. `BoardState.unchecked` holds the cards an agent has worked on since the checks last passed (`note_agent_work`, cleared by a passing Proving run or an override that passes it); `unchecked_refusal` keeps the founder (`MoveCard`, `SendToReview`) out of the approval before delivery for them. In a Workflow that declares paths, a move is back when the Card has already been in the phase (its timeline). Design: `docs/adr/0011-a-phase-declares-its-paths.md`. Tests: `tests/workflow_paths.rs`, `tests/workflow_file.rs`.
+Routes between phases are paths (`workflow::Path`, `PathKind::Next` and `PathKind::Fail`, to `PathTo::Phase(index)` or `PathTo::Done`, with `when`): `Workflow::paths_from(at)` gives them, and `placement.rs` (`path_dests`, `next_dest`, `back_dest`), holds and agent moves read only that list. A file declares them with a phase's `paths = [{ to, when }]` (agent, checks, task or wait; a checks phase's apply after a pass) and an approval's `approved` and `changes` (`Next` and `Fail`); absent, they are derived as before. Several `Next` paths keep file order; conditions are not evaluated by the engine. `has_choice` is true for several `Next` paths, or a condition on the only one; then `next_dest` is none and the board never picks. `leave_finished_phase` runs when a phase's work is done (a clean run, an approved plan, a passing Proving run or an override that passes it): a single unconditional declared destination is followed where an agent may (a build leaves for its checks through `prepare_follow_up`); with a choice the Orchestrator is woken to call `take_path`, or, when it is off or the phase asks for a person, the Card is Needs you until the founder moves it. A person's task or a wait with a choice is left by moving the Card. `SendToReview` takes the path that enters an approval (`review_dest`). Tests: `tests/orchestrator_paths.rs`. `path_problems` reports missing destinations, a condition missing before the last path, unreachable phases and phases with no way to Done; `delivery_problems` (part of `not_runnable`, so also `holds_floor`) refuses a route to delivery without an approval after the last agent phase, or, when the Workflow declares a path and has checks, without the checks. `BoardState.unchecked` holds the cards an agent has worked on since the checks last passed (`note_agent_work`, cleared by a passing Proving run or an override that passes it); `unchecked_refusal` keeps the founder (`MoveCard`, `SendToReview`) out of the approval before delivery for them. In a Workflow that declares paths, a move is back when the Card has already been in the phase (its timeline). Design: `docs/adr/0011-a-phase-declares-its-paths.md`. Tests: `tests/workflow_paths.rs`, `tests/workflow_file.rs`.
 
 `Card.phase` is the name of one of its Workflow's phases ("Inbox" and "Done" are reserved and the Workflow may not
 use them); `Card.waiting` means queued at the start of an agent phase (it replaces Ready; order in
@@ -435,7 +435,7 @@ Not run in tests or CI; needs a signed-in `claude`.
 (except into the approval before delivery while the card is `unchecked`, see Phases and placements);
 it lands idle. No one can move a card that is running. Moving a card back into a build phase marks its run for
 rework (`RunRecord.rework`), so the Orchestrator resumes the Worker before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on along
-any path its phase declares (the next phase when it declares none), or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
+any path its phase declares (the next phase when it declares none; from a plan phase only once its plan is approved and there is a choice), or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
 phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
 timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
@@ -833,16 +833,21 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   build and the phase after Proving is an approval followed by a delivery with `pull_request = true`. It queues the
   send to review and the draft pull request; the board does both (push and `gh` call, never the agent) when the
   caller takes the queue. Unproved criteria are not approved for the founder and the timeline names them. Without the
-  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`), but only when the next phase is a gate; otherwise the card stays Idle for `advance_card`.
+  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`), but only when the next phase is a gate; otherwise the card stays Idle for `take_path` (or, with a choice of paths, see Phases and placements). Where review is one of several paths, `open_pull_request` and `update_pull_request` need a `reason`, kept on the timeline.
 - `update_pull_request(card)`: after a rework (`RequestChanges`), the same guards as `open_pull_request` (the setting, Proving
   passed on the current build, the next phase an approval before a `pull_request` delivery), for a Card that already has a
   pull request (either the Ticket or the Review card). It queues `Work::UpdatePr`: the card goes back to review and the board
   pushes and rewrites the body (`finish_update_pr`). Also allowed for a Card already in review whose pull request is stale
   (`pr::is_stale`). Refused for a merged pull request. Never merges or approves.
-- `advance_card(card)`: Proving passed on the current build and the phase after Proving is not a gate. Refused whenever the
-  engine's own agent-move rule (`move_refusal` with `Mover::Agent`) refuses: an approval, a person's task, a wait, a
-  delivery or Done. It queues `Work::Advance`, which is `MoveCard` by `Mover::Agent`, so a gate can never be crossed. The move
-  wakes the Orchestrator so it can start a Worker in the new phase.
+- `take_path(card, to, reason)`: move a Card along one of the paths its phase declares (`read_card` lists them as
+  `paths`, each with `when`). Refused and recorded, in this order: a destination the phase does not declare (the failure
+  route is the board's, never a tool's); a Card that is running, Later, blocked, closed, waiting for the founder or
+  with a question for them; work not done (Proving not passed, a build not finished cleanly or sent back and not yet
+  reworked, a plan not approved, a phase not started); and whatever the engine's own agent-move rule refuses (an
+  approval, a person's task, a wait, a delivery or Done). From a plan phase with a choice the approved plan is the
+  founder's gate already passed, so the path may be taken. It queues `Work::Take`, which is `MoveCard` by
+  `Mover::Agent`; a move back into a build phase marks the run for rework, so `resume_worker` can send the Worker
+  again. The reason is a Decision on the timeline.
 - The pull request has the same three steps as a run, so the engine is not held across the push: `prepare_open_pr` /
   `prepare_update_pr` check and build the body (`PreparedPr`), `PreparedPr::execute` merges grouped branches, pushes and calls
   `gh` using only the ports, and `finish_open_pr` / `finish_update_pr` record the answer. `Command::OpenPullRequest` and

@@ -801,10 +801,11 @@ impl Engine {
             // Where the project file does not let the Orchestrator open the pull request, a pass
             // ends here: the card waits as ready to send to review, and that is the founder's call.
             let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
-                let to = next.next_dest(c);
-                to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval)
+                next.next_dest(c).is_some_and(|to| {
+                    to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval)
+                })
             });
-            // A next phase that is not a gate is the Orchestrator's to move on (advance_card).
+            // A next phase that is not a gate is the Orchestrator's to move on (take_path).
             if run.passed && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
                 let open = unproved_criteria(&next, card);
                 let text = if open.is_empty() {
@@ -821,6 +822,9 @@ impl Engine {
                 self.record(&mut next, card, TimelineKind::Decision, text);
             }
             self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
+        }
+        if run.passed {
+            events.extend(self.leave_finished_phase(&mut next, card));
         }
         // The original record of the run, next to its logs. Best effort: the board state is
         // the source for the card page.
@@ -872,11 +876,10 @@ impl Engine {
         }
         let from = found.as_ref().map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
         let found = found.expect("the card was found above");
-        let to = next.next_dest(&found);
-        let enters_review = next.flow_of(&found).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval);
-        if !enters_review {
+        // With a choice of paths, sending to review is the founder picking the one to the approval.
+        let Some(to) = next.review_dest(&found) else {
             return Err(EngineError::Invalid(format!("card #{card} is not in the phase before an approval, so there is nothing to send to review")));
-        }
+        };
         if let Some(reason) = self.unchecked_refusal(next, &found, &to) {
             self.record(
                 next,

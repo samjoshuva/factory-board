@@ -76,6 +76,10 @@ fn call(tool: &str, card: u64) -> Attempt {
     Attempt::board(tool, json!({ "card": card }))
 }
 
+fn take(to: &str) -> Attempt {
+    Attempt::board("take_path", json!({"card": 7, "to": to, "reason": "The work is done."}))
+}
+
 fn read_board() -> Attempt {
     Attempt::board("read_board", json!({}))
 }
@@ -406,45 +410,45 @@ pull_request = true
 "#;
 
 #[test]
-fn after_proving_it_advances_a_card_along_an_agent_edge_when_the_next_phase_is_not_a_gate() {
+fn after_proving_it_moves_a_card_along_an_agent_edge_when_the_next_phase_is_not_a_gate() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
     fakes.repo.put("workflow.toml", POLISH_FLOW);
     let mut engine = engine_on(&fakes, &toml(1, ""));
 
-    delivered(&fakes, &mut engine, vec![call("advance_card", 7)]);
+    delivered(&fakes, &mut engine, vec![take("Polish")]);
 
     assert_eq!(at(&engine, 7).0, Phase::new("Polish"));
-    assert!(refusals(&engine, 7, "advance_card").is_empty());
+    assert!(refusals(&engine, 7, "take_path").is_empty());
     assert!(engine.timeline(7).iter().any(|e| matches!(&e.kind, TimelineKind::Moved { by: factory_board_engine::Mover::Agent, .. })));
     assert!(fakes.github.pull_requests().is_empty());
 }
 
 #[test]
-fn it_never_advances_a_card_across_a_gate() {
+fn it_never_moves_a_card_across_a_gate() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
     let mut engine = engine_on(&fakes, &toml(1, OPEN_PR));
 
-    delivered(&fakes, &mut engine, vec![call("advance_card", 7)]);
+    delivered(&fakes, &mut engine, vec![take("Review")]);
 
     assert_eq!(at(&engine, 7).0, Phase::new("Proving"));
-    assert!(!refusals(&engine, 7, "advance_card").is_empty());
+    assert!(!refusals(&engine, 7, "take_path").is_empty());
 }
 
 #[test]
-fn it_does_not_advance_a_card_whose_proving_has_not_passed() {
+fn it_does_not_move_a_card_whose_proving_has_not_passed() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
     fakes.repo.put("workflow.toml", POLISH_FLOW);
     let mut engine = engine_on(&fakes, &toml(1, ""));
     orch(&fakes, vec![start(7)]);
     worker(&fakes, "s1");
-    orch(&fakes, vec![call("advance_card", 7)]);
+    orch(&fakes, vec![take("Polish")]);
     wake(&mut engine);
 
     assert_ne!(at(&engine, 7).0, Phase::new("Polish"));
-    assert!(!refusals(&engine, 7, "advance_card").is_empty());
+    assert!(!refusals(&engine, 7, "take_path").is_empty());
 }
 
 fn ready_issue(fakes: &Fakes, id: u64, body: &str) {
