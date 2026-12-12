@@ -290,6 +290,7 @@ impl PreparedRun {
             | AgentMessage::Retro(_)
             | AgentMessage::Scores(_)
             | AgentMessage::Verdicts(_)
+            | AgentMessage::Review(_)
             | AgentMessage::ModelRejected => true,
             // A Worker holds one tool, and the run answers it: the report goes on the card when
             // the run is recorded.

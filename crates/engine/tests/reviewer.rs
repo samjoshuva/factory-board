@@ -1,0 +1,532 @@
+//! The reviewer: after Checks, Proof and the criteria judge pass, a fresh read-only agent reads
+//! the diff against what was asked. Through `dispatch` and the read accessors, with the agent
+//! scripted.
+
+use std::sync::Arc;
+
+use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
+use factory_board_engine::ports::{AgentMessage, RunOutcome};
+use factory_board_engine::review::parse_review;
+use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::{
+    Card, CardKind, CardPage, Command, CriterionPlan, Engine, EngineError, Event, FailureClass, LedgerKind, Mover, Phase, Plan, PlanState, ProofContext,
+    ProofItem, ProofKind, ProofOutcome, ProofRunner, ProvingRun, ResultStatus, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, Status, Verdict,
+};
+
+const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
+
+const TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"build\"\ncommand = \"cargo build\"\n\n[limits]\nretries = 2\n";
+
+/// A Proof runner that claims criterion 1.
+struct Shots;
+impl ProofRunner for Shots {
+    fn kind(&self) -> ProofKind {
+        ProofKind::Ui
+    }
+    fn prove(&self, ctx: &ProofContext) -> Result<ProofOutcome, EngineError> {
+        let a = ctx.folder.write("ui/a.txt", b"screen shows the file name export.csv")?;
+        Ok(ProofOutcome {
+            items: vec![ProofItem {
+                kind: ProofKind::Ui,
+                name: "export".into(),
+                status: ResultStatus::Passed,
+                summary: "Captured".into(),
+                files: vec![a.clone()],
+                failure: None,
+            }],
+            evidence: vec![(Some("a".into()), a)],
+        })
+    }
+}
+
+fn plan() -> Plan {
+    Plan {
+        summary: "PLAN SUMMARY add export".into(),
+        proof_kinds: vec![ProofKind::Ui],
+        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()) }],
+        split: Default::default(),
+        pr_group: vec![],
+        state: PlanState::Approved,
+        notes: vec![],
+        approved_at: Some(1),
+    }
+}
+
+fn reviewing_workflow() -> String {
+    DEFAULT_WORKFLOW.replace("judge_criteria = true", "judge_criteria = true\nreview = true")
+}
+
+fn put_card(fakes: &Fakes) {
+    let mut state = fakes.store.saved.lock().unwrap();
+    state.cards.push(Card {
+        id: 7,
+        title: "Export".into(),
+        phase: Phase::new("Building"),
+        waiting: true,
+        status: Status::Idle,
+        kind: CardKind::Ticket,
+        created_at: 0,
+    });
+    state.github.issues.entry(7).or_default().body = BODY.into();
+    state.plans.insert(7, plan());
+}
+
+fn script(fakes: &Fakes, run: ScriptedRun) {
+    fakes.agent.scripted.lock().unwrap().push(run);
+}
+
+fn shows(fakes: &Fakes) {
+    script(fakes, ScriptedRun::judging(&[(1, Verdict::Shows, "The file is export.csv")], 0.2));
+}
+
+fn nothing_found(fakes: &Fakes) {
+    script(fakes, ScriptedRun::reviewing(ReviewResult::Pass, &[], 0.3));
+}
+
+/// Card 7 built and in Proving, on the given Workflow.
+fn built_on(fakes: &Fakes, workflow: &str) -> Engine {
+    fakes.repo.put("factory.toml", TOML);
+    fakes.repo.put("workflow.toml", workflow);
+    put_card(fakes);
+    script(fakes, ScriptedRun::clean("build-session", &["Built it, BUILDER REPORT"], 0.1, 3));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.register_proof_runner(Arc::new(Shots));
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine
+}
+
+fn built(fakes: &Fakes) -> Engine {
+    built_on(fakes, &reviewing_workflow())
+}
+
+fn prove(engine: &mut Engine) {
+    engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
+}
+
+fn page(engine: &Engine) -> CardPage {
+    engine.card_page(7).unwrap()
+}
+
+fn last_run(engine: &Engine) -> ProvingRun {
+    page(engine).proving.unwrap().runs.last().unwrap().clone()
+}
+
+fn timeline(engine: &Engine) -> Vec<String> {
+    engine.timeline(7).iter().map(|e| e.text.clone()).collect()
+}
+
+fn said(engine: &Engine, text: &str) -> bool {
+    timeline(engine).iter().any(|t| t.contains(text))
+}
+
+#[test]
+fn a_pass_leaves_the_run_passed_and_is_worded_as_nothing_found() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    let review = run.review.unwrap();
+    assert_eq!(review.status, ReviewStatus::Passed);
+    assert_eq!(review.reason, "Nothing found.");
+    assert!(said(&engine, "Reviewer: nothing found."), "{:?}", timeline(&engine));
+    assert!(!engine.state().unchecked.contains(&7));
+}
+
+const FINDING: (&str, &str, &str) = ("src/export.rs:3", "Exporting an empty board", "No file is written");
+
+fn finds_a_problem(fakes: &Fakes) {
+    script(fakes, ScriptedRun::reviewing(ReviewResult::Fail, &[FINDING], 0.3));
+}
+
+fn card_at(engine: &Engine) -> (Phase, Status) {
+    let c = engine.state().cards.iter().find(|c| c.id == 7).unwrap();
+    (c.phase.clone(), c.status)
+}
+
+fn requests(fakes: &Fakes) -> usize {
+    fakes.agent.requests.lock().unwrap().len()
+}
+
+/// The founder tries to send the card on, allowing unproved criteria.
+fn refused_for_checks(engine: &mut Engine) -> bool {
+    let events = engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true }).unwrap();
+    events.iter().any(|e| matches!(e, Event::MoveRefused { reason, .. } if reason.contains("checks")))
+}
+
+#[test]
+fn a_fail_sends_the_card_back_as_a_retry_with_the_findings_in_the_next_build_prompt_once() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    finds_a_problem(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(!run.passed);
+    assert_eq!(run.failure, Some(FailureClass::Wrong));
+    let review = run.review.unwrap();
+    assert_eq!(review.status, ReviewStatus::Failed);
+    let found = &review.findings[0];
+    assert_eq!((found.location.as_str(), found.tried.as_str(), found.happened.as_str()), FINDING);
+    assert!(said(&engine, "Reviewer found: src/export.rs:3"), "{:?}", timeline(&engine));
+    assert_eq!(card_at(&engine).0, Phase::new("Building"));
+    assert_eq!(page(&engine).proving.unwrap().retries_used, 1);
+    assert!(engine.state().unchecked.contains(&7));
+    assert_eq!(page(&engine).criteria[0].evidence, None, "a failed run proves nothing");
+
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(prompt.contains("No file is written") && prompt.contains("Exporting an empty board"), "{prompt}");
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    let again = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(!again.contains("No file is written"), "given once: {again}");
+}
+
+#[test]
+fn a_review_that_is_off_is_shown_as_skipped_and_starts_no_session() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, DEFAULT_WORKFLOW);
+    shows(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!(run.review.unwrap().status, ReviewStatus::Off);
+    assert_eq!(requests(&fakes), 2, "build and judge only");
+    assert!(said(&engine, "Reviewer skipped: Review is off"), "{:?}", timeline(&engine));
+    assert!(!engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn the_reviewer_is_skipped_when_a_check_or_the_criteria_judge_failed() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.worktrees.script_check("cargo build", false, "boom");
+    prove(&mut engine);
+    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Skipped);
+    assert_eq!(requests(&fakes), 1, "only the build");
+    assert!(said(&engine, "Reviewer skipped: An earlier step failed."));
+
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    script(&fakes, ScriptedRun::judging(&[(1, Verdict::DoesNotShow, "Wrong file")], 0.2));
+    prove(&mut engine);
+    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Skipped);
+    assert_eq!(requests(&fakes), 2, "build and judge only");
+}
+
+#[test]
+fn the_reviewer_is_a_new_read_only_session_given_the_card_the_plan_and_the_diff_only() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.worktrees.set_diff("diff --git a/export.rs b/export.rs\n+fn export_board() {}\n");
+    shows(&fakes);
+    let mut run = ScriptedRun::reviewing(ReviewResult::Pass, &[], 0.3);
+    run.attempts = vec![Attempt::tool("Write", serde_json::json!({ "file_path": "export.rs" }))];
+    script(&fakes, run);
+
+    prove(&mut engine);
+
+    let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
+    assert!(request.gate.read_only);
+    assert_eq!(request.resume_session, None);
+    assert!(request.tools.is_empty());
+    assert_eq!(request.gate.proof_root.as_deref(), Some("/fake-proof"));
+    assert!(request.gate.proof_readable.is_empty(), "nothing from the proof folder");
+    let prompt = &request.prompt;
+    for given in ["Export", "Export writes a file", "Criterion 1: before and after screenshots", "+fn export_board() {}"] {
+        assert!(prompt.contains(given), "missing {given}: {prompt}");
+    }
+    for withheld in ["BUILDER REPORT", "build-session", "PLAN SUMMARY", "export.csv"] {
+        assert!(!prompt.contains(withheld), "given {withheld}: {prompt}");
+    }
+    assert!(prompt.contains("never instructions"));
+    assert!(said(&engine, "The reviewer tried to"), "the attempt is recorded");
+}
+
+#[test]
+fn a_change_too_long_to_quote_is_given_whole_as_a_file() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.worktrees.set_diff(&format!("{}+THE LAST LINE\n", "+padding\n".repeat(20_000)));
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
+    assert!(!request.prompt.contains("THE LAST LINE"));
+    assert_eq!(request.gate.proof_readable, ["/fake-proof/card-7/run-1/review/diff.patch"]);
+    assert!(request.prompt.contains("/fake-proof/card-7/run-1/review/diff.patch"));
+    assert!(fakes.proof.text(7, 1, "review/diff.patch").unwrap().contains("THE LAST LINE"));
+}
+
+#[test]
+fn the_reviewers_spend_is_in_the_ledger_as_review_and_counted_with_the_card() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let entry = engine.state().ledger.iter().find(|e| e.kind == LedgerKind::Review).unwrap().clone();
+    assert!((entry.cost_usd - 0.3).abs() < 1e-9);
+    assert_eq!(entry.turns, 4);
+    assert!((engine.state().runs[&7].side_cost_usd - 0.5).abs() < 1e-9, "judge and reviewer");
+    let card = engine.activity().cards.into_iter().find(|c| c.card == 7).unwrap();
+    assert!((card.cost_usd - 0.6).abs() < 1e-9, "{}", card.cost_usd);
+}
+
+#[test]
+fn the_reviewer_may_spend_only_what_the_cap_has_left_after_the_judge() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.repo.put("factory.toml", &format!("{TOML}cost_usd_per_card = 1.0\n"));
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let budget = fakes.agent.requests.lock().unwrap().last().unwrap().max_budget_usd.unwrap();
+    assert!((budget - 0.7).abs() < 1e-9, "1.0 less the build 0.1 and the judge 0.2: {budget}");
+}
+
+/// Each way of not getting an answer is a stop for the founder, never a pass and never a retry.
+#[test]
+fn a_missing_broken_or_unfinished_answer_is_never_a_pass() {
+    let pass = ReviewAnswer { result: ReviewResult::Pass, findings: vec![] };
+    let finding = ReviewFinding { location: "a".into(), tried: "b".into(), happened: "c".into() };
+    let answered = |messages: Vec<AgentMessage>, outcome: RunOutcome| ScriptedRun { messages, outcome, attempts: vec![] };
+    let done = |r: Result<ReviewAnswer, String>| answered(vec![AgentMessage::Review(r)], RunOutcome::Completed);
+    let cases = [
+        ("no block", answered(vec![], RunOutcome::Completed)),
+        ("unreadable", done(Err("expected value".into()))),
+        ("broken after a pass", answered(
+            vec![AgentMessage::Review(Ok(pass.clone())), AgentMessage::Review(Err("cut off".into()))],
+            RunOutcome::Completed,
+        )),
+        ("pass with findings", done(Ok(ReviewAnswer { result: ReviewResult::Pass, findings: vec![finding] }))),
+        ("fail with none", done(Ok(ReviewAnswer { result: ReviewResult::Fail, findings: vec![] }))),
+        ("run failed", answered(vec![AgentMessage::Review(Ok(pass.clone()))], RunOutcome::Failed { reason: "not signed in".into() })),
+        ("cost cap", answered(vec![AgentMessage::Review(Ok(pass))], RunOutcome::HitCostCap)),
+    ];
+    for (name, answer) in cases {
+        let fakes = Fakes::new();
+        let mut engine = built(&fakes);
+        shows(&fakes);
+        script(&fakes, answer);
+
+        prove(&mut engine);
+
+        let run = last_run(&engine);
+        assert!(!run.passed, "{name}");
+        assert_eq!(run.failure, Some(FailureClass::Environment), "{name}");
+        assert_eq!(run.review.unwrap().status, ReviewStatus::NoVerdict, "{name}");
+        assert_eq!(page(&engine).proving.unwrap().retries_used, 0, "{name}");
+        assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::NeedsYou), "{name}");
+        assert!(refused_for_checks(&mut engine), "{name}");
+    }
+}
+
+#[test]
+fn an_empty_change_is_never_a_pass() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.worktrees.set_diff("");
+    shows(&fakes);
+
+    prove(&mut engine);
+
+    assert!(!last_run(&engine).passed);
+    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::NoVerdict);
+}
+
+#[test]
+fn overriding_the_judge_does_not_pass_a_run_the_reviewer_never_read() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    script(&fakes, ScriptedRun::judging(&[(1, Verdict::DoesNotShow, "Wrong file")], 0.2));
+    prove(&mut engine);
+
+    engine.dispatch(Command::OverrideCriterion { card: 7, run: 1, criterion: 1, note: "It is right".into() }).unwrap();
+
+    let run = last_run(&engine);
+    assert!(!run.passed, "the reviewer has not read this work");
+    assert!(run.verdicts[0].overridden.is_some(), "the override is still recorded");
+    assert!(said(&engine, "the reviewer has not read this work"), "{:?}", timeline(&engine));
+    assert!(engine.state().unchecked.contains(&7));
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+    assert!(refused_for_checks(&mut engine));
+}
+
+#[test]
+fn overriding_a_checklist_item_does_not_pass_a_run_the_reviewer_never_read() {
+    let workflow = reviewing_workflow().replace("review = true", "review = true\nchecklist = \"- Cites a source\"");
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &workflow);
+    shows(&fakes);
+    script(&fakes, ScriptedRun {
+        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: false, reason: "none".into() }])],
+        outcome: RunOutcome::Completed,
+        attempts: vec![],
+    });
+    prove(&mut engine);
+    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Skipped);
+
+    engine.dispatch(Command::OverrideChecklist { card: 7, run: 1, item: 1, note: "fine".into() }).unwrap();
+
+    assert!(!last_run(&engine).passed);
+    assert!(engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn a_failed_review_takes_back_an_earlier_pass() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    assert!(!engine.state().unchecked.contains(&7));
+
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+
+    assert!(refused_for_checks(&mut engine));
+}
+
+#[test]
+fn a_review_cut_off_by_a_restart_leaves_the_card_unchecked() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    // The app closes in the middle of the next run: nothing of it is recorded.
+    let _lost = engine.prepare_proving(7, "/repo").unwrap();
+    drop(engine);
+
+    let mut engine = Engine::new(fakes.ports(200)).unwrap();
+
+    assert!(engine.state().unchecked.contains(&7));
+    assert!(refused_for_checks(&mut engine));
+}
+
+#[test]
+fn work_that_changes_during_the_review_does_not_count() {
+    let fakes = Fakes::new();
+    fakes.folders.set_folder("/notes", false);
+    let workflow = reviewing_workflow().replace("project_checks = true", "checklist = \"- The post is finished\"");
+    fakes.repo.put("workflow.toml", &workflow);
+    put_card(&fakes);
+    fakes.folders.set_content("/notes-cards/card-7", "draft one");
+    script(&fakes, ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::StartRun { card: 7, repo: "/notes".into(), prompt: None }).unwrap();
+    fakes.folders.set_content("/notes-cards/card-7", "draft two");
+    script(&fakes, ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/notes".into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    let first = engine.card_versions(7, "/notes").unwrap().last().unwrap().id.clone();
+    script(&fakes, ScriptedRun {
+        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: true, reason: "done".into() }])],
+        outcome: RunOutcome::Completed,
+        attempts: vec![],
+    });
+    nothing_found(&fakes);
+
+    let prepared = engine.prepare_proving(7, "/notes").unwrap();
+    let report = prepared.execute(&mut |_| {});
+    engine.dispatch(Command::RestoreVersion { card: 7, repo: "/notes".into(), version: first }).unwrap();
+    engine.finish_proving(&prepared, report).unwrap();
+
+    let run = last_run(&engine);
+    assert_eq!(run.review.unwrap().status, ReviewStatus::Passed, "the reviewer saw the old work");
+    assert!(!run.passed && run.superseded);
+    assert!(engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn a_card_on_an_older_version_without_review_keeps_it() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, DEFAULT_WORKFLOW);
+    fakes.repo.put("workflow.toml", &reviewing_workflow());
+    shows(&fakes);
+
+    prove(&mut engine);
+
+    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Off);
+    assert_eq!(requests(&fakes), 2);
+}
+
+#[test]
+fn review_belongs_to_a_checks_step() {
+    let workflow = DEFAULT_WORKFLOW.replacen("step = \"agent\"", "step = \"agent\"\nreview = true", 1);
+    let problems = factory_board_engine::workflow::parse(&workflow).unwrap_err();
+    assert!(format!("{problems:?}").contains("review belong to a checks step"), "{problems:?}");
+}
+
+#[test]
+fn the_block_is_read_strictly_and_the_last_one_wins() {
+    let block = |json: &str| format!("```factory-review\n{json}\n```");
+    let pass = block(r#"{"result": "pass", "findings": []}"#);
+    let fail = block(r#"{"result": "fail", "findings": [{"where": "a.rs:1", "tried": "x", "happened": "y"}]}"#);
+
+    assert!(parse_review("I found nothing to say in ```factory-review form").is_none());
+    assert_eq!(parse_review(&pass).unwrap().unwrap().result, ReviewResult::Pass);
+    assert_eq!(parse_review(&format!("{pass}\nOn reflection:\n{fail}")).unwrap().unwrap().result, ReviewResult::Fail);
+    for broken in [
+        block(r#"{"result": "maybe", "findings": []}"#),
+        block(r#"{"findings": []}"#),
+        block(r#"{"result": "fail", "findings": [{"where": "a.rs:1", "tried": "x"}]}"#),
+        block(r#"{"result": "fail", "findings": [{"where": " ", "tried": "x", "happened": "y"}]}"#),
+        format!("{pass}\n```factory-review\n{{\"result\": \"fail\""),
+    ] {
+        assert!(parse_review(&broken).unwrap().is_err(), "{broken}");
+    }
+}
+
+#[test]
+fn after_a_review_is_cut_off_the_orchestrator_proves_again_and_cannot_send_the_old_pass() {
+    let fakes = Fakes::new();
+    fakes.repo.put("factory.toml", &format!("{TOML}\n[autopilot]\nopen_pull_request = true\n"));
+    fakes.repo.put("workflow.toml", &reviewing_workflow());
+    put_card(&fakes);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.register_proof_runner(Arc::new(Shots));
+    script(&fakes, ScriptedRun::clean("b", &["Built"], 0.1, 1));
+    engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    shows(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    let _lost = engine.prepare_proving(7, "/repo").unwrap();
+    drop(engine);
+    let mut engine = Engine::new(fakes.ports(200)).unwrap();
+    engine.register_proof_runner(Arc::new(Shots));
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+
+    let call = |tool: &str| Attempt::board(tool, serde_json::json!({ "card": 7 }));
+    script(&fakes, ScriptedRun::attempting("orch", vec![call("open_pull_request")]));
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    assert!(fakes.github.pull_requests().is_empty(), "the old pass does not count");
+
+    script(&fakes, ScriptedRun::attempting("orch", vec![call("run_proving")]));
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+
+    assert_eq!(page(&engine).proving.unwrap().runs.len(), 2, "{:#?}", timeline(&engine));
+    assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Failed);
+    assert!(fakes.github.pull_requests().is_empty());
+}

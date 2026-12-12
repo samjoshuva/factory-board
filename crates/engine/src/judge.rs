@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest};
 use crate::{
     BoardState, CardId, ChecklistOverride, CriterionJudgement, CriterionProgress, CriterionState, Engine, EngineError, Event,
-    ResultStatus, Status, TimelineKind, Verdict,
+    ProvingRun, ResultStatus, ReviewStatus, Status, TimelineKind, Verdict,
 };
 
 /// The judgements in an agent's text: a fenced block starting with ```factory-criteria that holds
@@ -169,6 +169,24 @@ pub(crate) fn rejection_text(verdicts: &[CriterionJudgement]) -> Option<String> 
     (!rejected.is_empty()).then(|| format!("The criteria judge says the evidence does not show {}", rejected.join("; ")))
 }
 
+/// Whether nothing but the reviewer still holds this run back.
+fn settled_but_for_review(run: &ProvingRun) -> bool {
+    run.checks.iter().all(|c| c.status == ResultStatus::Passed)
+        && run.proofs.iter().all(|p| p.status != ResultStatus::Failed)
+        && run.checklist.iter().all(|c| c.status == ResultStatus::Passed || c.overridden.is_some())
+        && run.verdicts.iter().all(|v| v.verdict != Verdict::DoesNotShow || v.overridden.is_some())
+        && run.failure != Some(crate::FailureClass::Environment)
+}
+
+/// What to say after an override that leaves only a review that never ran: overriding the other
+/// failures cannot pass work no reviewer has read.
+pub(crate) fn unread_by_reviewer(state: &BoardState, card: CardId, run: u32) -> Option<String> {
+    let found = state.proving.get(&card)?.runs.iter().find(|r| r.number == run)?;
+    let skipped = found.review.as_ref().is_some_and(|r| r.status == ReviewStatus::Skipped);
+    (skipped && settled_but_for_review(found))
+        .then(|| format!("Run {run} still does not pass: the reviewer has not read this work. Fix: run Proving again."))
+}
+
 /// After a person overrides a failed item or a rejected criterion of `run`: when nothing else
 /// failed that run, it now passes. The criteria the judge said `shows` are proved, and a card the
 /// retry limit stopped is released. Shared by both overrides. True when this made the card's
@@ -176,11 +194,8 @@ pub(crate) fn rejection_text(verdicts: &[CriterionJudgement]) -> Option<String> 
 pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> bool {
     let Some(record) = next.proving.get_mut(&card) else { return false };
     let Some(found) = record.runs.iter_mut().find(|r| r.number == run) else { return false };
-    let clear = found.checks.iter().all(|c| c.status == ResultStatus::Passed)
-        && found.proofs.iter().all(|p| p.status != ResultStatus::Failed)
-        && found.checklist.iter().all(|c| c.status == ResultStatus::Passed || c.overridden.is_some())
-        && found.verdicts.iter().all(|v| v.verdict != Verdict::DoesNotShow || v.overridden.is_some())
-        && found.failure != Some(crate::FailureClass::Environment);
+    // An override of anything else never stands in for the reviewer.
+    let clear = settled_but_for_review(found) && found.review.as_ref().is_none_or(crate::Review::clears);
     if !clear || found.passed {
         return false;
     }
@@ -262,6 +277,9 @@ impl Engine {
             TimelineKind::ProofRecorded,
             format!("You overrode the criteria judge's rejection of criterion {criterion} in run {run}: {note}"),
         );
+        if let Some(held) = unread_by_reviewer(next, card, run) {
+            self.record(next, card, TimelineKind::ProofRecorded, held);
+        }
         Ok(if passed { self.leave_finished_phase(next, card) } else { vec![] })
     }
 }

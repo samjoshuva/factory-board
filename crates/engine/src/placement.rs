@@ -432,7 +432,7 @@ impl BoardState {
                 .map(|p| {
                     let ways: Vec<&str> = p.paths.iter().map(|path| path.to.as_str()).collect();
                     let back = p.on_fail.as_ref().map(|f| f.back_to.as_str());
-                    let checks = (p.project_checks, &p.checklist, &p.commands, p.judge_criteria);
+                    let checks = (p.project_checks, &p.checklist, &p.commands, p.judge_criteria, p.review);
                     (&p.name, p.step, checks, ways, &p.approved, &p.changes, back)
                 })
                 .collect();

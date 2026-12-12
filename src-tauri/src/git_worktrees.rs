@@ -432,6 +432,16 @@ impl Worktrees for GitWorktrees {
         Ok(SeriesOutput { build: built, runs })
     }
 
+    fn diff(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError> {
+        // The branch's own git settings must not hide or rewrite what it changed.
+        let range = format!("{}...HEAD", base_ref(worktree, base_branch));
+        let out = git(worktree, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--text", &range])?;
+        if !out.status.success() {
+            return Err(err(stderr(&out)));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
     fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError> {
         let status = git(worktree, &["status", "--porcelain"])?;
         if !status.status.success() {
@@ -758,6 +768,21 @@ mod tests {
         run("echo b > b && git add b && git commit -qm b && echo c > c");
         let state = GitWorktrees.branch_state(&dir, "main").unwrap();
         assert_eq!(state, BranchState { uncommitted: vec!["c".into()], commits_ahead: 1 });
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn the_diff_shows_committed_work_even_when_the_branch_marks_it_binary() {
+        let tmp = std::env::temp_dir().join(format!("fb-diff-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().into_owned();
+        let run = |c: &str| assert!(shell(&dir, c, &test_env()).unwrap().status.success(), "{c}");
+        run("git init -q -b main && git config user.email t@t.test && git config user.name t");
+        run("echo a > a && git add a && git commit -qm a && git checkout -qb work");
+        run("printf '* -diff\\n' > .gitattributes && echo hidden-line > b && git add . && git commit -qm b && echo loose > c");
+        let patch = GitWorktrees.diff(&dir, "main").unwrap();
+        assert!(patch.contains("+hidden-line"), "{patch}");
+        assert!(!patch.contains("loose"), "only commits reach the pull request: {patch}");
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 

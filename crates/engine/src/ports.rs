@@ -96,6 +96,9 @@ pub enum AgentMessage {
     Scores(Vec<crate::ItemScore>),
     /// A criteria judge run's verdict on each criterion it was given.
     Verdicts(Vec<crate::CriterionJudgement>),
+    /// A reviewer's `factory-review` block, or why the block it wrote cannot be read. The last
+    /// one wins, so a broken answer after a pass cancels it.
+    Review(Result<crate::ReviewAnswer, String>),
     /// The agent called a board tool. The sink leaves the answer in `reply` before returning.
     ToolCall { tool: String, input: String, reply: crate::ReplySlot },
     /// The agent would not run the model the request asked for (or its default). The run fails
@@ -163,6 +166,9 @@ pub trait Worktrees: Send + Sync {
     /// Files changed on the card's branch since it left `base_branch` (committed or not),
     /// relative to the worktree root.
     fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError>;
+    /// The patch of what the card's branch commits since it left `base_branch`: the change the
+    /// reviewer reads. Every file is shown as text, whatever the branch's own git settings say.
+    fn diff(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError>;
     /// Run a Check or proof command inside the worktree and capture what it printed. Unlike
     /// [`Worktrees::run_command`], a non-zero exit is an answer, not an error: `Err` means the
     /// command could not be started at all.

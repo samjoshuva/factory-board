@@ -196,6 +196,9 @@ impl Engine {
             TimelineKind::ProofRecorded,
             format!("You overrode checklist item {item} \"{name}\" of run {run}: {note}"),
         );
+        if let Some(held) = crate::judge::unread_by_reviewer(next, card, run) {
+            self.record(next, card, TimelineKind::ProofRecorded, held);
+        }
         Ok(if passed { self.leave_finished_phase(next, card) } else { vec![] })
     }
 }

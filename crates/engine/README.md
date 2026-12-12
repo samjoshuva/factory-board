@@ -710,6 +710,32 @@ agent or Orchestrator tool) keeps a rejection, records the note, and passes a ru
 the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
 `update_pull_request` are refused while a judged run leaves a criterion unproved.
 
+### Reviewer (`review.rs`)
+
+A checks phase takes `review` (false when absent; no shipped Workflow sets it yet). A Card judges by the version it
+started with, as for `judge_criteria`. The reviewer runs last: after Checks, Proof, the criteria judge and the
+checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
+resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
+notes) and the diff (`Worktrees::diff`: committed work, every file as text). The diff is kept as `review/diff.patch`
+in the run's proof folder; one too long for the prompt is cut there and the reviewer is given that one file to read.
+
+It answers with a fenced `factory-review` block (`AgentMessage::Review`, `parse_review`): `result` and `findings`
+(`where`, `tried`, `happened`). `ProvingRun.review` records `off`, `skipped`, `passed` (nothing found), `failed` or
+`no_verdict` (`None` for runs saved before there was a reviewer), and the timeline says the same.
+
+| answer | run | retry |
+| --- | --- | --- |
+| `pass` | left as it is | |
+| `fail` | fails (wrong result), findings go into the next build prompt once | spends one |
+| none, unreadable, unfinished, or result and findings disagree; empty diff | fails (environment) | none |
+
+A review that failed or never ran leaves the card in `BoardState.unchecked`. That is set when the run starts, so a
+restart in the middle holds too, and it takes back an earlier pass. No override of a check item or a criterion passes a
+run whose review is not `off` or `passed` (`Review::clears`, asked by `settle_override`). Tests: `tests/reviewer.rs`.
+
+Spend: the reviewer's cost is `LedgerKind::Review`, counted like the judge's, and it may spend only what the judge and
+scorer of the same run left of the cap.
+
 Spend: the judge's and the checklist scorer's cost is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`;
 the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, which counts against
 `cost_usd_per_card` when a build resumes. A fresh (non-resume) build session resets it to zero. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
