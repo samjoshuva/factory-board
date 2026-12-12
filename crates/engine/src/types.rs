@@ -203,6 +203,9 @@ pub struct BoardState {
     /// Proving runs (Checks and Proof) by card, per run.
     #[serde(default)]
     pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,
+    /// How often each card has come back to each phase, by name, since the founder last moved it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub return_counts: std::collections::BTreeMap<CardId, std::collections::BTreeMap<String, u32>>,
     /// Pull requests by Review card (the Review card's id is the pull request number).
     #[serde(default)]
     pub pull_requests: std::collections::BTreeMap<CardId, crate::pr::PullRequest>,

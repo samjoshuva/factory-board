@@ -43,7 +43,7 @@ import type {
   TimelineKind,
   RunSummary,
 } from "../engine";
-import { diagramOf, routeOf } from "./diagram";
+import { diagramOf, inboxIn, routeOf } from "./diagram";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
@@ -563,7 +563,16 @@ export function createMock() {
         if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
       });
     }
-    for (const w of list) w.diagram = diagramOf(text, w.name, w.base, w.phases);
+    for (const w of list) {
+      w.diagram = diagramOf(text, w.name, w.base, w.phases);
+      inboxIn(text, w.name).forEach((path, n, all) => {
+        const no = (what: string) => problems.push(`workflow "${w.name}", the Inbox: ${what}`);
+        if (path.to !== "Done" && !w.phases.some((x) => x.name === path.to))
+          no(`the destination "${path.to}" is not a phase of this workflow. Fix: name one of its phases, or Done.`);
+        if (!path.when && n + 1 < all.length)
+          no(`only the last destination may have no condition, but the path to "${path.to}" comes before others. Fix: add when = "..." to it, or move it last.`);
+      });
+    }
     const onPhases = list.flatMap((w) => w.phases.flatMap((ph) => ph.problems!.map((x) => `workflow "${w.name}", phase "${ph.name}": ${x}`)));
     return {
       on_disk: workflowFile !== null,
@@ -621,7 +630,7 @@ export function createMock() {
         const here = outlineOf(text).workflows.find((w) => w.name === workflow)!.phases;
         if (here.length) {
           for (let i = 0; i < lines.length; i++) {
-            if (/^(on_fail|approved|changes|paths|\{)/.test(lines[i].trim()))
+            if (/^(on_fail|approved|changes|paths|inbox|to|\{)/.test(lines[i].trim()))
               lines[i] = lines[i].replace(/\b(to|back_to|approved|changes)(\s*=\s*)("[^"]*")/g, (all, key, eq, value) => (value === q(out.name) ? `${key}${eq}${q(name)}` : all));
           }
         }

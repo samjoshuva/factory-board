@@ -12,6 +12,43 @@ interface Declared {
 
 const unquote = (s: string) => s.replace(/^["']|["']$/g, "");
 
+/** The `{ to, when }` entries written on one line. */
+function destinations(line: string): { to: string; when: string | null }[] {
+  return [...line.matchAll(/\{((?:"[^"]*"|[^}"])*)\}/g)].flatMap(([, body]) => {
+    const to = /\bto\s*=\s*"([^"]*)"/.exec(body);
+    const when = /\bwhen\s*=\s*"([^"]*)"/.exec(body);
+    return to ? [{ to: to[1], when: when?.[1] ?? null }] : [];
+  });
+}
+
+/** The Inbox destinations one Workflow writes: `inbox = [...]`, or `[[workflows.x.inbox]]` tables. */
+export function inboxIn(text: string, workflow: string): { to: string; when: string | null }[] {
+  const out: { to: string; when: string | null }[] = [];
+  let table = "";
+  let inList = false;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("[")) {
+      table = line;
+      inList = false;
+      if (line === `[[workflows.${workflow}.inbox]]`) out.push({ to: "", when: null });
+      continue;
+    }
+    if (table === `[[workflows.${workflow}.inbox]]`) {
+      const kv = /^(to|when)\s*=\s*"([^"]*)"/.exec(line);
+      if (kv) out[out.length - 1][kv[1] as "to" | "when"] = kv[2];
+      continue;
+    }
+    if (table !== `[workflows.${workflow}]`) continue;
+    if (/^inbox\s*=/.test(line)) inList = true;
+    if (inList) {
+      out.push(...destinations(line));
+      if (/\]\s*(#.*)?$/.test(line)) inList = false;
+    }
+  }
+  return out;
+}
+
 /** The `paths`, `approved` and `changes` written for each phase of one Workflow (or its override). */
 function declaredIn(text: string, workflow: string): Map<string, Declared> {
   const out = new Map<string, Declared>();
@@ -37,11 +74,7 @@ function declaredIn(text: string, workflow: string): Map<string, Declared> {
       phase.paths = [];
     }
     if (inPaths) {
-      for (const [, body] of line.matchAll(/\{((?:"[^"]*"|[^}"])*)\}/g)) {
-        const to = /\bto\s*=\s*"([^"]*)"/.exec(body);
-        const when = /\bwhen\s*=\s*"([^"]*)"/.exec(body);
-        if (to) phase.paths!.push({ to: to[1], when: when?.[1] ?? null });
-      }
+      phase.paths!.push(...destinations(line));
       if (/\]\s*(#.*)?$/.test(line)) inPaths = false;
     }
   }
@@ -53,7 +86,11 @@ export function diagramOf(text: string, workflow: string, base: string | null | 
   for (const [name, own] of declaredIn(text, workflow)) declared.set(name, { ...declared.get(name), ...own });
   const delivery = phases.find((p) => p.step === "deliver")?.name;
   const known = (to: string | undefined) => (to === "Done" || phases.some((p) => p.name === to) ? (to === "Done" ? (delivery ?? "Done") : to) : undefined);
-  const paths: DiagramPath[] = [{ from: "Inbox", to: phases[0]?.name ?? "Done", kind: "next", when: null }];
+  const own = inboxIn(text, workflow);
+  const inbox = (own.length || !base ? own : inboxIn(text, base)).filter((x) => known(x.to));
+  const paths: DiagramPath[] = inbox.length
+    ? inbox.map((x) => ({ from: "Inbox", to: known(x.to)!, kind: "next", when: x.when }))
+    : [{ from: "Inbox", to: phases[0]?.name ?? "Done", kind: "next", when: null }];
   phases.forEach((p, i) => {
     const add = (to: string, kind: "next" | "fail", when: string | null = null) => paths.push({ from: p.name, to, kind, when });
     if (p.step === "deliver") return add("Done", "next");

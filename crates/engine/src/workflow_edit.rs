@@ -412,9 +412,9 @@ impl Doc {
         found.map(|s| (s, self.lines.len()))
     }
 
-    /// Point everything that leads to the phase `old` at `new`: the `paths`, `approved`,
-    /// `changes` and `on_fail` of this Workflow's phases, and the overrides of the Workflows based
-    /// on it. Only the names themselves are rewritten, however the file writes them.
+    /// Point everything that leads to the phase `old` at `new`: the `inbox`, and the `paths`,
+    /// `approved`, `changes` and `on_fail` of this Workflow's phases, and the inbox and overrides
+    /// of the Workflows based on it. Only the names themselves are rewritten, however the file writes them.
     fn rename_phase(&mut self, read: &WorkflowFile, workflow: &str, old: &str, new: &str) -> Result<(), String> {
         let text = self.text();
         let file = Document::parse(text.as_str()).map_err(|_| format!("cannot read the file. {AS_TEXT}"))?;
@@ -425,11 +425,9 @@ impl Doc {
                 found.push((span, quote(new)));
             }
         };
-        let phase = |table: &dyn TableLike, found: &mut Vec<(Range<usize>, String)>| {
-            value(table.get("approved"), found);
-            value(table.get("changes"), found);
-            value(table.get("on_fail").and_then(Item::as_table_like).and_then(|t| t.get("back_to")), found);
-            match table.get("paths") {
+        // A list of destinations, a phase's `paths` or a Workflow's `inbox`, however it is written.
+        let list = |item: Option<&Item>, found: &mut Vec<(Range<usize>, String)>| {
+            match item {
                 Some(Item::ArrayOfTables(paths)) => paths.iter().for_each(|p| value(p.get("to"), found)),
                 Some(item) => {
                     for p in item.as_array().into_iter().flatten().filter_map(|v| v.as_inline_table()) {
@@ -441,10 +439,18 @@ impl Doc {
                 None => {}
             }
         };
+        let phase = |table: &dyn TableLike, found: &mut Vec<(Range<usize>, String)>| {
+            value(table.get("approved"), found);
+            value(table.get("changes"), found);
+            value(table.get("on_fail").and_then(Item::as_table_like).and_then(|t| t.get("back_to")), found);
+            list(table.get("paths"), found);
+        };
         if let Some(phases) = all.get(workflow).and_then(|w| w.get("phases")).and_then(Item::as_array_of_tables) {
             phases.iter().for_each(|p| phase(p, &mut found));
         }
+        list(all.get(workflow).and_then(|w| w.get("inbox")), &mut found);
         for name in read.workflows.keys().filter(|name| based_on(read, name, workflow)) {
+            list(all.get(name).and_then(|w| w.get("inbox")), &mut found);
             let Some(overrides) = all.get(name).and_then(|w| w.get("override")).and_then(Item::as_table_like) else { continue };
             for (key, item) in overrides.iter() {
                 if let Some(table) = item.as_table_like() {

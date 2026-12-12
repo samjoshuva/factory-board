@@ -20,9 +20,21 @@ approved = "Done"
 changes = "Building"
 ```
 
+The Workflow lists where the Inbox leads in the same form; with none it is the first phase, and a Workflow with a base takes the base's unless it lists its own.
+
+```toml
+[workflows.software]
+inbox = [
+  { to = "Planning", when = "a plan is asked for" },
+  { to = "Building", when = "the change is defined" },
+]
+```
+
+Only a Ticket is routed: whether an Idea becomes one stays the founder's choice. A promoted Ticket follows a single unconditional destination; with a choice it stays in the Inbox for the Orchestrator, or for the founder when that is off. A Ticket sent past the plan phase has its acceptance criteria stand in for a plan, recorded as such: the file, which a person approved, says it needs none. When it lacks them, its plan is unapproved, or a checks phase would be entered with nothing built, the Card stays and the founder is asked.
+
 ADR 0008 rejected branches because a shared file stops being something a person can read and trust. Trust now rests on rules the board checks when it reads the file, when it reads an Override of a base, and before it follows the version a Card is pinned to:
 
-- No route reaches delivery without an approval after the last agent phase on it.
+- No route, from any Inbox destination, reaches delivery without an approval after the last agent phase on it.
 - When the Workflow has a checks phase and declares any path, no route reaches delivery without the checks passing after the last agent phase on it.
 - Every phase is reachable and has some way to Done, and every destination exists.
 
@@ -31,6 +43,8 @@ The founder is held to the second rule too: a Card an agent has worked on since 
 A Workflow that declares no path may still put an agent phase after its checks, as it could before; that work goes to the person who approves. Applying the checks rule to it would have refused files that run today.
 
 In a Workflow that declares paths, going back means going to a phase the Card has already been in, not to one written earlier. Columns stay in file order.
+
+A Card is limited in how often it comes back to a phase. Counting every entry into a visited phase would also count going on again after a fix, and whichever phase was passed first would stop the Card. Only returns count: a move into a visited phase written no later than the one left. Every loop has one, so every loop ends.
 
 Conditions are prose. The engine does not evaluate them; choosing among destinations is for whoever moves the Card. The Orchestrator takes the first that fits, with a reason, and asks the founder when none does; with it off, the founder picks. The board never picks: it follows only a single unconditional destination.
 

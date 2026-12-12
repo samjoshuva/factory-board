@@ -33,7 +33,7 @@ The shareable description of how a Card gets from captured to shipped: which pha
 _Avoid_: Pipeline, process, flow
 
 **Path**:
-A declared way from one phase of a Workflow to another, or to Done, with an optional condition in plain words. A Card with several takes the first that fits. A phase that declares none has one, to the next phase.
+A declared way from one phase of a Workflow to another, or to Done, with an optional condition in plain words. A Card with several takes the first that fits. A phase that declares none has one, to the next phase. The Inbox has them too: they say where a Card enters, and with none declared that is the first phase.
 _Avoid_: Transition, edge, branch, Gate (a founder-only move)
 
 **Question**:

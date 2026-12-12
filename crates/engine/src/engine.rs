@@ -542,8 +542,22 @@ impl Engine {
         if next.stage_of(c) != Stage::Wait {
             return Err(EngineError::Invalid(format!("card #{} is not in a wait. Fix: only a card waiting on something can be marked done.", c.id)));
         }
-        let to = next.next_dest(c).ok_or_else(|| Self::pick_first(next, c))?.phase;
-        let mut events = self.apply(next, Command::MoveCard { card: c.id, to, by: Mover::Founder })?;
+        let dest = next.next_dest(c).ok_or_else(|| Self::pick_first(next, c))?;
+        // A file appearing is not the founder moving the card: its count of returns stands.
+        let counts = next.return_counts.get(&c.id).cloned().filter(|_| file.is_some());
+        if file.is_some() {
+            // Said once: after that the card is already waiting for the founder.
+            if c.status == Status::NeedsYou || self.stop_at_return_limit(next, c, &dest).is_some() {
+                return Ok(vec![]);
+            }
+        }
+        let mut events = self.apply(next, Command::MoveCard { card: c.id, to: dest.phase.clone(), by: Mover::Founder })?;
+        if file.is_some() {
+            if let Some(counts) = counts {
+                next.return_counts.insert(c.id, counts);
+            }
+            next.count_return(c, &dest);
+        }
         if events.iter().any(|e| matches!(e, Event::CardMoved { .. })) {
             let text = match &file {
                 Some(f) => format!("{f} appeared; the wait in {} ended", c.phase),
@@ -787,8 +801,19 @@ impl Engine {
                     });
                     return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
                 }
+                // The founder moving a card starts its count of returns over; a move by anyone
+                // else that brings it back is counted, and refused at the limit.
+                if by == Mover::Founder {
+                    next.return_counts.remove(&card);
+                } else {
+                    if let Some(reason) = self.stop_at_return_limit(next, &c, &dest) {
+                        return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
+                    }
+                    next.count_return(&c, &dest);
+                }
                 let left_checks = next.stage_of(&c) == Stage::Prove;
                 let was_at = next.index_of(&c).unwrap_or(usize::MAX);
+                self.stand_as_written(next, card, &dest);
                 next.put_card(card, &dest);
                 // Sent back by the founder: the finished run no longer stands for the work.
                 let back = next.cards.iter().find(|c| c.id == card).is_some_and(|now| {
@@ -1186,16 +1211,13 @@ impl Engine {
                     next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
                     next.github.outbox.push(Write::SetBody { issue: card, body });
                 }
-                let first = {
-                    let c = next.cards.iter().find(|c| c.id == card).expect("checked above");
-                    next.first_dest(c)
-                };
-                next.put_card(card, &first);
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
-                // A Ticket with no plan is the Orchestrator's to draft one for.
-                self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+                if self.enter_from_inbox(next, card) {
+                    // A Ticket with no plan is the Orchestrator's to draft one for.
+                    self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+                }
                 Ok(vec![])
             }
             Command::AddSubIssue { parent, child } => {

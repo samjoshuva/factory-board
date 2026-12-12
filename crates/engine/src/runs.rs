@@ -796,7 +796,11 @@ impl Engine {
         if !leaves_to_checks || self.state.cards.iter().any(|c| c.id == card && self.state.leaves_waiting(c)) {
             return Ok(None);
         }
-        self.dispatch(crate::Command::MoveCard { card, to: next.phase, by: crate::Mover::Agent })?;
+        let moved = self.dispatch(crate::Command::MoveCard { card, to: next.phase, by: crate::Mover::Agent })?;
+        // Refused, at the card's limit on returns for one: it stays for the founder.
+        if moved.iter().any(|e| matches!(e, crate::Event::MoveRefused { .. })) {
+            return Ok(None);
+        }
         self.prepare_proving(card, repo).map(Some)
     }
 
