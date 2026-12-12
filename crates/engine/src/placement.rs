@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::workflow::{self, StepType, Workflow};
-use crate::{BoardState, Card, Engine, Phase};
+use crate::{BoardState, Card, Engine, Phase, TimelineKind};
 
 /// The version of the saved board. 0 (no field) is a board saved before placements existed; 1
 /// kept the phase in a fixed list of seven; 2 holds the phase's name and whether the card waits.
@@ -184,12 +184,33 @@ impl BoardState {
         }
     }
 
+    /// Whether the card has been in the phase called `name`, by its timeline.
+    fn has_visited(&self, card: &Card, name: &str) -> bool {
+        card.phase == name
+            || self.timelines.get(&card.id).is_some_and(|t| {
+                t.iter().any(|e| matches!(&e.kind, TimelineKind::Moved { from, to, .. } if *from == name || *to == name))
+            })
+    }
+
+    /// Whether going from the phase at `from` to the one at `at` is going forward. In a plain
+    /// line that is file order. In a Workflow that declares paths, back means a phase the card has
+    /// already been in, wherever the file writes it.
+    fn is_forward(&self, card: &Card, flow: &Workflow, from: usize, at: usize) -> bool {
+        if flow.declares_paths() {
+            !self.has_visited(card, &flow.phases[at].name)
+        } else {
+            at > from
+        }
+    }
+
     /// Where a path out of a card's phase puts it: queued when it enters an agent phase going
-    /// forward, started when it comes back.
-    fn path_dest(flow: &Workflow, path: workflow::Path) -> Dest {
+    /// forward, started when it comes back. A failure's way is always back.
+    fn path_dest(&self, card: &Card, flow: &Workflow, from: usize, path: workflow::Path) -> Dest {
         match path.to {
             workflow::PathTo::Done => Dest::done(),
-            workflow::PathTo::Phase(at) => Self::dest_at(flow, at, path.kind == workflow::PathKind::Next),
+            workflow::PathTo::Phase(at) => {
+                Self::dest_at(flow, at, path.kind == workflow::PathKind::Next && self.is_forward(card, flow, from, at))
+            }
         }
     }
 
@@ -199,7 +220,7 @@ impl BoardState {
             return vec![(workflow::PathKind::Next, self.first_dest(card))];
         }
         let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
-        flow.paths_from(at).into_iter().map(|p| (p.kind, Self::path_dest(flow, p))).collect()
+        flow.paths_from(at).into_iter().map(|p| (p.kind, self.path_dest(card, flow, at, p))).collect()
     }
 
     fn path_dest_of(&self, card: &Card, kind: workflow::PathKind) -> Option<Dest> {
@@ -238,7 +259,7 @@ impl BoardState {
         if flow.phases[at].step == StepType::Deliver {
             return Some(Dest::done());
         }
-        let forward = self.index_of(card).map_or(!card.phase.is_done(), |from| at > from);
+        let forward = self.index_of(card).map_or(!card.phase.is_done(), |from| self.is_forward(card, flow, from, at));
         Some(Self::dest_at(flow, at, forward))
     }
 
@@ -251,8 +272,20 @@ impl BoardState {
         card.waiting = false;
     }
 
+    /// An agent is to work on the card in the phase called `phase`: when that work has to pass
+    /// the checks, earlier passes no longer count.
+    pub(crate) fn note_agent_work(&mut self, card: crate::CardId, phase: &str) {
+        let needs = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)).is_some_and(|f| {
+            f.index_of(phase).is_some_and(|at| f.phases[at].step == StepType::Agent && f.checks_apply_after(at))
+        });
+        if needs {
+            self.unchecked.insert(card);
+        }
+    }
+
     /// Put the card at `dest`, joining the queue when it waits. Status is the caller's.
     pub(crate) fn put_card(&mut self, card: crate::CardId, dest: &Dest) {
+        self.note_agent_work(card, dest.phase.as_str());
         if dest.waiting {
             self.join_waiting(card);
         }

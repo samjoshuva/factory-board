@@ -32,6 +32,10 @@ _Avoid_: Batch, sprint
 The shareable description of how a Card gets from captured to shipped: which phases it passes through, what runs in each and where the founder is asked.
 _Avoid_: Pipeline, process, flow
 
+**Path**:
+A declared way from one phase of a Workflow to another, or to Done, with an optional condition in plain words. A Card with several takes the first that fits. A phase that declares none has one, to the next phase.
+_Avoid_: Transition, edge, branch, Gate (a founder-only move)
+
 **Project**:
 A folder the board works in, with its Workflows. It may or may not be a Git repository.
 _Avoid_: Workspace, repo (when Git is not meant)

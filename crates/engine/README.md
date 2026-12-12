@@ -129,7 +129,7 @@ migration of a board saved before part 1 (`placement::legacy_phase`: `planning`,
 per phase by the card's own phase names, so a team's names appear as they wrote them; `avg_inbox_to_shipped_secs`
 means Inbox to Done. Tests: `tests/activity.rs` (`activity_follows_a_teams_own_phase_names`), `tests/placement.rs`.
 
-Routes between phases are paths (`workflow::Path`, `PathKind::Next` and `PathKind::Fail`, to `PathTo::Phase(index)` or `PathTo::Done`): `Workflow::paths_from(at)` derives them from the file today, and `placement.rs` (`path_dests`, `next_dest`, `back_dest`), holds and agent moves read only that list. Tests: `tests/workflow_file.rs`.
+Routes between phases are paths (`workflow::Path`, `PathKind::Next` and `PathKind::Fail`, to `PathTo::Phase(index)` or `PathTo::Done`, with `when`): `Workflow::paths_from(at)` gives them, and `placement.rs` (`path_dests`, `next_dest`, `back_dest`), holds and agent moves read only that list. A file declares them with a phase's `paths = [{ to, when }]` (agent, checks, task or wait; a checks phase's apply after a pass) and an approval's `approved` and `changes` (`Next` and `Fail`); absent, they are derived as before. Several `Next` paths keep file order, and `next_dest` (the board's own advance) takes the first: conditions are not evaluated by the engine. `path_problems` reports missing destinations, a condition missing before the last path, unreachable phases and phases with no way to Done; `delivery_problems` (part of `not_runnable`, so also `holds_floor`) refuses a route to delivery without an approval after the last agent phase, or, when the Workflow declares a path and has checks, without the checks. `BoardState.unchecked` holds the cards an agent has worked on since the checks last passed (`note_agent_work`, cleared by a passing Proving run or an override that passes it); `unchecked_refusal` keeps the founder (`MoveCard`, `SendToReview`) out of the approval before delivery for them. In a Workflow that declares paths, a move is back when the Card has already been in the phase (its timeline). Design: `docs/adr/0011-a-phase-declares-its-paths.md`. Tests: `tests/workflow_paths.rs`, `tests/workflow_file.rs`.
 
 `Card.phase` is the name of one of its Workflow's phases ("Inbox" and "Done" are reserved and the Workflow may not
 use them); `Card.waiting` means queued at the start of an agent phase (it replaces Ready; order in
@@ -431,10 +431,11 @@ Not run in tests or CI; needs a signed-in `claude`.
 
 ## Moves and the Kanban view
 
-`MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
+`MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase
+(except into the approval before delivery while the card is `unchecked`, see Phases and placements);
 it lands idle. No one can move a card that is running. Moving a card back into a build phase marks its run for
-rework (`RunRecord.rework`), so the Orchestrator resumes the Worker before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
-the next phase, or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
+rework (`RunRecord.rework`), so the Orchestrator resumes the Worker before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on along
+any path its phase declares (the next phase when it declares none), or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
 phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
 timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is

@@ -795,6 +795,7 @@ impl Engine {
 
         if run.passed {
             next.orchestrator.restarts.remove(&card);
+            next.unchecked.remove(&card);
         }
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
             // Where the project file does not let the Orchestrator open the pull request, a pass
@@ -875,6 +876,15 @@ impl Engine {
         let enters_review = next.flow_of(&found).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval);
         if !enters_review {
             return Err(EngineError::Invalid(format!("card #{card} is not in the phase before an approval, so there is nothing to send to review")));
+        }
+        if let Some(reason) = self.unchecked_refusal(next, &found, &to) {
+            self.record(
+                next,
+                card,
+                TimelineKind::MoveRefused { from: from.clone(), to: to.phase.clone(), by: Mover::Founder, reason: reason.clone() },
+                reason.clone(),
+            );
+            return Ok(vec![Event::MoveRefused { card, from, to: to.phase, reason }]);
         }
         let unproved = unproved_criteria(next, card);
         if !unproved.is_empty() && !approve_unproved {

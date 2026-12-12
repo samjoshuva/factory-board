@@ -20,6 +20,10 @@ main = "{method}"
 [worktree]
 setup = []
 
+[[checks]]
+name = "tests"
+command = "cargo test"
+
 [gates]
 migration_paths = ["db/migrations/**"]
 auth_paths = []
