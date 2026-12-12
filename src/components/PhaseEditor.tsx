@@ -57,7 +57,7 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
     };
   }, [text]);
 
-  if (!outline) return <Skeleton className="h-[50vh] w-full" />;
+  if (!outline) return <Skeleton className="h-72 w-full" />;
   const shown = outline.workflows.find((w) => w.name === picked) ?? outline.workflows.find((w) => w.is_default) ?? outline.workflows[0];
 
   const change = async (index: number, c: PhaseChange) => {
@@ -87,7 +87,7 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
   const count = shown?.phases.length ?? 0;
 
   return (
-    <div className="flex h-[50vh] flex-col gap-3 overflow-y-auto">
+    <div className="flex flex-col gap-3">
       {(outline.file_problems ?? outline.problems).length > 0 && (
         <div role="alert" className="flex gap-2 rounded-md border border-status-warning-border bg-status-warning-muted px-3 py-2 text-sm">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />

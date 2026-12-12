@@ -3,12 +3,12 @@ import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { engine, isDemo } from "@/lib/engine";
 import { repoForRun, useRepoFolder } from "@/lib/repoFolder";
-import { useUi } from "@/lib/ui";
+import { navigate, useRoute } from "@/lib/route";
 
 /** A broken workflow.toml stops every run, so say so before one is started. */
 export function WorkflowProblem() {
   const folder = useRepoFolder();
-  const { configOpen, setConfigOpen } = useUi();
+  const { view } = useRoute();
   const [problem, setProblem] = useState<string | null>(null);
 
   const check = useCallback(() => {
@@ -21,7 +21,7 @@ export function WorkflowProblem() {
     check();
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
-  }, [check, configOpen]);
+  }, [check, view]);
 
   if (!problem) return null;
   return (
@@ -35,7 +35,7 @@ export function WorkflowProblem() {
         size="sm"
         variant="outline"
         className="shrink-0 self-start"
-        onClick={() => setConfigOpen(true)}
+        onClick={() => navigate("workflows")}
       >
         Edit file
       </Button>

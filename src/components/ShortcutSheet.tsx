@@ -13,6 +13,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
       { keys: ["g", "t"], text: "Retro" },
       { keys: ["g", "l"], text: "Skills" },
       { keys: ["g", "p"], text: "Project settings" },
+      { keys: ["g", "w"], text: "Workflows" },
     ],
   },
   {

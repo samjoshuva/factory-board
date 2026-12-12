@@ -13,6 +13,7 @@ import {
   Repeat2,
   Search,
   FileCog,
+  Workflow,
   Sun,
   type LucideIcon,
 } from "lucide-react";
@@ -54,7 +55,13 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { view: "skills", label: "Skills", icon: BookOpenText, shortcut: "g l" },
     ],
   },
-  { label: "Project", items: [{ view: "project", label: "Project settings", icon: FileCog, shortcut: "g p" }] },
+  {
+    label: "Project",
+    items: [
+      { view: "project", label: "Project settings", icon: FileCog, shortcut: "g p" },
+      { view: "workflows", label: "Workflows", icon: Workflow, shortcut: "g w" },
+    ],
+  },
 ];
 
 function NeedPill({ n, className }: { n: number; className?: string }) {
@@ -157,7 +164,7 @@ export function Sidebar() {
                 </a>
               );
               return (
-                <Tooltip key={item.view}>
+                <Tooltip key={item.label}>
                   <TooltipTrigger asChild>{link}</TooltipTrigger>
                   <TooltipContent side="right">
                     {item.label}

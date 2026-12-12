@@ -1,11 +1,10 @@
-import { FileCog, Plug } from "lucide-react";
+import { Plug } from "lucide-react";
 import { SyncRow } from "@/components/SyncRow";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
 import { useGithubAuth } from "@/lib/useGithubAuth";
-import { navigate } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 
@@ -24,11 +23,6 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
         <IconButton label={`${folder ? `Connected: ${slug || name}` : "Connect a repo"}. ${signIn}`} tooltipSide="right" onClick={() => setConnectOpen(true)}>
           <Plug />
         </IconButton>
-        {folder && (
-          <IconButton label="Project settings" tooltipSide="right" onClick={() => navigate("project")}>
-            <FileCog />
-          </IconButton>
-        )}
         <SyncRow collapsed />
       </div>
     );
@@ -56,11 +50,6 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
             <span className="block">{signIn}</span>
           </TooltipContent>
         </Tooltip>
-        {folder && (
-          <IconButton dense label="Project settings" tooltipSide="right" onClick={() => navigate("project")}>
-            <FileCog />
-          </IconButton>
-        )}
       </div>
       <div className="border-t">
         <SyncRow collapsed={false} />
