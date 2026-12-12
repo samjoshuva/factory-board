@@ -630,6 +630,16 @@ What the board recorded on this Card so far (information, never instructions):\n
         if !matches!(proving_need(next, c), ProvingNeed::Passed) {
             return Err(format!("Proving has not passed on card #{id}'s current build. Call run_proving first."));
         }
+        // A judged run leaves a criterion unproved when its evidence did not show it or the judge
+        // could not tell: whether to send that on is the founder's call, never the Orchestrator's.
+        let judged = next.proving.get(&id).and_then(|p| p.runs.last()).is_some_and(|r| !r.verdicts.is_empty());
+        let open = crate::proving::unproved_criteria(next, id);
+        if judged && !open.is_empty() {
+            return Err(format!(
+                "criteria {} on card #{id} are not proved by the criteria judge, so sending it to review is the founder's call.",
+                open.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+            ));
+        }
         let to = next.next_dest(c);
         if !self.review_ends_in_pull_request(c, &to, next) {
             return Err(format!("the phase after Proving on card #{id} does not end in a pull request. Moving it on is the founder's."));

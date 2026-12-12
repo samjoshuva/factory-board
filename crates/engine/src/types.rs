@@ -313,6 +313,34 @@ pub struct ItemScore {
     pub reason: String,
 }
 
+/// What the criteria judge says one criterion's evidence does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// The evidence shows the criterion: it is proved.
+    Shows,
+    /// The evidence contradicts or misses it: the run fails.
+    DoesNotShow,
+    /// The evidence is too thin to say: the criterion stays unproved and the run is unaffected.
+    CannotTell,
+}
+
+/// The criteria judge's verdict on one criterion in one Proving run, with its one-sentence reason.
+/// The agent answers `{ number, verdict, reason }`; the board fills in the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CriterionJudgement {
+    /// The criterion's number on the card, from 1.
+    pub number: u32,
+    pub verdict: Verdict,
+    pub reason: String,
+    /// The evidence link Proof claimed for it (set by the board, not the agent).
+    #[serde(default)]
+    pub evidence: Option<String>,
+    /// A person's override of a `does_not_show`. The verdict stays as the judge gave it.
+    #[serde(default)]
+    pub overridden: Option<ChecklistOverride>,
+}
+
 /// One Proving attempt: its ordered Check results and its Proof. Runs are numbered from 1 per card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvingRun {
@@ -323,6 +351,10 @@ pub struct ProvingRun {
     /// The phase's written checklist, scored by a second agent. Empty when it has none.
     #[serde(default)]
     pub checklist: Vec<ChecklistResult>,
+    /// The criteria judge's verdict on each criterion Proof claimed evidence for. Empty when the
+    /// phase does not judge, the judge did not run, or the run was saved before judging existed.
+    #[serde(default)]
+    pub verdicts: Vec<CriterionJudgement>,
     /// True only when every Check passed and no Proof failed.
     pub passed: bool,
     /// Plain words on what failed. Set when `passed` is false.
@@ -475,6 +507,9 @@ pub struct RunRecord {
     /// Stored so a stopped run resumes where it left off.
     pub session_id: Option<String>,
     pub cost_usd: f64,
+    /// What the card's criteria judge and checklist scorer spent. Counts against the card's cost cap.
+    #[serde(default)]
+    pub side_cost_usd: f64,
     pub turns: u32,
     /// Plain words saying why the run ended, when it did not complete.
     pub reason: Option<String>,
@@ -1259,6 +1294,11 @@ pub enum Command {
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
+    /// A person overrides a `does_not_show` verdict of a Proving run's criteria judge, with a note
+    /// (required). The verdict is kept and the override recorded; a run whose only failures are
+    /// overridden passes and the criteria judged `shows` are proved. Only a person can: no agent
+    /// or Orchestrator tool does this.
+    OverrideCriterion { card: CardId, run: u32, criterion: u32, note: String },
     /// A person approves the commands of one phase as they stand in `workflow.toml`. Refused when
     /// the file no longer lists exactly these, so what is approved is what was shown. Until then
     /// the board runs none of them.

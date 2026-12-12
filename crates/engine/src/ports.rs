@@ -88,6 +88,8 @@ pub enum AgentMessage {
     Retro(crate::RetroDraft),
     /// A checklist scoring run's verdict on each item.
     Scores(Vec<crate::ItemScore>),
+    /// A criteria judge run's verdict on each criterion it was given.
+    Verdicts(Vec<crate::CriterionJudgement>),
     /// The agent called a board tool. The sink leaves the answer in `reply` before returning.
     ToolCall { tool: String, input: String, reply: crate::ReplySlot },
     /// The agent would not run the model the request asked for (or its default). The run fails
@@ -547,6 +549,11 @@ pub trait ProofFolder: Send + Sync {
     /// Delete everything stored for the card (removing a test Card). Nothing stored is fine.
     fn remove(&self, _card: CardId) -> Result<(), EngineError> {
         Ok(())
+    }
+    /// Where a stored file is on disk, so an agent can open one that is not text (a screenshot).
+    /// `None` when the store has no files on disk.
+    fn local_path(&self, _card: CardId, _run: u32, _name: &str) -> Option<String> {
+        None
     }
 }
 

@@ -72,6 +72,7 @@ fn seeded(fakes: &Fakes) {
                 number: 1,
                 at: 4 * DAY,
                 checklist: vec![],
+                verdicts: vec![],
                 checks: vec![CheckResult {
                     name: "engine".into(),
                     command: "cargo test".into(),

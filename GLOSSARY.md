@@ -89,6 +89,10 @@ _Avoid_: Proof type
 The before-and-after screenshots or metrics that show what a ticket changed.
 _Avoid_: Evidence, results
 
+**Criteria judge**:
+A fresh read-only agent session that runs after a checks phase's Checks and Proof pass (when the phase sets `judge_criteria`). It reads each acceptance criterion with the evidence Proof claimed for it and answers `shows`, `does_not_show` or `cannot_tell`. It never saw the build and can only withhold "proved".
+_Avoid_: Verifier, grader
+
 **Board browser**:
 The headless Chrome for Testing the board downloads once into its own data folder and uses to take UI proof screenshots when a recipe names `serve` and `ready_url` instead of a `capture` command. It opens only localhost pages. Settings shows whether it is installed.
 _Avoid_: Playwright, capture script
