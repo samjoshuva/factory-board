@@ -177,6 +177,10 @@ pub fn parse_line(line: &str) -> Parsed {
                         if let Some(scores) = factory_board_engine::checklist::parse_scores(full) {
                             out.push(AgentMessage::Scores(scores));
                         }
+                        // The criteria judge ends with a fenced factory-criteria block.
+                        if let Some(verdicts) = factory_board_engine::judge::parse_verdicts(full) {
+                            out.push(AgentMessage::Verdicts(verdicts));
+                        }
                         let text = short(full, 240);
                         if !text.is_empty() {
                             out.push(AgentMessage::Progress { text });
@@ -296,6 +300,11 @@ pub fn says_model_rejected(reason: &str) -> bool {
 const SUGGESTED_MODELS: &[&str] = &["opus", "sonnet", "haiku"];
 
 impl AgentRunner for ClaudeRunner {
+    // Checked by hand with the claude CLI: its Read tool opens a PNG outside the working folder.
+    fn can_read_images(&self) -> bool {
+        true
+    }
+
     fn agents(&self) -> Vec<AgentInfo> {
         vec![AgentInfo {
             id: "claude".into(),
@@ -510,6 +519,17 @@ mod tests {
             pr_group: vec![4, 5],
             ..Default::default()
         })));
+    }
+
+    #[test]
+    fn a_fenced_factory_criteria_block_becomes_verdicts() {
+        let text = "Done.\\n```factory-criteria\\n[{\\\"number\\\": 2, \\\"verdict\\\": \\\"does_not_show\\\", \\\"reason\\\": \\\"The page lists nothing.\\\"}]\\n```";
+        let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let Parsed::Messages(messages) = parse_line(&line) else { panic!("not parsed") };
+        let verdicts = messages.iter().find_map(|m| if let AgentMessage::Verdicts(v) = m { Some(v.clone()) } else { None });
+        let verdicts = verdicts.expect("a Verdicts message");
+        assert_eq!((verdicts[0].number, verdicts[0].verdict), (2, factory_board_engine::Verdict::DoesNotShow));
+        assert_eq!(verdicts[0].reason, "The page lists nothing.");
     }
 
     #[test]

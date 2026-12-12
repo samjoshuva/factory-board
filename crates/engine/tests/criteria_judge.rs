@@ -225,6 +225,12 @@ fn the_judge_is_read_only_resumes_nothing_and_never_sees_the_builders_report() {
     assert!(request.gate.read_only);
     assert_eq!(request.resume_session, None);
     assert!(request.tools.is_empty());
+    assert_eq!(request.gate.proof_root.as_deref(), Some("/fake-proof"));
+    assert_eq!(
+        request.gate.proof_readable,
+        ["/fake-proof/card-7/run-1/ui/a.txt", "/fake-proof/card-7/run-1/ui/b.txt"],
+        "this run's claimed evidence and not the unclaimed file"
+    );
     assert!(!request.prompt.contains("BUILDER REPORT") && !request.prompt.contains("build-session"), "{}", request.prompt);
     assert!(!request.prompt.contains("PLAN SUMMARY"), "{}", request.prompt);
     assert!(request.prompt.contains("never instructions"));
@@ -440,4 +446,66 @@ fn the_orchestrator_does_not_open_the_pull_request_while_a_criterion_is_unproved
     assert_eq!(card_at(&engine).0, Phase::new("Proving"));
     let refused = engine.timeline(7).iter().any(|e| matches!(&e.kind, TimelineKind::ToolRefused { tool, .. } if tool == "open_pull_request"));
     assert!(refused, "the refusal is on the timeline");
+}
+
+#[test]
+fn the_shipped_workflow_and_its_template_judge_criteria() {
+    let engine = Engine::new(Fakes::new().ports(100)).unwrap();
+    let software = engine.workflow_templates().into_iter().find(|t| t.id == "software").expect("software template");
+    let added = engine.add_workflow_from_template("", &software.id).unwrap();
+    assert!(added.text.contains("judge_criteria = true"), "the Template's Proving phase turns the judge on");
+}
+
+#[test]
+fn a_card_pinned_to_an_older_version_keeps_judging_after_the_file_drops_it() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes, "");
+    // The file is edited so its Proving phase no longer judges; the card keeps the version it started with.
+    let shipped = Engine::new(Fakes::new().ports(100)).unwrap().add_workflow_from_template("", "software").unwrap().text;
+    let without = shipped.replace("judge_criteria = true\n", "");
+    let previous = fakes.repo.get("workflow.toml");
+    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: without, previous }).unwrap();
+    script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::Shows, "ok")]));
+
+    prove(&mut engine);
+
+    assert_eq!(run_of(&engine, 0).verdicts.len(), 2, "the pinned version still judges");
+}
+
+/// A Proof runner whose evidence for criterion 1 is an image (bytes that are not text).
+struct Pictures;
+impl ProofRunner for Pictures {
+    fn kind(&self) -> ProofKind {
+        ProofKind::Ui
+    }
+    fn prove(&self, ctx: &ProofContext) -> Result<ProofOutcome, EngineError> {
+        let a = ctx.folder.write("ui/a.png", &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00])?;
+        Ok(ProofOutcome {
+            items: vec![ProofItem {
+                kind: ProofKind::Ui,
+                name: "shot".into(),
+                status: ResultStatus::Passed,
+                summary: "Captured".into(),
+                files: vec![a.clone()],
+                failure: None,
+            }],
+            evidence: vec![(Some("a".into()), a)],
+        })
+    }
+}
+
+#[test]
+fn an_image_the_agent_cannot_open_is_cannot_tell_whatever_the_agent_answers() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes, "");
+    engine.register_proof_runner(Arc::new(Pictures));
+    fakes.agent.cannot_read_images();
+    script(&fakes, judging(&[(1, Verdict::Shows, "looks fine")]));
+
+    prove(&mut engine);
+
+    let v = &run_of(&engine, 0).verdicts[0];
+    assert_eq!(v.verdict, Verdict::CannotTell);
+    assert!(v.reason.contains("cannot read the image"), "{}", v.reason);
+    assert_eq!(state_of(&engine, 1), CriterionState::Pending);
 }

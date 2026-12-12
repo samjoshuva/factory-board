@@ -23,6 +23,12 @@ pub trait AgentRunner: Send + Sync {
     /// guard missing or broken) is an error or false, and the run must not start.
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
 
+    /// Whether the agent can open an image file with its read tool under the read-only guard. The
+    /// criteria judge answers `cannot_tell` for an image it cannot open.
+    fn can_read_images(&self) -> bool {
+        true
+    }
+
     /// The agents this runner can start, with the models it suggests for each. Cheap.
     fn agents(&self) -> Vec<AgentInfo>;
 
@@ -553,6 +559,11 @@ pub trait ProofFolder: Send + Sync {
     /// Where a stored file is on disk, so an agent can open one that is not text (a screenshot).
     /// `None` when the store has no files on disk.
     fn local_path(&self, _card: CardId, _run: u32, _name: &str) -> Option<String> {
+        None
+    }
+    /// The folder every stored file is under on disk, so the guard can keep a run that is given
+    /// some proof files from reading the rest. `None` when the store has no files on disk.
+    fn local_root(&self) -> Option<String> {
         None
     }
 }

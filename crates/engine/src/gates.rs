@@ -96,6 +96,13 @@ pub struct GatePolicy {
     /// other than `/tmp`, is refused. `None` until the run has its folder.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// Where proof is kept on disk. When set, no read tool may touch anything under it except the
+    /// files in `proof_readable`.
+    #[serde(default)]
+    pub proof_root: Option<String>,
+    /// The proof files this run may read: its own evidence for the claimed criteria.
+    #[serde(default)]
+    pub proof_readable: Vec<String>,
 }
 
 /// The guard's answer.
@@ -176,6 +183,21 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
             action: format!("{tool} {detail}").trim_end().to_string(),
             reason: "this run only reads: use Read, Glob, Grep, or one read-only gh command such as `gh issue view 12`".into(),
         };
+    }
+
+    if let Some(root) = policy.proof_root.as_deref().filter(|r| !r.is_empty()) {
+        if matches!(tool, "Read" | "Glob" | "Grep" | "LS" | "NotebookRead") {
+            for key in ["file_path", "notebook_path", "path", "pattern"] {
+                let value = text(key);
+                if value.contains(root) && !policy.proof_readable.iter().any(|p| *p == value) {
+                    return Verdict::Deny {
+                        gate: None,
+                        action: format!("{tool} {value}"),
+                        reason: "the proof folder holds more than this run may see: open only the evidence files named in the request".into(),
+                    };
+                }
+            }
+        }
     }
 
     let verdict = match tool {

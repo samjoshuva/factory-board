@@ -654,7 +654,11 @@ builder report or plan summary in its prompt) gets the Card's title and body and
 evidence for, the criterion and that evidence: the claimed files of this run only (text inline, an image by its path via
 `ProofFolder::local_path`). It answers a fenced `factory-criteria` JSON list of `{ number, verdict, reason }`
 (`AgentMessage::Verdicts`, `parse_verdicts`). Verdicts are `CriterionJudgement`s on `ProvingRun.verdicts` and lines on
-the timeline; an older saved run loads with none.
+the timeline; an older saved run loads with none. The guard keeps the judge to its evidence: the request's policy sets
+`proof_root` (`ProofFolder::local_root`) and `proof_readable` (the claimed files' paths), and Read, Glob, Grep and LS
+refuse anything else under the proof folder. Evidence that is an image the agent cannot open (`AgentRunner::can_read_images`
+false, or no path on disk) is `cannot_tell` with a reason saying so, whatever the agent answered. A Card judges by the
+Workflow version it is pinned to.
 
 | Verdict | Criterion | Run | Next |
 |---|---|---|---|

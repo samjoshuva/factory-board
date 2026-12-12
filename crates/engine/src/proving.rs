@@ -549,7 +549,15 @@ impl Engine {
         let Some(phase) = here.filter(|p| p.step == crate::workflow::StepType::Checks) else {
             return Ok((true, None, false));
         };
-        let judges = phase.judge_criteria;
+        // A Card keeps the version it started with, so the switch comes from its pinned Workflow.
+        let judges = self
+            .state
+            .placements
+            .get(&card)
+            .and_then(|p| p.pinned.as_ref())
+            .and_then(|w| w.phase(phase.name.as_str()))
+            .map(|p| p.judge_criteria)
+            .unwrap_or(phase.judge_criteria);
         let Some(source) = phase.checklist.as_deref() else {
             return Ok((true, None, judges));
         };
