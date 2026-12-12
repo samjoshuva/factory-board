@@ -12,6 +12,7 @@
 //! A turn only reads: it works in a throwaway checkout of the base branch under a read-only
 //! guard, which allows the board's tools by exact name and refuses every other connected one.
 
+pub mod instructions;
 pub mod lessons;
 pub mod messages;
 pub mod questions;
@@ -385,8 +386,9 @@ impl Engine {
         let request = RunRequest {
             card: ORCHESTRATOR_RUN,
             prompt: format!(
-                "{}{}{}",
+                "{}{}{}{}",
                 prompt(),
+                self.instructions_notes(),
                 format!("{}{}", messages::instruction_notes(&self.state.orchestrator.messages), lessons::lesson_notes(&self.state.orchestrator.lessons)),
                 questions::wake_notes(&self.state.orchestrator.wakes)
             ),

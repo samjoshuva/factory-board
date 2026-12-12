@@ -157,6 +157,7 @@ pub fn run() {
             commands::project::add_workflow_from_template,
             commands::project::command_approvals,
             commands::project::skills,
+            commands::project::orchestrator_instructions,
             commands::project::open_skill_folder,
             commands::project::secrets,
             commands::project::export_workflow,

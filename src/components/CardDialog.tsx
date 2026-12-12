@@ -337,10 +337,15 @@ function WorkflowUpdateBanner({ page }: { page: Page }) {
   return (
     <section aria-label="Newer workflow version" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
       <p className="text-sm">
-        {skills.length > 0 ? (
+        {skills.length === 0 && update.instructions_changed ? (
+          <>
+            The Orchestrator's instructions for {update.workflow} have changed since this card started. It keeps the ones it started with until you move it
+          </>
+        ) : skills.length > 0 ? (
           <>
             {skills.length === 1 ? "The skill" : "The skills"} {skills.join(", ")} {skills.length === 1 ? "has" : "have"} changed since this card started
-            {" "}in {update.workflow}. It keeps the text it started with until you move it
+            {" "}in {update.workflow}
+            {update.instructions_changed ? ", and so have the Orchestrator's instructions for it" : ""}. It keeps the text it started with until you move it
           </>
         ) : (
           <>The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it</>

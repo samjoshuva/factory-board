@@ -117,7 +117,7 @@ claim is refused too, never decided by name order.
 The app shows `workflow_problem(repo)` before a run needs the file, and edits it through `workflow_source`,
 `workflow_text_problems` and `SaveWorkflow`, which writes only a file the board can run.
 
-A diff that changes `factory.toml`, `workflow.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/`; add the Orchestrator's instruction folder there) is a gated path (`Gate::RuleChange`),
+A diff that changes `factory.toml`, `workflow.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/` and `.claude/orchestrator/`) is a gated path (`Gate::RuleChange`),
 so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. The guard also refuses a run's writes to `.claude/` (skills included) with or without Git; the founder's own edits in the app go through `SaveSkill` and need no approval. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
 ## Phases and placements (`placement.rs`)
@@ -147,7 +147,7 @@ phases name: `BoardState.workflow_skills` holds the current text per Workflow, a
 `skills_brief_for_card`, so editing or deleting a skill changes nothing for a started Card; a skill the copy never held
 (missing or invalid then) refuses the run and the Card offers the newer version; it is never read live. The old single
 `skill = "x"` on a phase stays a slash command the run starts with: it is not pinned or checked, and moving it to `skills` is #90. `WorkflowUpdate.changed_skills` names skills that differ, and
-`UseCurrentWorkflow` moves the copy too. Orchestrator instructions will join `pinned_skills` the same way. Tests:
+`UseCurrentWorkflow` moves the copy too. Orchestrator instructions (`orchestrator/instructions.rs`, one file `.claude/orchestrator/<workflow>.md` per Workflow, `SaveOrchestratorInstructions`, read with `orchestrator_instructions(repo)`) are kept the same way: `BoardState.workflow_instructions` holds the current text ("" for none), a Card copies it into `Placement.pinned_instructions` when it leaves the Inbox (a board saved before this fills it in at the next save), `WorkflowUpdate.instructions_changed` offers the newer version, and `UseCurrentWorkflow` moves it. `prepare_turn` appends each started Card's own copy, grouped by Workflow, after the Orchestrator's fixed rules and says it cannot widen them; the tool list and guard are built before and without that text, so no instruction can approve, merge, deliver or turn off the guard (`tests/orchestrator_instructions.rs`). Credential-like text is refused without repeating it. Tests:
 `tests/pinning.rs`, `tests/skill_pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 

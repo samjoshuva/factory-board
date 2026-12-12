@@ -144,6 +144,12 @@ fn credential_kind(line: &str) -> Option<&'static str> {
     None
 }
 
+/// The credential problem in a text, if any, naming the line and never the value. Used for every
+/// file a person writes that steers an agent.
+pub(crate) fn credential_problems(text: &str) -> Vec<String> {
+    problems_of(text).into_iter().filter(|p| p.contains("credential")).collect()
+}
+
 /// Problems with a `SKILL.md`'s text.
 fn problems_of(text: &str) -> Vec<String> {
     let mut out = vec![];
@@ -160,7 +166,7 @@ fn problems_of(text: &str) -> Vec<String> {
     for (i, line) in text.lines().enumerate() {
         if let Some(kind) = credential_kind(line) {
             out.push(format!(
-                "line {} looks like a credential ({kind}). Fix: remove it; keep secrets in the keychain or an environment variable, never in a skill.",
+                "line {} looks like a credential ({kind}). Fix: remove it; keep secrets in the keychain or an environment variable, never in a file an agent reads.",
                 i + 1
             ));
             break;
