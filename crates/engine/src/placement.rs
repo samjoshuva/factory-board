@@ -184,38 +184,44 @@ impl BoardState {
         }
     }
 
+    /// Where a path out of a card's phase puts it: queued when it enters an agent phase going
+    /// forward, started when it comes back.
+    fn path_dest(flow: &Workflow, path: workflow::Path) -> Dest {
+        match path.to {
+            workflow::PathTo::Done => Dest::done(),
+            workflow::PathTo::Phase(at) => Self::dest_at(flow, at, path.kind == workflow::PathKind::Next),
+        }
+    }
+
+    /// The paths out of the card's phase, as the places they put it.
+    pub(crate) fn path_dests(&self, card: &Card) -> Vec<(workflow::PathKind, Dest)> {
+        if card.phase.is_inbox() {
+            return vec![(workflow::PathKind::Next, self.first_dest(card))];
+        }
+        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
+        flow.paths_from(at).into_iter().map(|p| (p.kind, Self::path_dest(flow, p))).collect()
+    }
+
+    fn path_dest_of(&self, card: &Card, kind: workflow::PathKind) -> Option<Dest> {
+        self.path_dests(card).into_iter().find(|(k, _)| *k == kind).map(|(_, d)| d)
+    }
+
     /// The phase after the card's own: Done after the last, and in place of a delivery, which
     /// the board does itself.
     pub(crate) fn next_dest(&self, card: &Card) -> Dest {
-        if card.phase.is_inbox() {
-            return self.first_dest(card);
-        }
-        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return Dest::done() };
-        match flow.phases.get(at + 1) {
-            Some(p) if p.step != StepType::Deliver => Self::dest_at(flow, at + 1, true),
-            _ => Dest::done(),
-        }
+        self.path_dest_of(card, workflow::PathKind::Next).unwrap_or_else(Dest::done)
     }
 
     /// Where a failed check sends the card: the phase named in `on_fail`, else the nearest agent
     /// phase before it.
     pub(crate) fn back_dest(&self, card: &Card) -> Option<Dest> {
-        let (flow, at) = (self.flow_of(card)?, self.index_of(card)?);
-        let named = flow.phases[at].on_fail.as_ref().and_then(|f| flow.index_of(&f.back_to));
-        let target = named.or_else(|| self.last_agent_before(flow, at))?;
-        Some(Self::dest_at(flow, target, false))
+        self.path_dest_of(card, workflow::PathKind::Fail)
     }
 
-    /// Where changes requested on a pull request send the card: the nearest agent phase before
-    /// the approval it is in.
+    /// Where changes requested on a pull request send the card: the way back from the approval it
+    /// is in.
     pub(crate) fn rework_dest(&self, card: &Card) -> Option<Dest> {
-        let (flow, at) = (self.flow_of(card)?, self.index_of(card)?);
-        let target = self.last_agent_before(flow, at)?;
-        Some(Self::dest_at(flow, target, false))
-    }
-
-    fn last_agent_before(&self, flow: &Workflow, at: usize) -> Option<usize> {
-        (0..at).rev().find(|i| flow.phases[*i].step == StepType::Agent && !flow.is_plan(*i))
+        self.back_dest(card)
     }
 
     /// Where a move to the phase called `to` puts the card, or none if the Workflow has no such

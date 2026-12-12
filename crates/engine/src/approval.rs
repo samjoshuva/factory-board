@@ -114,9 +114,7 @@ impl Engine {
         let from = state.stage_of(card);
         let starts = to.phase == card.phase.as_str() && card.waiting;
         let to_step = state.flow_of(card).and_then(|f| f.phase(to.phase.as_str())).map(|p| p.step);
-        let next = state.next_dest(card);
-        let back = state.back_dest(card);
-        let along = (to.phase == next.phase && !to.phase.is_done()) || back.as_ref().is_some_and(|b| b.phase == to.phase);
+        let along = !to.phase.is_done() && state.path_dests(card).iter().any(|(_, d)| d.phase == to.phase);
         let waits = matches!(from, Stage::Review | Stage::Task | Stage::Wait) || state.leaves_waiting(card) || from == Stage::Plan;
         let allowed = starts || (along && !card.waiting && !waits && to_step != Some(StepType::Approval));
         if allowed {

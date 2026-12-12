@@ -554,6 +554,56 @@ impl Workflow {
     pub fn index_of(&self, name: &str) -> Option<usize> {
         self.phases.iter().position(|p| p.name == name)
     }
+
+    /// The paths out of the phase at `at`: where a card there may go on its own. Today they are
+    /// derived from the file: the next phase (Done after the last, and in place of a delivery,
+    /// which the board does itself), then the way back, which is the phase `on_fail` names or else
+    /// the nearest agent phase before. Moves, holds, placement and agent moves all work from this
+    /// list, so a declared path is one more entry in it.
+    pub fn paths_from(&self, at: usize) -> Vec<Path> {
+        let Some(phase) = self.phases.get(at) else { return vec![] };
+        let next = match self.phases.get(at + 1) {
+            Some(p) if p.step != StepType::Deliver => PathTo::Phase(at + 1),
+            _ => PathTo::Done,
+        };
+        let mut out = vec![Path { kind: PathKind::Next, to: next }];
+        let named = phase.on_fail.as_ref().and_then(|f| self.index_of(&f.back_to));
+        let back = named.or_else(|| (0..at).rev().find(|i| self.phases[*i].step == StepType::Agent && !self.is_plan(*i)));
+        if let Some(back) = back {
+            out.push(Path { kind: PathKind::Fail, to: PathTo::Phase(back) });
+        }
+        out
+    }
+
+    /// The path of `kind` out of the phase at `at`, if it has one.
+    pub fn path_of(&self, at: usize, kind: PathKind) -> Option<Path> {
+        self.paths_from(at).into_iter().find(|p| p.kind == kind)
+    }
+}
+
+/// Why a card may take a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathKind {
+    /// On to the next phase, or Done.
+    Next,
+    /// Back, after a failed check or changes asked for: to the phase `on_fail` names, else the
+    /// nearest agent phase before.
+    Fail,
+}
+
+/// Where a path ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathTo {
+    /// The phase at this position in the Workflow.
+    Phase(usize),
+    Done,
+}
+
+/// A way from one phase to another (or to Done).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Path {
+    pub kind: PathKind,
+    pub to: PathTo,
 }
 
 /// Whether one Workflow, kept from an earlier read of the file, still holds the safety floor and
