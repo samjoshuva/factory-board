@@ -39,6 +39,8 @@ pub struct PreparedRun {
     resume: Option<(String, Option<String>)>,
     database: String,
     spent_cost: f64,
+    /// What the card's Proving agents (criteria judge, checklist scorer) spent: counted against the cap.
+    side_cost: f64,
     spent_turns: u32,
     gate: GatePolicy,
     /// The board tools this run is offered: a Worker's, or none.
@@ -231,7 +233,7 @@ impl PreparedRun {
             resume_session: self.resume.as_ref().and_then(|(_, s)| s.clone()),
             model: self.config.agent.model.clone(),
             max_turns: limits.max_turns_per_card.map(|c| c.saturating_sub(self.spent_turns)),
-            max_budget_usd: limits.cost_usd_per_card.map(|c| (c - self.spent_cost).max(0.0)),
+            max_budget_usd: limits.cost_usd_per_card.map(|c| (c - self.spent_cost - self.side_cost).max(0.0)),
             use_api_key: self.config.agent.api_key_switch,
             // The agent never sees the board's GitHub login, whatever the project file lists.
             allowed_env: self
@@ -285,6 +287,7 @@ impl PreparedRun {
             | AgentMessage::Plan(_)
             | AgentMessage::Retro(_)
             | AgentMessage::Scores(_)
+            | AgentMessage::Verdicts(_)
             | AgentMessage::ModelRejected => true,
             // A Worker holds one tool, and the run answers it: the report goes on the card when
             // the run is recorded.
@@ -340,8 +343,8 @@ impl PreparedRun {
             }
             AgentMessage::Usage { cost_usd, turns } => {
                 if let Some(cap) = limits.cost_usd_per_card {
-                    if cost_usd >= cap {
-                        cap_reason = Some(cost_cap_reason(cap, cost_usd));
+                    if cost_usd + self.side_cost >= cap {
+                        cap_reason = Some(cost_cap_reason(cap, cost_usd + self.side_cost));
                     }
                 }
                 if let Some(cap) = limits.max_turns_per_card {
@@ -485,10 +488,11 @@ impl Engine {
             Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),
             _ => (0.0, 0),
         };
+        let side_cost = self.state.runs.get(&card).map(|r| r.side_cost_usd).unwrap_or(0.0);
         if resume {
             if let Some(cap) = config.limits.cost_usd_per_card {
-                if spent_cost >= cap {
-                    return Err(invalid(cost_cap_reason(cap, spent_cost)));
+                if spent_cost + side_cost >= cap {
+                    return Err(invalid(cost_cap_reason(cap, spent_cost + side_cost)));
                 }
             }
             if let Some(cap) = config.limits.max_turns_per_card {
@@ -596,6 +600,7 @@ impl Engine {
             resume: resume_from,
             database: database_name(card),
             spent_cost,
+            side_cost,
             spent_turns,
             gate: policy,
             tools,

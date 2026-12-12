@@ -92,6 +92,7 @@ fn reviewed(fakes: &Fakes, tickets: Vec<(Card, String, Plan)>) -> Engine {
     for (card, _, _) in &tickets {
         let id = card.id;
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
         engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
         engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
@@ -233,6 +234,7 @@ fn a_rework_edits_the_same_pr_to_show_the_latest_run_and_collapse_the_earlier_on
 
     // Rework on #7: back to Proving, proved again (run 2), sent to review again.
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true }).unwrap();
     let events = engine.dispatch(Command::UpdatePullRequest { card: review, repo: "/repo".into() }).unwrap();
@@ -329,7 +331,9 @@ fn the_agents_credential_cannot_merge_or_open_pull_requests() {
             Verdict::Deny { .. }
         ));
         assert!(matches!(gates::guard(&request.gate, &tool("gh pr merge 12 --admin")), Verdict::Deny { .. }));
-        assert!(matches!(gates::guard(&request.gate, &tool("gh pr create --draft")), Verdict::Ask { .. }));
+        // A read-only run (the criteria judge) is not even asked: it is refused.
+        let create = gates::guard(&request.gate, &tool("gh pr create --draft"));
+        assert!(if request.gate.read_only { matches!(create, Verdict::Deny { .. }) } else { matches!(create, Verdict::Ask { .. }) });
         assert!(matches!(gates::guard(&request.gate, &tool("git push origin main")), Verdict::Deny { .. }));
     }
 }

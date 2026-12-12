@@ -646,6 +646,33 @@ phase's `on_fail` sends the card back, and the reasons reach the next build prom
 item, note }` (a person; note required) keeps the score, records the override, and passes a run whose only failures
 are overridden, releasing a card the retry limit stopped. Tests: `tests/checklist.rs`.
 
+### Criteria judge (`judge.rs`)
+
+A checks phase takes `judge_criteria` (false when absent; the shipped software Workflow sets it). After Checks and Proof
+pass, and before the written checklist, a fresh agent session (`GatePolicy { read_only: true }`, no resumed session, no
+builder report or plan summary in its prompt) gets the Card's title and body and, for each criterion Proof claimed
+evidence for, the criterion and that evidence: the claimed files of this run only (text inline, an image by its path via
+`ProofFolder::local_path`). It answers a fenced `factory-criteria` JSON list of `{ number, verdict, reason }`
+(`AgentMessage::Verdicts`, `parse_verdicts`). Verdicts are `CriterionJudgement`s on `ProvingRun.verdicts` and lines on
+the timeline; an older saved run loads with none.
+
+| Verdict | Criterion | Run | Next |
+|---|---|---|---|
+| `shows` | proved | unaffected | as today |
+| `does_not_show` | unproved | fails | back to the build phase, a retry |
+| `cannot_tell`, no entry | unproved | unaffected | the founder decides |
+| judge could not run | unproved | fails (environment) | Needs you, no retry |
+
+An answer about a criterion Proof did not claim is ignored. The judge is skipped, and the timeline says so, when an
+earlier step failed or no criterion has evidence. `OverrideCriterion { card, run, criterion, note }` (a person; no
+agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden;
+the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
+`update_pull_request` are refused while a judged run leaves a criterion unproved.
+
+Spend: the judge's and the checklist scorer's cost is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`;
+the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, which counts against
+`cost_usd_per_card` when a build resumes. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
+
 ## Pull request and generated body
 
 `pr.rs`; tests in `tests/pull_request.rs` with `fakes.github` (`pull_requests()`, `pushes()`, `reject_uploads`).

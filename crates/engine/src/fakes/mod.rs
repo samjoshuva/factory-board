@@ -83,6 +83,25 @@ impl ScriptedRun {
         }
     }
 
+    /// A criteria judge run that answers with these verdicts, costing `cost_usd` over 2 turns.
+    pub fn judging(verdicts: &[(u32, crate::Verdict, &str)], cost_usd: f64) -> Self {
+        let list = verdicts
+            .iter()
+            .map(|(number, verdict, reason)| crate::CriterionJudgement {
+                number: *number,
+                verdict: *verdict,
+                reason: (*reason).into(),
+                evidence: None,
+                overridden: None,
+            })
+            .collect();
+        Self {
+            messages: vec![AgentMessage::Verdicts(list), AgentMessage::Usage { cost_usd, turns: 2 }],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
     /// A run that opens a session and then tries these tool calls through the guard.
     pub fn attempting(session: &str, attempts: Vec<Attempt>) -> Self {
         Self {
@@ -192,6 +211,7 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
                 | AgentMessage::Scores(_)
+                | AgentMessage::Verdicts(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
             }
