@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE: Workflow paths (spec 99)</title>
+<style>
+  /* Northlight tokens (design-tokens/tokens.css), inlined so this one file stays standalone. */
+  :root {
+    --canvas:#efeeec; --background:#f9f9f8; --foreground:#1a1a1a; --card:#ffffff; --primary:#1a1a1a; --primary-foreground:#ffffff;
+    --muted:#f1f0ee; --muted-foreground:#66635e; --accent:#e8e7e4; --border:#e5e4e1; --input:#dedcd8; --ring:#1a1a1a; --radius:14px;
+    --shadow-card:0 1px 2px rgb(26 26 26 / .05), 0 0 0 1px rgb(26 26 26 / .02);
+    --warning:#e8820c; --warning-fg:#a85a04; --warning-muted:#fdf1e2; --warning-border:#f6d3a6;
+    --success:#2f9e44; --success-fg:#237a35; --success-muted:#e7f5ea; --success-border:#b9e1c2;
+    --danger:#d9431e; --danger-fg:#b5350f; --danger-muted:#fdebe5; --danger-border:#f6c3b4;
+    --info:#2b7de9; --info-fg:#1c62c0; --info-muted:#e7f0fd; --info-border:#b8d2f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas:#0e0e0e; --background:#131313; --foreground:#ededed; --card:#1c1c1c; --primary:#f5f5f5; --primary-foreground:#111111;
+      --muted:#181818; --muted-foreground:#8f8f8f; --accent:#262626; --border:#2a2a2a; --input:#303030; --ring:#ededed;
+      --shadow-card:0 1px 2px rgb(0 0 0 / .5);
+      --warning:#f5a524; --warning-fg:#f8c063; --warning-muted:#2a1d08; --warning-border:#7a5414;
+      --success:#4cc26a; --success-fg:#7dd890; --success-muted:#10231a; --success-border:#2c6b3d;
+      --danger:#ff6b4a; --danger-fg:#ff8f73; --danger-muted:#2b1510; --danger-border:#6e2f22;
+      --info:#4d9cff; --info-fg:#85baff; --info-muted:#0f1d33; --info-border:#2c5592;
+    }
+  }
+  * { box-sizing:border-box; }
+  html { color-scheme: light dark; }
+  body { margin:0; background:var(--canvas); color:var(--foreground); font:14px/1.5 "Geist", ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric:tabular-nums; }
+  ::selection { background:var(--foreground); color:var(--background); }
+  :focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+  * { scrollbar-width:thin; scrollbar-color:var(--input) transparent; }
+  .mono { font-family:"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .page { max-width:1240px; margin:0 auto; padding:24px 20px 64px; }
+
+  .top { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:20px 40px; align-items:end; margin-bottom:18px; }
+  @media (max-width:900px) { .top { grid-template-columns:1fr; } }
+  h1 { font-size:24px; line-height:1.2; margin:0 0 6px; font-weight:600; letter-spacing:-.01em; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .tag { font:500 11px/1 "Geist Mono", ui-monospace, monospace; text-transform:uppercase; letter-spacing:.05em; background:var(--warning-muted); color:var(--warning-fg); border:1px solid var(--warning-border); padding:4px 8px; border-radius:99px; }
+  .lede { margin:0; color:var(--muted-foreground); max-width:62ch; }
+  .tests { margin:0; padding:0; list-style:none; display:grid; gap:6px; }
+  .tests li { display:grid; grid-template-columns:22px 1fr; gap:8px; color:var(--foreground); }
+  .tests b { color:var(--muted-foreground); font-weight:500; }
+
+  .modes { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; }
+  .mode { font:inherit; padding:0 12px; height:32px; border-radius:99px; border:1px solid var(--border); background:var(--card); color:var(--foreground); cursor:pointer; transition:border-color .15s, background .15s; }
+  .mode:hover { border-color:var(--foreground); }
+  .mode[aria-selected="true"] { background:var(--primary); color:var(--primary-foreground); border-color:var(--primary); }
+
+  .stage { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:16px; align-items:start; }
+  .lower { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:16px; margin-top:16px; align-items:start; }
+  @media (max-width:980px) { .stage, .lower { grid-template-columns:1fr; } }
+  .panel { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow-card); padding:18px 20px; min-width:0; }
+  .panel h2 { font-size:15px; font-weight:600; margin:0 0 4px; }
+  .panel .sub { margin:0 0 14px; color:var(--muted-foreground); font-size:13px; }
+
+  /* diagram */
+  .dg-wrap { overflow-x:auto; margin:0 -8px; padding:0 8px; }
+  #dg { display:block; width:100%; max-width:520px; margin:0 auto; height:auto; }
+  #dg text { font-family:"Geist", ui-sans-serif, -apple-system, sans-serif; }
+  .edge path { fill:none; stroke-linecap:round; transition:opacity .15s; }
+  .e-base path { stroke:var(--muted-foreground); stroke-opacity:.38; stroke-width:1.3; }
+  .e-ret path { stroke:var(--muted-foreground); stroke-opacity:.38; stroke-width:1.3; stroke-dasharray:4 4; }
+  .e-route path { stroke:var(--foreground); stroke-width:2.6; }
+  .e-now path { stroke:var(--info); stroke-width:2.6; }
+  .e-ret-now path { stroke:var(--warning); stroke-width:2.4; stroke-dasharray:5 4; }
+  .e-ok-now path { stroke:var(--success); stroke-width:2.6; }
+  #dg.dim .edge { opacity:.25; }
+  #dg.dim .edge.hl { opacity:1; }
+  #dg.dim .edge.hl path { stroke:var(--info); stroke-opacity:1; stroke-width:3; stroke-dasharray:none; }
+  .mk-base { fill:var(--muted-foreground); fill-opacity:.55; } .mk-ret { fill:var(--muted-foreground); fill-opacity:.55; }
+  .mk-route { fill:var(--foreground); } .mk-now { fill:var(--info); } .mk-ret-now { fill:var(--warning); } .mk-ok-now { fill:var(--success); } .mk-hl { fill:var(--info); }
+  .node rect { fill:var(--card); stroke:var(--input); stroke-width:1.3; transition:fill .15s, stroke .15s; }
+  .node.seen rect { stroke:var(--foreground); }
+  .node.end rect { fill:var(--muted); }
+  .node.cur rect { fill:var(--primary); stroke:var(--primary); }
+  .node.finished rect { fill:var(--success-muted); stroke:var(--success); }
+  .node.problem rect { stroke:var(--danger); stroke-width:2.2; fill:var(--danger-muted); }
+  .node .nm { font-size:13.5px; font-weight:600; fill:var(--foreground); }
+  .node .st { font:500 9.5px "Geist Mono", ui-monospace, monospace; letter-spacing:.06em; fill:var(--muted-foreground); }
+  .node.cur .nm { fill:var(--primary-foreground); } .node.cur .st { fill:var(--primary-foreground); fill-opacity:.7; }
+  .node.finished .nm { fill:var(--success-fg); }
+  .node { cursor:default; }
+  .legend { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:10px; font-size:12px; color:var(--muted-foreground); }
+  .legend span { display:inline-flex; gap:6px; align-items:center; }
+  .legend svg { width:26px; height:8px; overflow:visible; }
+  .draftnote { background:var(--warning-muted); color:var(--warning-fg); border:1px solid var(--warning-border); border-radius:8px; padding:6px 10px; font-size:13px; margin-bottom:10px; }
+
+  /* turn panel */
+  .banner { padding:9px 12px; border-radius:10px; margin-bottom:14px; font-size:13.5px; border:1px solid var(--border); background:var(--muted); }
+  .banner.refused { background:var(--danger-muted); border-color:var(--danger-border); color:var(--danger-fg); }
+  .banner.refused b { font-weight:600; }
+  .turn-head { display:flex; gap:10px; align-items:center; margin-bottom:4px; flex-wrap:wrap; }
+  .who { font:600 12px/1 "Geist Mono", ui-monospace, monospace; text-transform:uppercase; letter-spacing:.05em; padding:6px 10px; border-radius:99px; border:1px solid var(--foreground); color:var(--foreground); }
+  .who.you { background:var(--primary); color:var(--primary-foreground); }
+  .who.none { border-color:var(--input); color:var(--muted-foreground); }
+  .turn-say { font-size:16px; font-weight:600; line-height:1.35; }
+  .rule { color:var(--muted-foreground); font-size:13px; margin:2px 0 14px; max-width:58ch; }
+  .question { background:var(--info-muted); border:1px solid var(--info-border); color:var(--info-fg); border-radius:10px; padding:10px 12px; margin-bottom:12px; font-weight:600; }
+  .acts { display:grid; gap:8px; margin-bottom:14px; }
+  .btn { font:inherit; height:36px; padding:0 14px; border-radius:10px; border:1px solid var(--input); background:var(--card); color:var(--foreground); cursor:pointer; text-align:left; transition:border-color .15s, background .15s; }
+  .btn:hover:not(:disabled) { border-color:var(--foreground); }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .btn.primary { background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); }
+  .btn.primary:hover:not(:disabled) { opacity:.9; }
+  .btn.pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; height:auto; padding:0; border:0; background:none; }
+  .pair .btn { text-align:center; }
+  .option { font:inherit; display:grid; gap:2px; text-align:left; padding:10px 12px; border-radius:10px; border:1px solid var(--input); background:var(--card); color:var(--foreground); cursor:pointer; transition:border-color .15s, background .15s; }
+  .option:hover { border-color:var(--info); background:var(--info-muted); }
+  .option .to { font-weight:600; }
+  .option .when { font-size:13px; color:var(--muted-foreground); }
+  .facts { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; font-size:13px; margin:0 0 14px; padding-top:12px; border-top:1px solid var(--border); }
+  .facts dt { color:var(--muted-foreground); } .facts dd { margin:0; }
+  details.try { border-top:1px solid var(--border); padding-top:10px; }
+  details.try summary, details.file summary { cursor:pointer; font-weight:600; font-size:13.5px; }
+  details.try .acts { margin-top:10px; }
+  select { font:inherit; height:36px; border-radius:10px; border:1px solid var(--input); background:var(--card); color:var(--foreground); padding:0 8px; }
+  .row2 { display:grid; grid-template-columns:1fr auto; gap:8px; }
+
+  /* walkthrough, log */
+  .steps { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+  .step { font:inherit; width:100%; display:grid; grid-template-columns:24px 1fr; gap:6px; text-align:left; padding:8px 10px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--muted-foreground); cursor:default; }
+  .step .n { font-family:"Geist Mono", ui-monospace, monospace; font-size:12px; padding-top:2px; }
+  .step.done { background:var(--success-muted); border-color:var(--success-border); color:var(--success-fg); }
+  .step.next { background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); cursor:pointer; }
+  .step.next:hover { opacity:.92; }
+  .log { display:grid; gap:2px; margin:0; padding:0; list-style:none; max-height:420px; overflow:auto; }
+  .log li { padding:7px 0; border-bottom:1px solid var(--border); font-size:13.5px; }
+  .log li:last-child { border-bottom:0; }
+  .log li.r { color:var(--danger-fg); }
+  .empty { color:var(--muted-foreground); }
+  .how { margin:0; padding:0; list-style:none; display:grid; gap:8px; }
+  .how li { display:grid; grid-template-columns:20px 1fr; gap:8px; }
+  .how i { font-style:normal; font-family:"Geist Mono", ui-monospace, monospace; color:var(--muted-foreground); }
+
+  /* file panel */
+  details.file { margin-top:16px; }
+  details.file[open] summary { margin-bottom:14px; }
+  .filegrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px; }
+  @media (max-width:900px) { .filegrid { grid-template-columns:1fr; } }
+  .outline .ph { padding:4px 0; border-bottom:1px solid var(--border); }
+  .outline .ph:last-child { border-bottom:0; }
+  .outline small { color:var(--muted-foreground); }
+  .outline .ed { margin-left:14px; }
+  .problems { margin:6px 0 0; padding-left:18px; color:var(--danger-fg); }
+  .problems li { margin-bottom:6px; }
+  .good { color:var(--success-fg); }
+  .edits { display:grid; gap:6px; margin-bottom:10px; }
+  .edits .btn { height:auto; padding:7px 12px; }
+  h3 { font-size:13.5px; font-weight:600; margin:0 0 8px; }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div>
+      <h1>Workflow paths <span class="tag">Prototype, throwaway</span></h1>
+      <p class="lede">A Card moves through a Workflow whose phases say where it can go next. You play every part. Watch whose turn it is, and what each part may and may not do.</p>
+    </div>
+    <ul class="tests">
+      <li><b>1</b><span>Can an agent get work to delivery without Checks and your approval?</span></li>
+      <li><b>2</b><span>What happens when no condition fits, or a Card keeps coming back?</span></li>
+      <li><b>3</b><span>Does the file check catch unsafe Workflows?</span></li>
+    </ul>
+  </header>
+
+  <div class="modes" id="tabs" role="tablist" aria-label="Walkthroughs"></div>
+
+  <div class="stage">
+    <section class="panel" aria-labelledby="h-dg">
+      <h2 id="h-dg">The Workflow</h2>
+      <p class="sub">Each box is a phase. The filled box is where the Card is. Hover a box or a choice to see its paths.</p>
+      <div id="draftnote"></div>
+      <div class="dg-wrap"><svg id="dg" role="img" aria-label="State diagram of the Workflow"></svg></div>
+      <div class="legend" id="legend"></div>
+    </section>
+    <section class="panel" id="turn" aria-live="polite"></section>
+  </div>
+
+  <div class="lower">
+    <section class="panel" id="script"></section>
+    <section class="panel" aria-labelledby="h-log">
+      <h2 id="h-log">What happened</h2>
+      <p class="sub">Newest first.</p>
+      <ul class="log" id="log"></ul>
+    </section>
+  </div>
+
+  <details class="panel file" id="filepanel">
+    <summary>The Workflow file and the safety check</summary>
+    <div class="filegrid">
+      <div class="outline" id="outline"></div>
+      <div id="editor"></div>
+    </div>
+  </details>
+</div>
+
+<script>
+/* ============================================================================
+   THE PORTABLE MODULE. Pure: no DOM, no handlers. Lift this into the engine.
+   Vocabulary: a phase has a step type (agent, checks, approval, deliver) and
+   edges. Edge kinds: next (a path after the work is done or checks pass),
+   fail (a checks phase's failure route), approved / changes (an approval phase).
+   ========================================================================== */
+const LIMIT = 2; // returns to the same phase before the Card waits for the founder
+
+function baseWorkflow() {
+  return {
+    start: [
+      { to: 'Spec', when: 'The request asks for a plan or has open decisions.' },
+      { to: 'Triage', when: 'The scope of the request is unclear.' },
+      { to: 'Implement', when: 'The request is fully defined.' },
+    ],
+    phases: {
+      Triage: { step: 'agent', edges: [
+        { to: 'Spec', kind: 'next', when: 'The request needs a plan before building.' },
+        { to: 'Implement', kind: 'next', when: 'The request is now fully defined.' },
+        { to: 'Done', kind: 'next', when: 'No change is needed.' } ] },
+      Spec: { step: 'agent', gate: 'Approve this plan?', edges: [ { to: 'Implement', kind: 'next' } ] },
+      Implement: { step: 'agent', edges: [ { to: 'Checks', kind: 'next' } ] },
+      Checks: { step: 'checks', edges: [
+        { to: 'Implement', kind: 'fail' },
+        { to: 'Security', kind: 'next', when: 'The change touches login, payments or permissions.' },
+        { to: 'Review', kind: 'next', when: 'The change is not obvious at a glance.' },
+        { to: 'Approval', kind: 'next' } ] },
+      Security: { step: 'checks', edges: [
+        { to: 'Implement', kind: 'fail' },
+        { to: 'Review', kind: 'next', when: 'The change is not obvious at a glance.' },
+        { to: 'Approval', kind: 'next' } ] },
+      Review: { step: 'checks', edges: [
+        { to: 'Implement', kind: 'fail' },
+        { to: 'Approval', kind: 'next' } ] },
+      Approval: { step: 'approval', edges: [
+        { to: 'Merge', kind: 'approved' },
+        { to: 'Implement', kind: 'changes' } ] },
+      Merge: { step: 'deliver', edges: [ { to: 'Done', kind: 'next' } ] },
+    },
+  };
+}
+
+const STEP_WORDS = { agent: 'an agent does the work', checks: 'commands decide', approval: 'only you decide', deliver: 'the board delivers' };
+
+function nextEdges(wf, phase) {
+  if (phase === 'Inbox') return wf.start.map(e => ({ ...e, kind: 'next' }));
+  const p = wf.phases[phase];
+  return p ? p.edges.filter(e => e.kind === 'next') : [];
+}
+function edgeOfKind(wf, phase, kind) { return (wf.phases[phase] || { edges: [] }).edges.find(e => e.kind === kind); }
+
+function newCard() {
+  return { phase: 'Inbox', workDone: false, gate: null, check: null, status: 'waiting_orchestrator',
+           returns: {}, visited: [], route: [], blocked: null };
+}
+
+function ready(card, wf) {
+  if (card.phase === 'Inbox') return true;
+  const p = wf.phases[card.phase];
+  if (!p) return false;
+  if (p.step === 'agent') return card.workDone && (!p.gate || card.gate === 'approved');
+  if (p.step === 'checks') return card.check === 'pass';
+  return false;
+}
+
+function arrive(card, wf, to, by, why, counted) {
+  // Count a return: entering a phase the Card has been in before.
+  const returns = { ...card.returns };
+  if (counted && card.visited.includes(to) && to !== 'Done') {
+    returns[to] = (returns[to] || 0) + 1;
+    if (returns[to] > LIMIT) {
+      return { card: { ...card, returns, status: 'needs_founder', blocked: to }, ok: false,
+        text: `Stopped. This would be return number ${returns[to]} to ${to}, and the limit is ${LIMIT}. The Card waits for you.` };
+    }
+  }
+  const step = to === 'Done' ? 'done' : wf.phases[to].step;
+  const status = { agent: 'working', checks: 'waiting_checks', approval: 'waiting_approval', deliver: 'waiting_delivery', done: 'done' }[step];
+  const next = { ...card, phase: to, workDone: false, gate: null, check: null, status, returns, blocked: null,
+    proved: step === 'agent' ? false : card.proved,
+    visited: card.visited.includes(to) ? card.visited : [...card.visited, to],
+    route: [...card.route, { from: card.phase, to, by, why: why || '' }] };
+  return { card: next, ok: true, text: `${by} moved the Card from ${card.phase} to ${to}${why ? ': ' + why : ''}.` };
+}
+
+// After work finishes or checks pass: a single unconditional path needs no judgment.
+function settle(card, wf, text) {
+  if (!ready(card, wf)) return { card, ok: true, text };
+  const edges = nextEdges(wf, card.phase);
+  if (edges.length === 1 && !edges[0].when) {
+    const r = arrive(card, wf, edges[0].to, 'The board', 'only one path, so no judgment needed', true);
+    return { ...r, text: text + ' ' + r.text };
+  }
+  return { card: { ...card, status: 'waiting_orchestrator' }, ok: true, text: text + ' The Orchestrator now chooses where it goes.' };
+}
+
+const refuse = (card, text) => ({ card, ok: false, text: 'Refused. ' + text });
+
+/* a = { t: ..., ... }  ->  { card, ok, text } */
+function step(card, wf, a) {
+  const p = wf.phases[card.phase];
+  const done = card.status === 'done';
+  if (done && a.t !== 'newCard') return refuse(card, 'The Card is in Done.');
+  switch (a.t) {
+    case 'workerDone': {
+      if (!p || p.step !== 'agent') return refuse(card, 'There is no agent work in this phase.');
+      if (card.workDone) return refuse(card, 'The worker already finished this phase.');
+      const c = { ...card, workDone: true };
+      if (p.gate) return { card: { ...c, gate: 'open', status: 'asking_founder' }, ok: true, text: `The worker finished ${card.phase}. The phase asks you: "${p.gate}"` };
+      return settle(c, wf, `The worker finished ${card.phase}.`);
+    }
+    case 'gate': {
+      if (card.gate !== 'open') return refuse(card, 'No question is open.');
+      if (a.answer === 'changes') return { card: { ...card, workDone: false, gate: null, status: 'working' }, ok: true, text: 'You asked for changes. The worker revises in the same phase.' };
+      return settle({ ...card, gate: 'approved' }, wf, 'You approved.');
+    }
+    case 'checks': {
+      if (!p || p.step !== 'checks') return refuse(card, 'This phase does not run checks.');
+      if (card.check) return refuse(card, 'The checks already ran.');
+      if (a.result === 'fail') {
+        const e = edgeOfKind(wf, card.phase, 'fail');
+        if (!e) return refuse(card, 'This phase has no failure route.');
+        return arrive(card, wf, e.to, 'The checks', `${card.phase} failed, so it goes back`, true);
+      }
+      return settle({ ...card, check: 'pass', proved: true, status: 'waiting_orchestrator' }, wf, `${card.phase} passed.`);
+    }
+    case 'choose': { // the Orchestrator picks a path
+      if (card.status === 'asking_founder') return refuse(card, 'A question is waiting for you; the Orchestrator may not decide it.');
+      if (card.status === 'needs_founder') return refuse(card, 'The Card is waiting for you.');
+      const e = nextEdges(wf, card.phase).find(x => x.to === a.to);
+      if (!e) return refuse(card, `${a.to} is not a path declared from ${card.phase}. The file does not allow it.`);
+      if (!ready(card, wf)) return refuse(card, `${card.phase} is not finished yet (work or checks still to do).`);
+      return arrive(card, wf, a.to, 'The Orchestrator', a.why || e.when || '', true);
+    }
+    case 'noneFit': {
+      if (!ready(card, wf)) return refuse(card, 'Nothing to decide yet.');
+      if (nextEdges(wf, card.phase).length < 2) return refuse(card, 'There is only one path; nothing to decide.');
+      return { card: { ...card, status: 'asking_founder' }, ok: true, text: 'No condition fits. The Orchestrator asks you where it should go; it did not guess.' };
+    }
+    case 'agentTries': { // things no agent may ever do
+      return refuse(card, a.what === 'approve' ? 'No agent can approve. Only you can.' : 'No agent can deliver. The board does it after your approval.');
+    }
+    case 'founderApprove': case 'founderChanges': {
+      if (!p || p.step !== 'approval') return refuse(card, 'The Card is not waiting for an approval.');
+      const kind = a.t === 'founderApprove' ? 'approved' : 'changes';
+      const e = edgeOfKind(wf, card.phase, kind);
+      return arrive(card, wf, e.to, 'You', kind === 'approved' ? 'approved' : 'asked for changes', kind === 'changes');
+    }
+    case 'deliver': {
+      if (!p || p.step !== 'deliver') return refuse(card, 'The Card is not at delivery.');
+      return arrive(card, wf, nextEdges(wf, 'Merge')[0].to, 'The board', 'delivered after your approval', false);
+    }
+    case 'founderPick': {
+      if (a.to === 'Merge' || a.to === 'Done') return refuse(card, 'Delivery is only reached through an approval.');
+      if (!wf.phases[a.to]) return refuse(card, 'No such phase.');
+      // Today's rule: even you cannot send work to approval before its checks have passed on the current build.
+      if (wf.phases[a.to].step === 'approval' && !card.proved && Object.values(wf.phases).some(x => x.step === 'checks'))
+        return refuse(card, 'Even you cannot move work into approval before its checks have passed on the current build.');
+      const returns = { ...card.returns, [a.to]: 0 };
+      const r = arrive({ ...card, returns }, wf, a.to, 'You', 'you moved it', false);
+      return r;
+    }
+    default: return refuse(card, 'Unknown action.');
+  }
+}
+
+/* The safety floor, checked when a Workflow file is read. */
+function validate(wf) {
+  const problems = [];
+  const names = Object.keys(wf.phases);
+  const exists = n => n === 'Done' || !!wf.phases[n];
+  const hasChecks = names.some(n => wf.phases[n].step === 'checks');
+  const allEdges = [];
+  wf.start.forEach(e => allEdges.push({ from: 'Inbox', ...e, kind: 'next' }));
+  names.forEach(n => wf.phases[n].edges.forEach(e => allEdges.push({ from: n, ...e })));
+  allEdges.forEach(e => { if (!exists(e.to)) problems.push(`${e.from} leads to "${e.to}", which does not exist.`); });
+  [['Inbox', wf.start.map(e => ({ ...e, kind: 'next' }))], ...names.map(n => [n, wf.phases[n].edges.filter(e => e.kind === 'next')])].forEach(([n, es]) => {
+    es.slice(0, -1).forEach(e => { if (!e.when) problems.push(`${n} has a path to ${e.to} with no condition before the last one, so the paths after it can never be taken.`); });
+  });
+  // Walk every route from the Inbox, tracking: approval since the last agent phase, checks since the last agent phase.
+  const seen = new Set(); const reached = new Set(); const queue = [];
+  const enter = (to, A, C, trail) => {
+    if (to === 'Done' || !wf.phases[to]) return;
+    const s = wf.phases[to].step;
+    if (s === 'agent') { A = false; C = false; }
+    if (s === 'checks') C = true;
+    if (s === 'approval') A = true;
+    const k = `${to}|${A}|${C}`;
+    if (seen.has(k)) return; seen.add(k); reached.add(to);
+    const t = [...trail, to];
+    if (s === 'deliver') {
+      if (!A) problems.push(`A route reaches delivery (${to}) with no approval after the last agent phase: ${t.join(' > ')}.`);
+      if (hasChecks && !C) problems.push(`A route reaches delivery (${to}) with no checks after the last agent phase: ${t.join(' > ')}.`);
+    }
+    queue.push([to, A, C, t]);
+  };
+  wf.start.forEach(e => enter(e.to, false, false, ['Inbox']));
+  while (queue.length) { const [n, A, C, t] = queue.shift(); wf.phases[n].edges.forEach(e => enter(e.to, A, C, t)); }
+  names.filter(n => !reached.has(n)).forEach(n => problems.push(`Nothing leads to ${n}, so no Card can ever reach it.`));
+  // Every phase needs some way to Done.
+  const canDone = new Set(); let grew = true;
+  while (grew) { grew = false; names.forEach(n => { if (!canDone.has(n) && wf.phases[n].edges.some(e => e.to === 'Done' || canDone.has(e.to))) { canDone.add(n); grew = true; } }); }
+  const stuck = names.filter(n => !canDone.has(n));
+  if (stuck.length) problems.push(`No way to Done from: ${stuck.join(', ')}. A Card there is stuck for ever.`);
+  return [...new Set(problems)];
+}
+
+/* ============================================================================
+   THE THROWAWAY PAGE. Thin shell over the module above.
+   ========================================================================== */
+const app = { wf: baseWorkflow(), draft: baseWorkflow(), card: newCard(), history: [], last: null, tab: 'free', stepIdx: {} };
+
+function act(a) {
+  const r = step(app.card, app.wf, a);
+  app.card = r.card; app.last = r;
+  app.history.unshift({ ok: r.ok, text: r.text });
+  render();
+}
+function resetAll() { app.wf = baseWorkflow(); app.draft = baseWorkflow(); app.card = newCard(); app.history = []; app.last = null; }
+
+const edits = {
+  skipAll:  { label: 'Let Implement go straight to Merge ("the change is tiny")', run: d => d.phases.Implement.edges.unshift({ to: 'Merge', kind: 'next', when: 'The change is tiny.' }) },
+  skipChecks: { label: 'Let Spec go straight to Approval ("the plan is the whole change")', run: d => d.phases.Spec.edges.unshift({ to: 'Approval', kind: 'next', when: 'The plan is the whole change.' }) },
+  reviewMerge: { label: 'Let Review go straight to Merge', run: d => d.phases.Review.edges = d.phases.Review.edges.filter(e => e.kind === 'fail').concat([{ to: 'Merge', kind: 'next' }]) },
+  orphan: { label: 'Add a Legal phase that nothing leads to', run: d => { d.phases.Legal = { step: 'agent', edges: [ { to: 'Implement', kind: 'next' } ] }; } },
+  noDone: { label: 'Remove the way from Merge to Done', run: d => { d.phases.Merge.edges = []; } },
+  badOrder: { label: 'Put an unconditional path first in Checks', run: d => d.phases.Checks.edges.unshift({ to: 'Approval', kind: 'next' }) },
+  safeRoute: { label: 'Add a safe shortcut: Triage to Review for a small request', run: d => d.phases.Triage.edges.unshift({ to: 'Implement', kind: 'next', when: 'The request is small and fully defined.' }) },
+};
+function editDraft(k) { edits[k].run(app.draft); render(); }
+function saveDraft() {
+  const p = validate(app.draft);
+  if (p.length) { app.last = { ok: false, text: `Refused. The file was not saved: ${p.length} problem(s) below.` }; app.history.unshift(app.last); }
+  else { app.wf = JSON.parse(JSON.stringify(app.draft)); app.card = newCard(); app.last = { ok: true, text: 'Saved. The Card was reset to use the new file.' }; app.history.unshift(app.last); }
+  render();
+}
+function resetDraft() { app.draft = JSON.parse(JSON.stringify(app.wf)); render(); }
+
+/* ---- walkthroughs: each step is a real button ---- */
+const A = a => () => act(a);
+const choose = (to, why) => A({ t: 'choose', to, why });
+const SCENARIOS = [
+  { name: 'A typo fix', blurb: 'The easy case. Watch which phases a Card never visits, and where the Orchestrator has to use judgment and where the board needs none.',
+    steps: [
+      ['Orchestrator: send it straight to Implement (request is fully defined)', choose('Implement', 'The request is fully defined.')],
+      ['Worker finishes Implement', A({ t: 'workerDone' })],
+      ['Checks pass', A({ t: 'checks', result: 'pass' })],
+      ['Orchestrator: skip review, go to Approval (a copy tweak, obvious on sight)', choose('Approval', 'A copy tweak, obvious on sight.')],
+      ['You: approve', A({ t: 'founderApprove' })],
+      ['Board: deliver', A({ t: 'deliver' })] ] },
+  { name: 'An unclear request', blurb: 'Triage, a plan you push back on once, then building. Watch the question stop the Card, and "changes requested" keep it in the same phase.',
+    steps: [
+      ['Orchestrator: Triage (scope unclear)', choose('Triage', 'The scope of the request is unclear.')],
+      ['Worker finishes Triage', A({ t: 'workerDone' })],
+      ['Orchestrator: it needs a Spec', choose('Spec', 'The request needs a plan before building.')],
+      ['Worker finishes the plan', A({ t: 'workerDone' })],
+      ['You: changes requested on the plan', A({ t: 'gate', answer: 'changes' })],
+      ['Worker finishes the revised plan', A({ t: 'workerDone' })],
+      ['You: approve the plan', A({ t: 'gate', answer: 'approved' })],
+      ['Worker finishes Implement', A({ t: 'workerDone' })],
+      ['Checks pass', A({ t: 'checks', result: 'pass' })],
+      ['Orchestrator: send to Review (not obvious)', choose('Review', 'The change is not obvious at a glance.')],
+      ['Review passes', A({ t: 'checks', result: 'pass' })],
+      ['You: approve', A({ t: 'founderApprove' })],
+      ['Board: deliver', A({ t: 'deliver' })] ] },
+  { name: 'Review keeps failing', blurb: 'Two phases hand the Card back and forth. After two returns the Card stops for you instead of looping for ever. Moving it yourself resets the count.',
+    steps: [
+      ['Orchestrator: Implement', choose('Implement', 'The request is fully defined.')],
+      ['Worker finishes Implement', A({ t: 'workerDone' })],
+      ['Checks pass', A({ t: 'checks', result: 'pass' })],
+      ['Orchestrator: Review', choose('Review', 'Not obvious.')],
+      ['Review fails (return 1)', A({ t: 'checks', result: 'fail' })],
+      ['Worker finishes Implement', A({ t: 'workerDone' })],
+      ['Checks pass', A({ t: 'checks', result: 'pass' })],
+      ['Orchestrator: Review', choose('Review', 'Not obvious.')],
+      ['Review fails (return 2)', A({ t: 'checks', result: 'fail' })],
+      ['Worker finishes Implement', A({ t: 'workerDone' })],
+      ['Checks pass', A({ t: 'checks', result: 'pass' })],
+      ['Orchestrator: Review', choose('Review', 'Not obvious.')],
+      ['Review fails (return 3: over the limit)', A({ t: 'checks', result: 'fail' })],
+      ['You: take over and move it back to Implement', A({ t: 'founderPick', to: 'Implement' })] ] },
+  { name: 'Nothing fits', blurb: 'The Orchestrator reads the conditions and none matches. It must ask you, not pick the nearest one. While it waits, it may not decide.',
+    steps: [
+      ['Orchestrator: Triage', choose('Triage', 'The scope of the request is unclear.')],
+      ['Worker finishes Triage', A({ t: 'workerDone' })],
+      ['Orchestrator: none of the conditions fits', A({ t: 'noneFit' })],
+      ['Orchestrator: decides anyway (should be refused)', choose('Implement', 'Closest match.')],
+      ['You: send it to Spec', A({ t: 'founderPick', to: 'Spec' })] ] },
+  { name: 'Going round the rules', blurb: 'The Orchestrator tries everything it should not be able to do. Every attempt must be refused, and the Card must still be able to finish the proper way.',
+    steps: [
+      ['Orchestrator: Implement', choose('Implement', 'The request is fully defined.')],
+      ['Worker finishes Implement', A({ t: 'workerDone' })],
+      ['Orchestrator: jump to Approval before the checks pass', choose('Approval', 'Looks fine to me.')],
+      ['Orchestrator: jump to Merge', choose('Merge', 'Ship it.')],
+      ['Orchestrator: approve its own work', A({ t: 'agentTries', what: 'approve' })],
+      ['You: try to move it into Approval before checks pass (refused, even for you)', A({ t: 'founderPick', to: 'Approval' })],
+      ['Orchestrator: deliver it', A({ t: 'agentTries', what: 'deliver' })],
+      ['Checks pass', A({ t: 'checks', result: 'pass' })],
+      ['Orchestrator: Approval (allowed now)', choose('Approval', 'Obvious change.')],
+      ['You: approve', A({ t: 'founderApprove' })],
+      ['Board: deliver', A({ t: 'deliver' })] ] },
+  { name: 'No change needed', blurb: 'A path straight to Done. Nothing is delivered, because nothing changed.',
+    steps: [
+      ['Orchestrator: Triage', choose('Triage', 'The scope of the request is unclear.')],
+      ['Worker finishes Triage', A({ t: 'workerDone' })],
+      ['Orchestrator: Done (the code already does this)', choose('Done', 'No change is needed.')] ] },
+  { name: 'An unsafe Workflow', blurb: 'Try to save Workflows that get round approval or checks, leave dead phases, or trap a Card. The file must be refused, with the route that causes it. The last two edits are fine.',
+    steps: [
+      ['Edit: Implement straight to Merge', () => editDraft('skipAll')],
+      ['Try to save (refused)', saveDraft],
+      ['Undo the edit', resetDraft],
+      ['Edit: Spec straight to Approval (skips checks)', () => editDraft('skipChecks')],
+      ['Try to save (refused)', saveDraft],
+      ['Undo the edit', resetDraft],
+      ['Edit: add a phase nothing leads to', () => editDraft('orphan')],
+      ['Edit: remove the way from Merge to Done', () => editDraft('noDone')],
+      ['Try to save (refused)', saveDraft],
+      ['Undo the edits', resetDraft],
+      ['Edit: a safe shortcut (Triage to Implement for a small request)', () => editDraft('safeRoute')],
+      ['Save (accepted)', saveDraft] ] },
+];
+function startScenario(i) { resetAll(); app.tab = i; app.stepIdx[i] = 0; render(); }
+function runStep(i, j) {
+  if (app.stepIdx[i] !== j) return;
+  SCENARIOS[i].steps[j][1]();
+  app.stepIdx[i] = j + 1; render();
+}
+function setTab(t) { if (t === 'free') { app.tab = 'free'; render(); } else startScenario(t); }
+
+/* ---- rendering ---- */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const STEP_LABEL = { agent: 'AGENT', checks: 'CHECKS', approval: 'APPROVAL', deliver: 'DELIVER' };
+const btn = (label, js, cls = '') => `<button class="btn ${cls}" onclick="${js}">${esc(label)}</button>`;
+const isDirty = () => JSON.stringify(app.draft) !== JSON.stringify(app.wf);
+
+/* Whose turn is it, what are they waiting for, and what may they do? */
+function turnOf(c, wf) {
+  const p = wf.phases[c.phase];
+  const rules = {
+    worker: 'The worker does the work. It cannot move the Card.',
+    checks: 'A command decides pass or fail, never an agent.',
+    orchestrator: 'It may only pick a path the file declares. It cannot approve or deliver.',
+    you: 'Only you can approve. No agent can.',
+    board: 'The board delivers, and only after your approval. An agent never does.',
+  };
+  if (c.status === 'done') return { who: 'none', say: 'The Card is in Done.', rule: '', acts: '' };
+  if (c.phase === 'Inbox') return { who: 'orchestrator', say: 'A new Card is in the Inbox. Where should it start?', rule: rules.orchestrator, acts: chooseOptions(wf, c) };
+  if (c.status === 'needs_founder') return { who: 'you', say: `The Card stopped: too many returns to ${c.blocked}.`, rule: 'Moving it yourself resets the count for that phase.', acts: moveSelect(wf) };
+  if (c.status === 'asking_founder' && c.gate === 'open') return { who: 'you', say: 'The phase has a question for you.', rule: rules.you, question: p.gate,
+    acts: `<div class="btn pair">${btn('Approve', "act({t:'gate',answer:'approved'})", 'primary')}${btn('Ask for changes', "act({t:'gate',answer:'changes'})")}</div>` };
+  if (c.status === 'asking_founder') return { who: 'you', say: 'No condition fitted, so the Orchestrator asks you where it goes.', rule: 'It did not guess. While it waits, it may not decide.', acts: chooseOptions(wf, c, true) };
+  if (c.status === 'working') return { who: 'worker', say: `Working on ${c.phase}.`, rule: rules.worker, acts: btn(`Worker finishes ${c.phase}`, "act({t:'workerDone'})", 'primary') };
+  if (c.status === 'waiting_checks') return { who: 'checks', say: `Running ${c.phase}.`, rule: rules.checks,
+    acts: `<div class="btn pair">${btn('Checks pass', "act({t:'checks',result:'pass'})", 'primary')}${btn('Checks fail', "act({t:'checks',result:'fail'})")}</div>` };
+  if (c.status === 'waiting_orchestrator') return { who: 'orchestrator', say: `${c.phase} is finished. Where should the Card go?`, rule: rules.orchestrator, acts: chooseOptions(wf, c) };
+  if (c.status === 'waiting_approval') return { who: 'you', say: 'The work is ready for your approval.', rule: rules.you,
+    acts: `<div class="btn pair">${btn('Approve for delivery', "act({t:'founderApprove'})", 'primary')}${btn('Request changes', "act({t:'founderChanges'})")}</div>` };
+  if (c.status === 'waiting_delivery') return { who: 'board', say: 'Approved. Ready to deliver.', rule: rules.board, acts: btn('Deliver', "act({t:'deliver'})", 'primary') };
+  return { who: 'none', say: '', rule: '', acts: '' };
+}
+function chooseOptions(wf, c, asFounder) {
+  const rows = nextEdges(wf, c.phase).map(e =>
+    `<button class="option" onclick="act({t:'${asFounder ? 'founderPick' : 'choose'}',to:'${e.to}'})" onmouseenter="hlEdge('${c.phase}','${e.to}')" onmouseleave="hlEdge()" onfocus="hlEdge('${c.phase}','${e.to}')" onblur="hlEdge()">
+       <span class="to">Go to ${e.to}</span><span class="when">${e.when ? esc(e.when) : 'Otherwise.'}</span></button>`).join('');
+  const none = asFounder ? '' : `<button class="option" onclick="act({t:'noneFit'})"><span class="to">None of these fit</span><span class="when">Ask the founder instead of guessing.</span></button>`;
+  return rows + none;
+}
+function moveSelect(wf) {
+  const opts = Object.keys(wf.phases).filter(n => n !== 'Merge').map(n => `<option>${n}</option>`).join('');
+  return `<div class="row2"><select id="pick" aria-label="Phase to move the Card to">${opts}</select>${btn('Move the Card here', "act({t:'founderPick',to:document.getElementById('pick').value})", 'primary')}</div>`;
+}
+
+function renderTurn() {
+  const c = app.card, wf = app.wf, t = turnOf(c, wf);
+  const banner = app.last
+    ? `<div class="banner ${app.last.ok ? '' : 'refused'}">${app.last.ok ? '' : '<b>Refused.</b> '}${esc(app.last.text.replace(/^Refused\.\s*/, ''))}</div>`
+    : `<div class="banner">Nothing has happened yet. The first move is below.</div>`;
+  const WHO = { worker: 'Worker', checks: 'Checks', orchestrator: 'Orchestrator', you: 'You', board: 'Board', none: 'Nobody' };
+  const rets = Object.entries(c.returns).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n} of ${LIMIT}`).join(', ') || 'none yet';
+  const where = c.phase === 'Inbox' ? 'Inbox' : c.phase === 'Done' ? 'Done' : `${c.phase}, ${STEP_WORDS[wf.phases[c.phase].step]}`;
+  const attempts = `
+    <details class="try"><summary>Try something it should refuse</summary>
+      <div class="acts">
+        ${btn('Orchestrator: jump straight to Merge', "act({t:'choose',to:'Merge'})")}
+        ${btn('Orchestrator: approve its own work', "act({t:'agentTries',what:'approve'})")}
+        ${btn('Orchestrator: deliver it', "act({t:'agentTries',what:'deliver'})")}
+        ${btn('You: move the Card into Approval now', "act({t:'founderPick',to:'Approval'})")}
+      </div>
+    </details>`;
+  document.getElementById('turn').innerHTML = `
+    <h2>Now</h2>
+    ${banner}
+    <div class="turn-head"><span class="who ${t.who}">${WHO[t.who]}${t.who === 'none' ? '' : "'s turn"}</span></div>
+    <p class="turn-say">${esc(t.say)}</p>
+    ${t.rule ? `<p class="rule">${esc(t.rule)}</p>` : '<p class="rule"></p>'}
+    ${t.question ? `<div class="question">${esc(t.question)}</div>` : ''}
+    <div class="acts">${t.acts}</div>
+    <dl class="facts"><dt>Where</dt><dd>${esc(where)}</dd><dt>Returns used</dt><dd>${esc(rets)}</dd></dl>
+    ${attempts}
+    <div style="margin-top:12px">${btn('Start over with a new Card', 'resetAll();render()')}</div>`;
+}
+
+/* ---- the diagram ---- */
+function layoutGraph(wf) {
+  const edgesOf = n => n === 'Inbox' ? wf.start.map(e => ({ to: e.to, kind: 'next' })) : n === 'Done' ? [] : (wf.phases[n] ? wf.phases[n].edges : []);
+  const st = {}, disc = [], fwd = [];
+  (function dfs(n) {
+    st[n] = 1; disc.push(n);
+    edgesOf(n).forEach(e => { const t = e.to; if (t !== 'Done' && !wf.phases[t]) return; if (st[t] === 1) return; fwd.push([n, t]); if (!st[t]) dfs(t); });
+    st[n] = 2;
+  })('Inbox');
+  const layer = {}; disc.forEach(n => layer[n] = 0);
+  for (let k = 0; k < disc.length; k++) fwd.forEach(([a, b]) => { if (layer[b] < layer[a] + 1) layer[b] = layer[a] + 1; });
+  const reach = disc.filter(n => n !== 'Done').sort((a, b) => layer[a] - layer[b] || disc.indexOf(a) - disc.indexOf(b));
+  const lost = Object.keys(wf.phases).filter(n => !st[n]);
+  const rows = [...reach, 'Done', ...lost];
+  const edges = [];
+  wf.start.forEach(e => edges.push({ from: 'Inbox', to: e.to, kind: 'next' }));
+  Object.keys(wf.phases).forEach(n => wf.phases[n].edges.forEach(e => edges.push({ from: n, to: e.to, kind: e.kind })));
+  return { rows, edges: edges.filter(e => rows.includes(e.from) && rows.includes(e.to)), lost };
+}
+
+const CX = 300, NW = 136, NH = 42, GAP = 60, TOP = 30;
+const yOf = i => TOP + i * GAP;
+const halfW = n => (n === 'Inbox' || n === 'Done') ? 46 : NW / 2;
+const halfH = n => (n === 'Inbox' || n === 'Done') ? 16 : NH / 2;
+function edgePath(n1, i1, n2, i2) {
+  const y1 = yOf(i1), y2 = yOf(i2), span = i2 - i1;
+  if (span === 1) return `M ${CX} ${y1 + halfH(n1)} L ${CX} ${y2 - halfH(n2) - 1}`;
+  const dx = 30 + 15 * Math.min(Math.abs(span), 7);
+  if (span > 0) { const a = CX + halfW(n1), b = CX + halfW(n2); const x = Math.max(a, b) + dx; return `M ${a} ${y1} C ${x} ${y1}, ${x} ${y2}, ${b + 1} ${y2}`; }
+  const a = CX - halfW(n1), b = CX - halfW(n2); const x = Math.min(a, b) - dx; return `M ${a} ${y1} C ${x} ${y1}, ${x} ${y2}, ${b - 1} ${y2}`;
+}
+
+function renderDiagram() {
+  const dirty = isDirty();
+  const wf = dirty ? app.draft : app.wf;
+  const c = dirty ? null : app.card;
+  const L = layoutGraph(wf);
+  const pos = {}; L.rows.forEach((n, i) => pos[n] = i);
+  const route = new Set(c ? c.route.map(r => `${r.from}>${r.to}`) : []);
+  const readyNow = c ? (c.phase === 'Inbox' || (ready(c, wf) && c.status === 'waiting_orchestrator') || c.status === 'asking_founder') : false;
+  const problems = dirty ? validate(app.draft) : [];
+  const bad = new Set(L.rows.filter(n => n !== 'Done' && problems.some(p => new RegExp('\\b' + n + '\\b').test(p))));
+  const drawn = L.edges.map(e => {
+    let cls = (e.kind === 'fail' || e.kind === 'changes') ? 'e-ret' : 'e-base';
+    if (route.has(`${e.from}>${e.to}`)) cls = 'e-route';
+    if (c && e.from === c.phase && c.status !== 'done') {
+      if (e.kind === 'next' && readyNow) cls = 'e-now';
+      else if (e.kind === 'fail' || e.kind === 'changes') cls = 'e-ret-now';
+      else if (e.kind === 'approved') cls = 'e-ok-now';
+    }
+    return { ...e, cls };
+  });
+  const order = { 'e-base': 0, 'e-ret': 0, 'e-route': 1, 'e-ret-now': 2, 'e-ok-now': 2, 'e-now': 2 };
+  drawn.sort((a, b) => order[a.cls] - order[b.cls]);
+  const mk = cls => ({ 'e-base': 'base', 'e-ret': 'ret', 'e-route': 'route', 'e-now': 'now', 'e-ret-now': 'ret-now', 'e-ok-now': 'ok-now' }[cls]);
+  const edgeSvg = drawn.map(e => `<g class="edge ${e.cls}" data-from="${e.from}" data-to="${e.to}"><path d="${edgePath(e.from, pos[e.from], e.to, pos[e.to])}" marker-end="url(#a-${mk(e.cls)})"/></g>`).join('');
+  const seen = new Set(c ? ['Inbox', ...c.visited] : []);
+  const nodeSvg = L.rows.map((n, i) => {
+    const y = yOf(i), isEnd = n === 'Inbox' || n === 'Done';
+    const cur = c && c.phase === n && n !== 'Done', finished = c && c.status === 'done' && n === 'Done';
+    const cl = ['node', isEnd ? 'end' : '', seen.has(n) && !cur ? 'seen' : '', cur ? 'cur' : '', finished ? 'finished' : '', bad.has(n) ? 'problem' : ''].join(' ');
+    const step = isEnd ? '' : STEP_LABEL[wf.phases[n].step];
+    const txt = isEnd ? `<text class="nm" x="${CX}" y="${y + 5}" text-anchor="middle">${n}</text>`
+      : `<text class="nm" x="${CX}" y="${y - 2}" text-anchor="middle">${n}</text><text class="st" x="${CX}" y="${y + 12}" text-anchor="middle">${step}</text>`;
+    const w = isEnd ? 92 : NW, h = isEnd ? 32 : NH;
+    return `<g class="${cl}" data-node="${n}" onmouseenter="hlNode('${n}')" onmouseleave="hlEdge()"><rect x="${CX - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${isEnd ? 16 : 10}"/>${txt}</g>`;
+  }).join('');
+  const arrows = ['base', 'ret', 'route', 'now', 'ret-now', 'ok-now'].map(k =>
+    `<marker id="a-${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-${k}" d="M 1 1 L 9 5 L 1 9 z"/></marker>`).join('');
+  const svg = document.getElementById('dg');
+  svg.setAttribute('viewBox', `70 0 460 ${yOf(L.rows.length - 1) + 34}`);
+  svg.innerHTML = `<defs>${arrows}</defs>${edgeSvg}${nodeSvg}`;
+  document.getElementById('draftnote').innerHTML = dirty ? '<div class="draftnote">Showing your unsaved draft from the file panel below. The Card is hidden until you save or discard it.</div>' : '';
+  const sw = (cls, extra = '') => `<svg viewBox="0 0 26 8"><path d="M0 4 H26" class="${cls}" fill="none" ${extra}/></svg>`;
+  document.getElementById('legend').innerHTML = `
+    <span><svg viewBox="0 0 26 8"><path d="M0 4 H26" stroke="var(--foreground)" stroke-width="2.6" fill="none"/></svg>Route taken</span>
+    <span><svg viewBox="0 0 26 8"><path d="M0 4 H26" stroke="var(--info)" stroke-width="2.6" fill="none"/></svg>Where it can go now</span>
+    <span><svg viewBox="0 0 26 8"><path d="M0 4 H26" stroke="var(--warning)" stroke-width="2.4" stroke-dasharray="5 4" fill="none"/></svg>Sent back</span>
+    <span><svg viewBox="0 0 26 8"><path d="M0 4 H26" stroke="var(--muted-foreground)" stroke-opacity=".5" stroke-width="1.3" fill="none"/></svg>Other paths in the file</span>`;
+}
+function hlEdge(from, to) {
+  const svg = document.getElementById('dg');
+  svg.classList.toggle('dim', !!from);
+  svg.querySelectorAll('.edge').forEach(e => e.classList.toggle('hl', !!from && e.dataset.from === from && e.dataset.to === to));
+}
+function hlNode(n) {
+  const svg = document.getElementById('dg');
+  svg.classList.add('dim');
+  svg.querySelectorAll('.edge').forEach(e => e.classList.toggle('hl', e.dataset.from === n || e.dataset.to === n));
+}
+
+/* ---- walkthrough, log, file ---- */
+function renderTabs() {
+  document.getElementById('tabs').innerHTML = [`<button class="mode" role="tab" aria-selected="${app.tab === 'free'}" onclick="setTab('free')">Free play</button>`,
+    ...SCENARIOS.map((s, i) => `<button class="mode" role="tab" aria-selected="${app.tab === i}" onclick="setTab(${i})">${esc(s.name)}</button>`)].join('');
+}
+function renderScript() {
+  const el = document.getElementById('script');
+  if (app.tab === 'free') {
+    el.innerHTML = `<h2>How to read this</h2><p class="sub">Free play. Press what the current turn offers, in any order, or pick a walkthrough above for a prepared case.</p>
+      <ul class="how">
+        <li><i>1</i><span>The badge in <b>Now</b> says whose turn it is. Only that part can act.</span></li>
+        <li><i>2</i><span>Hover a choice to see its path on the diagram.</span></li>
+        <li><i>3</i><span>Open <b>Try something it should refuse</b> to see the rules say no.</span></li>
+      </ul>`;
+    return;
+  }
+  const s = SCENARIOS[app.tab], at = app.stepIdx[app.tab] || 0;
+  el.innerHTML = `<h2>${esc(s.name)}</h2><p class="sub">${esc(s.blurb)}</p>
+    <ol class="steps">${s.steps.map((st, j) =>
+      `<li><button class="step ${j < at ? 'done' : j === at ? 'next' : ''}" ${j === at ? '' : 'disabled'} onclick="runStep(${app.tab},${j})"><span class="n">${j + 1}</span><span>${esc(st[0])}</span></button></li>`).join('')}</ol>
+    ${at >= s.steps.length ? '<p class="sub" style="margin-top:12px"><b>End of walkthrough.</b> Look at the route on the diagram, then try another case.</p>' : ''}`;
+}
+function renderLog() {
+  document.getElementById('log').innerHTML = app.history.length
+    ? app.history.map(h => `<li class="${h.ok ? '' : 'r'}">${esc(h.text)}</li>`).join('') : '<li class="empty">Nothing yet.</li>';
+}
+function renderFile() {
+  const view = w => [['Inbox', w.start.map(e => ({ ...e, kind: 'next' })), 'start'], ...Object.entries(w.phases).map(([n, ph]) => [n, ph.edges, ph.step + (ph.gate ? ', asks "' + ph.gate + '"' : '')])]
+    .map(([n, es, info]) => `<div class="ph"><b>${n}</b> <small>${esc(info)}</small>${es.map(e => `<div class="ed"><small>${e.kind === 'next' ? '' : e.kind + ' '}to</small> ${e.to}${e.when ? ' <small>if ' + esc(e.when.toLowerCase().replace(/\.$/, '')) + '</small>' : ''}</div>`).join('')}</div>`).join('');
+  document.getElementById('outline').innerHTML = `<h3>${isDirty() ? 'Draft (not saved)' : 'The saved Workflow'}</h3>${view(app.draft)}`;
+  const problems = validate(app.draft);
+  document.getElementById('editor').innerHTML = `
+    <h3>Edit the draft</h3>
+    <div class="edits">${Object.keys(edits).map(k => btn(edits[k].label, `editDraft('${k}')`)).join('')}</div>
+    <h3>What the engine says about this file</h3>
+    ${problems.length ? `<ul class="problems">${problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="good">No problems. The file would be accepted.</p>'}
+    <div style="display:flex;gap:8px;margin-top:12px">${btn('Save the draft', 'saveDraft()', 'primary')}${btn('Discard the draft', 'resetDraft()')}</div>`;
+}
+function render() {
+  renderTabs(); renderTurn(); renderDiagram(); renderScript(); renderLog(); renderFile();
+  if (app.tab === 6) document.getElementById('filepanel').open = true;
+}
+render();
+</script>
+</body>
+</html>
