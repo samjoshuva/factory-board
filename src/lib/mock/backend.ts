@@ -392,8 +392,26 @@ export function createMock() {
     const overrides: Over[] = [];
     const schedLines = new Map<string, Record<string, string>>();
     let sched = null as Record<string, string> | null;
+    /** A `paths` list still open across lines. */
+    let openList: string | null = null;
+    const readPaths = (into: PhaseSummary, written: string) => {
+      const word = (entry: string, key: string): string | null => {
+        const m = new RegExp(`\\b${key}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(entry);
+        return m ? (JSON.parse(m[1]) as string) : null;
+      };
+      into.paths = [...written.matchAll(/\{[^{}]*\}/g)].map(([entry]) => ({ to: word(entry, "to") ?? "", when: word(entry, "when") }));
+    };
     for (const raw of text.split("\n")) {
       const line = raw.trim();
+      if (openList !== null && phase) {
+        if (line.startsWith("#")) continue;
+        openList += line;
+        if (line.startsWith("]")) {
+          readPaths(phase, openList);
+          openList = null;
+        }
+        continue;
+      }
       const phaseHead = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
       const head = /^\[workflows\.([^.\]]+)\]$/.exec(line);
       const overHead = /^\[workflows\.([^.\]]+)\.override\.([^\]]+)\]$/.exec(line);
@@ -433,6 +451,12 @@ export function createMock() {
         if (kv[1] === "goal") phase.goal = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "done_when") phase.done_when = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "file") phase.file = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "approved") phase.approved = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "changes") phase.changes = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "paths") {
+          if (/\]\s*(#.*)?$/.test(kv[2])) readPaths(phase, kv[2]);
+          else openList = kv[2];
+        }
         if (kv[1] === "on_fail") {
           const back = /back_to\s*=\s*"([^"]*)"/.exec(kv[2]);
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
@@ -505,6 +529,19 @@ export function createMock() {
         ph.editable = w.base ? [] : EDITABLE[ph.step];
         if (!ph.name.trim()) ph.problems!.push("the name is empty.");
         if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
+        const targets = [...(ph.paths ?? []).map((x) => x.to), ph.approved, ph.changes].filter((x): x is string => !!x);
+        for (const to of targets) {
+          if (to !== "Done" && !w.phases.some((x) => x.name === to))
+            ph.problems!.push(`the destination "${to}" is not a phase of this workflow. Fix: name one of its phases, or Done.`);
+          if (to === ph.name) ph.problems!.push(`the path to "${to}" leads back to the phase itself. Fix: name another phase.`);
+        }
+        (ph.paths ?? []).forEach((path, n, all) => {
+          if (!path.when && n + 1 < all.length)
+            ph.problems!.push(`only the last destination may have no condition, but the path to "${path.to}" comes before others. Fix: add when = "..." to it, or move it last.`);
+          const skips = path.to === "Done" || w.phases.find((x) => x.name === path.to)?.step === "deliver";
+          if (skips && ph.step !== "approval" && w.phases.some((x) => x.step === "deliver"))
+            ph.problems!.push(`its path to delivery can be taken without an approval after the last agent phase (the path to "${path.to}"). Fix: send it through an approval first.`);
+        });
         if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
         ph.legacy_skill = ph.skill?.trim() ? legacyOf(ph.skill) : null;
         for (const s of ph.skills ?? []) {
@@ -525,11 +562,11 @@ export function createMock() {
     };
   };
   const EDITABLE: Record<StepType, PhaseField[]> = {
-    agent: ["name", "skill", "skills", "goal", "done_when", "wait"],
-    checks: ["name", "return_to", "retries"],
-    approval: ["name", "prompt"],
-    task: ["name", "prompt"],
-    wait: ["name", "prompt", "file"],
+    agent: ["name", "skill", "skills", "goal", "done_when", "wait", "paths"],
+    checks: ["name", "return_to", "retries", "paths"],
+    approval: ["name", "prompt", "approved", "changes"],
+    task: ["name", "prompt", "paths"],
+    wait: ["name", "prompt", "file", "paths"],
     deliver: ["name"],
   };
   /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
@@ -551,11 +588,17 @@ export function createMock() {
     const set = (key: string, line: string | null) => {
       let at = -1;
       for (let i = start + 1; i < end; i++) if (new RegExp(`^${key}\\s*=`).test(lines[i].trim())) at = i;
-      if (at >= 0) lines.splice(at, 1, ...(line ? [line] : []));
-      else if (line) {
+      if (at >= 0) {
+        // A list may run over several lines, to the one that closes it.
+        let last = at;
+        if (/=\s*\[/.test(lines[at]) && !/\]\s*(#.*)?$/.test(lines[at])) while (last + 1 < end && !lines[last].trim().startsWith("]")) last++;
+        const removed = lines.splice(at, last - at + 1, ...(line ? line.split("\n") : []));
+        end += (line ? line.split("\n").length : 0) - removed.length;
+      } else if (line) {
         let ins = end;
         while (ins > start + 1 && !lines[ins - 1].trim()) ins--;
-        lines.splice(ins, 0, line);
+        lines.splice(ins, 0, ...line.split("\n"));
+        end += line.split("\n").length;
       }
     };
     const q = (s: string) => JSON.stringify(s);
@@ -565,9 +608,10 @@ export function createMock() {
         const name = change.value.trim();
         set("name", `name = ${q(name)}`);
         const here = outlineOf(text).workflows.find((w) => w.name === workflow)!.phases;
-        if (here.some((ph) => ph.on_fail?.back_to === out.name)) {
-          for (let i = start; i < lines.length; i++) {
-            if (/^on_fail\s*=/.test(lines[i].trim()) && lines[i].includes(q(out.name))) lines[i] = lines[i].replace(q(out.name), q(name));
+        if (here.length) {
+          for (let i = 0; i < lines.length; i++) {
+            if (/^(on_fail|approved|changes|paths|\{)/.test(lines[i].trim()))
+              lines[i] = lines[i].replace(/\b(to|back_to|approved|changes)(\s*=\s*)("[^"]*")/g, (all, key, eq, value) => (value === q(out.name) ? `${key}${eq}${q(name)}` : all));
           }
         }
         break;
@@ -584,6 +628,15 @@ export function createMock() {
       case "file":
       case "prompt":
         set(change.field, change.value?.trim() ? `${change.field} = ${q(change.value.trim())}` : null);
+        break;
+      case "paths": {
+        const entries = change.value.map((p) => `{ to = ${q(p.to)}${p.when?.trim() ? `, when = ${q(p.when.trim())}` : ""} }`);
+        set("paths", !entries.length ? null : entries.length === 1 ? `paths = [${entries[0]}]` : `paths = [\n${entries.map((e) => `  ${e},`).join("\n")}\n]`);
+        break;
+      }
+      case "approved":
+      case "changes":
+        set(change.field, change.value ? `${change.field} = ${q(change.value)}` : null);
         break;
       case "wait":
         set("wait", change.value ? "wait = true" : null);

@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 import { TemplatePicker } from "@/components/TemplatePicker";
 import { cn } from "@/lib/utils";
-import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type Skill, type StepType, type WorkflowOutline } from "@/lib/engine";
+import { engine, type PhaseChange, type PhasePath, type PhaseSummary, type ShapeChange, type Skill, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 const NONE = "__none";
 
@@ -159,6 +159,7 @@ export function PhaseEditor({
                 count={count}
                 phase={p}
                 earlier={shown.phases.slice(0, i)}
+                others={shown.phases.filter((_, j) => j !== i).map((x) => x.name)}
                 onChange={(c) => void change(i, c)}
                 onMove={(to) => move(i, to)}
                 onRemove={() => void reshape({ change: "remove", phase: i }, `${p.name} removed.`)}
@@ -246,11 +247,121 @@ function SkillsField({ phase: p, skills, onChange }: { phase: PhaseSummary; skil
   );
 }
 
+/** The places a path can end: the other phases, Done, and a name the file has that is neither. */
+function DestinationItems({ others, current }: { others: string[]; current?: string | null }) {
+  const names = [...others, "Done"];
+  return (
+    <>
+      {names.map((n) => (
+        <SelectItem key={n} value={n}>{n}</SelectItem>
+      ))}
+      {current && !names.includes(current) && <SelectItem value={current}>{current} (not a phase)</SelectItem>}
+    </>
+  );
+}
+
+/** One of an approval's two ways on. */
+function RouteSelect({ label, value, unset, others, onChange }: { label: string; value?: string | null; unset: string; others: string[]; onChange: (to: string | null) => void }) {
+  return (
+    <Select value={value ?? NONE} onValueChange={(v) => onChange(v === NONE ? null : v)}>
+      <SelectTrigger aria-label={label} className="h-9">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={NONE}>{unset}</SelectItem>
+        <DestinationItems others={others} current={value} />
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** Where a card may go from a phase: tried in the order shown, each with its condition in words. */
+function Destinations({ phase: p, others, onChange }: { phase: PhaseSummary; others: string[]; onChange: (paths: PhasePath[]) => void }) {
+  const paths = p.paths ?? [];
+  const taken = new Set(paths.map((x) => x.to));
+  const left = [...others, "Done"].filter((n) => !taken.has(n));
+  const replace = (at: number, path: PhasePath) => onChange(paths.map((x, i) => (i === at ? path : x)));
+  const swap = (at: number, to: number) => onChange(paths.map((x, i) => (i === at ? paths[to] : i === to ? paths[at] : x)));
+  return (
+    <Field label={p.step === "checks" ? "After a pass" : "Goes to"}>
+      {paths.length === 0 ? (
+        <p className="text-sm text-muted-foreground">The next phase. Add destinations to branch or skip.</p>
+      ) : (
+        <ol className="flex flex-col gap-2" aria-label={`Destinations of ${p.name}, in the order they are tried`}>
+          {paths.map((path, i) => {
+            const name = `destination ${i + 1} of ${p.name}`;
+            return (
+              <li key={`${i}-${path.to}`} className="flex flex-wrap items-center gap-2 rounded-md border bg-muted p-2">
+                <span className="w-4 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{i + 1}</span>
+                <Select value={path.to} onValueChange={(to) => replace(i, { ...path, to })}>
+                  <SelectTrigger aria-label={`Phase of ${name}`} className="h-9 min-w-0 flex-1 bg-card sm:w-44 sm:flex-none">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <DestinationItems others={others.filter((n) => n === path.to || !taken.has(n))} current={path.to} />
+                  </SelectContent>
+                </Select>
+                <span className="order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
+                  <ConditionField
+                    label={`Condition of ${name}`}
+                    value={path.when ?? ""}
+                    last={i === paths.length - 1}
+                    onCommit={(when) => replace(i, { to: path.to, when: when.trim() || null })}
+                  />
+                </span>
+                <span className="ml-auto flex items-center">
+                  <IconButton dense label="Try earlier" accessibleName={`Try ${name} earlier`} disabled={i === 0} onClick={() => swap(i, i - 1)}>
+                    <ArrowUp className="size-4" />
+                  </IconButton>
+                  <IconButton dense label="Try later" accessibleName={`Try ${name} later`} disabled={i === paths.length - 1} onClick={() => swap(i, i + 1)}>
+                    <ArrowDown className="size-4" />
+                  </IconButton>
+                  <IconButton dense label="Remove" accessibleName={`Remove ${name}`} onClick={() => onChange(paths.filter((_, j) => j !== i))}>
+                    <Trash2 className="size-4" />
+                  </IconButton>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {left.length > 0 && (
+        <Select value="" onValueChange={(to) => onChange([...paths, { to }])}>
+          <SelectTrigger aria-label={`Add a destination to ${p.name}`} className="h-9 w-56">
+            <SelectValue placeholder="Add a destination" />
+          </SelectTrigger>
+          <SelectContent>
+            {left.map((n) => (
+              <SelectItem key={n} value={n}>{n}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+  );
+}
+
+function ConditionField({ label, value, last, onCommit }: { label: string; value: string; last: boolean; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <Input
+      aria-label={label}
+      className="bg-card"
+      placeholder={last ? "Condition (leave empty for otherwise)" : "Condition, in plain words"}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => draft !== value && onCommit(draft)}
+    />
+  );
+}
+
 function PhaseRow({
   index,
   count,
   phase: p,
   earlier,
+  others,
   onChange,
   onMove,
   onRemove,
@@ -267,6 +378,8 @@ function PhaseRow({
   count: number;
   phase: PhaseSummary;
   earlier: PhaseSummary[];
+  /** The names of the Workflow's other phases, offered as destinations. */
+  others: string[];
   onChange: (c: PhaseChange) => void;
   onMove: (to: number) => void;
   onRemove: () => void;
@@ -382,6 +495,17 @@ function PhaseRow({
           <Switch id={`wait-${index}`} checked={p.waits} onCheckedChange={(v) => onChange({ field: "wait", value: v })} aria-label={`${p.name} waits for a person`} />
           <Label htmlFor={`wait-${index}`} className="text-sm">Wait for a person before the card moves on</Label>
         </div>
+      )}
+      {offers("paths") && <Destinations phase={p} others={others} onChange={(paths) => onChange({ field: "paths", value: paths })} />}
+      {offers("approved") && (
+        <Field label="When approved">
+          <RouteSelect label={`Where ${p.name} leads when approved`} value={p.approved} unset="The next phase" others={others} onChange={(value) => onChange({ field: "approved", value })} />
+        </Field>
+      )}
+      {offers("changes") && (
+        <Field label="When changes are requested">
+          <RouteSelect label={`Where ${p.name} leads when changes are requested`} value={p.changes} unset="The nearest agent phase before" others={others} onChange={(value) => onChange({ field: "changes", value })} />
+        </Field>
       )}
       {offers("return_to") && (
         <Field label="On failure">
