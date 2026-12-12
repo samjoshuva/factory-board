@@ -468,6 +468,7 @@ pub trait GitHub: Send + Sync {
     /// Review comments on a pull request: review bodies, inline comments and conversation.
     fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError>;
     /// Close an issue (a Ticket that shipped).
+    fn reopen_issue(&self, issue: CardId) -> Result<(), EngineError>;
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError>;
     /// The repos the founder can see (owned, collaborated on, or through an organization), most
     /// recently pushed first, filtered by `query` on name and description. Read-only. Fails

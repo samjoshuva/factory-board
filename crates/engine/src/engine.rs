@@ -453,6 +453,7 @@ impl Engine {
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
         self.place_cards(&mut next);
         self.stamp_since(&mut next);
+        self.push_issue_states(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
         Ok(())

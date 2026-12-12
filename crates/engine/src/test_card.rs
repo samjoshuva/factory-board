@@ -127,7 +127,7 @@ impl Engine {
 /// Whether a queued GitHub write names this Card.
 fn write_is_for(w: &Write, card: CardId) -> bool {
     match w {
-        Write::AddLabel { issue, .. } | Write::RemoveLabel { issue, .. } | Write::SetBody { issue, .. } | Write::CloseIssue { issue } => {
+        Write::AddLabel { issue, .. } | Write::RemoveLabel { issue, .. } | Write::SetBody { issue, .. } | Write::CloseIssue { issue } | Write::ReopenIssue { issue } => {
             *issue == card
         }
         Write::AddSubIssue { parent, child } => *parent == card || *child == card,

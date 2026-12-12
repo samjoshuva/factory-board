@@ -287,6 +287,11 @@ impl GitHub for GhCli {
         self.ok(&["issue", "close", &issue.to_string(), "--repo", &repo]).map(|_| ())
     }
 
+    fn reopen_issue(&self, issue: CardId) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        self.ok(&["issue", "reopen", &issue.to_string(), "--repo", &repo]).map(|_| ())
+    }
+
     fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError> {
         // Read-only. Up to three pages of 100, most recently pushed first, then filtered here:
         // GitHub's search cannot cover owned, collaborator and organization repos in one query.

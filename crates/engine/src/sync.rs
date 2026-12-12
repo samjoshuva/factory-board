@@ -366,6 +366,7 @@ impl Engine {
                     }
                 }
             }
+            keep_unsent_states(next);
             // A parent of a card that is not a card yet is a Spec: keep it for its rollup.
             let parents: Vec<CardId> = next.github.issues.values().filter_map(|m| m.parent).collect();
             for p in parents {
@@ -421,6 +422,7 @@ impl Engine {
                 Write::AddBlockedBy { issue, blocker } => Self::database_id(next, *blocker)
                     .and_then(|id| self.ports.github.add_blocked_by(*issue, id)),
                 Write::CloseIssue { issue } => self.ports.github.close_issue(*issue),
+                Write::ReopenIssue { issue } => self.ports.github.reopen_issue(*issue),
             };
             match sent {
                 Ok(()) => {
@@ -466,6 +468,49 @@ impl Engine {
 }
 
 impl Engine {
+    /// The other direction: a card that reached Done on the board closes its issue, and one that
+    /// left Done reopens it. Called on every save, so every way of moving a card is covered. A
+    /// move made by a pull already matches the issue and queues nothing.
+    pub(crate) fn push_issue_states(&self, next: &mut BoardState) {
+        let writes: Vec<(CardId, IssueState)> = next
+            .cards
+            .iter()
+            .filter_map(|c| {
+                let before = self.state.cards.iter().find(|b| b.id == c.id)?;
+                if before.phase.is_done() == c.phase.is_done()
+                    || is_local(next, c)
+                    || next.test_cards.contains_key(&c.id)
+                {
+                    return None;
+                }
+                let want = if c.phase.is_done() { IssueState::Closed } else { IssueState::Open };
+                (next.github.issues.get(&c.id)?.state != want).then_some((c.id, want))
+            })
+            .collect();
+        if writes.is_empty() {
+            return;
+        }
+        let was_blocked: Vec<CardId> =
+            next.cards.iter().map(|c| c.id).filter(|id| crate::plans::has_open_blocker(next, *id)).collect();
+        for (issue, state) in writes {
+            next.github.outbox.retain(|w| {
+                !matches!(w, Write::CloseIssue { issue: i } | Write::ReopenIssue { issue: i } if *i == issue)
+            });
+            next.github.outbox.push(match state {
+                IssueState::Closed => Write::CloseIssue { issue },
+                IssueState::Open => Write::ReopenIssue { issue },
+            });
+        }
+        keep_unsent_states(next);
+        Self::refresh_derived(next);
+        for id in was_blocked {
+            if !crate::plans::has_open_blocker(next, id) && !crate::plans::issue_closed(next, id) {
+                self.wake_for(next, format!("Card #{id} is no longer blocked: its blockers are closed."), false);
+            }
+        }
+        next.github.sync_status.pending_writes = next.github.outbox.len();
+    }
+
     /// GitHub says whether work is finished: a card with a closed issue belongs in Done, and a
     /// Done card whose issue was reopened goes back to Inbox. A running card is left until its
     /// run ends. This runs on every pull, a 304 included, so no card stays behind.
@@ -544,11 +589,29 @@ fn merge_into_card(next: &mut BoardState, remote: &RemoteIssue, labels: Vec<Stri
     mirror.database_id = remote.id;
     mirror.parent = pending_parent.or(remote.parent);
     mirror.blocked_by = blockers;
-    // Labels are unioned; local additions are pushed by the outbox.
-    for l in labels {
-        if !mirror.labels.contains(&l) {
-            mirror.labels.push(l);
+    // Labels follow GitHub, so one removed there goes here too; board additions not yet sent stay.
+    mirror.labels = labels;
+    for w in &next.github.outbox {
+        if let Write::AddLabel { issue, label } = w {
+            if *issue == id && !mirror.labels.contains(label) {
+                mirror.labels.push(label.clone());
+            }
         }
+    }
+}
+
+/// Until a queued close or reopen reaches GitHub, the board's state of the issue stands.
+fn keep_unsent_states(next: &mut BoardState) {
+    for w in &next.github.outbox {
+        let (issue, state) = match w {
+            Write::CloseIssue { issue } => (*issue, IssueState::Closed),
+            Write::ReopenIssue { issue } => (*issue, IssueState::Open),
+            _ => continue,
+        };
+        if let Some(m) = next.github.issues.get_mut(&issue) {
+            m.state = state;
+        }
+        next.github.issue_states.insert(issue, state);
     }
 }
 

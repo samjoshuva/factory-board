@@ -35,7 +35,7 @@ connected, new Ideas get local numbers from `LocalIssues`.
 
 `ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag
 so an unchanged repo is a 304, imports issues labelled `inbox` as Ideas (label removed through
-the outbox), and merges per field: GitHub wins open or closed (a card whose issue is closed moves to Done, and back to Inbox if it is reopened; a running card moves once its run ends), labels are unioned, a body
+the outbox), and merges per field: GitHub wins open or closed (a card whose issue is closed moves to Done, and back to Inbox if it is reopened; a running card moves once its run ends). The same holds the other way: `commit` queues a close when a card reaches Done on the board and a reopen when it leaves (not for local or test cards), and a write not yet sent outranks what GitHub still says. Labels follow GitHub, so one removed there leaves the card; board additions not yet sent stay. A body
 changed on both sides keeps the board's text, holds GitHub's in `body_conflict` and emits
 `BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
