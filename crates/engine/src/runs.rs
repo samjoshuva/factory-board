@@ -98,6 +98,7 @@ pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::C
         workspace: None,
         proof_root: None,
         proof_readable: vec![],
+        read_within: None,
     }
 }
 
@@ -290,6 +291,7 @@ impl PreparedRun {
             | AgentMessage::Retro(_)
             | AgentMessage::Scores(_)
             | AgentMessage::Verdicts(_)
+            | AgentMessage::Review(_)
             | AgentMessage::ModelRejected => true,
             // A Worker holds one tool, and the run answers it: the report goes on the card when
             // the run is recorded.

@@ -28,6 +28,7 @@ import type {
   LegacySkill,
   WorkflowOutline,
   WorkflowImportPreview,
+  CheckResult,
   WorkflowTemplate,
   PhaseChange,
   ShapeChange,
@@ -441,7 +442,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, skills: [], prompt: null, goal: null, done_when: null, editable: [], problems: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, skills: [], prompt: null, goal: null, done_when: null, review: false, editable: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -452,6 +453,7 @@ export function createMock() {
           phase.waits ||= phase.step === "approval" || phase.step === "deliver" || phase.step === "task" || phase.step === "wait";
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
+        if (kv[1] === "review") phase.review = kv[2].startsWith("true");
         if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "skills") phase.skills = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
@@ -510,6 +512,7 @@ export function createMock() {
         if (o.keys.question) p.question = readQuestion(o.keys.question);
         if (o.keys.step) p.step = o.keys.step.replace(/"/g, "") as StepType;
         if (o.keys.wait) p.waits = o.keys.wait === "true";
+        if (o.keys.review) p.review = o.keys.review.startsWith("true");
         if (p.step === "approval" || p.step === "deliver" || p.step === "task" || p.step === "wait") p.waits = true;
       }
     };
@@ -583,7 +586,7 @@ export function createMock() {
   };
   const EDITABLE: Record<StepType, PhaseField[]> = {
     agent: ["name", "skill", "skills", "goal", "done_when", "wait", "paths", "question"],
-    checks: ["name", "return_to", "retries", "paths", "question"],
+    checks: ["name", "review", "return_to", "retries", "paths", "question"],
     approval: ["name", "prompt", "approved", "changes"],
     task: ["name", "prompt", "paths"],
     wait: ["name", "prompt", "file", "paths"],
@@ -666,6 +669,9 @@ export function createMock() {
         break;
       case "wait":
         set("wait", change.value ? "wait = true" : null);
+        break;
+      case "review":
+        set("review", change.value ? "review = true" : null);
         break;
       case "return_to":
         set("on_fail", change.value ? route(change.value, out.on_fail?.retries ?? null) : null);
@@ -938,6 +944,71 @@ export function createMock() {
   /** What the Orchestrator decided on a card, on that card's timeline. */
   const did = (r: Rec, text: string) => log(r, { type: "decision" }, text);
 
+  /** What stands in the way of overriding a run's failed review, as the engine decides it. */
+  const reviewOverrideBar = (r: Rec, run: number): { why: string } | { moveTo: string } | null => {
+    const found = r.proving?.runs.find((x) => x.number === run);
+    const review = found?.review;
+    if (r.card.status === "running") return { why: `Card #${r.card.id} is running. Fix: wait for the run to end.` };
+    if (!found || !review || review.status !== "failed") return { why: `The review of run ${run} did not fail, so there is nothing to override.` };
+    if (review.overridden) return { why: `The review of run ${run} is already overridden.` };
+    if (review.no_answer) return { why: `The reviewer gave no verdict on run ${run}, so nobody has read this work. Fix: run Proving again.` };
+    if (found.superseded) return { why: `The card's work has changed since run ${run}. Fix: run Proving again.` };
+    if (r.proving?.runs[r.proving.runs.length - 1] !== found) return { why: `Run ${run} is not the latest Proving run.` };
+    return r.card.phase === nm("proving") ? null : { moveTo: nm("proving") };
+  };
+
+  /**
+   * One Proving run; true when it passed. With the reviewer on, a card's first review finds
+   * something and sends it back, and a later one finds nothing. The founder's criterion and
+   * checklist overrides are kept, as the engine keeps them; a review override never is.
+   */
+  const proveNow = (r: Rec): boolean => {
+    const record = (r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] });
+    const flows = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows;
+    const flow = flows.find((w) => w.is_default) ?? flows[0];
+    const reviews = !!flow?.phases.find((p) => p.name === r.card.phase)?.review || record.runs.some((x) => x.review && x.review.status !== "off");
+    const before = reviews ? [...record.runs].reverse().find((x) => !x.superseded) : undefined;
+    const found = reviews && !record.runs.some((x) => x.review?.status === "passed" || x.review?.status === "failed");
+    const number = record.runs.length + 1;
+    const finding = { where: "src/lib/age.ts:12", tried: "Read a timestamp one second in the future", happened: "It shows \"-1 minutes ago\"." };
+    const e2e: CheckResult = { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in factory.toml)." };
+    record.runs.push({
+      number,
+      at: nowSec(),
+      checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+      proofs: [],
+      checklist: clone((before?.checklist ?? []).filter((c) => c.overridden)),
+      verdicts: clone((before?.verdicts ?? []).filter((v) => v.overridden)),
+      review: !reviews
+        ? undefined
+        : {
+            status: found ? "failed" : "passed",
+            reason: found ? "Problems found." : "Nothing found.",
+            findings: found ? [finding] : [],
+            e2e,
+            held: found ? r.criteria.flatMap((c): [number, string][] => (c.evidence && c.state !== "proved" ? [[c.number, c.evidence]] : [])) : [],
+          },
+      passed: !found,
+      explanation: found ? `The reviewer found problems:\n- ${finding.where}: tried ${finding.tried}; happened: ${finding.happened}` : null,
+      failure: found ? "wrong" : null,
+    });
+    record.stopped = null;
+    if (found) {
+      record.retries_used += 1;
+      log(r, { type: "proving_failed" }, `Proving run ${number} failed: the reviewer found problems. Sent back to ${nm("building")} with the findings.`);
+      log(r, { type: "moved", from: nm("proving"), to: nm("building"), by: "agent" }, `Moved from ${nm("proving")} to ${nm("building")} by the agent.`);
+      place(r, "building", "idle");
+    } else {
+      for (const [n, link] of before?.review?.held ?? []) {
+        const c = r.criteria.find((x) => x.number === n);
+        if (c) Object.assign(c, { state: "proved", evidence: link });
+      }
+      r.card.status = "needs_you";
+      log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
+    }
+    return !found;
+  };
+
   const activeSlots = () => cards().filter((c) => c.status === "running" && (ph(c) === "building" || ph(c) === "proving")).length;
 
   /** One turn: each card gets at most one step, and nothing ever passes a founder gate. */
@@ -948,23 +1019,10 @@ export function createMock() {
 
     // Proving that was running finishes; the card then waits for the founder to send it to review.
     for (const r of all.filter((x) => ph(x.card) === "proving" && x.card.status === "running")) {
-      const number = (r.proving?.runs.length ?? 0) + 1;
-      r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] };
-      r.proving.runs.push({
-        number,
-        at: nowSec(),
-        checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
-        proofs: [],
-        checklist: [],
-        verdicts: [],
-        passed: true,
-        explanation: null,
-      });
-      r.card.status = "needs_you";
-      log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
+      touched.add(r.card.id);
+      if (!proveNow(r)) continue;
       did(r, "Proving passed and the project file does not let the Orchestrator open the pull request: ready to send to review. Sending it is yours.");
       notice(r, "Ready to send to review.");
-      touched.add(r.card.id);
     }
 
     // Building cards report progress, and a clean finished build moves to Proving (the agent edge).
@@ -1312,27 +1370,13 @@ export function createMock() {
       const r = get(card);
       r.card.status = "running";
       log(r, { type: "proving_started" }, "Proving started: running the Checks.");
-      setTimeout(() => {
-        const number = (r.proving?.runs.length ?? 0) + 1;
-        r.proving = r.proving ?? { runs: [], retries_used: 0, stopped: null, approved_unproved: [] };
-        r.proving.runs.push({
-          number,
-          at: nowSec(),
-          checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
-          proofs: [],
-          checklist: [],
-          verdicts: [],
-          passed: true,
-          explanation: null,
-        });
-        r.proving.stopped = null;
-        r.card.status = "needs_you";
-        log(r, { type: "proving_passed" }, `Proving run ${number} passed.`);
-      }, 1500);
+      setTimeout(() => proveNow(r), 1500);
       return delay(undefined);
     },
     sendToReview: async (card, approveUnproved) => {
       const r = get(card);
+      const reviewed = r.proving?.runs[r.proving.runs.length - 1]?.review;
+      if (reviewed?.status === "failed" && !reviewed.overridden) throw new Error("The review failed. Fix: override it, or run Proving again.");
       const unproved = unprovedOf(r);
       if (unproved.length > 0 && !approveUnproved) {
         throw new Error(`Criteria ${unproved.map((c) => c.number).join(", ")} are not proved. Approve sending them anyway.`);
@@ -1478,7 +1522,15 @@ export function createMock() {
       page.questions = questions.filter((q) => q.card === card);
       page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null && !q.withdrawn);
       page.questions_earlier = page.questions.filter((q) => !page.questions_for_founder.includes(q) && !q.withdrawn && !(q.from === "worker" && q.passed && q.answer === null));
-      return delay(clone(page), 110);
+      // As the engine does: the page says whether a failed review can be overridden.
+      const shown = clone(page);
+      for (const run of shown.proving?.runs ?? []) {
+        if (!run.review) continue;
+        const bar = reviewOverrideBar(r, run.number);
+        run.review.can_override = bar === null;
+        run.review.override_in = bar && "moveTo" in bar ? bar.moveTo : null;
+      }
+      return delay(shown, 110);
     },
     stopRun: async (card) => {
       const r = get(card);
@@ -1545,7 +1597,9 @@ export function createMock() {
         found.checks.some((c) => c.status === "failed") ||
         found.proofs.some((p) => p.status === "failed") ||
         found.checklist.some((c) => c.status === "failed" && !c.overridden) ||
-        found.failure === "environment";
+        found.failure === "environment" ||
+        // Overriding anything else never stands in for the reviewer.
+        (found.review != null && found.review.status !== "off" && found.review.status !== "passed" && !found.review.overridden);
       if (!otherFailure && !found.passed && found.verdicts.every((v) => v.verdict !== "does_not_show" || v.overridden)) {
         found.passed = true;
         found.explanation = null;
@@ -1566,6 +1620,41 @@ export function createMock() {
             if (r.card.status === "needs_you") r.card.status = "idle";
           }
         }
+      }
+      return delay(undefined);
+    },
+    overrideReview: async (card, run, note) => {
+      const r = get(card);
+      const found = r.proving?.runs.find((x) => x.number === run);
+      const review = found?.review;
+      if (!note.trim()) throw new Error("An override needs a note saying why.");
+      const bar = reviewOverrideBar(r, run);
+      if (bar) throw new Error("why" in bar ? bar.why : `Card #${card} is not in ${bar.moveTo}. Fix: move it there, then override.`);
+      if (!r.proving || !found || !review) throw new Error(`Card #${card} has no Proving run ${run}.`);
+      review.overridden = { note: note.trim(), at: nowSec() };
+      log(r, { type: "proof_recorded" }, `You overrode the failed review of run ${run}: ${note.trim()}`);
+      const otherFailure =
+        found.checks.some((c) => c.status === "failed") ||
+        found.proofs.some((p) => p.status === "failed") ||
+        found.checklist.some((c) => c.status === "failed" && !c.overridden) ||
+        found.verdicts.some((v) => v.verdict === "does_not_show" && !v.overridden);
+      if (!otherFailure) {
+        found.passed = true;
+        found.explanation = null;
+        found.failure = null;
+        for (const [number, link] of review.held ?? []) {
+          const c = r.criteria.find((x) => x.number === number);
+          if (c) {
+            c.state = "proved";
+            c.evidence = link;
+          }
+        }
+        if (r.proving.stopped) {
+          r.proving.stopped = null;
+          r.proving.retries_used = 0;
+          if (r.card.status === "needs_you") r.card.status = "idle";
+        }
+        log(r, { type: "proving_passed" }, `Proving run ${run} passed with your override`);
       }
       return delay(undefined);
     },

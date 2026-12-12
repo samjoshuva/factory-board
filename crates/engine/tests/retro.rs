@@ -73,6 +73,7 @@ fn seeded(fakes: &Fakes) {
         2,
         ProvingRecord {
             runs: vec![ProvingRun {
+                phase: String::new(),
                 number: 1,
                 at: 4 * DAY,
                 checklist: vec![],
@@ -89,6 +90,7 @@ fn seeded(fakes: &Fakes) {
                 explanation: Some("Check \"engine\" failed".into()),
                 failure: None,
                 superseded: false,
+                review: None,
             }],
             ..Default::default()
         },
@@ -99,6 +101,7 @@ fn seeded(fakes: &Fakes) {
 }
 
 fn engine_at(fakes: &Fakes, now: u64) -> Engine {
+    fakes.agent.reviewer_finds_nothing();
     Engine::new(fakes.ports(now)).unwrap()
 }
 

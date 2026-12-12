@@ -89,6 +89,7 @@ impl ScriptedRun {
             .iter()
             .map(|(number, verdict, reason)| crate::CriterionJudgement {
                 number: *number,
+                criterion: String::new(),
                 verdict: *verdict,
                 reason: (*reason).into(),
                 evidence: None,
@@ -97,6 +98,27 @@ impl ScriptedRun {
             .collect();
         Self {
             messages: vec![AgentMessage::Verdicts(list), AgentMessage::Usage { cost_usd, turns: 2 }],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
+    /// A reviewer run that answers with this result and these findings (where, tried, happened),
+    /// costing `cost_usd` over 4 turns.
+    pub fn reviewing(result: crate::ReviewResult, findings: &[(&str, &str, &str)], cost_usd: f64) -> Self {
+        let findings = findings
+            .iter()
+            .map(|(location, tried, happened)| crate::ReviewFinding {
+                location: (*location).into(),
+                tried: (*tried).into(),
+                happened: (*happened).into(),
+            })
+            .collect();
+        Self {
+            messages: vec![
+                AgentMessage::Review(Ok(crate::ReviewAnswer { result, findings })),
+                AgentMessage::Usage { cost_usd, turns: 4 },
+            ],
             outcome: RunOutcome::Completed,
             attempts: vec![],
         }
@@ -125,9 +147,16 @@ pub struct FakeAgentRunner {
     statuses: Mutex<BTreeMap<String, AgentStatus>>,
     replies: Mutex<Vec<ToolReply>>,
     blind: Mutex<bool>,
+    lenient_reviewer: Mutex<bool>,
 }
 
 impl FakeAgentRunner {
+    /// Answer every review that has no scripted answer next in line with "nothing found", at no
+    /// cost and without using up a scripted run. For scenarios about something else than the
+    /// reviewer, which the shipped Workflow switches on. Without it, silence is no verdict.
+    pub fn reviewer_finds_nothing(&self) {
+        *self.lenient_reviewer.lock().unwrap() = true;
+    }
     /// Make the agent unable to open images, as an agent whose read tool takes text only.
     pub fn cannot_read_images(&self) {
         *self.blind.lock().unwrap() = true;
@@ -196,7 +225,12 @@ impl AgentRunner for FakeAgentRunner {
         self.requests.lock().unwrap().push(request.clone());
         let script = {
             let mut s = self.scripted.lock().unwrap();
-            if s.is_empty() {
+            let unscripted_review = *self.lenient_reviewer.lock().unwrap()
+                && request.prompt.starts_with("Review the change made for card #")
+                && !s.first().is_some_and(|r| r.messages.iter().any(|m| matches!(m, AgentMessage::Review(_))));
+            if unscripted_review {
+                ScriptedRun::reviewing(crate::ReviewResult::Pass, &[], 0.0)
+            } else if s.is_empty() {
                 ScriptedRun { messages: vec![], outcome: RunOutcome::Completed, attempts: vec![] }
             } else {
                 s.remove(0)
@@ -221,6 +255,7 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Retro(_)
                 | AgentMessage::Scores(_)
                 | AgentMessage::Verdicts(_)
+                | AgentMessage::Review(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
             }
@@ -310,6 +345,8 @@ struct FakeWorktreeState {
     base_capture_error: Option<String>,
     /// What `branch_state` reports; `None` means clean, one commit ahead.
     branch_state: Option<BranchState>,
+    /// What `diff` reports; `None` means a small change to one file.
+    diff: Option<String>,
     merge_conflict: Option<String>,
     merged: Vec<(String, String)>,
     checkouts: Vec<String>,
@@ -421,6 +458,10 @@ impl FakeWorktrees {
             values: values.to_vec(),
             used: 0,
         });
+    }
+    /// Set the patch `diff` reports.
+    pub fn set_diff(&self, patch: &str) {
+        self.inner.lock().unwrap().diff = Some(patch.into());
     }
     /// Set what `branch_state` reports: uncommitted files and commits beyond the base.
     pub fn set_branch_state(&self, uncommitted: &[&str], commits_ahead: u32) {
@@ -560,6 +601,11 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
     }
+    fn diff(&self, _worktree: &str, _base: &str) -> Result<String, EngineError> {
+        let set = self.inner.lock().unwrap().diff.clone();
+        Ok(set.unwrap_or_else(|| "diff --git a/export.rs b/export.rs\n+fn export() {}\n".into()))
+    }
+
     fn branch_state(&self, _worktree: &str, _base: &str) -> Result<BranchState, EngineError> {
         let s = self.inner.lock().unwrap();
         Ok(s.branch_state.clone().unwrap_or(BranchState { uncommitted: vec![], commits_ahead: 1 }))

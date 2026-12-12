@@ -12,6 +12,7 @@ const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"te
 fn board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY);
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     let added = engine.add_workflow_from_template("", "software").unwrap();
     fakes.repo.put("workflow.toml", &added.text);

@@ -164,6 +164,8 @@ export interface PhaseSummary {
   changes?: string | null;
   /** The question an agent or checks phase asks you when its work is done. */
   question?: PhaseQuestion | null;
+  /** Whether a checks phase runs the reviewer after everything else has passed. */
+  review: boolean;
   /** The settings the editor offers: only what this Step type uses. */
   editable?: PhaseField[];
   /** What is wrong with this phase, in plain words. */
@@ -172,7 +174,7 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes" | "question";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes" | "question" | "review";
 
 /** A phase's question: what you are asked, and when (in plain words; absent means always). */
 export interface PhaseQuestion {
@@ -201,7 +203,8 @@ export type PhaseChange =
   | { field: "paths"; value: PhasePath[] }
   | { field: "approved"; value: string | null }
   | { field: "changes"; value: string | null }
-  | { field: "question"; value: PhaseQuestion | null };
+  | { field: "question"; value: PhaseQuestion | null }
+  | { field: "review"; value: boolean };
 
 /** A change to which phases a Workflow has and in what order. */
 export type ShapeChange =
@@ -402,6 +405,7 @@ export interface ConfigValues {
   limits: { concurrency: number; retries: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
   instructions: { files: string[] };
   autopilot: { build_ready_issues: boolean; open_pull_request: boolean };
+  review: { e2e: string | null };
 }
 export interface ConfigOutline {
   /** Null when the text cannot be read as settings. */
@@ -531,6 +535,8 @@ export type CriterionVerdict = "shows" | "does_not_show" | "cannot_tell";
 /** The criteria judge's verdict on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
 export interface CriterionJudgement {
   number: number;
+  /** The criterion's words as judged; absent or empty for runs saved before they were kept. */
+  criterion?: string;
   verdict: CriterionVerdict;
   /** One sentence naming what was seen. */
   reason: string;
@@ -539,14 +545,47 @@ export interface CriterionJudgement {
   overridden: ChecklistOverride | null;
 }
 
+/** One thing the reviewer found wrong. */
+export interface ReviewFinding {
+  where: string;
+  tried: string;
+  happened: string;
+}
+
+/** `off`: the phase does not review. `skipped`: an earlier step failed. `no_verdict`: no usable answer, never a pass. */
+export type ReviewStatus = "off" | "skipped" | "passed" | "failed" | "no_verdict";
+
+/** The reviewer's part of a Proving run. A pass means nothing was found, not that the change is proved. */
+export interface Review {
+  status: ReviewStatus;
+  reason: string;
+  findings: ReviewFinding[];
+  /** The board's own run of the end-to-end suite; skipped when none is configured. Absent when the reviewer was not started. */
+  e2e?: CheckResult | null;
+  /** A person's override of a failed review. The findings stay. */
+  overridden?: ChecklistOverride | null;
+  /** The suite failed and the reviewer gave no verdict: nobody read the work, so it cannot be overridden. */
+  no_answer?: boolean;
+  /** Criteria (number, evidence link) the run would have proved had the review not failed. */
+  held?: [number, string][];
+  /** Whether a person may override this review now. Set on the card page. */
+  can_override?: boolean;
+  /** The checks phase to move the card to first, when nothing else stands in the way of an override. */
+  override_in?: string | null;
+}
+
 export interface ProvingRun {
   number: number;
   at: number;
+  /** The checks phase it ran in. Absent for runs saved before this was recorded. */
+  phase?: string;
   checks: CheckResult[];
   proofs: ProofItem[];
   checklist: ChecklistResult[];
   /** Empty when the phase does not judge, the judge did not run, or the run is older than judging. */
   verdicts: CriterionJudgement[];
+  /** Absent for a phase that is not a checks phase and for runs older than the reviewer. */
+  review?: Review;
   passed: boolean;
   explanation: string | null;
   /** Set when the run failed. */
@@ -930,6 +969,9 @@ const tauriEngine = {
   /** A person's override of a `does_not_show` verdict, with a note. The engine refuses it from an agent or the Orchestrator. */
   overrideCriterion: (card: number, run: number, criterion: number, note: string) =>
     invoke("dispatch", { command: { type: "override_criterion", card, run, criterion, note } }),
+  /** A person's override of a failed review, with a note. Only the latest run, with the card in its checks phase and not running. */
+  overrideReview: (card: number, run: number, note: string) =>
+    invoke("dispatch", { command: { type: "override_review", card, run, note } }),
   overrideChecklist: (card: number, run: number, item: number, note: string) =>
     invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>

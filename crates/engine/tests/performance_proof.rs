@@ -56,6 +56,7 @@ fn proving_card(fakes: &Fakes, toml: &str) -> Engine {
     }
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("sess-1", &["Built it"], 0.1, 3));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
@@ -153,6 +154,7 @@ fn the_plan_asks_for_performance_proof_but_the_project_has_no_recipe() {
 fn load_err(text: &str) -> String {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", text);
+    fakes.agent.reviewer_finds_nothing();
     let engine = Engine::new(fakes.ports(0)).unwrap();
     engine.project_config("/repo").unwrap_err().to_string()
 }

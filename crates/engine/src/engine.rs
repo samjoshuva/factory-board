@@ -234,6 +234,7 @@ impl Engine {
                             approved: p.approved.clone(),
                             changes: p.changes.clone(),
                             question: p.question.clone(),
+                            review: p.review,
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w
                                 .base
@@ -465,7 +466,19 @@ impl Engine {
                     brief: r.brief.clone(),
                 }
             }),
-            proving: self.state.proving.get(&card).cloned(),
+            proving: self.state.proving.get(&card).cloned().map(|mut record| {
+                for run in &mut record.runs {
+                    let bar = crate::judge::review_override_bar(&self.state, card, run.number);
+                    if let Some(review) = &mut run.review {
+                        review.can_override = bar.is_none();
+                        review.override_in = match bar {
+                            Some(crate::judge::OverrideBar::MoveTo(phase)) => Some(phase),
+                            _ => None,
+                        };
+                    }
+                }
+                record
+            }),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
             workflow_update: self.workflow_update(c),
@@ -984,6 +997,7 @@ impl Engine {
             Command::RestoreVersion { card, repo, version } => self.restore_version(next, card, &repo, &version),
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::OverrideCriterion { card, run, criterion, note } => self.override_criterion(next, card, run, criterion, &note),
+            Command::OverrideReview { card, run, note } => self.override_review(next, card, run, &note),
             Command::ApproveCommands { repo, workflow, phase, commands } => self.approve_commands(next, &repo, &workflow, &phase, &commands),
             Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
             Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),

@@ -24,6 +24,7 @@ export function configOutline(text: string): ConfigOutline {
     limits: { concurrency: 1, retries: 2, cost_usd_per_card: null, max_turns_per_card: 200 },
     instructions: { files: [] },
     autopilot: { build_ready_issues: false, open_pull_request: false },
+    review: { e2e: null },
   };
   const set: string[] = [];
   const bag = values as unknown as Record<string, Record<string, unknown>>;

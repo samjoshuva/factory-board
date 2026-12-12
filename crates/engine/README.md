@@ -615,6 +615,10 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
 
 ## Proving: Checks, Proof and retries
 
+The order in a Proving run is Checks, Proof, criteria judge, reviewer. (A phase's written checklist is scored after the
+judge and before the reviewer.) Checks and Proof are deterministic; the [criteria judge](#criteria-judge-judgers) and
+the [reviewer](#reviewer-reviewrs) below are agent sessions that can only withhold a pass.
+
 A run passes only if at least one Check, Proof item or checklist item passed. With nothing to run, the card stops as
 Needs you without a retry.
 
@@ -658,7 +662,7 @@ Needs you without a retry.
   (`ProvingRun.failure`). A wrong result (a test fails with the change, a check or capture fails, a test passes without the
   change) counts toward `[limits] retries` as above. An environment failure never does: a missing recipe (UI,
   behaviour or performance proof asked for with none), a Check or test command that cannot start (a runner returns
-  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start and exit 127), or
+  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start, exit 127 (command not found) and exit 126 (not executable)), or
   nothing to run. It leaves the card in Proving as Needs you, `ProvingRecord.stopped` starts "Environment problem, no
   retry spent:" and carries the fix, and the timeline gets a `TimelineKind::EnvironmentProblem` entry (the run's own
   `ProvingFailed` entry stays). Because `stopped` is set, the Orchestrator's `run_proving` and `resume_worker` are refused
@@ -706,9 +710,96 @@ Workflow version it is pinned to.
 
 An answer about a criterion Proof did not claim is ignored. The judge is skipped, and the timeline says so, when an
 earlier step failed or no criterion has evidence. `OverrideCriterion { card, run, criterion, note }` (a person; no
-agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden;
-the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
+agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden
+(with a reviewer, the next run does; see below); the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
 `update_pull_request` are refused while a judged run leaves a criterion unproved.
+
+### Reviewer (`review.rs`)
+
+A checks phase takes `review` (false when absent; the built-in software Workflow and the software Template set it). The
+phase editor switches it with `PhaseChange::Review` (off removes the line). A Card
+is held to the version it started with, as for `judge_criteria`, so one started before the switch is not reviewed
+until it takes the newer version. A Project that keeps its own `workflow.toml` is reviewed only if its file says so.
+
+A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
+`ProvingRun.review` is `off` with that reason, the timeline says the reviewer was skipped, and nothing else about the run
+changes. In a Git Project the reviewer is not skipped for an empty diff: a branch with no commits already fails before
+it, and one whose commits change nothing is `no_verdict`.
+
+The reviewer runs last: after Checks, Proof, the criteria judge and the
+checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
+resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
+notes), the files this run stored in the proof folder (Check logs and Proof, never an earlier run's) and the diff (`Worktrees::diff`: committed work, every file as text). The diff is kept as `review/diff.patch`
+in the run's proof folder; one too long for the prompt is cut there and the reviewer is given that file to read.
+
+It is also given the changed test files to audit (changed files under `tests/`, `test/`, `__tests__/`, `e2e/`, named
+`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py` or `*_spec.rb`, or matching `[proof.behaviour] test_paths`), and the
+result of the end-to-end suite, which the board runs itself in the worktree just before (`PreparedProving::run_suite`,
+sandboxed like a Check, only when the reviewer is about to start):
+
+```toml
+[review]
+e2e = "pnpm e2e"   # may use {db} and {card}
+```
+
+The log is kept as `review/e2e.log`, and the reviewer may read it. Its exit status alone decides: a failing suite makes
+the review `failed` with the output as its first finding, whatever the reviewer answers (even nothing). A suite that
+cannot start (`run_check` returns `Err`, which includes the shell's "command not found" and "not executable") starts no reviewer and is
+`no_verdict`: an environment failure, no retry. With no command the part is skipped. `Review.e2e` holds the result
+(`skipped` when none is configured) and the timeline says it. `factory.toml` is a rule file and is scanned for secrets,
+so this command is gated like the others. Scenarios script it with `FakeWorktrees::script_check`.
+
+It answers with a fenced `factory-review` block (`AgentMessage::Review`, `parse_review`): `result` and `findings`
+(`where`, `tried`, `happened`). `ProvingRun.review` records `off`, `skipped`, `passed` (nothing found), `failed` or
+`no_verdict` (`None` for runs saved before there was a reviewer), and the timeline says the same.
+
+| answer | run | retry |
+| --- | --- | --- |
+| `pass` | left as it is | |
+| `fail` | fails (wrong result), findings go into the next build prompt once | spends one |
+| none, unreadable, unfinished, or result and findings disagree; empty diff | fails (environment) | none |
+
+A reviewer that cannot start, errors or gives no usable answer stops the card as Needs you. Each such reason ends with
+a "Fix: ..." sentence, the Orchestrator's `run_proving` and `resume_worker` are refused with it, and `read_stuck` shows it.
+
+A review that failed or never ran leaves the card in `BoardState.unchecked`. That is set when the run starts, so a
+restart in the middle holds too, and it takes back an earlier pass. While the card is unchecked the Orchestrator's
+`open_pull_request` and `update_pull_request` are refused. No override of a check item or a criterion passes a run
+whose review did not clear it (`Review::clears`, asked by `settle_override`).
+
+`OverrideReview { card, run, note }` (a person; note required; no agent or Orchestrator tool) overrides a failed review.
+It keeps the findings, records the note in `Review.overridden` and on the timeline, passes a run with nothing else
+failing and records the criteria that run would have proved (`Review.held`). It is refused while the card is running,
+for a run that is superseded or not the latest, when the card is not in the phase that run was in (a failed run sends it back:
+move it there first), and when the reviewer gave no verdict, including a run failed by the end-to-end suite alone
+(`Review.no_answer`). The next Proving run reviews afresh. The card page sets `Review.can_override`, and
+`Review.override_in` when only the card's place stands in the way, so a client repeats none of these rules.
+
+The judge and the reviewer read only their worktree and the proof files named for them (`GatePolicy.read_within`
+with `proof_readable`): Read, Glob, Grep and LS refuse anything else, so no search from above reaches the transcripts
+and memory under the agent's home, another Card's worktree or the board's own data. A direct read of `~/.claude` was
+already refused for every run.
+
+A pass in one checks phase does not stand for another's review. `BoardState.reviews` holds the cards whose work
+needs a review before delivery, each with its reviewing phases by name (true: cleared since the last agent work;
+false: owed). A card needs one once an agent has worked on it and some reviewing phase is on every route to delivery,
+or every route enters one of several (`Workflow::reviews_after`, followed from the agent phase and from the Inbox);
+later work needs one again. Any agent work makes a passed review stale, in every Workflow, including a plain line where no checks follow that agent phase. The checks themselves are not held there (`checks_apply_after`): that agent's work goes to the person who approves. Delivery asks for no owed phase and at least one cleared one. Owed are the phases every
+route goes through, and any whose review failed or never finished: that mark stays until that phase passes or its
+review is overridden, wherever the card moves. A passed review is forgotten on the next agent work, so rework may
+take another branch. So a Workflow with an agent phase after its only review, and checks after that, needs the card
+moved back to the review before delivery. While a review is wanting the card is refused wherever unchecked work is
+(moves to the approval before delivery and to Done, merge, save to a folder, the Orchestrator's pull request), naming
+the phase or phases to move it to. `ProvingRun.phase` records where each run was.
+
+The reviewer is skipped when the judge or the checklist fails, so overriding that failure cannot pass the run. In a
+reviewing phase the next Proving run therefore keeps the founder's criterion and checklist overrides (`judge::Kept`):
+those of runs that are not superseded, for the criterion with the same number and words or the checklist item with the
+same words. A kept rejection no longer fails the run, so it reaches the reviewer, which must still clear it. Any agent
+run on the card drops them. Tests: `tests/reviewer.rs`.
+
+Spend: the reviewer's cost is `LedgerKind::Review`, counted like the judge's, and it may spend only what the judge and
+scorer of the same run left of the cap.
 
 Spend: the judge's and the checklist scorer's cost is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`;
 the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, which counts against

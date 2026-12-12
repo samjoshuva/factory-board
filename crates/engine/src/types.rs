@@ -200,6 +200,12 @@ pub struct BoardState {
     /// founder may not move one into the approval before delivery.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unchecked: std::collections::BTreeSet<CardId>,
+    /// The cards whose work needs a review before delivery, with their reviewing checks phases
+    /// by name: true when a review there has cleared the work since an agent last worked on the
+    /// card, false when it is owed (it failed, never finished, or every route goes through it).
+    /// Delivery needs no false and at least one true. A pass in any other phase changes nothing.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub reviews: std::collections::BTreeMap<CardId, std::collections::BTreeMap<String, bool>>,
     /// How often each card's work, or what it is held to, has changed. A Proving run that sees
     /// this move while it runs has not proved what is there now.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -354,6 +360,9 @@ pub enum Verdict {
 pub struct CriterionJudgement {
     /// The criterion's number on the card, from 1.
     pub number: u32,
+    /// The criterion's words as they were judged (set by the board, not the agent).
+    #[serde(default)]
+    pub criterion: String,
     pub verdict: Verdict,
     pub reason: String,
     /// The evidence link Proof claimed for it (set by the board, not the agent).
@@ -364,11 +373,102 @@ pub struct CriterionJudgement {
     pub overridden: Option<ChecklistOverride>,
 }
 
+/// The reviewer's answer on the change as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewResult {
+    /// Nothing found. This is not proof that the change is right.
+    Pass,
+    Fail,
+}
+
+/// One thing the reviewer found wrong, so the builder can reproduce it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewFinding {
+    #[serde(rename = "where")]
+    pub location: String,
+    pub tried: String,
+    pub happened: String,
+}
+
+/// The reviewer's `factory-review` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewAnswer {
+    pub result: ReviewResult,
+    #[serde(default)]
+    pub findings: Vec<ReviewFinding>,
+}
+
+/// Where the reviewer stands for one Proving run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    /// The phase does not ask for a review, or the project is a folder without Git, which has no
+    /// change to read.
+    Off,
+    /// The phase asks for one and it did not run, because an earlier step failed.
+    Skipped,
+    /// It ran and found nothing.
+    Passed,
+    /// It ran and found something wrong.
+    Failed,
+    /// It ran, or tried to, and gave no usable answer. Never a pass.
+    NoVerdict,
+}
+
+/// The reviewer's part of one Proving run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub status: ReviewStatus,
+    /// Plain words: nothing found, why it was skipped, or why there is no verdict.
+    pub reason: String,
+    #[serde(default)]
+    pub findings: Vec<ReviewFinding>,
+    /// The board's own run of the project's end-to-end suite just before the reviewer: skipped
+    /// when no command is configured. `None` when the reviewer was not started.
+    #[serde(default)]
+    pub e2e: Option<CheckResult>,
+    /// A person's override of a failed review. The findings stay as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overridden: Option<ChecklistOverride>,
+    /// The review failed on the end-to-end suite alone: the reviewer gave no verdict, so nobody
+    /// read the work and there is nothing a person may override.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_answer: bool,
+    /// Criteria this run would have proved, with their evidence, had the review not failed. An
+    /// override of the review records them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<(u32, String)>,
+    /// Whether a person may override this review now. Worked out for the card page only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_override: bool,
+    /// The checks phase the card has to be moved to first, when nothing else stands in the way of
+    /// an override. Worked out for the card page only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_in: Option<String>,
+}
+
+impl Review {
+    /// Whether this leaves the run free to pass: the reviewer was not asked for, it ran and
+    /// found nothing, or a person overrode what it found. Everything that can turn a failed run
+    /// into a passed one asks this.
+    pub fn clears(&self) -> bool {
+        match self.status {
+            ReviewStatus::Off | ReviewStatus::Passed => true,
+            ReviewStatus::Failed => self.overridden.is_some() && !self.no_answer,
+            ReviewStatus::Skipped | ReviewStatus::NoVerdict => false,
+        }
+    }
+}
+
 /// One Proving attempt: its ordered Check results and its Proof. Runs are numbered from 1 per card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvingRun {
     pub number: u32,
     pub at: u64,
+    /// The checks phase it ran in. Empty for runs saved before this was recorded.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub phase: String,
     pub checks: Vec<CheckResult>,
     pub proofs: Vec<ProofItem>,
     /// The phase's written checklist, scored by a second agent. Empty when it has none.
@@ -378,6 +478,10 @@ pub struct ProvingRun {
     /// phase does not judge, the judge did not run, or the run was saved before judging existed.
     #[serde(default)]
     pub verdicts: Vec<CriterionJudgement>,
+    /// The reviewer's part. `None` for a phase that is not a checks phase and for runs saved
+    /// before there was a reviewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
     /// True only when every Check passed and no Proof failed.
     pub passed: bool,
     /// Plain words on what failed. Set when `passed` is false.
@@ -1172,6 +1276,9 @@ pub struct PhaseSummary {
     /// The question an agent or checks phase asks the founder when its work is done.
     #[serde(default)]
     pub question: Option<crate::workflow::PhaseQuestion>,
+    /// Whether a checks phase runs the reviewer after everything else has passed.
+    #[serde(default)]
+    pub review: bool,
     /// The settings the editor offers for this phase: only what its Step type uses.
     #[serde(default)]
     pub editable: Vec<PhaseField>,
@@ -1210,6 +1317,8 @@ pub enum PhaseField {
     /// Where an approval leads when changes are requested.
     Changes,
     Question,
+    /// Whether a checks phase runs the reviewer.
+    Review,
 }
 
 /// One change to one phase of one Workflow in the file's text.
@@ -1258,6 +1367,7 @@ pub enum PhaseChange {
     Changes(Option<String>),
     /// The phase's question for the founder; `None`, or a blank `ask`, removes it.
     Question(Option<crate::workflow::PhaseQuestion>),
+    Review(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1392,6 +1502,11 @@ pub enum Command {
     /// overridden passes and the criteria judged `shows` are proved. Only a person can: no agent
     /// or Orchestrator tool does this.
     OverrideCriterion { card: CardId, run: u32, criterion: u32, note: String },
+    /// A person overrides the failed review of a Proving run, with a note (required). The findings
+    /// are kept and the override recorded; a run with nothing else failing passes. Only the latest
+    /// run, not superseded, with the card in its checks phase and not running. Only a person can:
+    /// no agent or Orchestrator tool does this, and the next Proving run reviews afresh.
+    OverrideReview { card: CardId, run: u32, note: String },
     /// A person approves the commands of one phase as they stand in `workflow.toml`. Refused when
     /// the file no longer lists exactly these, so what is approved is what was shown. Until then
     /// the board runs none of them.

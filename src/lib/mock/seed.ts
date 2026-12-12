@@ -359,6 +359,12 @@ export function seedBoard(now: number): Seed {
               { number: 1, verdict: "shows", reason: "The screenshot shows the sheet open with nine shortcuts in three groups after pressing ?.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
               { number: 2, verdict: "cannot_tell", reason: "The evidence is one still image; it does not show where focus went after Esc.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
             ],
+            review: {
+              status: "passed",
+              reason: "Nothing found.",
+              findings: [],
+              e2e: { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in factory.toml)." },
+            },
             passed: true,
             explanation: null,
           },
@@ -396,6 +402,7 @@ export function seedBoard(now: number): Seed {
               { number: 1, verdict: "does_not_show", reason: "The sidebar in the screenshot shows the repo name only; no sync time is visible.", evidence: "proof/22/run-1/ui/sidebar.png", overridden: null },
               { number: 2, verdict: "shows", reason: "The failed state reads \"Sync failed: no network\" in plain words.", evidence: "proof/22/run-1/ui/failed.png", overridden: null },
             ],
+            review: { status: "skipped", reason: "An earlier step failed.", findings: [] },
             passed: false,
             explanation: "The criteria judge rejected criterion 1: The sidebar in the screenshot shows the repo name only; no sync time is visible.",
           },
@@ -425,6 +432,7 @@ export function seedBoard(now: number): Seed {
             proofs: [{ kind: "ui", name: "Specs screenshot", status: "passed", summary: "Captured the empty Specs page.", files: [] }],
             checklist: [],
             verdicts: [],
+            review: { status: "skipped", reason: "An earlier step failed.", findings: [] },
             passed: false,
             explanation: "The criteria judge could not run: the agent is not signed in. Fix: sign in to the agent, then run Proving again.",
             failure: "environment",
@@ -437,6 +445,45 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(1, 3), { type: "captured" }, "Captured: Label the empty Specs state"),
         entry(ago(0, 7), { type: "environment_problem" }, "The criteria judge could not run: the agent is not signed in. No retry spent."),
+      ],
+    }),
+  );
+  const finding = "src/lib/age.ts:12";
+  recs.push(
+    rec(card(24, "ticket", "proving", "needs_you", "Show each card's age on the board", ago(2, 1)), {
+      criteria: [crit(1, "Each card shows how long it has been in its phase", "pending", "proof/24/run-1/ui/board.png")],
+      plan: { summary: "An age label in the card footer.", proof_kinds: ["ui"], pr_group: [24], state: "approved", notes: [], approved_at: ago(2) },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 3),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [{ kind: "ui", name: "Board screenshot", status: "passed", summary: "Captured the board with ages.", files: [] }],
+            checklist: [],
+            verdicts: [{ number: 1, verdict: "shows", reason: "Each card in the screenshot has an age in its footer.", evidence: "proof/24/run-1/ui/board.png", overridden: null }],
+            review: {
+              status: "failed",
+              reason: "Problems found.",
+              findings: [
+                { where: finding, tried: "Read a card moved less than a minute ago", happened: "The footer reads \"0 days\" instead of the time in minutes." },
+                { where: "src/lib/age.test.ts", tried: "Looked for a test of a card that just moved", happened: "The only test compares the function with a copy of itself." },
+              ],
+              e2e: { name: "End-to-end suite", command: "pnpm e2e", status: "passed", log: "", log_tail: "12 passed" },
+              held: [[1, "proof/24/run-1/ui/board.png"]],
+            },
+            passed: false,
+            explanation: `The reviewer found problems, the first in ${finding}.`,
+            failure: "wrong",
+          },
+        ],
+        retries_used: 2,
+        stopped: "The reviewer found problems and the retry limit is reached.",
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(2, 1), { type: "captured" }, "Captured: Show each card's age on the board"),
+        entry(ago(0, 3), { type: "proving_failed" }, "Proving run 1 failed: the reviewer found problems."),
       ],
     }),
   );
@@ -694,7 +741,7 @@ export function seedBoard(now: number): Seed {
     }),
   );
 
-  return { recs, readyOrder: [6, 10], nextId: 22 };
+  return { recs, readyOrder: [6, 10], nextId: 25 };
 }
 
 /** The shape a card page needs, built from one record. */

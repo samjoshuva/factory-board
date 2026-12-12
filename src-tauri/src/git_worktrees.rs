@@ -295,9 +295,15 @@ fn serve_and_run(
 /// Run `sh -c` in a folder and return what it printed, whether it passed or not.
 fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
     let out = shell(dir, command, env)?;
-    // The shell's own "command not found": the program is not installed, which no rebuild fixes.
-    if out.status.code() == Some(127) {
-        return Err(EngineError::Environment(format!("`{command}` ended with command not found: {}.", stderr(&out))));
+    // The shell's own "command not found" (127) and "not executable" (126): the program is not
+    // installed or cannot be run, which no rebuild fixes.
+    let not_run = match out.status.code() {
+        Some(127) => Some("ended with command not found"),
+        Some(126) => Some("could not be executed"),
+        _ => None,
+    };
+    if let Some(how) = not_run {
+        return Err(EngineError::Environment(format!("`{command}` {how}: {}.", stderr(&out))));
     }
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -430,6 +436,16 @@ impl Worktrees for GitWorktrees {
             }
         }
         Ok(SeriesOutput { build: built, runs })
+    }
+
+    fn diff(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError> {
+        // The branch's own git settings must not hide or rewrite what it changed.
+        let range = format!("{}...HEAD", base_ref(worktree, base_branch));
+        let out = git(worktree, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--text", &range])?;
+        if !out.status.success() {
+            return Err(err(stderr(&out)));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError> {
@@ -726,6 +742,19 @@ mod tests {
     }
 
     #[test]
+    fn a_command_the_shell_cannot_execute_could_not_start() {
+        let dir = std::env::temp_dir().join(format!("factory-board-noexec-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("e2e.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+
+        let e = GitWorktrees.run_check(dir.to_str().unwrap(), "./e2e.sh", &test_env()).unwrap_err();
+
+        assert!(matches!(e, EngineError::Environment(_)), "{e:?}");
+        assert!(e.to_string().contains("could not be executed"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_failing_capture_command_is_a_clear_error_and_a_working_one_returns_its_file() {
         let dir = std::env::temp_dir();
         let d = dir.to_str().unwrap();
@@ -758,6 +787,21 @@ mod tests {
         run("echo b > b && git add b && git commit -qm b && echo c > c");
         let state = GitWorktrees.branch_state(&dir, "main").unwrap();
         assert_eq!(state, BranchState { uncommitted: vec!["c".into()], commits_ahead: 1 });
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn the_diff_shows_committed_work_even_when_the_branch_marks_it_binary() {
+        let tmp = std::env::temp_dir().join(format!("fb-diff-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().into_owned();
+        let run = |c: &str| assert!(shell(&dir, c, &test_env()).unwrap().status.success(), "{c}");
+        run("git init -q -b main && git config user.email t@t.test && git config user.name t");
+        run("echo a > a && git add a && git commit -qm a && git checkout -qb work");
+        run("printf '* -diff\\n' > .gitattributes && echo hidden-line > b && git add . && git commit -qm b && echo loose > c");
+        let patch = GitWorktrees.diff(&dir, "main").unwrap();
+        assert!(patch.contains("+hidden-line"), "{patch}");
+        assert!(!patch.contains("loose"), "only commits reach the pull request: {patch}");
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 

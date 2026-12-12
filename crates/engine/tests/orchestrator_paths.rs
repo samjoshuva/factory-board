@@ -53,6 +53,7 @@ fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine) {
         );
         state.waiting_order.push(7);
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
     (fakes, engine)
@@ -296,6 +297,7 @@ fn approve_plan_with_choice(orchestrator: bool) -> (Fakes, Engine, Vec<Event>) {
         state.plans.get_mut(&7).unwrap().state = PlanState::Proposed;
         state.waiting_order.clear();
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
     let events = engine.dispatch(Command::ApprovePlan { card: 7 }).unwrap();
@@ -359,7 +361,10 @@ fn a_task_with_a_choice_is_left_by_picking_where_it_goes() {
 
 #[test]
 fn an_override_that_passes_the_checks_leaves_the_choice_to_be_made() {
-    let workflow = checks_choice().replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
+    // Without the reviewer, so that the override itself passes the run.
+    let workflow = checks_choice()
+        .replace("review = true\n", "")
+        .replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
     let (fakes, mut engine) = board(&workflow, false);
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n[limits]\nretries = 0\n"));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 3));

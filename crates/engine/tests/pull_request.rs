@@ -87,6 +87,7 @@ fn reviewed(fakes: &Fakes, tickets: Vec<(Card, String, Plan)>) -> Engine {
             state.plans.insert(card.id, plan.clone());
         }
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.register_proof_runner(Arc::new(UiShots));
     for (card, _, _) in &tickets {
@@ -246,6 +247,7 @@ fn an_overridden_rejection_shows_the_verdict_and_the_founders_note() {
         let mut state = fakes.store.saved.lock().unwrap();
         let run = state.proving.get_mut(&7).unwrap().runs.last_mut().unwrap();
         run.verdicts = vec![factory_board_engine::CriterionJudgement {
+            criterion: String::new(),
             number: 1,
             verdict: factory_board_engine::Verdict::DoesNotShow,
             reason: "The screenshot shows a blank page".into(),

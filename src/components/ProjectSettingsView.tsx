@@ -37,6 +37,7 @@ const SECTIONS = [
   { id: "agent", title: "Agent" },
   { id: "worktree", title: "Worktree commands" },
   { id: "checks", title: "Checks" },
+  { id: "review", title: "Reviewer" },
   { id: "gates", title: "Gates" },
   { id: "limits", title: "Limits" },
   { id: "autopilot", title: "Orchestrator" },
@@ -361,6 +362,10 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <Setting id="checks" label="Commands" name="checks" help="Each check needs a name and a command. Use the arrows to change the order.">
           <ChecksEditor checks={v.checks} onChange={(c) => apply("checks", "", c)} />
         </Setting>
+      </Section>
+
+      <Section {...section("review", "What a checks phase with review turned on gets besides the diff.")}>
+        <TextSetting id="review.e2e" label="End-to-end suite" help="The command that runs your end-to-end suite. The board runs it before the reviewer starts; leave empty to skip it." value={v.review.e2e ?? ""} placeholder="pnpm e2e" onCommit={optional("review", "e2e")} />
       </Section>
 
       <Section {...section("gates", "The board stops and asks you before these go ahead. Changes to factory.toml and workflow.toml always ask.")}>

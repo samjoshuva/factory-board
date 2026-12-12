@@ -181,6 +181,11 @@ pub fn parse_line(line: &str) -> Parsed {
                         if let Some(verdicts) = factory_board_engine::judge::parse_verdicts(full) {
                             out.push(AgentMessage::Verdicts(verdicts));
                         }
+                        // The reviewer ends with a fenced factory-review block. A broken one is
+                        // reported too, so it cannot leave an earlier answer standing.
+                        if let Some(review) = factory_board_engine::review::parse_review(full) {
+                            out.push(AgentMessage::Review(review));
+                        }
                         let text = short(full, 240);
                         if !text.is_empty() {
                             out.push(AgentMessage::Progress { text });
@@ -519,6 +524,17 @@ mod tests {
             pr_group: vec![4, 5],
             ..Default::default()
         })));
+    }
+
+    #[test]
+    fn a_fenced_factory_review_block_becomes_a_review() {
+        let text = "Done.\\n```factory-review\\n{\\\"result\\\": \\\"fail\\\", \\\"findings\\\": [{\\\"where\\\": \\\"a.rs:1\\\", \\\"tried\\\": \\\"An empty board\\\", \\\"happened\\\": \\\"No file\\\"}]}\\n```";
+        let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let Parsed::Messages(messages) = parse_line(&line) else { panic!("not parsed") };
+        let review = messages.iter().find_map(|m| if let AgentMessage::Review(r) = m { Some(r.clone()) } else { None });
+        let review = review.expect("a Review message").expect("a readable block");
+        assert_eq!(review.result, factory_board_engine::ReviewResult::Fail);
+        assert_eq!(review.findings[0].location, "a.rs:1");
     }
 
     #[test]

@@ -30,6 +30,7 @@ const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export wri
 fn board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
+    fakes.agent.reviewer_finds_nothing();
     let engine = Engine::new(fakes.ports(100)).unwrap();
     (fakes, engine)
 }

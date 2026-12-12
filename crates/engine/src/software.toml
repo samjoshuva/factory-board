@@ -1,5 +1,5 @@
-# Software: route a ticket by what it asks, build it, prove it with checks, review it and merge the
-# pull request. A small, spelled-out change is built straight away; anything else is planned first.
+# Software: route a ticket by what it asks, build it, prove it with checks and a fresh reviewer,
+# review it and merge the pull request. A small, spelled-out change is built straight away; anything else is planned first.
 # Adding this Template also writes its skills (plan-ticket, build-ticket) into the Project's
 # .claude/skills. They are yours to change; the phases below name them.
 
@@ -35,6 +35,7 @@ name = "Proving"
 step = "checks"
 project_checks = true
 judge_criteria = true
+review = true
 on_fail = { back_to = "Building" }
 
 [[workflows.software.phases]]

@@ -50,6 +50,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
 
 fn engine_on(fakes: &Fakes, file: &str) -> Engine {
     fakes.repo.put("factory.toml", file);
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
     engine
@@ -263,7 +264,7 @@ fn a_card_the_founder_moves_back_is_reworked_by_the_same_worker_before_it_moves_
     orch(&fakes, vec![read_board()]);
     wake(&mut engine);
 
-    let requests: Vec<_> = fakes.agent.requests.lock().unwrap().iter().filter(|r| r.card == 7).cloned().collect();
+    let requests: Vec<_> = fakes.agent.requests.lock().unwrap().iter().filter(|r| r.card == 7 && !r.prompt.starts_with("Review the change")).cloned().collect();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1].resume_session.as_deref(), Some("s1"));
     assert!(requests[1].prompt.contains("Handle the empty board too."));

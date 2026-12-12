@@ -18,7 +18,8 @@
 use std::sync::Arc;
 
 use crate::checklist::ChecklistJob;
-use crate::judge::JudgeJob;
+use crate::judge::{JudgeJob, Kept};
+use crate::review::ReviewJob;
 use crate::config::ProjectConfig;
 use crate::ports::{CommandEnv, ProofFolder, RunFolder, RunRequest, Worktrees};
 use crate::runs::{card_env, command_env, database_name, expand};
@@ -77,6 +78,8 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
 pub struct PreparedProving {
     card: CardId,
     run: u32,
+    /// The checks phase the card is in.
+    phase: String,
     /// `BoardState::work_changes` for the card when the run started.
     changes: u64,
     worktree: String,
@@ -95,6 +98,12 @@ pub struct PreparedProving {
     checklist: Option<ChecklistJob>,
     /// The phase's criteria judge, when `judge_criteria` is set.
     judge: Option<JudgeJob>,
+    /// The phase's reviewer, when `review` is set and the project has a diff to read.
+    reviewer: Option<ReviewJob>,
+    /// Why there is no reviewer.
+    no_review: &'static str,
+    /// A person's overrides this run keeps, so that it can reach the reviewer. Empty without one.
+    kept: Kept,
     /// The phase's own commands, every one already approved by a person. Run after the project's Checks.
     commands: Vec<String>,
 }
@@ -110,12 +119,14 @@ pub struct ProvingReport {
     /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
     could_not_start: Option<String>,
     nothing_to_run: bool,
-    /// What the guard refused the scoring agent or the criteria judge.
+    /// What the guard refused the scoring agent or the criteria judge, and which overrides were kept.
     scorer_notes: Vec<String>,
     /// What the judge and scorer spent: ledger kind, dollars, turns.
     spend: Vec<(crate::LedgerKind, f64, u32)>,
     /// The judge's own earlier-step line when it did not run, or the reason it could not.
     judge_note: Option<String>,
+    /// The diff the reviewer was given could not be stored next to the run.
+    review_notes: Vec<String>,
 }
 
 const LOG_TAIL_CHARS: usize = 4000;
@@ -161,10 +172,12 @@ impl PreparedProving {
         let mut run = ProvingRun {
             number: self.run,
             at: 0,
+            phase: self.phase.clone(),
             checks: vec![],
             proofs: vec![],
             checklist: vec![],
             verdicts: vec![],
+            review: None,
             passed: true,
             explanation: None,
             failure: None,
@@ -256,13 +269,14 @@ impl PreparedProving {
             } else if proved.is_empty() {
                 judge_note = Some("Criteria judge skipped: no criterion has evidence from this run.".to_string());
             } else {
-                let judged = job.run(&proved);
+                let mut judged = job.run(&proved);
                 scorer_notes.extend(judged.notes);
                 spend.push((crate::LedgerKind::Judge, judged.cost_usd, judged.turns));
                 if let Some(failure) = judged.failure {
                     judge_could_not_run = true;
                     why = Some(failure);
                 } else {
+                    scorer_notes.extend(self.kept.on_verdicts(&mut judged.verdicts));
                     why = crate::judge::rejection_text(&judged.verdicts);
                     // The judge can only withhold: only what it says shows the criterion is proved.
                     proved.retain(|(n, _)| judged.verdicts.iter().any(|v| v.number == *n && v.verdict == crate::Verdict::Shows));
@@ -277,7 +291,8 @@ impl PreparedProving {
             if checklist_blocked {
                 run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
             } else {
-                let scored = job.run();
+                let mut scored = job.run();
+                scorer_notes.extend(self.kept.on_checklist(&mut scored.results));
                 scorer_notes.extend(scored.notes);
                 spend.push((crate::LedgerKind::Checklist, scored.cost_usd, scored.turns));
                 let scoring = scored.failure.or_else(|| crate::checklist::failure_text(&scored.results));
@@ -290,17 +305,72 @@ impl PreparedProving {
         }
         // A pass has to rest on something: a Check, a Proof or a checklist item that passed.
         let verified = run.checks.iter().map(|c| c.status).chain(run.proofs.iter().map(|p| p.status)).chain(run.checklist.iter().map(|c| c.status));
-        let nothing_to_run = why.is_none() && !verified.into_iter().any(|s| s == ResultStatus::Passed);
+        // An item a person overrode counts too: they have said it is met.
+        let accepted = run.checklist.iter().any(|c| c.overridden.is_some());
+        let nothing_to_run = why.is_none() && !accepted && !verified.into_iter().any(|s| s == ResultStatus::Passed);
         if nothing_to_run {
             why = Some("Nothing verified this card: there is no Check, Proof or checklist item to run.".into());
         }
+        // Last, and only on work that everything before it let through.
+        let mut review_notes = vec![];
+        let mut review_could_not_run = false;
+        run.review = Some(match &self.reviewer {
+            None => crate::review::not_run(crate::ReviewStatus::Off, self.no_review),
+            Some(_) if why.is_some() => crate::review::not_run(crate::ReviewStatus::Skipped, "An earlier step failed."),
+            Some(job) => {
+                let before: f64 = spend.iter().map(|(_, cost, _): &(crate::LedgerKind, f64, u32)| cost.max(0.0)).sum();
+                let (suite, note) = self.run_suite(&env);
+                review_notes.extend(note);
+                // What this run itself stored: its Check logs and Proof. Never an earlier run's.
+                let own = crate::ports::proof_link(self.card, self.run, "");
+                let links = run.checks.iter().map(|c| &c.log).chain(run.proofs.iter().flat_map(|p| &p.files));
+                let evidence: Vec<&str> = links.filter_map(|l| l.strip_prefix(&own)).collect();
+                let done = job.run(before, suite, &evidence);
+                scorer_notes.extend(done.guard_notes);
+                review_notes.extend(done.store_note);
+                if let Some((cost, turns)) = done.spent {
+                    spend.push((crate::LedgerKind::Review, cost, turns));
+                }
+                review_could_not_run = done.review.status == crate::ReviewStatus::NoVerdict;
+                why = crate::review::failure_text(&done.review);
+                let mut review = done.review;
+                if review.status == crate::ReviewStatus::Failed {
+                    review.held = proved.clone();
+                }
+                review
+            }
+        });
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
-            run.failure = Some(if could_not_start.is_some() || environment_proof || nothing_to_run || judge_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
+            run.failure = Some(if could_not_start.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes, spend, judge_note }
+        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes, spend, judge_note, review_notes }
+    }
+
+    /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
+    /// whether it passed. Also returns a note when the log could not be stored.
+    fn run_suite(&self, env: &CommandEnv) -> (crate::review::Suite, Option<String>) {
+        let result = |command: String, status, log, log_tail| CheckResult { name: "End-to-end suite".into(), command, status, log, log_tail };
+        let Some(command) = &self.config.review.e2e else {
+            let why = "No end-to-end command is configured ([review] e2e in factory.toml).".to_string();
+            let result = result(String::new(), ResultStatus::Skipped, String::new(), why);
+            return (crate::review::Suite { result, output: String::new(), could_not_start: false }, None);
+        };
+        let command = expand(command, self.card, &self.database);
+        let (success, output, could_not_start) = match self.worktrees.run_check(&self.worktree, &command, env) {
+            Ok(o) => (o.success, o.output, false),
+            Err(e) => (false, format!("The command could not be started: {e}"), true),
+        };
+        let text = format!("$ {command}\n{output}\n[{}]\n", if success { "passed" } else { "failed" });
+        let (log, note) = match self.folder.write("review/e2e.log", text.as_bytes()) {
+            Ok(link) => (link, None),
+            Err(e) => (String::new(), Some(format!("The end-to-end suite's log could not be stored: {e}."))),
+        };
+        let status = if success { ResultStatus::Passed } else { ResultStatus::Failed };
+        let result = result(command, status, log, tail(&text, LOG_TAIL_CHARS));
+        (crate::review::Suite { result, output, could_not_start }, note)
     }
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
@@ -423,6 +493,16 @@ impl PreparedProving {
     }
 }
 
+/// What a checks phase switches on.
+struct PhaseAsks {
+    /// Run the project's `[[checks]]` and the plan's Proof.
+    project_checks: bool,
+    /// The scoring job for its written checklist, if it has one.
+    checklist: Option<ChecklistJob>,
+    judges: bool,
+    reviews: bool,
+}
+
 /// What a read-only Proving agent may see of the environment: never the board's GitHub login.
 fn agent_allowed_env(config: &ProjectConfig) -> Vec<String> {
     config.agent.allowed_env.iter().filter(|n| !crate::pr::BOARD_GH_ENV.contains(&n.as_str())).cloned().collect()
@@ -491,9 +571,21 @@ impl Engine {
             .ok_or_else(|| {
                 invalid(format!("card #{card} has no worktree to prove in. Fix: run the build first; teardown happens after review."))
             })?;
+        let phase = found.phase.to_string();
         let config = self.card_config(card, repo)?;
-        let (project_checks, checklist, judges) = self.checklist_job(card, repo, &config, &worktree)?;
-        let judge = judges.then(|| self.judge_job(card, number_of_next_run(&self.state, card), &config, &worktree));
+        let PhaseAsks { project_checks, checklist, judges, reviews } = self.phase_asks(card, repo, &config, &worktree)?;
+        let next_run = number_of_next_run(&self.state, card);
+        let judge = judges.then(|| self.judge_job(card, next_run, &config, &worktree));
+        // A folder without Git has no diff, so a reviewer there could only stop every card.
+        let no_diff = reviews && self.is_card_folder_project(repo);
+        let reviewer = (reviews && !no_diff).then(|| self.review_job(card, next_run, &config, &worktree));
+        let no_review = if no_diff {
+            "This project is not a Git repository, so there is no change to read."
+        } else {
+            "Review is off for this phase."
+        };
+        // Without a reviewer an override passes its run at once, so a later run judges afresh.
+        let kept = if reviewer.is_some() { Kept::of(&self.state, card) } else { Kept::default() };
         let commands = self.approved_phase_commands(card, repo)?;
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
         let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
@@ -513,6 +605,11 @@ impl Engine {
             c.status = Status::Running;
         }
         // Criteria are proved per run: what an earlier run proved is not carried over.
+        // Held from the start: a review that is cut off leaves no run behind to say it failed.
+        if reviewer.is_some() {
+            next.unchecked.insert(card);
+            next.reviews.entry(card).or_default().insert(phase.clone(), false);
+        }
         if next.criteria.remove(&card).is_some_and(|c| !c.is_empty()) {
             self.record(&mut next, card, TimelineKind::CriterionUpdated, format!("Criteria reset for Proving run {number}"));
         }
@@ -522,6 +619,7 @@ impl Engine {
         Ok(PreparedProving {
             card,
             run: number,
+            phase,
             changes: self.state.work_changes.get(&card).copied().unwrap_or(0),
             worktree,
             database: database_name(card),
@@ -536,41 +634,43 @@ impl Engine {
             project_checks,
             checklist,
             judge,
+            reviewer,
+            no_review,
+            kept,
             commands,
         })
     }
 
-    /// What the card's checks phase asks for beyond a pass: whether to run the project's checks
-    /// and the scoring job for its written checklist, if it has one.
-    fn checklist_job(
+    /// What the card's checks phase asks for beyond a pass.
+    fn phase_asks(
         &self,
         card: CardId,
         repo: &str,
         config: &ProjectConfig,
         worktree: &str,
-    ) -> Result<(bool, Option<ChecklistJob>, bool), EngineError> {
+    ) -> Result<PhaseAsks, EngineError> {
         let workflow = self.card_workflow(card, repo)?;
         let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
         let Some(phase) = here.filter(|p| p.step == crate::workflow::StepType::Checks) else {
-            return Ok((true, None, false));
+            return Ok(PhaseAsks { project_checks: true, checklist: None, judges: false, reviews: false });
         };
         // A Card keeps the version it started with, so the switch comes from its pinned Workflow.
-        let judges = self
+        let pinned = self
             .state
             .placements
             .get(&card)
             .and_then(|p| p.pinned.as_ref())
             .and_then(|w| w.phase(phase.name.as_str()))
-            .map(|p| p.judge_criteria)
-            .unwrap_or(phase.judge_criteria);
+            .unwrap_or(phase);
+        let (judges, reviews) = (pinned.judge_criteria, pinned.review);
         let Some(source) = phase.checklist.as_deref() else {
-            return Ok((true, None, judges));
+            return Ok(PhaseAsks { project_checks: true, checklist: None, judges, reviews });
         };
         // A single line may name a file in the project; anything else is the checklist itself.
         let named = if source.trim().lines().count() == 1 { self.ports.repo.read(repo, source.trim())? } else { None };
         let items = crate::checklist::parse_items(named.as_deref().unwrap_or(source));
         if items.is_empty() {
-            return Ok((phase.project_checks, None, judges));
+            return Ok(PhaseAsks { project_checks: phase.project_checks, checklist: None, judges, reviews });
         }
         let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("");
         let body = self.state.github.issues.get(&card).map(|m| m.body.as_str()).unwrap_or("");
@@ -589,17 +689,35 @@ impl Engine {
             gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
             tools: vec![],
         };
-        Ok((phase.project_checks, Some(ChecklistJob { items, request, agent: self.ports.agent.clone() }), judges))
+        let checklist = Some(ChecklistJob { items, request, agent: self.ports.agent.clone() });
+        Ok(PhaseAsks { project_checks: phase.project_checks, checklist, judges, reviews })
     }
 
-    /// The criteria judge's job: a fresh read-only session in the card's worktree that resumes
-    /// nothing. Its prompt is built once Proof has said which criteria it claimed.
-    fn judge_job(&self, card: CardId, run: u32, config: &ProjectConfig, worktree: &str) -> JudgeJob {
-        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.clone()).unwrap_or_default();
-        let body = self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default();
+    /// The reviewer's job: a fresh read-only session in the card's worktree that resumes nothing.
+    /// It is given what was asked and what was changed, never the build session, the plan's
+    /// summary or the builder's report.
+    fn review_job(&self, card: CardId, run: u32, config: &ProjectConfig, worktree: &str) -> ReviewJob {
+        ReviewJob {
+            card,
+            run,
+            title: self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.clone()).unwrap_or_default(),
+            body: self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default(),
+            plan: crate::review::plan_text(self.state.plans.get(&card)),
+            base_branch: config.repo.base_branch.clone(),
+            test_paths: config.proof.behaviour.as_ref().map(|b| b.test_paths.clone()).unwrap_or_default(),
+            request: self.read_only_request(card, config, worktree),
+            agent: self.ports.agent.clone(),
+            worktrees: self.ports.worktrees.clone(),
+            store: self.ports.proof.clone(),
+        }
+    }
+
+    /// The request of a read-only Proving agent: a new session, with what is left of the card's
+    /// cost cap and no prompt yet.
+    fn read_only_request(&self, card: CardId, config: &ProjectConfig, worktree: &str) -> RunRequest {
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
         let spent = self.state.runs.get(&card).map(|r| r.cost_usd + r.side_cost_usd).unwrap_or(0.0);
-        let request = RunRequest {
+        RunRequest {
             card,
             prompt: String::new(),
             cwd: worktree.to_string(),
@@ -610,9 +728,21 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: agent_allowed_env(config),
             env: agent_env(card),
-            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+            gate: crate::gates::GatePolicy {
+                read_only: true,
+                read_within: Some(worktree.to_string()),
+                ..crate::runs::gate_policy(card, config, &gates)
+            },
             tools: vec![],
-        };
+        }
+    }
+
+    /// The criteria judge's job: a fresh read-only session in the card's worktree that resumes
+    /// nothing. Its prompt is built once Proof has said which criteria it claimed.
+    fn judge_job(&self, card: CardId, run: u32, config: &ProjectConfig, worktree: &str) -> JudgeJob {
+        let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.clone()).unwrap_or_default();
+        let body = self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default();
+        let request = self.read_only_request(card, config, worktree);
         JudgeJob {
             card,
             run,
@@ -680,7 +810,12 @@ impl Engine {
         if let Some(note) = &report.judge_note {
             self.record(&mut next, card, TimelineKind::CheckFinished, note.clone());
         }
-        for note in &report.scorer_notes {
+        if let Some(review) = &run.review {
+            for line in crate::review::timeline_lines(review) {
+                self.record(&mut next, card, TimelineKind::CheckFinished, line);
+            }
+        }
+        for note in report.scorer_notes.iter().chain(&report.review_notes) {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note.clone());
         }
         for (kind, cost, turns) in &report.spend {
@@ -825,6 +960,10 @@ impl Engine {
         if run.passed {
             next.orchestrator.restarts.remove(&card);
             next.unchecked.remove(&card);
+            next.clear_review(card, &run.phase);
+        } else if prepared.reviewer.is_some() {
+            // A review that failed or never ran leaves the card unchecked, whatever passed before.
+            next.unchecked.insert(card);
         }
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
             // Where the project file does not let the Orchestrator open the pull request, a pass

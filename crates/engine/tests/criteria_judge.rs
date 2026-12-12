@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use factory_board_engine::workflow::DEFAULT_WORKFLOW;
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
 use factory_board_engine::{
@@ -84,8 +85,17 @@ fn judging(list: &[(u32, Verdict, &str)]) -> ScriptedRun {
     ScriptedRun::judging(list, 0.2)
 }
 
-/// Card 7 built, in Proving, on the shipped software Workflow (which judges), judge not yet run.
+/// The shipped software Workflow without its reviewer, which `tests/reviewer.rs` covers: these
+/// scenarios are about the judge alone.
+fn judge_only(fakes: &Fakes) {
+    if fakes.repo.get("workflow.toml").is_none() {
+        fakes.repo.put("workflow.toml", &DEFAULT_WORKFLOW.replace("review = true\n", ""));
+    }
+}
+
+/// Card 7 built, in Proving, on the shipped software Workflow's judge, judge not yet run.
 fn built(fakes: &Fakes, extra: &str) -> Engine {
+    judge_only(fakes);
     fakes.repo.put("factory.toml", &toml(extra));
     put_card(fakes);
     script(fakes, ScriptedRun::clean("build-session", &["Built it, BUILDER REPORT"], 0.1, 3));
@@ -300,6 +310,7 @@ fn the_judge_is_skipped_when_a_check_failed_or_no_criterion_has_evidence() {
     // Nothing claimed: the plan names no automatic proof for any criterion.
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &toml(""));
+    judge_only(&fakes);
     put_card(&fakes);
     fakes.store.saved.lock().unwrap().plans.get_mut(&7).unwrap().criteria.clear();
     script(&fakes, ScriptedRun::clean("b", &["Built"], 0.1, 1));
@@ -451,6 +462,7 @@ fn wake(engine: &mut Engine) {
 fn delivered_with(verdicts: &[(u32, Verdict, &str)]) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &toml(OPEN_PR));
+    judge_only(&fakes);
     {
         put_card(&fakes);
         let mut state = fakes.store.saved.lock().unwrap();
@@ -489,11 +501,13 @@ fn the_orchestrator_does_not_open_the_pull_request_while_a_criterion_is_unproved
 }
 
 #[test]
-fn the_shipped_workflow_and_its_template_judge_criteria() {
+fn the_shipped_workflow_and_its_template_judge_criteria_and_review() {
     let engine = Engine::new(Fakes::new().ports(100)).unwrap();
     let software = engine.workflow_templates().into_iter().find(|t| t.id == "software").expect("software template");
     let added = engine.add_workflow_from_template("", &software.id).unwrap();
-    assert!(added.text.contains("judge_criteria = true"), "the Template's Proving phase turns the judge on");
+    for text in [added.text.as_str(), DEFAULT_WORKFLOW] {
+        assert!(text.contains("judge_criteria = true\nreview = true"), "Proving turns the judge and the reviewer on");
+    }
 }
 
 #[test]

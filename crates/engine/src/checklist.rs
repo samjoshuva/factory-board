@@ -12,7 +12,6 @@ use std::sync::Arc;
 use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest};
 use crate::{
     BoardState, CardId, ChecklistOverride, ChecklistResult, Engine, EngineError, Event, ItemScore, ResultStatus,
-    TimelineKind,
 };
 
 /// The items of a checklist: one per non-empty line, without bullets, check boxes or numbers.
@@ -145,7 +144,7 @@ pub(crate) fn skipped(items: &[String], why: &str) -> Vec<ChecklistResult> {
 pub(crate) fn failure_text(results: &[ChecklistResult]) -> Option<String> {
     let failed: Vec<String> = results
         .iter()
-        .filter(|r| r.status == ResultStatus::Failed)
+        .filter(|r| r.status == ResultStatus::Failed && r.overridden.is_none())
         .map(|r| format!("item {} \"{}\": {}", r.number, r.item, r.reason))
         .collect();
     (!failed.is_empty()).then(|| format!("Checklist failed on {}", failed.join("; ")))
@@ -189,13 +188,6 @@ impl Engine {
         entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
         let name = entry.item.clone();
 
-        let passed = crate::judge::settle_override(next, card, run);
-        self.record(
-            next,
-            card,
-            TimelineKind::ProofRecorded,
-            format!("You overrode checklist item {item} \"{name}\" of run {run}: {note}"),
-        );
-        Ok(if passed { self.leave_finished_phase(next, card) } else { vec![] })
+        Ok(self.finish_override(next, card, run, format!("You overrode checklist item {item} \"{name}\" of run {run}: {note}")))
     }
 }

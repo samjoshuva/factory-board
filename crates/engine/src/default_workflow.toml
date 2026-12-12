@@ -22,6 +22,7 @@ name = "Proving"
 step = "checks"
 project_checks = true
 judge_criteria = true
+review = true
 on_fail = { back_to = "Building" }
 
 [[workflows.software.phases]]

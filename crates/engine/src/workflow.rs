@@ -78,6 +78,7 @@ pub struct PhaseOverride {
     pub checklist: Option<String>,
     pub project_checks: Option<bool>,
     pub judge_criteria: Option<bool>,
+    pub review: Option<bool>,
     pub pull_request: Option<bool>,
     pub save_to_folder: Option<bool>,
     pub tools: Option<Vec<String>>,
@@ -104,6 +105,7 @@ impl PhaseOverride {
         set(&mut phase.secrets, &self.secrets);
         set(&mut phase.project_checks, &self.project_checks);
         set(&mut phase.judge_criteria, &self.judge_criteria);
+        set(&mut phase.review, &self.review);
         set(&mut phase.pull_request, &self.pull_request);
         set(&mut phase.save_to_folder, &self.save_to_folder);
         set(&mut phase.tools, &self.tools);
@@ -156,6 +158,7 @@ impl WorkflowPhase {
         check("checklist", self.checklist != base.checklist);
         check("project_checks", self.project_checks != base.project_checks);
         check("judge_criteria", self.judge_criteria != base.judge_criteria);
+        check("review", self.review != base.review);
         check("pull_request", self.pull_request != base.pull_request);
         check("save_to_folder", self.save_to_folder != base.save_to_folder);
         check("tools", self.tools != base.tools);
@@ -235,6 +238,10 @@ pub struct WorkflowPhase {
     /// claimed for each acceptance criterion shows it. False when absent.
     #[serde(default)]
     pub judge_criteria: bool,
+    /// Checks: after Checks, Proof and the criteria judge pass, a fresh read-only agent reads the
+    /// diff against what was asked. False when absent.
+    #[serde(default)]
+    pub review: bool,
     /// Deliver: open and merge a pull request.
     #[serde(default)]
     pub pull_request: bool,
@@ -301,6 +308,11 @@ impl Workflow {
 }
 
 impl WorkflowPhase {
+    /// Whether a reviewer reads the work in this phase.
+    pub(crate) fn reviews(&self) -> bool {
+        self.step == StepType::Checks && self.review
+    }
+
     /// An agent phase's goal: `goal`, or the older `prompt` when there is no goal. Blank is none.
     pub fn goal_text(&self) -> Option<&str> {
         self.goal.as_deref().or(self.prompt.as_deref()).map(str::trim).filter(|s| !s.is_empty())
@@ -661,8 +673,8 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no("file must be a name inside the Card's folder, such as statement.pdf. Fix: remove any drive, leading slash or \"..\".");
         }
     }
-    if !checks && (phase.checklist.is_some() || phase.project_checks || phase.judge_criteria) {
-        no("checklist, project_checks and judge_criteria belong to a checks step.");
+    if !checks && (phase.checklist.is_some() || phase.project_checks || phase.judge_criteria || phase.review) {
+        no("checklist, project_checks, judge_criteria and review belong to a checks step.");
     }
     if !checks && !deliver && !phase.commands.is_empty() {
         no("commands belong to a checks or deliver step.");
@@ -782,6 +794,38 @@ impl Workflow {
         } else {
             self.phases.iter().skip(at + 1).any(checks)
         }
+    }
+
+    /// What delivery asks of the reviewing checks phases after an agent's work in the phase at
+    /// `from`: those every route to it goes through, and whether every route goes through one of
+    /// them, though none may be on all. Routes are followed from `from` and from the Inbox, so
+    /// that moving a card past a review does not excuse it.
+    pub(crate) fn reviews_after(&self, from: usize) -> (BTreeSet<String>, bool) {
+        let ways = |paths: Vec<Path>| paths.into_iter().filter(|p| p.kind == PathKind::Next).map(|p| p.to).collect::<Vec<_>>();
+        // Whether any of these starts gets to the end of the Workflow without entering a phase
+        // that `wall` names.
+        let delivers = |start: &[PathTo], wall: &dyn Fn(usize) -> bool| {
+            let (mut seen, mut todo) = (BTreeSet::new(), start.to_vec());
+            while let Some(to) = todo.pop() {
+                match to {
+                    PathTo::Done => return true,
+                    PathTo::Phase(at) if !wall(at) && seen.insert(at) => todo.extend(ways(self.paths_from(at))),
+                    _ => {}
+                }
+            }
+            false
+        };
+        let reviewing: Vec<usize> = (0..self.phases.len()).filter(|i| self.phases[*i].reviews()).collect();
+        let mut required = BTreeSet::new();
+        let mut some = false;
+        for start in [ways(self.paths_from(from)), ways(self.inbox_paths())] {
+            if !delivers(&start, &|_| false) {
+                continue;
+            }
+            required.extend(reviewing.iter().filter(|i| !delivers(&start, &|at| at == **i)).map(|i| self.phases[*i].name.clone()));
+            some |= !delivers(&start, &|at| self.phases[at].reviews());
+        }
+        (required, some)
     }
 
     /// The first checks phase.

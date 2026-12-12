@@ -112,6 +112,10 @@ _Avoid_: Evidence, results
 A fresh read-only agent session that runs after a checks phase's Checks and Proof pass (when the phase sets `judge_criteria`). It reads each acceptance criterion with the evidence Proof claimed for it and answers `shows`, `does_not_show` or `cannot_tell`. It never saw the build and can only withhold "proved".
 _Avoid_: Verifier, grader
 
+**Reviewer**:
+A fresh read-only agent session that audits the diff and tests. It runs when a checks phase sets `review` (the shipped software Workflow does), after that phase's Checks, Proof and Criteria judge pass. It reads the diff against the Card's title, text and approved plan, audits the changed test files and the end-to-end suite result the board got fresh, and answers `pass` or `fail` with findings, each saying where, what was tried and what happened. It only reads: its worktree and what this Proving run stored. It does not run or probe the change (an explore run is not built yet). A pass means nothing found, not proved. It never saw the build, and it cannot approve, merge or deliver. The judge settles criteria; the Reviewer looks for what is wrong. A person may override a failed review with a note; the next Proving run reviews afresh. It is not the Review phase, where a person approves.
+_Avoid_: Verifier, grader, auditor, second judge
+
 **Board browser**:
 The headless Chrome for Testing the board downloads once into its own data folder and uses to take UI proof screenshots when a recipe names `serve` and `ready_url` instead of a `capture` command. It opens only localhost pages. Settings shows whether it is installed.
 _Avoid_: Playwright, capture script

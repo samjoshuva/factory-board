@@ -113,6 +113,11 @@ pub struct GatePolicy {
     /// The proof files this run may read: its own evidence for the claimed criteria.
     #[serde(default)]
     pub proof_readable: Vec<String>,
+    /// When set, the read tools may open and search only this folder, besides the files in
+    /// `proof_readable`. A Proving agent reads its worktree and its evidence: nothing that holds
+    /// another session, such as the transcripts and memory under the agent's home.
+    #[serde(default)]
+    pub read_within: Option<String>,
 }
 
 /// The guard's answer.
@@ -197,6 +202,12 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
 
     if let Some(root) = policy.proof_root.as_deref().filter(|r| !r.is_empty()) {
         if let Some(denied) = proof_folder_denial(policy, root, tool, &input) {
+            return denied;
+        }
+    }
+
+    if let Some(root) = policy.read_within.as_deref().filter(|r| !r.is_empty()) {
+        if let Some(denied) = outside_folder_denial(policy, root, tool, &input) {
             return denied;
         }
     }
@@ -338,6 +349,45 @@ fn proof_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &serd
                 action: format!("{tool} {value}"),
                 reason: "the proof folder holds more than this run may see: open only the evidence files named in the request".into(),
             });
+        }
+    }
+    None
+}
+
+/// A run that holds `read_within` may open or search only inside it, or open a file in
+/// `proof_readable`. A link that leads out of the folder is outside it.
+fn outside_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &serde_json::Value) -> Option<Verdict> {
+    if !matches!(tool, "Read" | "Glob" | "Grep" | "LS" | "NotebookRead") {
+        return None;
+    }
+    let roots = path_forms(root, None);
+    let readable: Vec<String> = policy.proof_readable.iter().flat_map(|p| path_forms(p, None)).collect();
+    let get = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let deny = |value: &str| {
+        Some(Verdict::Deny {
+            gate: None,
+            action: format!("{tool} {value}"),
+            reason: "this run reads only its worktree and the files named in the request".into(),
+        })
+    };
+    let mut targets = vec![get("file_path"), get("notebook_path"), get("path")];
+    // Only a Glob's pattern is a path: a Grep's is text to look for.
+    if tool == "Glob" {
+        let pattern = get("pattern");
+        // What a wildcard or a brace hides cannot be checked, so these are not taken at all.
+        if pattern.contains("..") || pattern.contains("{/") || pattern.contains(",/") || pattern.starts_with(['~', '$']) {
+            return deny(&pattern);
+        }
+        if pattern.starts_with('/') {
+            targets.push(glob_base(&pattern).to_string());
+        }
+    }
+    for value in targets.iter().filter(|v| !v.is_empty()) {
+        let forms = path_forms(value, Some(root));
+        let inside = forms.iter().all(|f| roots.iter().any(|r| path_within(f, r)));
+        let named = matches!(tool, "Read" | "NotebookRead") && forms.iter().any(|f| readable.contains(f));
+        if value.starts_with(['~', '$']) || !(inside || named) {
+            return deny(value);
         }
     }
     None

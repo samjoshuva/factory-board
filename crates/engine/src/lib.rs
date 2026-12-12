@@ -32,6 +32,7 @@ mod proof_ui;
 mod proving;
 pub mod checklist;
 pub mod judge;
+pub mod review;
 mod recovery;
 mod repos;
 pub mod schedule;
@@ -83,6 +84,6 @@ pub use types::{
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, RunSummary, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, FailureClass, ResultStatus, FailRoute, PhaseChange, PhaseEdit, ShapeChange, ShapeEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
+    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseChange, PhaseEdit, ShapeChange, ShapeEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };

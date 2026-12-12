@@ -111,16 +111,27 @@ impl Engine {
     }
 
     /// Why the card's work may not go towards delivery: the Workflow has a checks phase and they
-    /// have not passed since an agent last worked on it. A test Card delivers nothing, so there
+    /// have not passed since an agent last worked on it, or a reviewing phase on its way has not
+    /// cleared it since then. A test Card delivers nothing, so there
     /// is nothing to protect.
     pub(crate) fn not_checked_refusal(&self, state: &BoardState, card: &Card) -> Option<String> {
-        if !state.unchecked.contains(&card.id) || state.test_cards.contains_key(&card.id) {
+        if state.test_cards.contains_key(&card.id) {
             return None;
         }
-        let checks = state.flow_of(card)?.checks_phase()?;
+        if state.unchecked.contains(&card.id) {
+            let checks = state.flow_of(card)?.checks_phase()?;
+            return Some(format!(
+                "The checks have not passed since an agent last worked on this card. Fix: move it to {} and let the checks pass first.",
+                checks.name
+            ));
+        }
+        let owed = state.owed_reviews(card);
+        if owed.is_empty() {
+            return None;
+        }
+        let phase = owed.join(" or ");
         Some(format!(
-            "The checks have not passed since an agent last worked on this card. Fix: move it to {} and let the checks pass first.",
-            checks.name
+            "The checks in {phase}, with their review, have not passed since an agent last worked on this card. Fix: move it to {phase} and let them pass first."
         ))
     }
 

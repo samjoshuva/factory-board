@@ -1,7 +1,7 @@
 import { ImageViewer } from "@/components/ImageViewer";
 import { Markdown } from "@/components/Markdown";
-import { useEffect, useState } from "react";
-import { CheckCircle2, CircleSlash, HelpCircle, XCircle } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { CheckCircle2, CircleSlash, HelpCircle, SearchCheck, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SendAnywayConfirm } from "@/components/Decisions";
@@ -9,7 +9,7 @@ import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
-import { engine, type CardPage, type CheckResult, type ChecklistResult, type CriterionJudgement, type FailureClass, type ResultStatus, type CriterionVerdict } from "@/lib/engine";
+import { engine, type CardPage, type CheckResult, type ChecklistResult, type CriterionJudgement, type ChecklistOverride, type FailureClass, type ResultStatus, type CriterionVerdict, type Review } from "@/lib/engine";
 
 const TONE: Record<ResultStatus, string> = {
   passed: "bg-status-success-muted text-status-success-fg",
@@ -111,38 +111,52 @@ function CheckRow({ card, run, c }: { card: number; run: number; c: CheckResult 
   );
 }
 
-/** One checklist item: the scorer's verdict and reason, and a person's override with a note. */
-function ChecklistRow({ card, run, c }: { card: number; run: number; c: ChecklistResult }) {
-  const actions = useActions();
+/** One judged thing on a run: what was found, and a person's override with a note. */
+function Overridable({
+  heading,
+  children,
+  overridden,
+  canOverride,
+  placeholder,
+  noteLabel,
+  onOverride,
+}: {
+  heading: ReactNode;
+  children: ReactNode;
+  overridden?: ChecklistOverride | null;
+  canOverride: boolean;
+  placeholder: string;
+  noteLabel: string;
+  onOverride: (note: string) => Promise<boolean>;
+}) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
-    const ok = await actions.overrideChecklist(card, run, c.number, note);
+    const ok = await onOverride(note);
     setBusy(false);
     if (ok) setOpen(false);
   };
   return (
     <li className="flex flex-col gap-1 py-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <ResultBadge status={c.status} />
-        <span className="font-medium">{c.item}</span>
-        {c.status === "failed" && !c.overridden && !open && (
+        {heading}
+        {canOverride && !open && (
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             Override
           </Button>
         )}
       </div>
-      <Markdown text={c.reason} className="text-muted-foreground" />
-      {c.overridden && (
+      {children}
+      {overridden && (
         <p className="rounded-md bg-muted p-2 text-xs">
-          <span className="font-mono uppercase tracking-wider text-muted-foreground">Overridden by you</span> {c.overridden.note}
+          <span className="font-mono uppercase tracking-wider text-muted-foreground">Overridden by you</span> {overridden.note}
         </p>
       )}
-      {open && (
+      {open && canOverride && (
         <div className="flex flex-col gap-2">
-          <Textarea rows={2} placeholder="Why this item is fine as it is" value={note} onChange={(e) => setNote(e.target.value)} aria-label={`Note for overriding item ${c.number}`} />
+          <Textarea rows={2} placeholder={placeholder} value={note} onChange={(e) => setNote(e.target.value)} aria-label={noteLabel} />
           <div className="flex gap-2">
             <Button size="sm" disabled={busy || note.trim() === ""} onClick={() => void save()}>
               Override with note
@@ -154,6 +168,28 @@ function ChecklistRow({ card, run, c }: { card: number; run: number; c: Checklis
         </div>
       )}
     </li>
+  );
+}
+
+/** One checklist item: the scorer's verdict and reason. */
+function ChecklistRow({ card, run, c }: { card: number; run: number; c: ChecklistResult }) {
+  const actions = useActions();
+  return (
+    <Overridable
+      heading={
+        <>
+          <ResultBadge status={c.status} />
+          <span className="font-medium">{c.item}</span>
+        </>
+      }
+      overridden={c.overridden}
+      canOverride={c.status === "failed" && !c.overridden}
+      placeholder="Why this item is fine as it is"
+      noteLabel={`Note for overriding item ${c.number}`}
+      onOverride={(note) => actions.overrideChecklist(card, run, c.number, note)}
+    >
+      <Markdown text={c.reason} className="text-muted-foreground" />
+    </Overridable>
   );
 }
 
@@ -176,48 +212,84 @@ export function VerdictBadge({ verdict }: { verdict: CriterionVerdict }) {
 /** One criterion beside the criteria judge's verdict and reason; a rejection can be overridden with a note. */
 function JudgementRow({ card, run, j, text }: { card: number; run: number; j: CriterionJudgement; text: string }) {
   const actions = useActions();
-  const [open, setOpen] = useState(false);
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    setBusy(true);
-    const ok = await actions.overrideCriterion(card, run, j.number, note);
-    setBusy(false);
-    if (ok) setOpen(false);
-  };
   return (
-    <li className="flex flex-col gap-1 py-2 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <VerdictBadge verdict={j.verdict} />
-        <span className="font-medium">
-          {j.number}. {text}
-        </span>
-        {j.verdict === "does_not_show" && !j.overridden && !open && (
-          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-            Override
-          </Button>
-        )}
-      </div>
+    <Overridable
+      heading={
+        <>
+          <VerdictBadge verdict={j.verdict} />
+          <span className="font-medium">
+            {j.number}. {text}
+          </span>
+        </>
+      }
+      overridden={j.overridden}
+      canOverride={j.verdict === "does_not_show" && !j.overridden}
+      placeholder="Why this criterion is met as it is"
+      noteLabel={`Note for overriding criterion ${j.number}`}
+      onOverride={(note) => actions.overrideCriterion(card, run, j.number, note)}
+    >
       <Markdown text={j.reason} className="text-muted-foreground" />
-      {j.overridden && (
-        <p className="rounded-md bg-muted p-2 text-xs">
-          <span className="font-mono uppercase tracking-wider text-muted-foreground">Overridden by you</span> {j.overridden.note}
-        </p>
+    </Overridable>
+  );
+}
+
+/** A pass is "nothing found", never "proved"; an overridden failure says so. */
+function ReviewBadge({ review }: { review: Review }) {
+  const { label, tone, icon: Icon } = review.overridden
+    ? { label: "Overridden", tone: "bg-muted text-muted-foreground", icon: CircleSlash }
+    : {
+        off: { label: "Off", tone: "bg-muted text-muted-foreground", icon: CircleSlash },
+        skipped: { label: "Skipped", tone: "bg-muted text-muted-foreground", icon: CircleSlash },
+        passed: { label: "Nothing found", tone: "bg-muted text-foreground", icon: SearchCheck },
+        failed: { label: "Problems found", tone: "bg-status-danger-muted text-status-danger-fg", icon: XCircle },
+        no_verdict: { label: "No verdict", tone: "bg-status-warning-muted text-status-warning-fg", icon: HelpCircle },
+      }[review.status];
+  return (
+    <Badge variant="outline" className={cn("gap-1 border-transparent", tone)}>
+      <Icon className="size-3" aria-hidden />
+      {label}
+    </Badge>
+  );
+}
+
+/** The reviewer's part of a run. The engine says whether a failed review can be overridden. */
+function ReviewerRow({ card, run, review }: { card: number; run: number; review: Review }) {
+  const actions = useActions();
+  // The reason for a plain pass or failure only repeats the badge.
+  const explains = review.status === "skipped" || review.status === "no_verdict" || review.no_answer;
+  return (
+    <Overridable
+      heading={
+        <>
+          <ReviewBadge review={review} />
+          <span className="font-medium">Reviewer</span>
+        </>
+      }
+      overridden={review.overridden}
+      canOverride={!!review.can_override}
+      placeholder="Why the change is fine despite these findings"
+      noteLabel={`Note for overriding the review of run ${run}`}
+      onOverride={(note) => actions.overrideReview(card, run, note)}
+    >
+      {review.status === "passed" && <p className="text-muted-foreground">The reviewer found nothing wrong. That is not proof the change works.</p>}
+      {explains && <Markdown text={review.reason} className="text-muted-foreground" />}
+      {review.findings.length > 0 && (
+        <ol aria-label="Findings" className="flex flex-col gap-2">
+          {review.findings.map((f, n) => (
+            <li key={n} className="flex flex-col gap-1 rounded-md border p-2">
+              <code className="break-words font-mono text-xs">{f.where}</code>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                <dt className="font-mono text-xs uppercase leading-5 tracking-wider text-muted-foreground">Tried</dt>
+                <dd className="break-words">{f.tried}</dd>
+                <dt className="font-mono text-xs uppercase leading-5 tracking-wider text-muted-foreground">Happened</dt>
+                <dd className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{f.happened}</dd>
+              </dl>
+            </li>
+          ))}
+        </ol>
       )}
-      {open && (
-        <div className="flex flex-col gap-2">
-          <Textarea rows={2} placeholder="Why this criterion is met as it is" value={note} onChange={(e) => setNote(e.target.value)} aria-label={`Note for overriding criterion ${j.number}`} />
-          <div className="flex gap-2">
-            <Button size="sm" disabled={busy || note.trim() === ""} onClick={() => void save()}>
-              Override with note
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      )}
-    </li>
+      {review.override_in && <p className="text-xs text-muted-foreground">To override, move the card to {review.override_in}.</p>}
+    </Overridable>
   );
 }
 
@@ -291,12 +363,13 @@ export function ProvingPanel({ page }: { page: CardPage }) {
               </span>
             </summary>
             {r.explanation && (
-              <p className={cn("mt-1 text-sm", r.failure === "environment" ? "text-status-warning-fg" : "text-status-danger-fg")}>{r.explanation}</p>
+              <p className={cn("mt-1 whitespace-pre-line text-sm", r.failure === "environment" ? "text-status-warning-fg" : "text-status-danger-fg")}>{r.explanation}</p>
             )}
             <ul className="divide-y">
               {r.checks.map((c) => (
                 <CheckRow key={c.name} card={card.id} run={r.number} c={c} />
               ))}
+              {r.review?.e2e && <CheckRow key="review-e2e" card={card.id} run={r.number} c={r.review.e2e} />}
             </ul>
             {r.checklist.length > 0 && (
               <ul className="mt-2 divide-y border-t" aria-label="Checklist">
@@ -310,6 +383,11 @@ export function ProvingPanel({ page }: { page: CardPage }) {
                 {r.verdicts.map((j) => (
                   <JudgementRow key={j.number} card={card.id} run={r.number} j={j} text={criteria.find((c) => c.number === j.number)?.text ?? ""} />
                 ))}
+              </ul>
+            )}
+            {r.review && r.review.status !== "off" && (
+              <ul className="mt-2 border-t" aria-label="Reviewer">
+                <ReviewerRow card={card.id} run={r.number} review={r.review} />
               </ul>
             )}
             {r.proofs.length > 0 && (
