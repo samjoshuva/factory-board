@@ -342,3 +342,43 @@ fn waiting_is_counted_from_the_last_change_not_from_when_the_card_was_made() {
     latest.dispatch(Command::AddComment { card: id, text: "Soon".into() }).unwrap();
     assert_eq!(latest.card_page(id).unwrap().since, 500_000);
 }
+
+#[test]
+fn moving_a_card_to_done_closes_its_issue_and_moving_it_back_reopens_it() {
+    use factory_board_engine::{Mover, Phase};
+    let (fakes, mut engine) = connected();
+    let id = fakes.github.file_issue("A", "", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+    let move_to = |e: &mut Engine, to: Phase| e.dispatch(Command::MoveCard { card: id, to, by: Mover::Founder }).unwrap();
+    let phase = |e: &Engine| e.state().cards.iter().find(|c| c.id == id).unwrap().phase.clone();
+
+    move_to(&mut engine, Phase::done());
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(fakes.github.issue(id).state, IssueState::Closed);
+    assert_eq!(phase(&engine), Phase::done());
+
+    move_to(&mut engine, Phase::inbox());
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(fakes.github.issue(id).state, IssueState::Open);
+    assert_eq!(phase(&engine), Phase::inbox());
+
+    // Moved there and back before a pull: nothing is left saying the opposite.
+    move_to(&mut engine, Phase::done());
+    move_to(&mut engine, Phase::inbox());
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(fakes.github.issue(id).state, IssueState::Open);
+    assert_eq!(phase(&engine), Phase::inbox());
+    assert!(engine.state().github.outbox.is_empty());
+}
+
+#[test]
+fn a_label_removed_on_github_leaves_the_card() {
+    let (fakes, mut engine) = connected();
+    let n = fakes.github.file_issue("Task", "", &["inbox", "bug"]);
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(engine.state().github.issues[&n].labels, vec!["bug".to_string()]);
+
+    fakes.github.edit(n, |i| i.labels.retain(|l| l != "bug"));
+    engine.dispatch(Command::Sync).unwrap();
+    assert!(engine.state().github.issues[&n].labels.is_empty());
+}

@@ -362,7 +362,7 @@ pub fn parse(text: &str) -> Result<ProjectConfig, Vec<ConfigProblem>> {
             problems.push(problem(
                 line,
                 format!(
-                    "{}{at}. Fix: check the spelling and type of this entry against the example in the dpaperwork Factory repo's own factory.toml.",
+                    "{}{at}. Fix: check the spelling and type of this entry against the example in the Factory repo's own factory.toml.",
                     e.message().trim_end_matches('.')
                 ),
             ));

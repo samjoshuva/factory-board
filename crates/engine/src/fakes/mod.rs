@@ -1045,6 +1045,9 @@ impl GitHub for FakeGitHub {
         let r = self.inner.lock().unwrap();
         Ok(r.pr_comments.iter().filter(|(n, _)| *n == number).map(|(_, c)| c.clone()).collect())
     }
+    fn reopen_issue(&self, issue: CardId) -> Result<(), EngineError> {
+        self.write(issue, format!("reopen_issue #{issue}"), |i| i.state = IssueState::Open)
+    }
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
         if self.inner.lock().unwrap().fail_close {
             return Err(EngineError::GitHub("GitHub did not answer".into()));

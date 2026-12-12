@@ -2,7 +2,7 @@
 name = "factory-board"
 version.workspace = true
 edition.workspace = true
-description = "Factory Board desktop shell: a thin Tauri client over factory-board-engine."
+description = "Factory desktop shell: a thin Tauri client over factory-board-engine."
 
 [lib]
 name = "factory_board_lib"

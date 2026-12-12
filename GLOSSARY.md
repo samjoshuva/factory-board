@@ -1,4 +1,4 @@
-# dpaperwork Factory
+# Factory
 
 A desktop board where a founder captures work, approves a plan, and lets agents build, prove and ship it in isolated worktrees. This glossary fixes the words the board uses.
 

@@ -34,7 +34,7 @@ impl Reader {
         patience: Duration,
         read: impl FnOnce() -> Result<Option<StoredToken>, EngineError> + Send + 'static,
     ) -> Result<Option<StoredToken>, EngineError> {
-        let waiting = || EngineError::Store("the macOS Keychain has not answered; allow dpaperwork Factory in its dialog".into());
+        let waiting = || EngineError::Store("the macOS Keychain has not answered; allow Factory in its dialog".into());
         let (lock, done) = &*self.0;
         let mut cache = lock.lock().unwrap();
         if let Some(known) = &cache.token {

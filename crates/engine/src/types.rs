@@ -957,8 +957,10 @@ pub enum Write {
     AddSubIssue { parent: CardId, child: CardId },
     /// Make `blocker` block `issue` (sent with the blocker's database id).
     AddBlockedBy { issue: CardId, blocker: CardId },
-    /// Close an issue (a merge shipped it and GitHub could not be reached just then).
+    /// Close an issue (its card reached Done on the board).
     CloseIssue { issue: CardId },
+    /// Reopen an issue (its card left Done on the board).
+    ReopenIssue { issue: CardId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
