@@ -47,7 +47,7 @@ pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, PreparedWork, Question, StatusKind, Wake, Work, WorkReport, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
-pub use templates::{TemplateAdded, TemplateSummary};
+pub use templates::{ShippedSkill, TemplateAdded, TemplateSkillsAdded, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,

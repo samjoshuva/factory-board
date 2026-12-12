@@ -251,6 +251,7 @@ impl Engine {
                 id: t.id.into(),
                 name: t.name.into(),
                 summary: t.summary.into(),
+                skills: t.skills.iter().map(|s| s.name.to_string()).collect(),
                 phases: self.workflow_outline_of(t.text).workflows.into_iter().next().map(|w| w.phases).unwrap_or_default(),
             })
             .collect()
@@ -804,6 +805,7 @@ impl Engine {
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
+            Command::AddTemplateSkills { repo, template } => self.add_template_skills(&repo, &template),
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {

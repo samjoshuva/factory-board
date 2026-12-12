@@ -169,6 +169,7 @@ export function PhaseEditor({ text, onChange, folder }: { text: string; onChange
       )}
       <TemplatePicker
         text={text}
+        folder={folder}
         onAdded={(added) => {
           onChange(added.text);
           setPicked(added.workflow);

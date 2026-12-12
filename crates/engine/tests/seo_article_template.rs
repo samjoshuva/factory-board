@@ -25,6 +25,7 @@ fn board() -> (Fakes, Engine) {
     });
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
+    engine.dispatch(Command::AddTemplateSkills { repo: NOTES.into(), template: "seo-article".into() }).unwrap();
     assert_eq!(engine.workflow_problem(NOTES), None);
     engine.dispatch(Command::Tick { repo: NOTES.into() }).unwrap();
     (fakes, engine)

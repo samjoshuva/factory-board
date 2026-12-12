@@ -374,6 +374,29 @@ impl Engine {
         Ok(vec![Event::SkillSaved { repo: repo.to_string(), name: name.to_string() }])
     }
 
+    /// Write a Template's skills into the Project. A name the Project already has is kept as it
+    /// is and reported; nothing existing is overwritten or merged.
+    pub(crate) fn add_template_skills(&self, repo: &str, template: &str) -> Result<Vec<Event>, EngineError> {
+        let t = crate::templates::ALL
+            .iter()
+            .find(|t| t.id == template)
+            .ok_or_else(|| EngineError::Invalid(format!("there is no template \"{template}\".")))?;
+        let (mut added, mut clashes) = (vec![], vec![]);
+        for skill in t.skills {
+            if self.ports.repo.exists(repo, &format!("{SKILLS_DIR}/{}", skill.name))? {
+                clashes.push(skill.name.to_string());
+                continue;
+            }
+            for (file, text) in skill.files {
+                self.ports.repo.write(repo, &format!("{SKILLS_DIR}/{}/{file}", skill.name), text)?;
+            }
+            added.push(skill.name.to_string());
+        }
+        let mut events: Vec<Event> = added.iter().map(|name| Event::SkillSaved { repo: repo.to_string(), name: name.clone() }).collect();
+        events.push(Event::TemplateSkillsAdded { repo: repo.to_string(), template: template.to_string(), added, clashes });
+        Ok(events)
+    }
+
     pub(crate) fn delete_skill(&self, repo: &str, name: &str, even_if_used: bool) -> Result<Vec<Event>, EngineError> {
         if !valid_name(name) {
             return Err(bad_name(name));

@@ -1306,6 +1306,10 @@ pub enum Command {
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
     /// invalid name, empty content and credential-like content (the message never repeats it).
     SaveSkill { repo: String, name: String, text: String, previous: Option<String> },
+    /// Write a Template's skills into the project's `.claude/skills`. A skill the project already
+    /// has under the same name is left exactly as it is and reported. This is the founder adding a
+    /// Template, so it needs no approval. Event `TemplateSkillsAdded`.
+    AddTemplateSkills { repo: String, template: String },
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
@@ -1417,6 +1421,8 @@ pub enum Event {
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
     SkillDeleted { repo: String, name: String },
+    /// A Template's skills were written; `clashes` are the names the project already had and kept.
+    TemplateSkillsAdded { repo: String, template: String, added: Vec<String>, clashes: Vec<String> },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1524,6 +1530,7 @@ impl Command {
             | Command::ImportWorkflow { repo, .. }
             | Command::SaveSkill { repo, .. }
             | Command::DeleteSkill { repo, .. }
+            | Command::AddTemplateSkills { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }
