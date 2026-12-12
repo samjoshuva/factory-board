@@ -115,6 +115,18 @@ fn renaming_a_phase_keeps_the_phases_that_go_back_to_it_pointing_at_it() {
 }
 
 #[test]
+fn renaming_a_phase_keeps_the_paths_that_lead_to_it() {
+    let e = engine(&Fakes::new());
+    let text = FILE
+        .replace("skill = \"build\"\n", "skill = \"build\"\npaths = [\n  { to = \"Proving\", when = \"there is code\" },\n  { to = \"Review\" },\n]\n")
+        .replace("name = \"Review\"\nstep = \"approval\"\n", "name = \"Review\"\nstep = \"approval\"\nchanges = \"Building\"\n");
+    let out = edit(&e, &text, 2, PhaseChange::Name("Testing".into())).unwrap();
+    assert!(out.contains("{ to = \"Testing\", when = \"there is code\" }"), "{out}");
+    let out = edit(&e, &out, 1, PhaseChange::Name("Making".into())).unwrap();
+    assert!(out.contains("changes = \"Making\""), "{out}");
+}
+
+#[test]
 fn return_phase_and_retry_limit_change_and_can_be_cleared() {
     let e = engine(&Fakes::new());
     let t = edit(&e, FILE, 2, PhaseChange::Retries(Some(5))).unwrap();

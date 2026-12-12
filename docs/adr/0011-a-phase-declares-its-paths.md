@@ -1,0 +1,37 @@
+# A phase declares its paths
+
+Status: accepted. Replaces the part of ADR 0008 that says a Workflow is one line of phases with no conditional branches. The rest of ADR 0008 stands.
+
+Real work does not walk every phase in turn: a typo needs no plan, a risky change needs a security pass others do not. A phase may therefore list where a Card can go next, in order, each with an optional condition in plain words. Only the last of several may have no condition. A phase with no list leads to the next one, so a file without paths means what it did before. An approval declares where approved and changes requested lead. A checks phase's destinations apply after a pass; its failure route and retry limit are as before.
+
+```toml
+[[workflows.software.phases]]
+name = "Building"
+step = "agent"
+paths = [
+  { to = "Docs", when = "the change alters what a user reads" },
+  { to = "Proving" },
+]
+
+[[workflows.software.phases]]
+name = "Review"
+step = "approval"
+approved = "Done"
+changes = "Building"
+```
+
+ADR 0008 rejected branches because a shared file stops being something a person can read and trust. Trust now rests on rules the board checks when it reads the file, when it reads an Override of a base, and before it follows the version a Card is pinned to:
+
+- No route reaches delivery without an approval after the last agent phase on it.
+- When the Workflow has a checks phase and declares any path, no route reaches delivery without the checks passing after the last agent phase on it.
+- Every phase is reachable and has some way to Done, and every destination exists.
+
+The founder is held to the second rule too: a Card an agent has worked on since the checks last passed cannot be moved into the approval that leads to delivery. A person's override that passes a Proving run counts as the checks passing.
+
+A Workflow that declares no path may still put an agent phase after its checks, as it could before; that work goes to the person who approves. Applying the checks rule to it would have refused files that run today.
+
+In a Workflow that declares paths, going back means going to a phase the Card has already been in, not to one written earlier. Columns stay in file order.
+
+Conditions are prose. The engine does not evaluate them; choosing among destinations is for whoever moves the Card. Until the Orchestrator chooses, the board's own advance takes the first destination listed.
+
+Considered: conditions as expressions (the board could evaluate them, but a team would have to learn a language and the work they describe is judged, not computed); a separate list of edges beside the phases (harder to read than the destinations written on the phase they leave).

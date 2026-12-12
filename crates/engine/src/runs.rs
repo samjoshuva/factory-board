@@ -668,6 +668,9 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = status;
         }
+        if let Some(phase) = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.to_string()) {
+            next.note_agent_work(card, &phase);
+        }
         let record: &mut RunRecord = next.runs.entry(card).or_default();
         let (cost_before, turns_before) = (record.cost_usd, record.turns);
         record.state = state;

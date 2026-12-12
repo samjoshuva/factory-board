@@ -82,7 +82,7 @@ fn paths_are_derived_from_the_phases_of_todays_file() {
     assert_eq!(names, ["Planning", "Building", "Proving", "Review", "Merge"]);
 
     let at = |name: &str| flow.index_of(name).unwrap();
-    let path = |kind, to| factory_board_engine::workflow::Path { kind, to };
+    let path = |kind, to| factory_board_engine::workflow::Path { kind, to, when: None };
 
     assert_eq!(flow.paths_from(at("Planning")), vec![path(PathKind::Next, PathTo::Phase(1))]);
     assert_eq!(flow.paths_from(at("Building")), vec![path(PathKind::Next, PathTo::Phase(2))]);

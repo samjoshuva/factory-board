@@ -77,6 +77,9 @@ pub struct PhaseOverride {
     pub proof: Option<Vec<String>>,
     pub wait: Option<bool>,
     pub on_fail: Option<OnFail>,
+    pub paths: Option<Vec<PhasePath>>,
+    pub approved: Option<String>,
+    pub changes: Option<String>,
 }
 
 impl PhaseOverride {
@@ -96,6 +99,7 @@ impl PhaseOverride {
         set(&mut phase.save_to_folder, &self.save_to_folder);
         set(&mut phase.tools, &self.tools);
         set(&mut phase.proof, &self.proof);
+        set(&mut phase.paths, &self.paths);
         for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.goal, &self.goal), (&mut phase.done_when, &self.done_when), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
             if from.is_some() {
                 *to = from.clone();
@@ -106,6 +110,12 @@ impl PhaseOverride {
         }
         if self.on_fail.is_some() {
             phase.on_fail = self.on_fail.clone();
+        }
+        if self.approved.is_some() {
+            phase.approved = self.approved.clone();
+        }
+        if self.changes.is_some() {
+            phase.changes = self.changes.clone();
         }
     }
 }
@@ -137,6 +147,9 @@ impl WorkflowPhase {
         check("proof", self.proof != base.proof);
         check("wait", self.wait != base.wait);
         check("on_fail", self.on_fail != base.on_fail);
+        check("paths", self.paths != base.paths);
+        check("approved", self.approved != base.approved);
+        check("changes", self.changes != base.changes);
         out
     }
 }
@@ -220,6 +233,29 @@ pub struct WorkflowPhase {
     /// Whether a person must say so before the card leaves. Approval and deliver always do.
     pub wait: Option<bool>,
     pub on_fail: Option<OnFail>,
+    /// Agent, checks, task or wait: where a card may go next, in order, each with an optional
+    /// condition in plain words. Only the last may have none. Absent: the next phase. A checks
+    /// phase's destinations apply after a pass; `on_fail` is still its way back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PhasePath>,
+    /// Approval: the phase (or `Done`) a card goes to when approved. Absent: the next phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved: Option<String>,
+    /// Approval: the phase a card goes to when changes are requested. Absent: the nearest agent
+    /// phase before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<String>,
+}
+
+/// One destination in a phase's `paths`, as written in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhasePath {
+    /// A phase of the Workflow, or `Done`.
+    pub to: String,
+    /// When this destination is the one, in plain words. Absent: always (so only the last may).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
 }
 
 impl Workflow {
@@ -398,8 +434,99 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
                 out.push(format!("workflow \"{name}\" has two phases called \"{}\".", phase.name));
             }
         }
+        path_problems(name, workflow, &mut out);
     }
     out
+}
+
+/// What is wrong with the paths in a Workflow: a destination that does not exist, a condition
+/// out of place, a phase nothing leads to, phases with no way to Done.
+fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
+    for phase in &workflow.phases {
+        let at = format!("workflow \"{name}\", phase \"{}\"", phase.name);
+        let mut no = |what: String| out.push(format!("{at}: {what}"));
+        let approval = phase.step == StepType::Approval;
+        if !phase.paths.is_empty() && approval {
+            no("an approval declares approved and changes, not paths. Fix: use approved = \"...\" and changes = \"...\".".into());
+        }
+        if !phase.paths.is_empty() && phase.step == StepType::Deliver {
+            no("a delivery has no paths: the card is done once it is delivered.".into());
+        }
+        if (phase.approved.is_some() || phase.changes.is_some()) && !approval {
+            no("approved and changes belong to an approval step.".into());
+        }
+        let exists = |to: &str| to == "Done" || workflow.index_of(to).is_some();
+        let named = phase.paths.iter().map(|p| p.to.as_str()).chain(phase.approved.as_deref()).chain(phase.changes.as_deref());
+        for to in named {
+            if !exists(to) {
+                no(format!("the destination \"{to}\" is not a phase of this workflow. Fix: name one of its phases, or Done."));
+            }
+            if to == phase.name {
+                no("a path leads back to the phase itself. Fix: name another phase.".into());
+            }
+        }
+        for (i, declared) in phase.paths.iter().enumerate() {
+            if declared.when.as_deref().is_some_and(|w| w.trim().is_empty()) {
+                no(format!("the condition on the path to \"{}\" is empty. Fix: say in words when it applies, or leave it out.", declared.to));
+            }
+            if declared.when.as_deref().is_some_and(text_holds_secret) {
+                no("a condition looks like it holds a password or key. Fix: keep credentials out of this file.".into());
+            }
+            if declared.when.is_none() && i + 1 < phase.paths.len() {
+                no(format!("only the last destination may have no condition, but the path to \"{}\" comes before others. Fix: add when = \"...\" to it, or move it last.", declared.to));
+            }
+            if phase.paths[..i].iter().any(|p| p.to == declared.to) {
+                no(format!("the destination \"{}\" is listed twice.", declared.to));
+            }
+        }
+    }
+    if workflow.phases.is_empty() {
+        return;
+    }
+    let count = workflow.phases.len();
+    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| workflow.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
+    let mut seen = vec![false; count];
+    let mut todo = vec![0];
+    while let Some(i) = todo.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        todo.extend(edges[i].iter().filter_map(|to| if let PathTo::Phase(j) = to { Some(*j) } else { None }));
+    }
+    // Phases after a delivery are already refused for being there.
+    let line = workflow.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
+    for (i, phase) in workflow.phases.iter().enumerate().take(line) {
+        if !seen[i] {
+            out.push(format!(
+                "workflow \"{name}\", phase \"{}\": nothing leads to it. Fix: add it to another phase's paths, or remove it.",
+                phase.name
+            ));
+        }
+    }
+    let mut done = vec![false; count];
+    loop {
+        let before = done.iter().filter(|d| **d).count();
+        for i in 0..count {
+            done[i] = done[i] || edges[i].iter().any(|to| match to {
+                PathTo::Done => true,
+                PathTo::Phase(j) => done[*j],
+            });
+        }
+        if done.iter().filter(|d| **d).count() == before {
+            break;
+        }
+    }
+    let stuck: Vec<String> = (0..line)
+        .filter(|i| !done[*i])
+        .map(|i| format!("\"{}\"", workflow.phases[i].name))
+        .collect();
+    if !stuck.is_empty() {
+        out.push(format!(
+            "workflow \"{name}\": {} {} no way to Done. Fix: give one of them a path that leads on.",
+            stuck.join(", "),
+            if stuck.len() == 1 { "has" } else { "have" }
+        ));
+    }
 }
 
 /// Why a proof file name cannot be named, when it cannot: it must stay inside the Card's folder.
@@ -545,6 +672,24 @@ impl Workflow {
         self.phases.iter().enumerate().find(|(i, p)| p.step == StepType::Agent && !self.is_plan(*i)).map(|(_, p)| p)
     }
 
+    /// Whether any phase says where a card goes (`paths`, `approved` or `changes`), rather than
+    /// leaving the Workflow as one line in file order.
+    pub fn declares_paths(&self) -> bool {
+        self.phases.iter().any(|p| !p.paths.is_empty() || p.approved.is_some() || p.changes.is_some())
+    }
+
+    /// Whether an agent's work in the phase at `at` has to pass the checks before delivery. It
+    /// does in every Workflow that declares a path. In a plain line, an agent phase placed after
+    /// the last checks phase keeps its meaning: its work goes to the person who approves.
+    pub fn checks_apply_after(&self, at: usize) -> bool {
+        let checks = |p: &WorkflowPhase| p.step == StepType::Checks;
+        if self.declares_paths() {
+            self.phases.iter().any(checks)
+        } else {
+            self.phases.iter().skip(at + 1).any(checks)
+        }
+    }
+
     /// The first checks phase.
     pub fn checks_phase(&self) -> Option<&WorkflowPhase> {
         self.phases.iter().find(|p| p.step == StepType::Checks)
@@ -555,22 +700,47 @@ impl Workflow {
         self.phases.iter().position(|p| p.name == name)
     }
 
-    /// The paths out of the phase at `at`: where a card there may go on its own. Today they are
-    /// derived from the file: the next phase (Done after the last, and in place of a delivery,
-    /// which the board does itself), then the way back, which is the phase `on_fail` names or else
-    /// the nearest agent phase before. Moves, holds, placement and agent moves all work from this
-    /// list, so a declared path is one more entry in it.
+    /// Where a path named in the file ends: `Done`, or the phase called that (a delivery phase
+    /// is Done, because the board does the delivery itself).
+    pub fn target_of(&self, name: &str) -> Option<PathTo> {
+        if name == "Done" {
+            return Some(PathTo::Done);
+        }
+        let at = self.index_of(name)?;
+        Some(if self.phases[at].step == StepType::Deliver { PathTo::Done } else { PathTo::Phase(at) })
+    }
+
+    /// The paths out of the phase at `at`: where a card there may go on its own. Declared in the
+    /// file (`paths`, or `approved` and `changes` on an approval), else the next phase (Done after
+    /// the last, and in place of a delivery, which the board does itself), then the way back: the
+    /// phase `on_fail` or `changes` names, else the nearest agent phase before. Moves, holds,
+    /// placement and agent moves all work from this list. Several `Next` paths are in the order of
+    /// the file; the last has no condition.
     pub fn paths_from(&self, at: usize) -> Vec<Path> {
         let Some(phase) = self.phases.get(at) else { return vec![] };
         let next = match self.phases.get(at + 1) {
             Some(p) if p.step != StepType::Deliver => PathTo::Phase(at + 1),
             _ => PathTo::Done,
         };
-        let mut out = vec![Path { kind: PathKind::Next, to: next }];
-        let named = phase.on_fail.as_ref().and_then(|f| self.index_of(&f.back_to));
-        let back = named.or_else(|| (0..at).rev().find(|i| self.phases[*i].step == StepType::Agent && !self.is_plan(*i)));
-        if let Some(back) = back {
-            out.push(Path { kind: PathKind::Fail, to: PathTo::Phase(back) });
+        let approval = phase.step == StepType::Approval;
+        let mut out: Vec<Path> = vec![];
+        if approval {
+            let to = phase.approved.as_deref().and_then(|n| self.target_of(n)).unwrap_or(next);
+            out.push(Path { kind: PathKind::Next, to, when: None });
+        } else {
+            for declared in &phase.paths {
+                if let Some(to) = self.target_of(&declared.to) {
+                    out.push(Path { kind: PathKind::Next, to, when: declared.when.clone() });
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push(Path { kind: PathKind::Next, to: next, when: None });
+        }
+        let named = if approval { phase.changes.as_deref().and_then(|n| self.target_of(n)) } else { phase.on_fail.as_ref().and_then(|f| self.index_of(&f.back_to)).map(PathTo::Phase) };
+        let back = named.or_else(|| (0..at).rev().find(|i| self.phases[*i].step == StepType::Agent && !self.is_plan(*i)).map(PathTo::Phase));
+        if let Some(to) = back {
+            out.push(Path { kind: PathKind::Fail, to, when: None });
         }
         out
     }
@@ -600,10 +770,12 @@ pub enum PathTo {
 }
 
 /// A way from one phase to another (or to Done).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Path {
     pub kind: PathKind,
     pub to: PathTo,
+    /// When a card takes this path, in plain words. `None`: whenever nothing before it fits.
+    pub when: Option<String>,
 }
 
 /// Whether one Workflow, kept from an earlier read of the file, still holds the safety floor and
@@ -655,7 +827,60 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
                     fault("a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.");
                 }
             }
+            let to_plan = phase.paths.iter().map(|p| p.to.as_str()).chain(phase.approved.as_deref()).chain(phase.changes.as_deref());
+            if to_plan.into_iter().any(|to| workflow.index_of(to).is_some_and(|at| at != i && workflow.is_plan(at))) {
+                out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot go back to the phase that plans yet.", phase.name));
+            }
         }
+        delivery_problems(name, workflow, &mut out);
     }
     out
+}
+
+/// The safety floor for paths, when the Workflow delivers: no route reaches delivery without an
+/// approval after the last agent phase on it, nor, when the Workflow has a checks phase and
+/// declares paths, without the checks passing after it. Every route is followed, loops included, by keeping for each phase
+/// every combination of "approved" and "checked" a card can arrive with.
+fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
+    if !workflow.phases.iter().any(|p| p.step == StepType::Deliver) {
+        return;
+    }
+    let has_checks = workflow.declares_paths() && workflow.checks_phase().is_some();
+    let mut seen = BTreeSet::new();
+    let mut unapproved = BTreeSet::new();
+    let mut unchecked = BTreeSet::new();
+    let mut todo = vec![(0, false, false)];
+    while let Some((at, approved, checked)) = todo.pop() {
+        let Some(phase) = workflow.phases.get(at) else { continue };
+        if !seen.insert((at, approved, checked)) {
+            continue;
+        }
+        for path in workflow.paths_from(at) {
+            let passed = path.kind == PathKind::Next;
+            let approved = approved || (passed && phase.step == StepType::Approval);
+            let checked = checked || (passed && phase.step == StepType::Checks);
+            match path.to {
+                PathTo::Done => {
+                    if !approved {
+                        unapproved.insert(at);
+                    }
+                    if has_checks && !checked {
+                        unchecked.insert(at);
+                    }
+                }
+                PathTo::Phase(to) => {
+                    let agent = workflow.phases[to].step == StepType::Agent;
+                    todo.push((to, approved && !agent, checked && !agent));
+                }
+            }
+        }
+    }
+    for (found, missing) in [(unapproved, "an approval"), (unchecked, "the checks")] {
+        for at in found {
+            out.push(format!(
+                "workflow \"{name}\", phase \"{}\": its path to delivery can be taken without {missing} after the last agent phase. Fix: send it through {missing} first.",
+                workflow.phases[at].name
+            ));
+        }
+    }
 }

@@ -192,6 +192,10 @@ pub struct BoardState {
     /// waiting are ignored.
     #[serde(default, alias = "ready_order")]
     pub waiting_order: Vec<CardId>,
+    /// Cards on which an agent has worked (or is queued to) since the checks last passed. The
+    /// founder may not move one into the approval before delivery.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unchecked: std::collections::BTreeSet<CardId>,
     /// Proving runs (Checks and Proof) by card, per run.
     #[serde(default)]
     pub proving: std::collections::BTreeMap<CardId, ProvingRecord>,

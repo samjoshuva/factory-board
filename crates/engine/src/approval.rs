@@ -5,7 +5,7 @@
 //! and refuses a delivery that does not come right after an approval.
 
 use crate::placement::{Dest, Stage};
-use crate::workflow::StepType;
+use crate::workflow::{PathKind, PathTo, StepType};
 use crate::{BoardState, Card, Engine, MoveOption, Mover, Phase, PlanState, Status};
 
 /// What a move needs a person for.
@@ -70,6 +70,9 @@ impl Engine {
                 self.phase_label(&dest.phase)
             ));
         }
+        if let Some(reason) = self.unchecked_refusal(state, card, dest) {
+            return Some(reason);
+        }
         let unproved = crate::proving::unproved_criteria(state, card.id);
         if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
             return Some(format!(
@@ -78,6 +81,25 @@ impl Engine {
             ));
         }
         None
+    }
+
+    /// Why the founder may not put the card in the approval before delivery: the Workflow has a
+    /// checks phase and they have not passed since an agent last worked on the card.
+    pub(crate) fn unchecked_refusal(&self, state: &BoardState, card: &Card, to: &Dest) -> Option<String> {
+        // A test Card delivers nothing, so there is nothing to protect.
+        if !state.unchecked.contains(&card.id) || state.test_cards.contains_key(&card.id) || to.phase == card.phase.as_str() {
+            return None;
+        }
+        let flow = state.flow_of(card)?;
+        let checks = flow.checks_phase()?;
+        let at = flow.index_of(to.phase.as_str())?;
+        if flow.phases[at].step != StepType::Approval || flow.path_of(at, PathKind::Next)?.to != PathTo::Done {
+            return None;
+        }
+        Some(format!(
+            "The checks have not passed since an agent last worked on this card. Fix: move it to {} and let the checks pass first.",
+            checks.name
+        ))
     }
 
     /// The phases you can move this card to now, each with the phases the move would pass over.

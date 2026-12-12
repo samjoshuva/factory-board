@@ -189,6 +189,13 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) {
     let shown: Vec<(u32, String)> =
         found.verdicts.iter().filter(|v| v.verdict == Verdict::Shows).filter_map(|v| Some((v.number, v.evidence.clone()?))).collect();
     let latest = record.runs.last().is_some_and(|r| r.number == run);
+    // An override that passes the latest run counts as the checks passing, while the card is
+    // still in its checks phase (not sent back to an agent since).
+    let in_checks = next.cards.iter().find(|c| c.id == card).and_then(|c| next.flow_of(c).and_then(|f| f.phase(c.phase.as_str()))).is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+    if latest && in_checks {
+        next.unchecked.remove(&card);
+    }
+    let Some(record) = next.proving.get_mut(&card) else { return };
     if latest && record.stopped.take().is_some() {
         record.retries_used = 0;
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {

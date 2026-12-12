@@ -759,7 +759,8 @@ impl Engine {
                 next.put_card(card, &dest);
                 // Sent back by the founder: the finished run no longer stands for the work.
                 let back = next.cards.iter().find(|c| c.id == card).is_some_and(|now| {
-                    next.stage_of(now) == Stage::Build && (from.is_done() || next.index_of(now).is_some_and(|at| at < was_at))
+                    next.stage_of(now) == Stage::Build && !dest.waiting && from != to
+                        && (from.is_done() || next.flow_of(now).is_some_and(|f| f.declares_paths()) || next.index_of(now).is_some_and(|at| at < was_at))
                 });
                 if back && by == Mover::Founder && !from.is_inbox() {
                     if let Some(r) = next.runs.get_mut(&card) {

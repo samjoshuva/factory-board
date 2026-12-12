@@ -65,6 +65,7 @@ pub fn edit(text: &str, e: &PhaseEdit) -> Result<String, String> {
                 if let Some(f) = p.on_fail.as_ref().filter(|f| f.back_to == old) {
                     doc.set(&e.workflow, i, "on_fail", Some(route_line(new, f.retries)))?;
                 }
+                doc.rename_destination(&e.workflow, i, &old, new);
             }
         }
         PhaseChange::Skill(v) => doc.set(&e.workflow, e.phase, "skill", text_line("skill", v))?,
@@ -298,6 +299,25 @@ impl Doc {
             }
         }
         found.map(|s| (s, self.lines.len()))
+    }
+
+    /// Point the phase's `paths`, `approved` and `changes` that name `old` at `new`. Edited in
+    /// place, so a list written over several lines keeps its shape.
+    fn rename_destination(&mut self, workflow: &str, index: usize, old: &str, new: &str) {
+        let Some((start, end)) = self.block(workflow, index) else { return };
+        let starts = self.starts();
+        for i in start + 1..end {
+            if !starts[i] {
+                continue;
+            }
+            for key in ["to", "approved", "changes"] {
+                for (space, mark) in [(" ", '"'), ("", '"'), (" ", '\''), ("", '\'')] {
+                    let from = format!("{key}{space}={space}{mark}{old}{mark}");
+                    let to = format!("{key}{space}={space}{}", quote(new));
+                    self.lines[i] = self.lines[i].replace(&from, &to);
+                }
+            }
+        }
     }
 
     /// Replace, add or (with `None`) remove one `key = value` setting of a phase.

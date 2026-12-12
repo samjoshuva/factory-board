@@ -23,6 +23,10 @@ base_branch = "main"
 [worktree]
 setup = []
 
+[[checks]]
+name = "tests"
+command = "cargo test"
+
 [limits]
 retries = 2
 "#;
