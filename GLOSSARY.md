@@ -36,6 +36,10 @@ _Avoid_: Pipeline, process, flow
 A declared way from one phase of a Workflow to another, or to Done, with an optional condition in plain words. A Card with several takes the first that fits. A phase that declares none has one, to the next phase. The Inbox has them too: they say where a Card enters, and with none declared that is the first phase.
 _Avoid_: Transition, edge, branch, Gate (a founder-only move)
 
+**Question**:
+Something the founder is asked on a Card, which stays where it is until they answer. A phase may carry one in the Workflow, with an optional condition in plain words; the Orchestrator may ask its own. It only ever adds a stop: an answer is never an approval.
+_Avoid_: Gate, prompt
+
 **Project**:
 A folder the board works in, with its Workflows. It may or may not be a Git repository.
 _Avoid_: Workspace, repo (when Git is not meant)

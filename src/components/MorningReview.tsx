@@ -94,7 +94,7 @@ export function MorningReview() {
           {review === null ? (
             error ? "The board did not load." : <Skeleton className="h-4 w-48 max-w-full" />
           ) : counts.length === 0 ? (
-            firstVisit ? "The board is empty." : (review.questions ?? []).length > 0 ? "The Orchestrator has a question for you." : "All clear. Nothing needs you."
+            firstVisit ? "The board is empty." : (review.questions ?? []).length > 0 ? "A question is waiting for you." : "All clear. Nothing needs you."
           ) : (
             counts.map(({ band, n }, i) => (
               <Fragment key={band.key}>

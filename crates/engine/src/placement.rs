@@ -634,6 +634,9 @@ impl Engine {
     /// off, or the phase asks for a person, the card waits for the founder to pick.
     pub(crate) fn leave_finished_phase(&self, next: &mut BoardState, card: crate::CardId) -> Vec<crate::Event> {
         let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else { return vec![] };
+        if self.hold_for_question(next, card) {
+            return vec![];
+        }
         let stage = next.stage_of(&c);
         if next.has_choice(&c) {
             if next.orchestrator.enabled && !(stage == Stage::Build && next.leaves_waiting(&c)) {

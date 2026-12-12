@@ -230,6 +230,7 @@ impl Engine {
                             paths: p.paths.clone(),
                             approved: p.approved.clone(),
                             changes: p.changes.clone(),
+                            question: p.question.clone(),
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w
                                 .base
@@ -433,7 +434,7 @@ impl Engine {
             questions_earlier: self
                 .card_questions(card)
                 .into_iter()
-                .filter(|q| !(q.to == crate::Addressee::Founder && q.open()) && !(q.from == crate::Asker::Worker && q.passed && q.answer.is_none()))
+                .filter(|q| !(q.to == crate::Addressee::Founder && q.open()) && !q.withdrawn && !(q.from == crate::Asker::Worker && q.passed && q.answer.is_none()))
                 .collect(),
             carries,
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
@@ -494,6 +495,7 @@ impl Engine {
 
     /// Save `next`, then make it the board. A failed save leaves the board as it was.
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
+        self.drop_stale_questions(&mut next);
         self.place_cards(&mut next);
         self.stamp_since(&mut next);
         self.push_issue_states(&mut next);

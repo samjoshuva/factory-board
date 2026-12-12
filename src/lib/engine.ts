@@ -41,11 +41,11 @@ export interface MorningReview {
   questions: Question[];
 }
 
-/** A question on a card: a Worker asks the Orchestrator, the Orchestrator asks you. */
+/** A question on a card: a Worker asks the Orchestrator, the Orchestrator or a phase asks you. */
 export interface Question {
   id: number;
   card: number;
-  from: "worker" | "orchestrator";
+  from: "worker" | "orchestrator" | "phase";
   to: "orchestrator" | "founder";
   text: string;
   asked_at: number;
@@ -53,6 +53,11 @@ export interface Question {
   passed: boolean;
   answer: string | null;
   answered_at: number | null;
+  /** For a phase's question: the phase that asks, and the condition it was asked under. */
+  phase?: string | null;
+  when?: string | null;
+  /** The card went on before it was answered. */
+  withdrawn?: boolean;
 }
 
 export type Mover = "founder" | "agent";
@@ -155,6 +160,8 @@ export interface PhaseSummary {
   approved?: string | null;
   /** Where an approval leads when changes are requested; null means the nearest agent phase before. */
   changes?: string | null;
+  /** The question an agent or checks phase asks you when its work is done. */
+  question?: PhaseQuestion | null;
   /** The settings the editor offers: only what this Step type uses. */
   editable?: PhaseField[];
   /** What is wrong with this phase, in plain words. */
@@ -163,7 +170,13 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes" | "question";
+
+/** A phase's question: what you are asked, and when (in plain words; absent means always). */
+export interface PhaseQuestion {
+  ask: string;
+  when?: string | null;
+}
 
 /** One destination of a phase: a phase name or "Done", and when it is the one, in plain words. */
 export interface PhasePath {
@@ -185,7 +198,8 @@ export type PhaseChange =
   | { field: "retries"; value: number | null }
   | { field: "paths"; value: PhasePath[] }
   | { field: "approved"; value: string | null }
-  | { field: "changes"; value: string | null };
+  | { field: "changes"; value: string | null }
+  | { field: "question"; value: PhaseQuestion | null };
 
 /** A change to which phases a Workflow has and in what order. */
 export type ShapeChange =
@@ -302,7 +316,7 @@ export interface WorkflowImportPreview {
   labels: string[];
   diagram: Diagram;
   /** Every phase with every command it would run once a person approves it. */
-  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null }[];
+  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null; question: PhaseQuestion | null }[];
   /** A Workflow of that name already exists in this project. */
   name_taken: boolean;
   label_conflicts: { label: string; workflow: string }[];

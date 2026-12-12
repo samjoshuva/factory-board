@@ -48,4 +48,6 @@ A Card is limited in how often it comes back to a phase. Counting every entry in
 
 Conditions are prose. The engine does not evaluate them; choosing among destinations is for whoever moves the Card. The Orchestrator takes the first that fits, with a reason, and asks the founder when none does; with it off, the founder picks. The board never picks: it follows only a single unconditional destination.
 
+A phase may also carry a question for the founder, with an optional condition, asked when its work is done. It is not an approval step: it can only add a stop, so the rules above ignore it.
+
 Considered: conditions as expressions (the board could evaluate them, but a team would have to learn a language and the work they describe is judged, not computed); a separate list of edges beside the phases (harder to read than the destinations written on the phase they leave).

@@ -37,6 +37,7 @@ impl Actor {
                 Tool::OpenPullRequest,
                 Tool::UpdatePullRequest,
                 Tool::TakePath,
+                Tool::QuestionApplies,
                 Tool::AskFounder,
                 Tool::AnswerWorker,
                 Tool::ReadStuck,
@@ -61,6 +62,7 @@ pub enum Tool {
     OpenPullRequest,
     UpdatePullRequest,
     TakePath,
+    QuestionApplies,
     ReportProgress,
     AskFounder,
     AnswerWorker,
@@ -77,7 +79,7 @@ impl Tool {
         &Self::ALL
     }
 
-    const ALL: [Tool; 18] = [
+    const ALL: [Tool; 19] = [
         Tool::ReadBoard,
         Tool::ReadCard,
         Tool::RecordDecision,
@@ -88,6 +90,7 @@ impl Tool {
         Tool::OpenPullRequest,
         Tool::UpdatePullRequest,
         Tool::TakePath,
+        Tool::QuestionApplies,
         Tool::ReportProgress,
         Tool::AskFounder,
         Tool::AnswerWorker,
@@ -108,6 +111,7 @@ impl Tool {
             Tool::OpenPullRequest => "open_pull_request",
             Tool::UpdatePullRequest => "update_pull_request",
             Tool::TakePath => "take_path",
+            Tool::QuestionApplies => "question_applies",
             Tool::RunProving => "run_proving",
             Tool::ResumeWorker => "resume_worker",
             Tool::ReportProgress => "report_progress",
@@ -140,6 +144,7 @@ impl Tool {
             Tool::OpenPullRequest => "Open the draft pull request for a Card whose Proving passed. Refused, with the reason, unless the project file lets the Orchestrator do it ([autopilot] open_pull_request); otherwise the Card waits for the founder to send it to review. It never merges.",
             Tool::UpdatePullRequest => "After a rework, bring a Card's open draft pull request up to date: pushes the new commits and rewrites its body, sending the Card back to review. Same guards as open_pull_request: refused, with the reason, unless the project file lets the Orchestrator ([autopilot] open_pull_request) and Proving passed on the Card's current build. It never merges or approves.",
             Tool::TakePath => "Move a Card whose work in its phase is done along one of the paths the phase declares (read_card lists them with their conditions): take the first whose condition fits and give the reason, which is kept on the Card's timeline. When none fits, ask_founder instead. It also says where a Ticket in the Inbox enters, never an Idea; a Ticket that lacks what the phase needs stays and the founder is asked. Refused, with the reason, for a destination the phase does not declare, a phase that is not finished, Proving that has not passed, a Card that is blocked, Later or running, or a move past a gate, which is the founder's.",
+            Tool::QuestionApplies => "Say whether the condition on a phase's question holds for a Card whose work in that phase is done (read_card shows question_to_judge). If it holds the founder is asked, in the Workflow's own words, and the Card waits for the answer; if not, the Card carries on. Give the reason. When in doubt, say it holds.",
             Tool::RunProving => "Run Proving (the project's Checks) on a Card whose Worker finished its build cleanly. Refused, with the reason, for a Card that is not built, already passed, or that Proving stopped for the founder.",
             Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed and what to change. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
@@ -184,6 +189,15 @@ impl Tool {
                     "reason": {"type": "string", "description": "Why this path fits, in a sentence"}
                 },
                 "required": ["card", "to", "reason"]
+            }),
+            Tool::QuestionApplies => json!({
+                "type": "object",
+                "properties": {
+                    "card": card,
+                    "holds": {"type": "boolean", "description": "Whether the question's condition is true of this Card"},
+                    "reason": {"type": "string", "description": "Why, in a sentence"}
+                },
+                "required": ["card", "holds", "reason"]
             }),
             Tool::ResumeWorker => json!({
                 "type": "object",
@@ -310,6 +324,7 @@ impl Engine {
             Some(Tool::OpenPullRequest) => self.open_pull_request_tool(next, card, &args),
             Some(Tool::UpdatePullRequest) => self.update_pull_request_tool(next, card, &args),
             Some(Tool::TakePath) => self.take_path(next, card, &args),
+            Some(Tool::QuestionApplies) => self.question_applies(next, card, &args),
             Some(Tool::RunProving) => self.run_proving(next, card, &args),
             Some(Tool::ResumeWorker) => self.resume_worker(next, card, &args),
             Some(Tool::ReportProgress) => self.report_progress(next, card, &args),
@@ -390,8 +405,16 @@ impl Engine {
                 .then(|| json!({"name": p.name, "goal": p.goal_text(), "done_when": p.done_when_text()}))
         });
         let paths: Vec<Value> = state.next_paths(card).into_iter().map(|(d, when)| json!({"to": d.phase, "when": when})).collect();
+        let to_judge = state
+            .phase_questions
+            .get(&id)
+            .filter(|a| a.phase == card.phase && a.state == crate::AskState::ToJudge)
+            .and_then(|_| state.phase_question(card))
+            .map(|q| json!({"ask": q.ask, "when": q.when}));
         Ok(json!({
             "card": card_line(state, card),
+            "question_to_judge": to_judge,
+            "founder_answers": self.founder_answers(id, false),
             "phase": phase,
             "paths": paths,
             "run": run,
@@ -427,7 +450,7 @@ impl Engine {
     }
 }
 
-pub(super) fn no_such_card(args: &Value) -> String {
+pub(crate) fn no_such_card(args: &Value) -> String {
     match args["card"].as_u64() {
         Some(id) => format!("There is no card #{id} on the board. Call read_board for the numbers."),
         None => "This tool needs a card number.".into(),

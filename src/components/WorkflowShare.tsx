@@ -177,6 +177,13 @@ export function ImportWorkflowButton({ folder, onImported, disabled }: { folder:
                     <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</p>
                     {p.goal && <p className="mt-1 text-sm"><span className="text-muted-foreground">Goal: </span>{p.goal}</p>}
                     {p.done_when && <p className="text-sm"><span className="text-muted-foreground">Done when: </span>{p.done_when}</p>}
+                    {p.question && (
+                      <p className="text-sm">
+                        <span className="text-muted-foreground">Asks you: </span>
+                        {p.question.ask}
+                        {p.question.when && <span className="text-muted-foreground"> (when {p.question.when})</span>}
+                      </p>
+                    )}
                     {p.skills.length > 0 && (
                       <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
                         <span className="text-muted-foreground">Skills:</span>

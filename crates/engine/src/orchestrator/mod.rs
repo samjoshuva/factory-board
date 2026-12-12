@@ -311,6 +311,7 @@ impl Engine {
         next.orchestrator.enabled = enabled;
         next.orchestrator.repo = Some(repo.to_string());
         if !enabled {
+            self.ask_unjudged_questions(next);
             next.orchestrator.failure = None;
             // Turning it off stops it at once: what it asked for and has not started never starts.
             self.workers.lock().unwrap().clear();

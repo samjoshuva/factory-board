@@ -566,6 +566,13 @@ impl Engine {
                 prompt.push_str(&format!("- {a}\n"));
             }
         }
+        let decided = self.founder_answers(card, true);
+        if !decided.is_empty() {
+            prompt.push_str("\n\nThe founder answered what this Workflow asks on this card. Act on the answers:\n");
+            for a in &decided {
+                prompt.push_str(&format!("- {a}\n"));
+            }
+        }
         let pending = self.pending_comments(card);
         if !pending.is_empty() {
             prompt.push_str("\n\nComments left on this card since the last run. Act on them:\n");
@@ -774,7 +781,7 @@ impl Engine {
             .iter()
             .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
-        if !finished {
+        if !finished || self.state.cards.iter().any(|c| c.id == card && self.state.question_pending(c)) {
             return Ok(None);
         }
         let Some(next) = self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.next_dest(c)) else { return Ok(None) };

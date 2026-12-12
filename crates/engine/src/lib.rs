@@ -19,6 +19,7 @@ mod save_delivery;
 mod workflow_share;
 mod workflow_bundle;
 mod phase_proof;
+mod phase_questions;
 mod secrets;
 mod skills;
 mod skills_installed;
@@ -60,6 +61,7 @@ pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
 };
 pub use placement::{Placement, BOARD_VERSION};
+pub use phase_questions::{AskState, PhaseAsk};
 pub use pr::{PrReport, PreparedPr, PullRequest};
 pub use repos::{repo_choices, RepoChoice};
 pub use proof_behaviour::BehaviourProof;
