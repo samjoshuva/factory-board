@@ -8,7 +8,7 @@ import { useUi } from "@/lib/ui";
 /** A broken workflow.toml stops every run, so say so before one is started. */
 export function WorkflowProblem() {
   const folder = useRepoFolder();
-  const { configOpen, setConfigOpen, setConfigKind } = useUi();
+  const { configOpen, setConfigOpen } = useUi();
   const [problem, setProblem] = useState<string | null>(null);
 
   const check = useCallback(() => {
@@ -35,10 +35,7 @@ export function WorkflowProblem() {
         size="sm"
         variant="outline"
         className="shrink-0 self-start"
-        onClick={() => {
-          setConfigKind("workflow");
-          setConfigOpen(true);
-        }}
+        onClick={() => setConfigOpen(true)}
       >
         Edit file
       </Button>

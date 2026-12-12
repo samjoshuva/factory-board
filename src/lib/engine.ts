@@ -242,6 +242,37 @@ export interface Skill {
 }
 
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
+export type MergeMethod = "squash" | "merge" | "rebase";
+export interface ConfigCheck {
+  name: string;
+  command: string;
+}
+/** factory.toml with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
+export interface ConfigValues {
+  repo: { base_branch: string; merge_method: Record<string, MergeMethod> };
+  agent: { model: string | null; build_skill: string | null; api_key_switch: boolean; allowed_env: string[] };
+  worktree: { setup: string[]; teardown: string[] };
+  checks: ConfigCheck[];
+  proof: { screenshot: unknown[]; performance: unknown | null; behaviour: unknown | null };
+  gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
+  limits: { concurrency: number; retries: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
+  instructions: { files: string[] };
+  autopilot: { build_ready_issues: boolean; open_pull_request: boolean };
+}
+export interface ConfigOutline {
+  /** Null when the text cannot be read as settings. */
+  values: ConfigValues | null;
+  /** The settings written in the text, as `section.key`. */
+  set: string[];
+  problems: { section: string | null; message: string }[];
+}
+export type ConfigValue = boolean | number | string | string[] | ConfigCheck[] | Record<string, MergeMethod>;
+export interface ConfigChange {
+  section: string;
+  key: string;
+  value: ConfigValue | null;
+}
+
 export interface ConfigFile {
   text: string;
   on_disk: boolean;
@@ -736,6 +767,10 @@ const tauriEngine = {
   approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
   readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
   checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
+  /** factory.toml text as form fields, saved or not. */
+  configOutlineOf: (text: string) => invoke<ConfigOutline>("config_outline_of", { text }),
+  /** The text with one setting changed; comments and other lines stay. */
+  editConfigText: (text: string, change: ConfigChange) => invoke<string>("edit_config_text", { text, change }),
   /** What is wrong with the repo's workflow.toml, or null. */
   checkWorkflow: (folder: string) => invoke<string | null>("check_workflow", { folder }),
   readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),

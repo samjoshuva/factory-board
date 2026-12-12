@@ -4,6 +4,7 @@ import { CardDialog } from "@/components/CardDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ConnectRepo } from "@/components/ConnectRepo";
 import { ProjectFileDialog } from "@/components/ProjectFileDialog";
+import { ProjectSettingsView } from "@/components/ProjectSettingsView";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
@@ -65,6 +66,7 @@ function Shell() {
           {view === "activity" && <ActivityView />}
           {view === "retro" && <RetroView />}
           {view === "skills" && <SkillsView />}
+          {view === "project" && <ProjectSettingsView />}
         </main>
         {activityOpen && <RunActivity />}
       </div>

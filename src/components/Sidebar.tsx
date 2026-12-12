@@ -12,6 +12,7 @@ import {
   BookOpenText,
   Repeat2,
   Search,
+  FileCog,
   Sun,
   type LucideIcon,
 } from "lucide-react";
@@ -53,6 +54,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { view: "skills", label: "Skills", icon: BookOpenText, shortcut: "g l" },
     ],
   },
+  { label: "Project", items: [{ view: "project", label: "Project settings", icon: FileCog, shortcut: "g p" }] },
 ];
 
 function NeedPill({ n, className }: { n: number; className?: string }) {

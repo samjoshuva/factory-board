@@ -1,7 +1,7 @@
 //! Project config and connect wizard, through the engine interface with the fakes.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{Command, Engine, Event};
+use factory_board_engine::{Command, ConfigChange, ConfigValue, Engine, Event};
 
 const REPO: &str = "/work/app";
 
@@ -318,4 +318,66 @@ fn a_ci_step_is_drafted_with_its_folder_and_plain_values_and_one_needing_a_servi
         ["\"PUBLIC_ORIGIN=https://app.example.com bun run --cwd apps/site build\"", "\"cd packages/api && bun run lint\""]
     );
     assert!(draft.notes.iter().any(|n| n.contains("migrate:test") && n.contains("service")), "{:?}", draft.notes);
+}
+
+fn change(section: &str, key: &str, value: Option<ConfigValue>) -> ConfigChange {
+    ConfigChange { section: section.into(), key: key.into(), value }
+}
+
+const COMMENTED: &str = r#"# Project file.
+[repo]
+base_branch = "main" # what pull requests merge into
+
+# Runs first.
+[[checks]]
+name = "build"
+command = "pnpm build"
+
+# Runs second.
+[[checks]]
+name = "test"
+command = "cargo test"
+
+[limits]
+retries = 2
+"#;
+
+#[test]
+fn a_form_change_rewrites_one_setting_and_keeps_the_comments() {
+    let (_f, engine) = engine_with(&[]);
+    let out = engine.edit_config_text(COMMENTED, &change("repo", "base_branch", Some(ConfigValue::Text("trunk".into())))).unwrap();
+    assert_eq!(out, COMMENTED.replace("\"main\"", "\"trunk\""));
+    let out = engine.edit_config_text(&out, &change("limits", "retries", None)).unwrap();
+    assert!(!out.contains("retries"), "{out}");
+    let out = engine.edit_config_text(&out, &change("autopilot", "open_pull_request", Some(ConfigValue::Bool(true)))).unwrap();
+    assert!(out.ends_with("\n[autopilot]\nopen_pull_request = true\n"), "{out}");
+    let seen = engine.config_outline_of(&out);
+    assert!(seen.problems.is_empty(), "{:?}", seen.problems);
+    assert!(seen.set.contains(&"autopilot.open_pull_request".to_string()));
+    assert!(!seen.set.contains(&"limits.retries".to_string()));
+}
+
+#[test]
+fn reordered_checks_take_their_comments_with_them() {
+    let (_f, engine) = engine_with(&[]);
+    let mut checks = engine.config_outline_of(COMMENTED).values.unwrap().checks;
+    checks.reverse();
+    let out = engine.edit_config_text(COMMENTED, &change("checks", "", Some(ConfigValue::Checks(checks)))).unwrap();
+    let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} missing from\n{out}"));
+    assert!(at("# Runs second.") < at("name = \"test\""));
+    assert!(at("name = \"test\"") < at("# Runs first."));
+    assert!(at("# Runs first.") < at("name = \"build\""));
+    assert!(at("name = \"build\"") < at("[limits]"));
+}
+
+#[test]
+fn the_outline_places_each_problem_in_its_section() {
+    let (_f, engine) = engine_with(&[]);
+    let seen = engine.config_outline_of("[repo]\nbase_branch = \"\"\n\n[limits]\nconcurrency = 0\n");
+    let sections: Vec<_> = seen.problems.iter().map(|p| p.section.as_deref()).collect();
+    assert_eq!(sections, vec![Some("repo"), Some("limits")]);
+    assert!(seen.values.is_some());
+    let broken = engine.config_outline_of("[repo\n");
+    assert!(broken.values.is_none() && !broken.problems.is_empty());
+    assert!(engine.edit_config_text("[repo\n", &change("limits", "retries", Some(ConfigValue::Int(1)))).is_err());
 }

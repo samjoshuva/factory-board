@@ -5,12 +5,13 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
 import { useGithubAuth } from "@/lib/useGithubAuth";
+import { navigate } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 
 /** The connected repo and its GitHub sync, in one sidebar card. */
 export function RepoCard({ collapsed }: { collapsed: boolean }) {
-  const { setConnectOpen, setConfigOpen } = useUi();
+  const { setConnectOpen } = useUi();
   const folder = useRepoFolder();
   const slug = useRepoSlug();
   const auth = useGithubAuth();
@@ -24,7 +25,7 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
           <Plug />
         </IconButton>
         {folder && (
-          <IconButton label="Edit project file" tooltipSide="right" onClick={() => setConfigOpen(true)}>
+          <IconButton label="Project settings" tooltipSide="right" onClick={() => navigate("project")}>
             <FileCog />
           </IconButton>
         )}
@@ -56,7 +57,7 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
           </TooltipContent>
         </Tooltip>
         {folder && (
-          <IconButton dense label="Edit factory.toml" tooltipSide="right" onClick={() => setConfigOpen(true)}>
+          <IconButton dense label="Project settings" tooltipSide="right" onClick={() => navigate("project")}>
             <FileCog />
           </IconButton>
         )}

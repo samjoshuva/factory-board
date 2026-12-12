@@ -21,32 +21,21 @@ import { useUi } from "@/lib/ui";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const FILES = {
-  factory: {
-    name: "factory.toml",
-    about: "agent, setup, checks, gates and limits",
-    missing: "This repo has no factory.toml yet. This is a draft; nothing is written until you save.",
-    read: engine.readConfig,
-    check: engine.checkConfig,
-    save: engine.saveConfig,
-  },
-  workflow: {
-    name: "workflow.toml",
-    about: "skills and instructions for each kind of work",
-    missing: "This repo has no workflow.toml, so the board uses the one shown here. Nothing is written until you save.",
-    read: engine.readWorkflow,
-    check: engine.checkWorkflowText,
-    save: engine.saveWorkflow,
-  },
+const file = {
+  name: "workflow.toml",
+  about: "skills and instructions for each kind of work",
+  missing: "This repo has no workflow.toml, so the board uses the one shown here. Nothing is written until you save.",
+  read: engine.readWorkflow,
+  check: engine.checkWorkflowText,
+  save: engine.saveWorkflow,
 };
 
 /**
- * Edit the connected repo's two files. The engine validates them; an invalid file is never written.
- * workflow.toml opens as fields per phase; both views edit the same text and save the same file.
+ * Edit the connected repo's workflow.toml. The engine validates it; an invalid file is never written.
+ * It opens as fields per phase; both views edit the same text. factory.toml has its own page.
  */
 export function ProjectFileDialog() {
-  const { configOpen, setConfigOpen, setConnectOpen, configKind, setConfigKind } = useUi();
-  const file = FILES[configKind];
+  const { configOpen, setConfigOpen, setConnectOpen } = useUi();
   const folder = repoForRun();
   const [text, setText] = useState("");
   /** What is on disk; `null` when the repo has no file yet. `undefined` until loaded. */
@@ -54,10 +43,10 @@ export function ProjectFileDialog() {
   const [problems, setProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<"discard" | "reload" | "switch" | null>(null);
+  const [confirm, setConfirm] = useState<"discard" | "reload" | null>(null);
   /** workflow.toml opens as a list of phases; the text is one click away. */
   const [view, setView] = useState<"phases" | "text">("phases");
-  const listing = configKind === "workflow" && view === "phases";
+  const listing = view === "phases";
 
   const load = useCallback(async () => {
     setSaved(undefined);
@@ -72,7 +61,7 @@ export function ProjectFileDialog() {
     } catch (e) {
       setError(message(e));
     }
-  }, [folder, file]);
+  }, [folder]);
 
   useEffect(() => {
     if (configOpen) void load();
@@ -89,7 +78,7 @@ export function ProjectFileDialog() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [text, saved, file]);
+  }, [text, saved]);
 
   const loaded = saved !== undefined;
   const dirty = loaded && saved !== null && text !== saved;
@@ -109,14 +98,6 @@ export function ProjectFileDialog() {
     }
   };
 
-  const other = configKind === "factory" ? "workflow" : "factory";
-  // An untouched draft of a file that does not exist yet is not a change worth asking about.
-  const choose = (kind: typeof configKind) => {
-    if (kind === configKind) return;
-    if (dirty) setConfirm("switch");
-    else setConfigKind(kind);
-  };
-
   return (
     <>
       <Dialog open={configOpen} onOpenChange={(open) => (!open && dirty ? setConfirm("discard") : setConfigOpen(open))}>
@@ -128,18 +109,6 @@ export function ProjectFileDialog() {
             </DialogDescription>
           </DialogHeader>
           {folder && (
-            <SegmentedControl
-              className="w-fit"
-              label="File"
-              value={configKind}
-              onChange={choose}
-              options={[
-                { value: "factory", label: FILES.factory.name },
-                { value: "workflow", label: FILES.workflow.name },
-              ]}
-            />
-          )}
-          {folder && configKind === "workflow" && (
             <SegmentedControl
               className="w-fit"
               label="View"
@@ -227,7 +196,6 @@ export function ProjectFileDialog() {
             <Button
               onClick={() => {
                 if (confirm === "reload") void load();
-                else if (confirm === "switch") setConfigKind(other);
                 else setConfigOpen(false);
                 setConfirm(null);
               }}
