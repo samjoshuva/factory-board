@@ -164,6 +164,8 @@ export interface PhaseSummary {
   changes?: string | null;
   /** The question an agent or checks phase asks you when its work is done. */
   question?: PhaseQuestion | null;
+  /** Whether a checks phase runs the reviewer after everything else has passed. */
+  review: boolean;
   /** The settings the editor offers: only what this Step type uses. */
   editable?: PhaseField[];
   /** What is wrong with this phase, in plain words. */
@@ -172,7 +174,7 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes" | "question";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes" | "question" | "review";
 
 /** A phase's question: what you are asked, and when (in plain words; absent means always). */
 export interface PhaseQuestion {
@@ -201,7 +203,8 @@ export type PhaseChange =
   | { field: "paths"; value: PhasePath[] }
   | { field: "approved"; value: string | null }
   | { field: "changes"; value: string | null }
-  | { field: "question"; value: PhaseQuestion | null };
+  | { field: "question"; value: PhaseQuestion | null }
+  | { field: "review"; value: boolean };
 
 /** A change to which phases a Workflow has and in what order. */
 export type ShapeChange =

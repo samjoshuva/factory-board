@@ -716,8 +716,9 @@ agent or Orchestrator tool) keeps a rejection, records the note, and passes a ru
 
 ### Reviewer (`review.rs`)
 
-A checks phase takes `review` (false when absent; the built-in software Workflow and the software Template set it). A
-Card is held to the version it started with, as for `judge_criteria`, so one started before the switch is not reviewed
+A checks phase takes `review` (false when absent; the built-in software Workflow and the software Template set it). The
+phase editor switches it with `PhaseChange::Review` (off removes the line). A Card
+is held to the version it started with, as for `judge_criteria`, so one started before the switch is not reviewed
 until it takes the newer version. A Project that keeps its own `workflow.toml` is reviewed only if its file says so.
 
 A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
