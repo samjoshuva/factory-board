@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-/** The dpaperwork Factory mark: a sawtooth factory roof with one lit window. Same paths as public/favicon.svg and the app icon. */
+/** The Factory mark: a sawtooth factory roof with one lit window. Same paths as public/favicon.svg and the app icon. */
 export function LogoMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className={cn("size-5", className)}>

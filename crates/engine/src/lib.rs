@@ -1,4 +1,4 @@
-//! Factory Board engine.
+//! Factory engine.
 //!
 //! One interface: [`Engine::dispatch`] takes a [`Command`] and returns the
 //! [`Event`]s it caused; [`Engine::state`] returns the current [`BoardState`].

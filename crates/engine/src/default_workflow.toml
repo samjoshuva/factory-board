@@ -1,4 +1,4 @@
-# The software workflow dpaperwork Factory ships with. A team copies this and makes it their own.
+# The software workflow Factory ships with. A team copies this and makes it their own.
 # Project commands (checks, proof) stay in each repo's factory.toml. A repo with a workflow.toml
 # uses that instead; skills, prompts and the retry limit it leaves out come from factory.toml.
 

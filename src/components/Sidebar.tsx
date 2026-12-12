@@ -102,7 +102,7 @@ export function Sidebar() {
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
           <LogoMark />
         </span>
-        {!collapsed && <span className="flex-1 truncate text-sm font-semibold">dpaperwork Factory</span>}
+        {!collapsed && <span className="flex-1 truncate text-sm font-semibold">Factory</span>}
         <IconButton dense label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar}>
           {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
         </IconButton>

@@ -1,4 +1,4 @@
-# dpaperwork Factory
+# Factory
 
 A reusable, local-first software factory: a board where ideas are captured, planned in the morning, built in isolated git worktrees by Claude Code, proven with before/after screenshots or metrics, and shipped as PRs for human review. A retro loop feeds lessons back into the rules.
 
@@ -15,7 +15,7 @@ The connect dialog's first step signs the board in to GitHub with OAuth, using t
 ### One-time setup (about two minutes)
 
 1. On GitHub open **Settings > Developer settings > OAuth Apps > New OAuth App** (direct link: https://github.com/settings/developers).
-2. Application name: anything, for example `dpaperwork Factory (mine)`. Homepage URL: any URL (for example this repo's). Authorization callback URL: any URL (for example `http://localhost`); the Device Flow does not use it.
+2. Application name: anything, for example `Factory (mine)`. Homepage URL: any URL (for example this repo's). Authorization callback URL: any URL (for example `http://localhost`); the Device Flow does not use it.
 3. Tick **Enable Device Flow**, then **Register application**.
 4. Copy the **Client ID**. It is public. Do not generate a client secret; none is used.
 5. Give the Client ID to the board in one of three ways (first match wins; an empty value counts as not set):

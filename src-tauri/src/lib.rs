@@ -198,7 +198,7 @@ pub fn run() {
             sync::import_preview,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running dpaperwork Factory");
+        .expect("error while running Factory");
 }
 
 struct SystemClock;

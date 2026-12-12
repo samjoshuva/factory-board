@@ -1,4 +1,4 @@
-# dpaperwork Factory: design specification
+# Factory: design specification
 
 How the desktop board looks and behaves, as built (2026-12-11). Words are fixed in `GLOSSARY.md`. Token values live in `design-tokens/tokens.css` and the Tailwind preset in `design-tokens/tailwind-preset.ts`.
 
