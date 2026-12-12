@@ -23,6 +23,7 @@ const REPO: &str = "/repo";
 fn connected() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     (fakes, engine)

@@ -50,6 +50,7 @@ fn engine_with(fakes: &Fakes, retries: u32, concurrency: u32, cards: &[u64]) -> 
     for id in cards {
         ready_card(fakes, *id);
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
     engine
@@ -377,6 +378,7 @@ fn pinned_board() -> (Fakes, Engine) {
     };
     let old = phase("Goal as it was.", "Done as it was.");
     fakes.repo.put("workflow.toml", &old);
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Export", BODY, &["inbox"]);

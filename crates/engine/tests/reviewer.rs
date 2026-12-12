@@ -53,7 +53,7 @@ fn plan() -> Plan {
 }
 
 fn reviewing_workflow() -> String {
-    DEFAULT_WORKFLOW.replace("judge_criteria = true", "judge_criteria = true\nreview = true")
+    DEFAULT_WORKFLOW.to_string()
 }
 
 fn put_card(fakes: &Fakes) {
@@ -84,6 +84,11 @@ fn nothing_found(fakes: &Fakes) {
 }
 
 /// Card 7 built and in Proving, on the given Workflow.
+/// The shipped Workflow as it was before the reviewer was switched on.
+fn unreviewed() -> String {
+    DEFAULT_WORKFLOW.replace("review = true\n", "")
+}
+
 fn built_on(fakes: &Fakes, workflow: &str) -> Engine {
     fakes.repo.put("factory.toml", TOML);
     fakes.repo.put("workflow.toml", workflow);
@@ -192,7 +197,7 @@ fn a_fail_sends_the_card_back_as_a_retry_with_the_findings_in_the_next_build_pro
 #[test]
 fn a_review_that_is_off_is_shown_as_skipped_and_starts_no_session() {
     let fakes = Fakes::new();
-    let mut engine = built_on(&fakes, DEFAULT_WORKFLOW);
+    let mut engine = built_on(&fakes, &unreviewed());
     shows(&fakes);
 
     prove(&mut engine);
@@ -511,28 +516,23 @@ fn a_review_cut_off_by_a_restart_leaves_the_card_unchecked() {
 #[test]
 fn work_that_changes_during_the_review_does_not_count() {
     let fakes = Fakes::new();
-    fakes.folders.set_folder("/notes", false);
     let workflow = reviewing_workflow().replace("project_checks = true", "checklist = \"- The post is finished\"");
-    fakes.repo.put("workflow.toml", &workflow);
-    put_card(&fakes);
     fakes.folders.set_content("/notes-cards/card-7", "draft one");
-    script(&fakes, ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
-    let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    engine.dispatch(Command::StartRun { card: 7, repo: "/notes".into(), prompt: None }).unwrap();
+    let mut engine = written_in_a_folder(&fakes, &workflow);
     fakes.folders.set_content("/notes-cards/card-7", "draft two");
     script(&fakes, ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
     engine.dispatch(Command::ResumeRun { card: 7, repo: "/notes".into() }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     let first = engine.card_versions(7, "/notes").unwrap().last().unwrap().id.clone();
-    script(&fakes, ScriptedRun {
-        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: true, reason: "done".into() }])],
-        outcome: RunOutcome::Completed,
-        attempts: vec![],
-    });
+    scores(&fakes, true);
     nothing_found(&fakes);
 
+    // Only a folder's versions can be restored while Proving runs, and a folder has no reviewer,
+    // so the Project is a Git one when the run is prepared.
+    fakes.folders.set_folder("/notes", true);
+    fakes.repo.put("factory.toml", TOML);
     let prepared = engine.prepare_proving(7, "/notes").unwrap();
     let report = prepared.execute(&mut |_| {});
+    fakes.folders.set_folder("/notes", false);
     engine.dispatch(Command::RestoreVersion { card: 7, repo: "/notes".into(), version: first }).unwrap();
     engine.finish_proving(&prepared, report).unwrap();
 
@@ -542,10 +542,80 @@ fn work_that_changes_during_the_review_does_not_count() {
     assert!(engine.state().unchecked.contains(&7));
 }
 
+/// Card 7 written and in Proving in a Project that is a folder without Git.
+fn written_in_a_folder(fakes: &Fakes, workflow: &str) -> Engine {
+    fakes.folders.set_folder("/notes", false);
+    fakes.repo.put("workflow.toml", workflow);
+    put_card(fakes);
+    script(fakes, ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::StartRun { card: 7, repo: "/notes".into(), prompt: None }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine
+}
+
+fn scores(fakes: &Fakes, pass: bool) {
+    script(fakes, ScriptedRun {
+        messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass, reason: "read".into() }])],
+        outcome: RunOutcome::Completed,
+        attempts: vec![],
+    });
+}
+
+#[test]
+fn a_folder_without_git_has_no_change_to_review_and_is_not_stopped() {
+    let fakes = Fakes::new();
+    let workflow = reviewing_workflow().replace("project_checks = true", "checklist = \"- The post is finished\"");
+    let mut engine = written_in_a_folder(&fakes, &workflow);
+    // There is nothing to diff: a reviewer would have no verdict.
+    fakes.worktrees.set_diff("");
+    scores(&fakes, true);
+
+    engine.dispatch(Command::RunProving { card: 7, repo: "/notes".into() }).unwrap();
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!(run.review.unwrap().status, ReviewStatus::Off);
+    assert_eq!(requests(&fakes), 2, "the build and the scorer only");
+    assert!(said(&engine, "Reviewer skipped: This project is not a Git repository"), "{:?}", timeline(&engine));
+    assert!(!engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn a_folder_without_git_can_still_pass_by_overriding_a_checklist_item() {
+    let fakes = Fakes::new();
+    let workflow = reviewing_workflow().replace("project_checks = true", "checklist = \"- The post is finished\"");
+    let mut engine = written_in_a_folder(&fakes, &workflow);
+    scores(&fakes, false);
+    engine.dispatch(Command::RunProving { card: 7, repo: "/notes".into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+
+    engine.dispatch(Command::OverrideChecklist { card: 7, run: 1, item: 1, note: "It is finished".into() }).unwrap();
+
+    assert!(last_run(&engine).passed);
+    assert!(!engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn a_card_with_no_commits_fails_before_the_reviewer_as_it_did() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.worktrees.set_branch_state(&[], 0);
+    fakes.worktrees.set_diff("");
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert_eq!(run.failure, Some(FailureClass::Wrong), "{:?}", run.explanation);
+    assert!(run.explanation.unwrap().contains("no commits"));
+    assert_eq!(run.review.unwrap().status, ReviewStatus::Skipped);
+    assert_eq!(requests(&fakes), 1, "only the build");
+}
+
 #[test]
 fn a_card_on_an_older_version_without_review_keeps_it() {
     let fakes = Fakes::new();
-    let mut engine = built_on(&fakes, DEFAULT_WORKFLOW);
+    let mut engine = built_on(&fakes, &unreviewed());
     fakes.repo.put("workflow.toml", &reviewing_workflow());
     shows(&fakes);
 
@@ -553,6 +623,7 @@ fn a_card_on_an_older_version_without_review_keeps_it() {
 
     assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Off);
     assert_eq!(requests(&fakes), 2);
+    assert!(page(&engine).workflow_update.is_some(), "the reviewing version is offered, not forced");
 }
 
 #[test]
@@ -985,7 +1056,7 @@ fn the_orchestrator_opens_the_pull_request_only_once_a_failed_review_is_overridd
 
 #[test]
 fn a_passed_or_switched_off_review_does_not_block_the_orchestrators_pull_request() {
-    for workflow in [reviewing_workflow(), DEFAULT_WORKFLOW.to_string()] {
+    for workflow in [reviewing_workflow(), unreviewed()] {
         let fakes = Fakes::new();
         let mut engine = built_on(&fakes, &workflow);
         fakes.repo.put("factory.toml", &format!("{TOML}{SENDS}"));

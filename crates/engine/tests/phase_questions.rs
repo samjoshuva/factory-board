@@ -55,6 +55,7 @@ fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine) {
         );
         state.waiting_order.push(7);
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
     (fakes, engine)
@@ -320,6 +321,7 @@ fn planned(orchestrator: bool) -> (Fakes, Engine) {
         state.plans.clear();
         state.waiting_order.clear();
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p",
         factory_board_engine::PlanDraft { summary: "Write it.".into(), proof_kinds: vec![ProofKind::None], ..Default::default() },

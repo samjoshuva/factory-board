@@ -615,6 +615,10 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
 
 ## Proving: Checks, Proof and retries
 
+The order in a Proving run is Checks, Proof, criteria judge, reviewer. (A phase's written checklist is scored after the
+judge and before the reviewer.) Checks and Proof are deterministic; the [criteria judge](#criteria-judge-judgers) and
+the [reviewer](#reviewer-reviewrs) below are agent sessions that can only withhold a pass.
+
 A run passes only if at least one Check, Proof item or checklist item passed. With nothing to run, the card stops as
 Needs you without a retry.
 
@@ -712,8 +716,17 @@ agent or Orchestrator tool) keeps a rejection, records the note, and passes a ru
 
 ### Reviewer (`review.rs`)
 
-A checks phase takes `review` (false when absent; no shipped Workflow sets it yet). The phase editor switches it with `PhaseChange::Review` (off removes the line). A Card judges by the version it
-started with, as for `judge_criteria`. The reviewer runs last: after Checks, Proof, the criteria judge and the
+A checks phase takes `review` (false when absent; the built-in software Workflow and the software Template set it). The
+phase editor switches it with `PhaseChange::Review` (off removes the line). A Card
+is held to the version it started with, as for `judge_criteria`, so one started before the switch is not reviewed
+until it takes the newer version. A Project that keeps its own `workflow.toml` is reviewed only if its file says so.
+
+A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
+`ProvingRun.review` is `off` with that reason, the timeline says the reviewer was skipped, and nothing else about the run
+changes. In a Git Project the reviewer is not skipped for an empty diff: a branch with no commits already fails before
+it, and one whose commits change nothing is `no_verdict`.
+
+The reviewer runs last: after Checks, Proof, the criteria judge and the
 checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
 resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
 notes) and the diff (`Worktrees::diff`: committed work, every file as text). The diff is kept as `review/diff.patch`

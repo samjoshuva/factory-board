@@ -397,7 +397,8 @@ pub struct ReviewAnswer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewStatus {
-    /// The phase does not ask for a review.
+    /// The phase does not ask for a review, or the project is a folder without Git, which has no
+    /// change to read.
     Off,
     /// The phase asks for one and it did not run, because an earlier step failed.
     Skipped,

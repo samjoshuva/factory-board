@@ -34,6 +34,7 @@ fn engine(fakes: &Fakes, extra: &str) -> Engine {
     }
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 1));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
@@ -134,6 +135,7 @@ fn a_custom_capture_command_still_wins() {
 fn config_error(text: &str) -> String {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", text);
+    fakes.agent.reviewer_finds_nothing();
     let engine = Engine::new(fakes.ports(0)).unwrap();
     engine.project_config("/repo").map(|_| String::new()).unwrap_or_else(|e| e.to_string())
 }

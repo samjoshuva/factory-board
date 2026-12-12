@@ -73,6 +73,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
             );
         }
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::Sync).unwrap();
     for (id, files) in [(1, changed[0]), (2, changed[1])] {

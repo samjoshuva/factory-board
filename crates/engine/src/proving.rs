@@ -96,8 +96,10 @@ pub struct PreparedProving {
     checklist: Option<ChecklistJob>,
     /// The phase's criteria judge, when `judge_criteria` is set.
     judge: Option<JudgeJob>,
-    /// The phase's reviewer, when `review` is set.
+    /// The phase's reviewer, when `review` is set and the project has a diff to read.
     reviewer: Option<ReviewJob>,
+    /// Why there is no reviewer.
+    no_review: &'static str,
     /// A person's overrides this run keeps, so that it can reach the reviewer. Empty without one.
     kept: Kept,
     /// The phase's own commands, every one already approved by a person. Run after the project's Checks.
@@ -310,7 +312,7 @@ impl PreparedProving {
         let mut review_notes = vec![];
         let mut review_could_not_run = false;
         run.review = Some(match &self.reviewer {
-            None => crate::review::not_run(crate::ReviewStatus::Off, "Review is off for this phase."),
+            None => crate::review::not_run(crate::ReviewStatus::Off, self.no_review),
             Some(_) if why.is_some() => crate::review::not_run(crate::ReviewStatus::Skipped, "An earlier step failed."),
             Some(job) => {
                 let before: f64 = spend.iter().map(|(_, cost, _): &(crate::LedgerKind, f64, u32)| cost.max(0.0)).sum();
@@ -566,7 +568,14 @@ impl Engine {
         let PhaseAsks { project_checks, checklist, judges, reviews } = self.phase_asks(card, repo, &config, &worktree)?;
         let next_run = number_of_next_run(&self.state, card);
         let judge = judges.then(|| self.judge_job(card, next_run, &config, &worktree));
-        let reviewer = reviews.then(|| self.review_job(card, next_run, &config, &worktree));
+        // A folder without Git has no diff, so a reviewer there could only stop every card.
+        let no_diff = reviews && self.is_card_folder_project(repo);
+        let reviewer = (reviews && !no_diff).then(|| self.review_job(card, next_run, &config, &worktree));
+        let no_review = if no_diff {
+            "This project is not a Git repository, so there is no change to read."
+        } else {
+            "Review is off for this phase."
+        };
         // Without a reviewer an override passes its run at once, so a later run judges afresh.
         let kept = if reviewer.is_some() { Kept::of(&self.state, card) } else { Kept::default() };
         let commands = self.approved_phase_commands(card, repo)?;
@@ -616,6 +625,7 @@ impl Engine {
             checklist,
             judge,
             reviewer,
+            no_review,
             kept,
             commands,
         })
