@@ -618,3 +618,17 @@ fn no_run_starts_while_the_pull_request_is_being_sent() {
     assert_eq!(at(&engine, 7).0, Phase::new("Review"));
     engine.prepare_run(7, "/repo", None, true).unwrap();
 }
+
+#[test]
+fn a_ready_issue_built_as_written_is_proved_by_the_projects_test_recipe() {
+    let fakes = Fakes::new();
+    ready_issue(&fakes, 3, BODY);
+    let recipe = "\n[proof.behaviour]\ntest = \"cargo test\"\ntest_paths = [\"tests/**\"]\n";
+    let mut engine = engine_on(&fakes, &toml(1, &format!("{BUILD_READY}{recipe}")));
+    orch(&fakes, vec![Attempt::board("start_worker", json!({"card": 3, "brief": "Build it as the issue says."}))]);
+    worker(&fakes, "s3");
+
+    wake(&mut engine);
+
+    assert_eq!(engine.state().plans[&3].proof_kinds, vec![ProofKind::BehaviourOrData]);
+}
