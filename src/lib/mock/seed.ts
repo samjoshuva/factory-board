@@ -265,6 +265,7 @@ export function seedBoard(now: number): Seed {
             ],
             proofs: [],
             checklist: [],
+            verdicts: [],
             passed: false,
             explanation: "The sort test still fails on the third run.",
           },
@@ -276,6 +277,7 @@ export function seedBoard(now: number): Seed {
             ],
             proofs: [],
             checklist: [],
+            verdicts: [],
             passed: false,
             explanation: "Same failure after the retry.",
           },
@@ -307,7 +309,7 @@ export function seedBoard(now: number): Seed {
     rec(card(11, "ticket", "proving", "needs_you", "Keyboard shortcut sheet", ago(3, 2)), {
       criteria: [
         crit(1, "Pressing ? opens a sheet listing every shortcut", "proved", "https://example.com/proof/11/sheet.png"),
-        crit(2, "Esc closes it and returns focus", "proved"),
+        crit(2, "Esc closes it and returns focus", "unproved", "proof/11/run-2/ui/sheet.png"),
         crit(3, "The sheet is reachable from the command palette", "unproved"),
       ],
       plan: {
@@ -335,6 +337,7 @@ export function seedBoard(now: number): Seed {
               },
             ],
             checklist: [],
+            verdicts: [],
             passed: false,
             explanation: "UI proof could not run: the capture command could not be started. No retry was spent.",
             failure: "environment",
@@ -348,6 +351,10 @@ export function seedBoard(now: number): Seed {
               { number: 1, item: "Names the shortcut that opens the sheet", status: "passed", reason: "The sheet says it opens on ?.", overridden: null },
               { number: 2, item: "Uses plain words", status: "failed", reason: "The heading says \"affordance\".", overridden: { note: "Our own word for it; fine here.", at: ago(0, 4) } },
             ],
+            verdicts: [
+              { number: 1, verdict: "shows", reason: "The screenshot shows the sheet open with nine shortcuts in three groups after pressing ?.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
+              { number: 2, verdict: "cannot_tell", reason: "The evidence is one still image; it does not show where focus went after Esc.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
+            ],
             passed: true,
             explanation: null,
           },
@@ -360,7 +367,72 @@ export function seedBoard(now: number): Seed {
         entry(ago(3, 2), { type: "captured" }, "Captured: Keyboard shortcut sheet"),
         entry(ago(0, 6), { type: "proving_failed" }, "Proving run 1 failed: UI proof could not run: the capture command could not be started."),
         entry(ago(0, 6), { type: "environment_problem" }, "Environment problem, no retry spent: install node so the capture command can start, then run Proving again."),
-        entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. 2 of 3 criteria are proved; criterion 3 has no evidence yet."),
+        entry(ago(0, 5), { type: "check_finished" }, "Criteria judge: criterion 1 shows. The screenshot shows the sheet open with nine shortcuts in three groups after pressing ?."),
+        entry(ago(0, 5), { type: "check_finished" }, "Criteria judge: cannot tell on criterion 2. The evidence is one still image; it does not show where focus went after Esc."),
+        entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. Criterion 1 is proved; criterion 2 stays unproved (the judge cannot tell) and criterion 3 has no evidence yet."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(22, "ticket", "building", "idle", "Show the sync time in the sidebar", ago(1, 5)), {
+      criteria: [
+        crit(1, "The sidebar shows when the board last synced", "unproved", "proof/22/run-1/ui/sidebar.png"),
+        crit(2, "A failed sync says so in plain words", "proved", "proof/22/run-1/ui/failed.png"),
+      ],
+      plan: { summary: "A row under the repo name with the last success time.", proof_kinds: ["ui"], pr_group: [22], state: "approved", notes: [], approved_at: ago(1, 4) },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 8),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [{ kind: "ui", name: "Sidebar screenshot", status: "passed", summary: "Captured the sidebar and the failed state.", files: [] }],
+            checklist: [],
+            verdicts: [
+              { number: 1, verdict: "does_not_show", reason: "The sidebar in the screenshot shows the repo name only; no sync time is visible.", evidence: "proof/22/run-1/ui/sidebar.png", overridden: null },
+              { number: 2, verdict: "shows", reason: "The failed state reads \"Sync failed: no network\" in plain words.", evidence: "proof/22/run-1/ui/failed.png", overridden: null },
+            ],
+            passed: false,
+            explanation: "The criteria judge rejected criterion 1: The sidebar in the screenshot shows the repo name only; no sync time is visible.",
+          },
+        ],
+        retries_used: 0,
+        stopped: null,
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(1, 5), { type: "captured" }, "Captured: Show the sync time in the sidebar"),
+        entry(ago(0, 8), { type: "check_finished" }, "Criteria judge: criterion 1 does not show. The sidebar in the screenshot shows the repo name only; no sync time is visible."),
+        entry(ago(0, 8), { type: "check_finished" }, "Criteria judge: criterion 2 shows. The failed state reads \"Sync failed: no network\" in plain words."),
+        entry(ago(0, 8), { type: "proving_failed" }, "Proving run 1 failed: the criteria judge rejected criterion 1. Sent back to Building with the reason."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(23, "ticket", "proving", "needs_you", "Label the empty Specs state", ago(1, 3)), {
+      criteria: [crit(1, "The empty Specs page has a heading", "pending", "proof/23/run-1/ui/specs.png")],
+      plan: { summary: "A heading and one line of help.", proof_kinds: ["ui"], pr_group: [23], state: "approved", notes: [], approved_at: ago(1, 2) },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 7),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [{ kind: "ui", name: "Specs screenshot", status: "passed", summary: "Captured the empty Specs page.", files: [] }],
+            checklist: [],
+            verdicts: [],
+            passed: false,
+            explanation: "The criteria judge could not run: the agent is not signed in. Fix: sign in to the agent, then run Proving again.",
+            failure: "environment",
+          },
+        ],
+        retries_used: 0,
+        stopped: "The criteria judge could not run, so no criterion was judged. No retry was spent.",
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(1, 3), { type: "captured" }, "Captured: Label the empty Specs state"),
+        entry(ago(0, 7), { type: "environment_problem" }, "The criteria judge could not run: the agent is not signed in. No retry spent."),
       ],
     }),
   );
@@ -394,6 +466,7 @@ export function seedBoard(now: number): Seed {
               },
             ],
             checklist: [],
+            verdicts: [],
             passed: true,
             explanation: null,
           },
