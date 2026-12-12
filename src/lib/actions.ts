@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { toast } from "sonner";
 import { setActionFailure } from "@/lib/actionErrors";
-import { useBoard } from "@/lib/board";
+import { stageIn, useBoard } from "@/lib/board";
 import { cardRef, engine, type CriterionState, type GateDecision, type ProofKind } from "@/lib/engine";
 import { repoForRun } from "@/lib/repoFolder";
 import { useUi } from "@/lib/ui";
@@ -266,11 +266,21 @@ export function useActions() {
         const ok = await attempt(
           card,
           () => engine.promoteToTicket(card, criteria),
-          { title: `${cardRef(card)} promoted to a ticket`, description: "It is in Planning." },
+          { title: `${cardRef(card)} promoted to a ticket` },
           `Could not promote ${cardRef(card)}`,
           "Your criteria are still in the box; try again.",
         );
         if (!ok) return false;
+        // Promoting does not always lead to planning: with more than one path the card waits in
+        // the Inbox for one to be picked, and a Workflow may go straight to building.
+        const page = await engine.cardPage(card);
+        const columns = (await engine.kanban(page.diagram?.workflow)).columns;
+        const landed = stageIn(columns, page.card);
+        if (landed === "inbox") {
+          toast.message(`${cardRef(card)} needs a path`, { description: "Open the card and move it where it should go." });
+        }
+        // A card that was already being planned keeps its plan; drafting again would replace it.
+        if (landed !== "planning" || page.plan || page.card.status === "running") return true;
         // Drafting a plan is not a founder gate (approving it is), so start it straight away.
         // Without a local repo folder the agent has nowhere to run: say so and leave the card in Planning.
         const repo = repoForRun();
