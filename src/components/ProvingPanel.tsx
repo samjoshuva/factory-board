@@ -129,7 +129,7 @@ function ChecklistRow({ card, run, c }: { card: number; run: number; c: Checklis
         <ResultBadge status={c.status} />
         <span className="font-medium">{c.item}</span>
         {c.status === "failed" && !c.overridden && !open && (
-          <Button variant="link" size="sm" className="px-0" onClick={() => setOpen(true)}>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             Override
           </Button>
         )}
@@ -193,7 +193,7 @@ function JudgementRow({ card, run, j, text }: { card: number; run: number; j: Cr
           {j.number}. {text}
         </span>
         {j.verdict === "does_not_show" && !j.overridden && !open && (
-          <Button variant="link" size="sm" className="px-0" onClick={() => setOpen(true)}>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
             Override
           </Button>
         )}
