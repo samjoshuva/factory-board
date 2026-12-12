@@ -44,6 +44,7 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
     return `The agent stopped for your approval${gate}.`;
   }
   if (page.plan?.state === "proposed" && stage === "planning") return "Plan waiting for your approval.";
+  if (page.questions_for_founder.length > 0) return `A question for you: ${page.questions_for_founder[0].text}`;
   if (page.task) return page.task.instructions || `A task for you in ${page.task.phase}.`;
   if (page.retro) {
     const open = page.retro.proposals.filter((p) => p.state === "proposed").length;

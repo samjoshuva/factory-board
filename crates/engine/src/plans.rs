@@ -332,6 +332,10 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = status;
         }
+        // The plan is the plan phase's work, so its question is due with it.
+        if status == Status::NeedsYou && next.plans.get(&card).is_some_and(|p| p.split.is_empty()) {
+            self.hold_for_question(&mut next, card);
+        }
         self.ledger_push(&mut next, card, crate::LedgerKind::Plan, report.cost_usd, 0);
         self.commit(next)?;
         events.extend(self.notices());
@@ -477,11 +481,17 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         if !plan.split.is_empty() {
             return self.split_ticket(next, card);
         }
-        let to = self.approved_dest(next, card);
-        next.put_card(card, &to);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;
         }
+        // An unanswered question keeps the card here: approving the plan is not answering it.
+        if self.hold_for_question(next, card) {
+            self.keep_approved_in_place(next, card);
+            self.record(next, card, TimelineKind::PlanApproved, "You approved the plan");
+            return Ok(vec![Event::PlanApproved { card }]);
+        }
+        let to = self.approved_dest(next, card);
+        next.put_card(card, &to);
         self.record(next, card, TimelineKind::PlanApproved, "You approved the plan");
         let mut events = vec![Event::PlanApproved { card }];
         if to.phase == phase.as_str() {
@@ -651,7 +661,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
     /// an agent.
     ///
     /// With a choice of paths out of the plan phase the card stays in it, planned.
-    fn approved_dest(&self, next: &BoardState, card: CardId) -> crate::placement::Dest {
+    pub(crate) fn approved_dest(&self, next: &BoardState, card: CardId) -> crate::placement::Dest {
         let found = next.cards.iter().find(|c| c.id == card).expect("the card was found by the caller");
         if next.stage_of(found) == crate::placement::Stage::Inbox {
             next.after_plan_dest(found)

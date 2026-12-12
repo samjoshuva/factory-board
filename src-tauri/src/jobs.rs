@@ -65,6 +65,14 @@ pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
     });
 }
 
+/// What an answered phase question held back: a build the founder started goes on to Proving. The
+/// engine does nothing for any other card, and a Worker's is the Orchestrator's.
+pub fn follow_up_after_answer(app: AppHandle, card: u64) {
+    let repo = app.state::<AppEngine>().lock().state().project.as_ref().map(|p| p.folder.clone());
+    let Some(repo) = repo.filter(|_| !directed(&app, card)) else { return };
+    std::thread::spawn(move || prove_and_rebuild(&app, card, &repo, None));
+}
+
 /// Proving in the background; a failure that sends the card back resumes the build.
 pub fn spawn_proving(app: AppHandle, prepared: PreparedProving, card: u64, repo: String) {
     std::thread::spawn(move || prove_and_rebuild(&app, card, &repo, Some(prepared)));

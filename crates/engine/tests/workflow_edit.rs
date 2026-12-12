@@ -61,9 +61,9 @@ fn each_phase_offers_only_the_fields_its_step_type_uses() {
     assert_eq!(
         fields,
         vec![
-            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths]),
-            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths]),
-            (StepType::Checks, vec![Name, ReturnTo, Retries, Paths]),
+            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths, Question]),
+            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths, Question]),
+            (StepType::Checks, vec![Name, ReturnTo, Retries, Paths, Question]),
             (StepType::Approval, vec![Name, Prompt, Approved, Changes]),
             (StepType::Deliver, vec![Name]),
         ]

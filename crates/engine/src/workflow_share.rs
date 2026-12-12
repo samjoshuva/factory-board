@@ -32,6 +32,8 @@ pub struct ImportPhase {
     pub goal: Option<String>,
     #[serde(default)]
     pub done_when: Option<String>,
+    #[serde(default)]
+    pub question: Option<crate::workflow::PhaseQuestion>,
 }
 
 /// A supporting file of a skill about to be imported.
@@ -212,6 +214,7 @@ impl Engine {
                 skills: p.skills.iter().chain(p.skill.iter()).map(|s| s.trim_start_matches('/').to_string()).collect(),
                 goal: p.goal.clone().or_else(|| p.prompt.clone()),
                 done_when: p.done_when.clone(),
+                question: p.question.clone(),
             })
             .collect();
         for (sname, s) in &parsed.skills {

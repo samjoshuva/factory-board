@@ -13,6 +13,9 @@ pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> R
     // The UI gets the events as the return value; the notice is the shell's alone.
     for e in &events {
         notify(&app, e);
+        if let Event::QuestionAnswered { card, .. } = e {
+            crate::jobs::follow_up_after_answer(app.clone(), *card);
+        }
     }
     // An answer or a comment may be what the Orchestrator was waiting for.
     crate::orchestrator::wake_if_wanted(&app);

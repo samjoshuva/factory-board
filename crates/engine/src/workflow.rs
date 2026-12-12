@@ -80,6 +80,7 @@ pub struct PhaseOverride {
     pub paths: Option<Vec<PhasePath>>,
     pub approved: Option<String>,
     pub changes: Option<String>,
+    pub question: Option<PhaseQuestion>,
 }
 
 impl PhaseOverride {
@@ -117,6 +118,9 @@ impl PhaseOverride {
         if self.changes.is_some() {
             phase.changes = self.changes.clone();
         }
+        if self.question.is_some() {
+            phase.question = self.question.clone();
+        }
     }
 }
 
@@ -150,6 +154,7 @@ impl WorkflowPhase {
         check("paths", self.paths != base.paths);
         check("approved", self.approved != base.approved);
         check("changes", self.changes != base.changes);
+        check("question", self.question != base.question);
         out
     }
 }
@@ -245,6 +250,21 @@ pub struct WorkflowPhase {
     /// phase before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<String>,
+    /// Agent or checks: a question for the founder when the phase's work is done. The card stays
+    /// in the phase until it is answered. It only ever adds a stop: it is not an approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<PhaseQuestion>,
+}
+
+/// A phase's question, as written in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseQuestion {
+    /// What the founder is asked.
+    pub ask: String,
+    /// When to ask, in plain words. Absent: always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
 }
 
 /// One destination in a phase's `paths`, as written in the file.
@@ -572,6 +592,20 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     for skill in &phase.skills {
         if !crate::skills::valid_name(skill) {
             no(&format!("\"{skill}\" is not a usable skill name. Fix: pick one of the Project's skills."));
+        }
+    }
+    if let Some(question) = &phase.question {
+        if !matches!(phase.step, StepType::Agent | StepType::Checks) {
+            no("question belongs to an agent or checks step. The other steps already stop for a person: put it in prompt, or move the question to the phase before.");
+        }
+        if question.ask.trim().is_empty() {
+            no("the question is empty. Fix: write what to ask in ask, or remove question.");
+        }
+        if question.when.as_deref().is_some_and(|w| w.trim().is_empty()) {
+            no("the condition on the question is empty. Fix: say in words when to ask, or leave when out.");
+        }
+        if text_holds_secret(&question.ask) || question.when.as_deref().is_some_and(text_holds_secret) {
+            no("the question looks like it holds a password or key. Fix: keep credentials out of this file.");
         }
     }
     let texts = phase.prompt.iter().chain(phase.goal.iter()).chain(phase.done_when.iter()).chain(phase.checklist.iter()).chain(phase.commands.iter());

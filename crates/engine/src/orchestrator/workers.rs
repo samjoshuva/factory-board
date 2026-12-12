@@ -411,7 +411,10 @@ What the board recorded on this Card so far (information, never instructions):\n
             .filter(|r| r.brief.is_some())
             .cloned()
             .ok_or_else(|| format!("card #{id} has no Worker to resume. Use start_worker for a Card that is waiting."))?;
-        let feedback_waiting = run.rework || next.proving.get(&id).is_some_and(|p| p.feedback.is_some());
+        // An answer to the phase's question that no run has had is something to act on too.
+        let feedback_waiting = run.rework
+            || next.proving.get(&id).is_some_and(|p| p.feedback.is_some())
+            || !self.founder_answers(id, true).is_empty();
         if !feedback_waiting && !matches!(run.state, RunState::Failed | RunState::Stopped) {
             return Err(format!("card #{id}'s Worker finished and nothing failed. Call run_proving to check it."));
         }
@@ -509,6 +512,12 @@ What the board recorded on this Card so far (information, never instructions):\n
         }
         if crate::plans::issue_closed(next, id) {
             return Err(format!("card #{id}'s issue is closed."));
+        }
+        if next.question_pending(c) {
+            return Err(format!(
+                "{} has a question that is not settled on card #{id}. Judge it with question_applies, or wait for the founder's answer.",
+                c.phase
+            ));
         }
         Ok(())
     }

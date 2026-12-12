@@ -13,16 +13,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 import { TemplatePicker } from "@/components/TemplatePicker";
 import { cn } from "@/lib/utils";
-import { engine, type PhaseChange, type PhasePath, type PhaseSummary, type ShapeChange, type Skill, type StepType, type WorkflowOutline } from "@/lib/engine";
+import { engine, type PhaseChange, type PhasePath, type PhaseQuestion, type PhaseSummary, type ShapeChange, type Skill, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 const NONE = "__none";
 
 /** A text box that changes the file when the person leaves it, not on every key. */
-function TextField({ label, value, onCommit, multiline }: { label: string; value: string; onCommit: (v: string) => void; multiline?: boolean }) {
+function TextField({ label, value, onCommit, multiline, placeholder }: { label: string; value: string; onCommit: (v: string) => void; multiline?: boolean; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const props = {
     "aria-label": label,
+    placeholder,
     value: draft,
     onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
     onBlur: () => draft !== value && onCommit(draft),
@@ -341,6 +342,19 @@ function Destinations({ phase: p, others, onChange }: { phase: PhaseSummary; oth
   );
 }
 
+/** The question a phase stops with when its work is done, and when it does. */
+function QuestionField({ phase: p, onChange }: { phase: PhaseSummary; onChange: (question: PhaseQuestion | null) => void }) {
+  const ask = p.question?.ask ?? "";
+  const when = p.question?.when ?? "";
+  return (
+    <Field label="Question for you">
+      <TextField multiline label={`Question of ${p.name}`} value={ask} onCommit={(v) => onChange(v.trim() ? { ask: v, when: when || null } : null)} />
+      {p.question && <TextField label={`When ${p.name} asks`} value={when} placeholder="Only when (leave empty to always ask)" onCommit={(v) => onChange({ ask, when: v.trim() || null })} />}
+      <p className="text-xs text-muted-foreground">Asked when the phase's work is done. The card stays until you answer. It is not an approval and replaces none.</p>
+    </Field>
+  );
+}
+
 function ConditionField({ label, value, last, onCommit }: { label: string; value: string; last: boolean; onCommit: (v: string) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -496,6 +510,7 @@ function PhaseRow({
           <Label htmlFor={`wait-${index}`} className="text-sm">Wait for a person before the card moves on</Label>
         </div>
       )}
+      {offers("question") && <QuestionField phase={p} onChange={(question) => onChange({ field: "question", value: question })} />}
       {offers("paths") && <Destinations phase={p} others={others} onChange={(paths) => onChange({ field: "paths", value: paths })} />}
       {offers("approved") && (
         <Field label="When approved">

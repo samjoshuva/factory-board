@@ -142,8 +142,11 @@ impl Engine {
         let routing = from == Stage::Plan && state.has_choice(card) && state.plans.get(&card.id).is_some_and(|p| p.state == PlanState::Approved);
         let waits = !routing && (matches!(from, Stage::Review | Stage::Task | Stage::Wait) || state.leaves_waiting(card) || from == Stage::Plan);
         let allowed = starts || (along && !card.waiting && !waits && to_step != Some(StepType::Approval));
-        if allowed {
+        if allowed && !(to.phase != card.phase.as_str() && state.question_pending(card)) {
             return None;
+        }
+        if allowed {
+            return Some(format!("{} has a question for the founder that is not settled, so the card stays in it", card.phase));
         }
         let (a, b) = (self.phase_label(&card.phase), self.phase_label(&to.phase));
         if (!routing && self.hold_between(state, card, to).is_some()) || waits || to_step == Some(StepType::Approval) || to.phase.is_done() {

@@ -192,6 +192,10 @@ pub struct BoardState {
     /// waiting are ignored.
     #[serde(default, alias = "ready_order")]
     pub waiting_order: Vec<CardId>,
+    /// Cards whose phase's own question has been raised, is to be judged or is settled, for the
+    /// work now in that phase (`phase_questions.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub phase_questions: std::collections::BTreeMap<CardId, crate::PhaseAsk>,
     /// Cards on which an agent has worked (or is queued to) since the checks last passed. The
     /// founder may not move one into the approval before delivery.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -1155,6 +1159,9 @@ pub struct PhaseSummary {
     /// Where an approval leads when changes are requested. Absent: the nearest agent phase before.
     #[serde(default)]
     pub changes: Option<String>,
+    /// The question an agent or checks phase asks the founder when its work is done.
+    #[serde(default)]
+    pub question: Option<crate::workflow::PhaseQuestion>,
     /// The settings the editor offers for this phase: only what its Step type uses.
     #[serde(default)]
     pub editable: Vec<PhaseField>,
@@ -1192,6 +1199,7 @@ pub enum PhaseField {
     Approved,
     /// Where an approval leads when changes are requested.
     Changes,
+    Question,
 }
 
 /// One change to one phase of one Workflow in the file's text.
@@ -1238,6 +1246,8 @@ pub enum PhaseChange {
     Paths(Vec<crate::workflow::PhasePath>),
     Approved(Option<String>),
     Changes(Option<String>),
+    /// The phase's question for the founder; `None`, or a blank `ask`, removes it.
+    Question(Option<crate::workflow::PhaseQuestion>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

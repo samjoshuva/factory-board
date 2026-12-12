@@ -5,15 +5,15 @@ use std::ops::Range;
 
 use toml_edit::{Array, Document, Item, Table, TableLike};
 
-use crate::workflow::{self, PhasePath, StepType, WorkflowFile};
+use crate::workflow::{self, PhasePath, PhaseQuestion, StepType, WorkflowFile};
 use crate::{PhaseChange, PhaseEdit, PhaseField, ShapeChange, ShapeEdit};
 
 /// What a phase of this Step type uses.
 pub fn fields_for(step: StepType) -> &'static [PhaseField] {
     use PhaseField::*;
     match step {
-        StepType::Agent => &[Name, Skill, Skills, Goal, DoneWhen, Wait, Paths],
-        StepType::Checks => &[Name, ReturnTo, Retries, Paths],
+        StepType::Agent => &[Name, Skill, Skills, Goal, DoneWhen, Wait, Paths, Question],
+        StepType::Checks => &[Name, ReturnTo, Retries, Paths, Question],
         StepType::Task => &[Name, Prompt, Paths],
         StepType::Wait => &[Name, Prompt, File, Paths],
         StepType::Approval => &[Name, Prompt, Approved, Changes],
@@ -36,6 +36,7 @@ fn field_of(change: &PhaseChange) -> PhaseField {
         PhaseChange::Paths(_) => PhaseField::Paths,
         PhaseChange::Approved(_) => PhaseField::Approved,
         PhaseChange::Changes(_) => PhaseField::Changes,
+        PhaseChange::Question(_) => PhaseField::Question,
     }
 }
 
@@ -94,6 +95,7 @@ pub fn edit(text: &str, e: &PhaseEdit) -> Result<String, String> {
         PhaseChange::Paths(paths) => doc.set_paths(&e.workflow, e.phase, paths)?,
         PhaseChange::Approved(to) => doc.set(&e.workflow, e.phase, "approved", text_line("approved", to))?,
         PhaseChange::Changes(to) => doc.set(&e.workflow, e.phase, "changes", text_line("changes", to))?,
+        PhaseChange::Question(q) => doc.set_question(&e.workflow, e.phase, q.as_ref())?,
         PhaseChange::Retries(n) => {
             let Some(route) = &phase.on_fail else {
                 return Err("a retry limit needs a phase to go back to. Fix: pick the return phase first.".into());
@@ -525,6 +527,21 @@ impl Doc {
         Ok(())
     }
 
+    /// Write a phase's `question` as one inline table; a blank `ask` removes it.
+    fn set_question(&mut self, workflow: &str, index: usize, question: Option<&PhaseQuestion>) -> Result<(), String> {
+        let text = self.text();
+        let file = Document::parse(text.as_str()).map_err(|_| format!("cannot read the file. {AS_TEXT}"))?;
+        if phase_table(&file, workflow, index).and_then(|t| t.get("question")).is_some_and(|i| !i.is_inline_table()) {
+            return Err(format!("this phase's question is written as its own table. {AS_TEXT}"));
+        }
+        let line = question.filter(|q| !q.ask.trim().is_empty()).map(|q| {
+            let when = q.when.as_deref().map(str::trim).filter(|w| !w.is_empty());
+            let when = when.map(|w| format!(", when = {}", quote(w))).unwrap_or_default();
+            format!("question = {{ ask = {}{when} }}", quote(q.ask.trim()))
+        });
+        self.set(workflow, index, "question", line)
+    }
+
     /// Where a new setting of a phase goes: after its last one, before any blank lines and the
     /// comments that belong to what follows.
     fn end_of_settings(&self, workflow: &str, index: usize) -> usize {
@@ -562,7 +579,7 @@ impl Doc {
         }
         match (hit, line) {
             (Some((a, b)), Some(new)) => {
-                let tail = if a == b { self.lines[a].find(" #").map(|n| self.lines[a][self.lines[a][..n].trim_end().len()..].to_string()).unwrap_or_default() } else { String::new() };
+                let tail = if a == b { comment_of(&self.lines[a]).to_string() } else { String::new() };
                 self.lines.splice(a..=b, [format!("{new}{tail}")]);
             }
             (Some((a, b)), None) => {
@@ -576,6 +593,23 @@ impl Doc {
         }
         Ok(())
     }
+}
+
+/// The comment at the end of a one-line setting, with the blanks before it: a `#` outside quotes.
+fn comment_of(line: &str) -> &str {
+    let (mut open, mut escaped) = (None, false);
+    for (i, c) in line.char_indices() {
+        match open {
+            Some(_) if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => open = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => open = Some(c),
+            None if c == '#' => return &line[line[..i].trim_end().len()..],
+            None => {}
+        }
+    }
+    ""
 }
 
 fn is_phase_header(trimmed: &str, workflow: &str) -> bool {
