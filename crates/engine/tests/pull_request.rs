@@ -225,6 +225,46 @@ fn an_unproved_criterion_is_bold_with_the_founders_approval_recorded() {
 }
 
 #[test]
+fn the_body_shows_the_judges_verdict_and_reason_under_each_criterion() {
+    let fakes = Fakes::new();
+    let mut engine = two_tickets(&fakes);
+    open(&mut engine);
+    let body = fakes.github.pull_request(review_of(&engine)).body;
+    let tickets_section = body.split("## Tickets").nth(1).unwrap().split("## Proof").next().unwrap();
+
+    assert!(tickets_section.contains("  - Criteria judge: shows. ok"), "{tickets_section}");
+    // Criterion 2 of #7 had no evidence, so the judge was never asked about it.
+    let export = tickets_section.split("### #8").next().unwrap();
+    assert_eq!(export.matches("Criteria judge:").count(), 1, "{export}");
+}
+
+#[test]
+fn an_overridden_rejection_shows_the_verdict_and_the_founders_note() {
+    let fakes = Fakes::new();
+    let mut engine = two_tickets(&fakes);
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        let run = state.proving.get_mut(&7).unwrap().runs.last_mut().unwrap();
+        run.verdicts = vec![factory_board_engine::CriterionJudgement {
+            number: 1,
+            verdict: factory_board_engine::Verdict::DoesNotShow,
+            reason: "The screenshot shows a blank page".into(),
+            evidence: None,
+            overridden: Some(factory_board_engine::ChecklistOverride { note: "Loads slowly in CI".into(), at: 5 }),
+        }];
+    }
+    drop(engine);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    open(&mut engine);
+    let body = fakes.github.pull_request(review_of(&engine)).body;
+
+    assert!(
+        body.contains("  - Criteria judge: does not show. The screenshot shows a blank page. Overridden by the founder: Loads slowly in CI"),
+        "{body}"
+    );
+}
+
+#[test]
 fn a_rework_edits_the_same_pr_to_show_the_latest_run_and_collapse_the_earlier_one() {
     let fakes = Fakes::new();
     let mut engine = two_tickets(&fakes);

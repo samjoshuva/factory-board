@@ -270,6 +270,8 @@ export function useActions() {
         attempt(card, () => engine.answerQuestion(question, text), { title: "Answer sent", description: "The Orchestrator carries on from it." }, "Could not send the answer", "Your text is still in the box; try again."),
       overrideChecklist: (card: number, run: number, item: number, note: string) =>
         attempt(card, () => engine.overrideChecklist(card, run, item, note), { title: `Checklist item ${item} overridden` }, `Could not override item ${item}`, "Your note is still in the box; try again."),
+      overrideCriterion: (card: number, run: number, criterion: number, note: string) =>
+        attempt(card, () => engine.overrideCriterion(card, run, criterion, note), { title: `Criterion ${criterion} overridden` }, `Could not override criterion ${criterion}`, "Your note is still in the box; try again."),
       setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
         attempt(card, () => engine.setCriterion(card, number, state, evidence), { title: `Criterion ${number} saved` }, `Could not update criterion ${number}`, "Try again."),
       approveProposal: (retro: number, number: number) =>

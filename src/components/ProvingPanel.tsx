@@ -1,7 +1,7 @@
 import { ImageViewer } from "@/components/ImageViewer";
 import { Markdown } from "@/components/Markdown";
 import { useEffect, useState } from "react";
-import { CheckCircle2, CircleSlash, XCircle } from "lucide-react";
+import { CheckCircle2, CircleSlash, HelpCircle, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SendAnywayConfirm } from "@/components/Decisions";
@@ -9,7 +9,7 @@ import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
-import { engine, type CardPage, type CheckResult, type ChecklistResult, type FailureClass, type ResultStatus } from "@/lib/engine";
+import { engine, type CardPage, type CheckResult, type ChecklistResult, type CriterionJudgement, type FailureClass, type ResultStatus, type CriterionVerdict } from "@/lib/engine";
 
 const TONE: Record<ResultStatus, string> = {
   passed: "bg-status-success-muted text-status-success-fg",
@@ -157,6 +157,70 @@ function ChecklistRow({ card, run, c }: { card: number; run: number; c: Checklis
   );
 }
 
+const VERDICT: Record<CriterionVerdict, { label: string; tone: string; icon: typeof CheckCircle2 }> = {
+  shows: { label: "Shows", tone: "bg-status-success-muted text-status-success-fg", icon: CheckCircle2 },
+  does_not_show: { label: "Does not show", tone: "bg-status-danger-muted text-status-danger-fg", icon: XCircle },
+  cannot_tell: { label: "Cannot tell", tone: "bg-status-warning-muted text-status-warning-fg", icon: HelpCircle },
+};
+
+export function VerdictBadge({ verdict }: { verdict: CriterionVerdict }) {
+  const { label, tone, icon: Icon } = VERDICT[verdict];
+  return (
+    <Badge variant="outline" className={cn("gap-1 border-transparent", tone)}>
+      <Icon className="size-3" aria-hidden />
+      {label}
+    </Badge>
+  );
+}
+
+/** One criterion beside the criteria judge's verdict and reason; a rejection can be overridden with a note. */
+function JudgementRow({ card, run, j, text }: { card: number; run: number; j: CriterionJudgement; text: string }) {
+  const actions = useActions();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    const ok = await actions.overrideCriterion(card, run, j.number, note);
+    setBusy(false);
+    if (ok) setOpen(false);
+  };
+  return (
+    <li className="flex flex-col gap-1 py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <VerdictBadge verdict={j.verdict} />
+        <span className="font-medium">
+          {j.number}. {text}
+        </span>
+        {j.verdict === "does_not_show" && !j.overridden && !open && (
+          <Button variant="link" size="sm" className="px-0" onClick={() => setOpen(true)}>
+            Override
+          </Button>
+        )}
+      </div>
+      <Markdown text={j.reason} className="text-muted-foreground" />
+      {j.overridden && (
+        <p className="rounded-md bg-muted p-2 text-xs">
+          <span className="font-mono uppercase tracking-wider text-muted-foreground">Overridden by you</span> {j.overridden.note}
+        </p>
+      )}
+      {open && (
+        <div className="flex flex-col gap-2">
+          <Textarea rows={2} placeholder="Why this criterion is met as it is" value={note} onChange={(e) => setNote(e.target.value)} aria-label={`Note for overriding criterion ${j.number}`} />
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy || note.trim() === ""} onClick={() => void save()}>
+              Override with note
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** Run proving again, or send the card on to review. */
 function ProvingControls({ cardId, running, criteria }: { cardId: number; running: boolean; criteria: CardPage["criteria"] }) {
   const actions = useActions();
@@ -238,6 +302,13 @@ export function ProvingPanel({ page }: { page: CardPage }) {
               <ul className="mt-2 divide-y border-t" aria-label="Checklist">
                 {r.checklist.map((c) => (
                   <ChecklistRow key={c.number} card={card.id} run={r.number} c={c} />
+                ))}
+              </ul>
+            )}
+            {(r.verdicts ?? []).length > 0 && (
+              <ul className="mt-2 divide-y border-t" aria-label="Criteria judge">
+                {r.verdicts.map((j) => (
+                  <JudgementRow key={j.number} card={card.id} run={r.number} j={j} text={criteria.find((c) => c.number === j.number)?.text ?? ""} />
                 ))}
               </ul>
             )}
