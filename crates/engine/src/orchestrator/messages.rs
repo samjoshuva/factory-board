@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::tools::defang;
+use crate::placement::Stage;
 use crate::{BoardState, CardId, Engine, EngineError, Event, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,11 +140,13 @@ fn stuck(state: &BoardState) -> Vec<StuckCard> {
                 let ids: Vec<String> = blockers.iter().map(|b| format!("#{b}")).collect();
                 format!("It is waiting on {} to close.", ids.join(", "))
             };
+            // Why Proving stopped the card outlasts later timeline lines, such as a refused tool.
+            let stopped = state.proving.get(&c.id).and_then(|p| p.stopped.clone()).filter(|_| state.stage_of(c) == Stage::Prove);
             let reason = match c.status {
                 Status::Failed => format!("It failed. {}", last(c.id).unwrap_or_else(|| "See its timeline.".into())),
                 Status::NeedsYou => match state.orchestrator.open_questions(c.id).find(|q| q.to == super::Addressee::Founder) {
                     Some(q) => format!("It is waiting for your answer: {}", q.text),
-                    None => format!("It needs you. {}", last(c.id).unwrap_or_else(|| "See its timeline.".into())),
+                    None => format!("It needs you. {}", stopped.or_else(|| last(c.id)).unwrap_or_else(|| "See its timeline.".into())),
                 },
                 Status::Blocked if !blockers.is_empty() => waiting_on(),
                 Status::Blocked => format!("It is blocked. {}", last(c.id).unwrap_or_else(|| "See its timeline.".into())),
