@@ -510,6 +510,15 @@ function PhaseRow({
           <Label htmlFor={`wait-${index}`} className="text-sm">Wait for a person before the card moves on</Label>
         </div>
       )}
+      {offers("review") && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <Switch id={`review-${index}`} checked={p.review} onCheckedChange={(v) => onChange({ field: "review", value: v })} aria-label={`${p.name} runs the reviewer`} />
+            <Label htmlFor={`review-${index}`} className="text-sm">Run the reviewer after the checks pass</Label>
+          </div>
+          <p className="text-xs text-muted-foreground">A fresh read-only agent reads the diff and tests and tries to break the change. It costs an agent run.</p>
+        </div>
+      )}
       {offers("question") && <QuestionField phase={p} onChange={(question) => onChange({ field: "question", value: question })} />}
       {offers("paths") && <Destinations phase={p} others={others} onChange={(paths) => onChange({ field: "paths", value: paths })} />}
       {offers("approved") && (

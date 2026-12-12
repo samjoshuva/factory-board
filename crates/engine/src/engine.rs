@@ -234,6 +234,7 @@ impl Engine {
                             approved: p.approved.clone(),
                             changes: p.changes.clone(),
                             question: p.question.clone(),
+                            review: p.review,
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w
                                 .base

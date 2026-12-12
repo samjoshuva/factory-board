@@ -1259,6 +1259,9 @@ pub struct PhaseSummary {
     /// The question an agent or checks phase asks the founder when its work is done.
     #[serde(default)]
     pub question: Option<crate::workflow::PhaseQuestion>,
+    /// Whether a checks phase runs the reviewer after everything else has passed.
+    #[serde(default)]
+    pub review: bool,
     /// The settings the editor offers for this phase: only what its Step type uses.
     #[serde(default)]
     pub editable: Vec<PhaseField>,
@@ -1297,6 +1300,8 @@ pub enum PhaseField {
     /// Where an approval leads when changes are requested.
     Changes,
     Question,
+    /// Whether a checks phase runs the reviewer.
+    Review,
 }
 
 /// One change to one phase of one Workflow in the file's text.
@@ -1345,6 +1350,7 @@ pub enum PhaseChange {
     Changes(Option<String>),
     /// The phase's question for the founder; `None`, or a blank `ask`, removes it.
     Question(Option<crate::workflow::PhaseQuestion>),
+    Review(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

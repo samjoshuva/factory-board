@@ -63,7 +63,7 @@ fn each_phase_offers_only_the_fields_its_step_type_uses() {
         vec![
             (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths, Question]),
             (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths, Question]),
-            (StepType::Checks, vec![Name, ReturnTo, Retries, Paths, Question]),
+            (StepType::Checks, vec![Name, Review, ReturnTo, Retries, Paths, Question]),
             (StepType::Approval, vec![Name, Prompt, Approved, Changes]),
             (StepType::Deliver, vec![Name]),
         ]
@@ -413,4 +413,16 @@ fn phases_with_no_way_to_done_say_so_beside_each() {
         let p = phase_of(&e, &t, i);
         assert!(p.problems.iter().any(|x| x.contains("no way to Done")), "{i}: {:?}", p.problems);
     }
+}
+
+#[test]
+fn the_reviewer_is_switched_on_and_off_and_every_other_line_is_kept() {
+    let e = engine(&Fakes::new());
+    assert!(!phase_of(&e, FILE, 2).review);
+    let on = edit(&e, FILE, 2, PhaseChange::Review(true)).unwrap();
+    assert!(phase_of(&e, &on, 2).review);
+    assert_eq!(on, FILE.replace("retries = 2 }\n", "retries = 2 }\nreview = true\n"));
+    assert_eq!(edit(&e, &on, 2, PhaseChange::Review(false)).unwrap(), FILE);
+    // Only a checks phase has a reviewer.
+    assert!(edit(&e, FILE, 1, PhaseChange::Review(true)).is_err());
 }

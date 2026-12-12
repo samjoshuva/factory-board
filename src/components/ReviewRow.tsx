@@ -51,6 +51,7 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
     return open > 0 ? `${open} ${open === 1 ? "proposal" : "proposals"} waiting for your decision.` : "Report ready.";
   }
   if (stage === "proving" && card.status === "needs_you") {
+    if (page.proving?.stopped) return page.proving.stopped;
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved").length;
     return unproved > 0 ? `Proving passed. ${unproved} ${unproved === 1 ? "criterion is" : "criteria are"} not proved.` : "Proving passed. Ready to send to Review.";
   }
