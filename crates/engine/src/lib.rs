@@ -42,11 +42,13 @@ pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
+mod diagram;
 mod templates;
 mod types;
 mod workflow_edit;
 
 pub use engine::{Engine, Ports};
+pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, PreparedWork, Question, StatusKind, Wake, Work, WorkReport, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};

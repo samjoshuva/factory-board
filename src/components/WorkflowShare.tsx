@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { engine, type ImportSkill, type WorkflowImportPreview } from "@/lib/engine";
 import { message } from "@/lib/message";
+import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 
 
@@ -165,6 +166,7 @@ export function ImportWorkflowButton({ folder, onImported, disabled }: { folder:
           {preview && preview.workflow && (
             <div className="flex flex-col gap-2">
               <p className="text-sm font-medium">{finalName}</p>
+              <WorkflowDiagram diagram={preview.diagram} label={`State diagram of ${finalName}`} />
               <ol className="flex flex-col gap-2">
                 {preview.phases.map((p, i) => (
                   <li key={`${i}-${p.phase}`} className="rounded-md border bg-card px-3 py-2">

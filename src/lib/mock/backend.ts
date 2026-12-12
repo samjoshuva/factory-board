@@ -43,6 +43,7 @@ import type {
   TimelineKind,
   RunSummary,
 } from "../engine";
+import { diagramOf, routeOf } from "./diagram";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
@@ -358,7 +359,16 @@ export function createMock() {
       '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
       '[[workflows.docs.phases]]\nname = "Bank statement"\nstep = "wait"\nprompt = "The March bank statement."\nfile = "statement.pdf"\n\n' +
       '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
-    return new URLSearchParams(window.location.search).get("demo") === "workflows" ? software + docs : software;
+    const demo = new URLSearchParams(window.location.search).get("demo");
+    if (demo === "paths") {
+      // The same phases, with a Docs phase and conditions on the paths.
+      return software
+        .replace('name = "Planning"\nstep = "agent"\nwait = true\n', 'name = "Planning"\nstep = "agent"\nwait = true\npaths = [{ to = "Docs", when = "only the wording a user reads needs to change, and no behaviour of the app" }, { to = "Building" }]\n')
+        .replace('name = "Building"\nstep = "agent"\n', 'name = "Building"\nstep = "agent"\npaths = [{ to = "Docs", when = "the change alters what a user reads" }, { to = "Proving" }]\n')
+        .replace('[[workflows.software.phases]]\nname = "Proving"', '[[workflows.software.phases]]\nname = "Docs"\nstep = "agent"\npaths = [{ to = "Proving" }]\n\n[[workflows.software.phases]]\nname = "Proving"')
+        .replace('name = "Review"\nstep = "approval"\n', 'name = "Review"\nstep = "approval"\nchanges = "Docs"\n');
+    }
+    return demo === "workflows" ? software + docs : software;
   };
   // `?demo=moveover` starts from a Workflow file written before skills lived in the Project: phases
   // naming a skill that is installed here, one the Project has, and one found nowhere.
@@ -400,7 +410,7 @@ export function createMock() {
         over = null;
       } else if (head) {
         sched = null;
-        owner = { name: head[1], is_default: false, labels: [], base: null, schedule: null, phases: [] };
+        owner = { name: head[1], is_default: false, labels: [], base: null, schedule: null, phases: [], diagram: { nodes: [], paths: [] } };
         found.set(head[1], owner);
         phase = null;
         over = null;
@@ -505,6 +515,7 @@ export function createMock() {
         if (ph.on_fail?.retries != null && (ph.on_fail.retries < 1 || ph.on_fail.retries > 10)) ph.problems!.push("on_fail.retries must be between 1 and 10.");
       });
     }
+    for (const w of list) w.diagram = diagramOf(text, w.name, w.base, w.phases);
     const onPhases = list.flatMap((w) => w.phases.flatMap((ph) => ph.problems!.map((x) => `workflow "${w.name}", phase "${ph.name}": ${x}`)));
     return {
       on_disk: workflowFile !== null,
@@ -1365,6 +1376,9 @@ export function createMock() {
       page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null } : null);
       page.task = taskOf(r.card);
       page.moves = movesOf(r);
+      const flows = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows;
+      const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
+      page.diagram = flow ? { workflow: flow.name, diagram: flow.diagram, route: routeOf(flow.diagram, r.card.phase, r.timeline) } : null;
       page.waiting_for = waitOf(r.card);
       page.carries = r.carries.map((id) => get(id).card);
       page.questions = questions.filter((q) => q.card === card);
@@ -1510,7 +1524,7 @@ export function createMock() {
       }
     },
     workflowTemplates: async () =>
-      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, skills: t.skills.map(([n]) => n) })), 30),
+      delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, diagram: outlineOf(t.text).workflows[0].diagram, skills: t.skills.map(([n]) => n) })), 30),
     addTemplateSkills: async (_repo, template) => {
       try {
         return await delay(addTemplateSkills(template), 60);
@@ -1607,7 +1621,7 @@ export function createMock() {
     previewWorkflowImport: async (_folder, text): Promise<WorkflowImportPreview> => {
       const mineText = workflowFile ?? defaultWorkflowFull();
       const mine = outlineOf(mineText).workflows;
-      const empty = { workflow: null, labels: [], phases: [], name_taken: false, label_conflicts: [], skills: [], instructions: null };
+      const empty = { workflow: null, labels: [], phases: [], diagram: { nodes: [], paths: [] }, name_taken: false, label_conflicts: [], skills: [], instructions: null };
       const bundle = parseBundle(text);
       if ("problems" in bundle) return delay({ ...empty, problems: bundle.problems }, 30);
       const leaked = bundleCredentials(bundle);
@@ -1655,6 +1669,7 @@ export function createMock() {
         {
           workflow: w.name,
           labels: w.labels,
+          diagram: w.diagram,
           phases: w.phases.map((p) => ({
             phase: p.name,
             step: p.step,

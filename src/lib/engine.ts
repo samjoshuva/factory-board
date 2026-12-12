@@ -104,6 +104,30 @@ export interface Kanban {
   conflicts: LabelConflict[];
 }
 
+/** A Workflow as a state diagram, as the engine follows it. */
+export interface Diagram {
+  /** "Inbox", the phases in file order, then "Done". */
+  nodes: { name: string; step: StepType | null; waits: boolean }[];
+  paths: DiagramPath[];
+}
+
+export interface DiagramPath {
+  from: string;
+  to: string;
+  /** `fail` is the way back: failed checks, or changes asked for at an approval. */
+  kind: "next" | "fail";
+  /** The condition written on the path, in plain words. */
+  when: string | null;
+}
+
+/** The Workflow a card follows, with the way it has come. */
+export interface CardDiagram {
+  workflow: string;
+  diagram: Diagram;
+  /** The phases the card has been in, in order, ending where it is. */
+  route: string[];
+}
+
 /** One phase of a Workflow, as the list shows it. */
 export interface PhaseSummary {
   name: string;
@@ -164,6 +188,7 @@ export interface WorkflowSummary {
   /** Creates a Card by itself now and then; null when it does not. */
   schedule?: ScheduleSummary | null;
   phases: PhaseSummary[];
+  diagram: Diagram;
 }
 
 /** A Workflow's schedule: how often, and the next date a Card is made (unix seconds, UTC). */
@@ -190,6 +215,7 @@ export interface WorkflowTemplate {
   name: string;
   summary: string;
   phases: PhaseSummary[];
+  diagram: Diagram;
   /** The skills adding it writes into the Project. */
   skills: string[];
 }
@@ -259,6 +285,7 @@ export interface WorkflowImportPreview {
   /** The Workflow's name in the file, when it has exactly one. */
   workflow: string | null;
   labels: string[];
+  diagram: Diagram;
   /** Every phase with every command it would run once a person approves it. */
   phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null }[];
   /** A Workflow of that name already exists in this project. */
@@ -670,6 +697,8 @@ export interface RunSummary {
 
 export interface CardPage {
   card: Card;
+  /** Its Workflow as a state diagram, with the route it has taken. */
+  diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
   since: number;
   /** The phases you can move the card to now, each with the phases the move passes over. */
