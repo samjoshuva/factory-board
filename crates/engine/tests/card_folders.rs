@@ -234,3 +234,41 @@ fn a_restored_version_has_to_pass_the_checks_again() {
 
     assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { reason, .. } if reason.contains("checks"))), "{events:?}");
 }
+
+#[test]
+fn a_pass_over_work_that_changed_while_it_was_proved_does_not_count() {
+    let fakes = no_git_project();
+    let checked = factory_board_engine::workflow::DEFAULT_WORKFLOW
+        .replace("project_checks = true\njudge_criteria = true", "checklist = \"- The post is finished\"");
+    fakes.repo.put("workflow.toml", &checked);
+    waiting_card(&fakes, 7);
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    run_that_writes(&fakes, "draft one");
+    engine.dispatch(start(7)).unwrap();
+    run_that_writes(&fakes, "draft two");
+    engine.dispatch(Command::ResumeRun { card: 7, repo: NOTES.into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    let first = engine.card_versions(7, NOTES).unwrap().last().unwrap().id.clone();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into() }])],
+        outcome: RunOutcome::Completed,
+        attempts: vec![],
+    });
+
+    let prepared = engine.prepare_proving(7, NOTES).unwrap();
+    let report = prepared.execute(&mut |_| {});
+    engine.dispatch(Command::RestoreVersion { card: 7, repo: NOTES.into(), version: first }).unwrap();
+    engine.finish_proving(&prepared, report).unwrap();
+
+    let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
+    assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { reason, .. } if reason.contains("checks"))), "{events:?}");
+    // It can be proved again as it now stands.
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
+        messages: vec![AgentMessage::Scores(vec![ItemScore { number: 1, pass: true, reason: "done".into() }])],
+        outcome: RunOutcome::Completed,
+        attempts: vec![],
+    });
+    engine.dispatch(Command::RunProving { card: 7, repo: NOTES.into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
+    assert_eq!(engine.state().cards[0].phase, Phase::new("Review"));
+}

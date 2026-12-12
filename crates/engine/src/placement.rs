@@ -419,23 +419,30 @@ impl BoardState {
     }
 
     /// The card is taking on `new` in place of `old` (none: nothing it was held to is kept or
-    /// can be trusted, as for a card back in the Inbox). Where `new` asks for checks `old` did not, the work an agent has
-    /// already done on it has not passed them.
+    /// can be trusted, as for a card back in the Inbox). Unless `new` has the same phases in the
+    /// same order, checking the same things along the same paths, the checks already passed may
+    /// not cover the work an agent has done, so they have to pass again.
     pub(crate) fn hold_to_version(&mut self, card: crate::CardId, old: Option<&Workflow>, new: &Workflow) {
-        fn checks(flow: &Workflow) -> Vec<(bool, &Option<String>, &Vec<String>, bool)> {
-            flow.phases
+        // What decides whether passed checks cover the work: the phases, their order, what the
+        // checks phases run and the paths between them. Not wording, such as prompts.
+        fn shape(flow: &Workflow) -> impl PartialEq + '_ {
+            let phases: Vec<_> = flow
+                .phases
                 .iter()
-                .filter(|p| p.step == StepType::Checks)
-                .map(|p| (p.project_checks, &p.checklist, &p.commands, p.judge_criteria))
-                .collect()
+                .map(|p| {
+                    let ways: Vec<&str> = p.paths.iter().map(|path| path.to.as_str()).collect();
+                    let back = p.on_fail.as_ref().map(|f| f.back_to.as_str());
+                    let checks = (p.project_checks, &p.checklist, &p.commands, p.judge_criteria);
+                    (&p.name, p.step, checks, ways, &p.approved, &p.changes, back)
+                })
+                .collect();
+            let inbox: Vec<&str> = flow.inbox.iter().map(|path| path.to.as_str()).collect();
+            (phases, inbox)
         }
-        let asks_more = old.is_none_or(|old| {
-            let had = checks(old);
-            checks(new).iter().any(|c| !had.contains(c)) || (new.declares_paths() && !old.declares_paths())
-        });
+        let differs = old.is_none_or(|old| shape(old) != shape(new));
         let applies = new.checks_phase().is_some()
             && new.phases.iter().enumerate().any(|(at, p)| p.step == StepType::Agent && new.checks_apply_after(at));
-        if !asks_more || !applies || !self.runs.contains_key(&card) {
+        if !differs || !applies || !self.runs.contains_key(&card) {
             return;
         }
         self.unchecked.insert(card);
@@ -444,6 +451,7 @@ impl BoardState {
 
     /// No Proving run so far counts for the card's work as it now stands.
     fn supersede_proving(&mut self, card: crate::CardId) {
+        *self.work_changes.entry(card).or_default() += 1;
         for run in self.proving.get_mut(&card).into_iter().flat_map(|p| p.runs.iter_mut()) {
             run.superseded = true;
         }
