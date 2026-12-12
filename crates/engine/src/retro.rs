@@ -510,12 +510,17 @@ fn severe_incident(state: &BoardState, card: CardId) -> bool {
 }
 
 /// Turn a draft into a proposal, or say why it cannot be created.
-fn admit(state: &BoardState, d: &ProposalDraft, default_project: &str) -> Result<Proposal, String> {
+fn admit(state: &BoardState, d: &ProposalDraft, default_project: &str, skills: &[String]) -> Result<Proposal, String> {
     if d.summary.trim().is_empty() {
         return Err("it has no summary".into());
     }
     if d.target.is_blank() {
         return Err("it does not name exactly one target".into());
+    }
+    if let ProposalTarget::Skill { name } = &d.target {
+        if !skills.iter().any(|s| s == name.trim()) {
+            return Err(format!("the project has no skill \"{}\". Fix: name one of its skills", name.trim()));
+        }
     }
     let mut evidence: Vec<CardId> = vec![];
     for id in &d.evidence {
@@ -767,12 +772,13 @@ impl Engine {
             (None, Some(draft)) => {
                 let repo = next.retros.get(&card).map(|r| r.repo.clone()).unwrap_or_default();
                 let now = self.ports.clock.now_unix();
+                let skill_names = self.project_skill_names(&repo);
                 let mut intake = Intake::default();
 
                 // Earlier accepted changes that shipped are measured first; a revert is a proposal.
                 let (mut remeasured, reverts) = remeasure(&mut next, now);
                 for (d, pref) in &reverts {
-                    let result = admit(&next, d, &repo).map(|mut p| {
+                    let result = admit(&next, d, &repo, &skill_names).map(|mut p| {
                         p.revert_of = Some(*pref);
                         p
                     });
@@ -794,7 +800,7 @@ impl Engine {
                     }
                 }
                 for d in &draft.proposals {
-                    let result = admit(&next, d, &repo);
+                    let result = admit(&next, d, &repo, &skill_names);
                     intake.take(result, &d.summary);
                 }
                 let Intake { mut admitted, mut refused } = intake;
@@ -897,7 +903,8 @@ impl Engine {
         if count >= MAX_PROPOSALS {
             return Err(EngineError::Invalid(format!("a Retro keeps at most {MAX_PROPOSALS} proposals")));
         }
-        let mut p = admit(next, &draft, &repo).map_err(|why| {
+        let skill_names = self.project_skill_names(&repo);
+        let mut p = admit(next, &draft, &repo, &skill_names).map_err(|why| {
             EngineError::Invalid(format!("proposal \"{}\" cannot be created: {why}.", draft.summary.trim()))
         })?;
         let r = Self::retro_open(next, retro)?;

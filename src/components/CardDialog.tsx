@@ -1,7 +1,7 @@
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -332,16 +332,31 @@ function WorkflowUpdateBanner({ page }: { page: Page }) {
   const update = page.workflow_update;
   if (!update) return null;
   const same = update.lands_in === page.card.phase;
+  const skills = update.changed_skills;
+  const running = page.card.status === "running";
   return (
     <section aria-label="Newer workflow version" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
       <p className="text-sm">
-        The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it
+        {skills.length === 0 && update.instructions_changed ? (
+          <>
+            The Orchestrator's instructions for {update.workflow} have changed since this card started. It keeps the ones it started with until you move it
+          </>
+        ) : skills.length > 0 ? (
+          <>
+            {skills.length === 1 ? "The skill" : "The skills"} {skills.join(", ")} {skills.length === 1 ? "has" : "have"} changed since this card started
+            {" "}in {update.workflow}
+            {update.instructions_changed ? ", and so have the Orchestrator's instructions for it" : ""}. It keeps the text it started with until you move it
+          </>
+        ) : (
+          <>The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it</>
+        )}
         {same ? <> and stays in {update.lands_in}.</> : <> and lands in {update.lands_in}.</>}
+        {running && <span className="text-muted-foreground"> Wait for the run to stop first.</span>}
       </p>
       <Button
         size="sm"
         variant="outline"
-        disabled={busy}
+        disabled={busy || running}
         onClick={async () => {
           setBusy(true);
           await actions.useCurrentWorkflow(page.card.id);
@@ -548,6 +563,23 @@ function SpecTickets({ spec, onOpenCard }: { spec: number; onOpenCard: (id: numb
   );
 }
 
+/** The Project skills this card's run was given, so what the agent was told can be explained. */
+function RunSkills({ page }: { page: Page }) {
+  const skills = page.run?.skills ?? [];
+  if (skills.length === 0) return null;
+  return (
+    <section aria-label="Skills given to the run" className="flex flex-wrap items-center gap-2 text-sm">
+      <BookOpenText className="size-4 text-muted-foreground" aria-hidden />
+      <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Run was given</h3>
+      {skills.map((s) => (
+        <span key={s} className="rounded-md border bg-muted px-2 py-0.5 font-mono text-xs">
+          {s}
+        </span>
+      ))}
+    </section>
+  );
+}
+
 type Tab = "brief" | "plan" | "proof";
 
 /**
@@ -593,6 +625,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <ActionError cardId={card.id} />
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
+        <RunSkills page={page} />
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}

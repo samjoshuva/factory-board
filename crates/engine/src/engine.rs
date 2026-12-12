@@ -23,6 +23,8 @@ pub struct Ports {
     pub clock: Arc<dyn Clock>,
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
+    /// The skills installed on this machine, which can be copied into a Project.
+    pub installed: Arc<dyn crate::ports::InstalledSkills>,
     pub worktrees: Arc<dyn Worktrees>,
     /// The board's own headless browser (UI proof without a capture command).
     pub browser: Arc<dyn crate::ports::Browser>,
@@ -156,8 +158,22 @@ impl Engine {
     pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
         let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
         let on_disk = own.is_some();
-        let mut out = self.workflow_outline_of(own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
+        let mut out = self.workflow_outline_in(repo, own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
         out.on_disk = on_disk;
+        out
+    }
+
+    /// The list for text the editor holds, with a problem on each phase that names a skill the
+    /// Project does not have or that cannot be used.
+    pub fn workflow_outline_in(&self, repo: &str, text: &str) -> WorkflowOutline {
+        let mut out = self.workflow_outline_of(text);
+        for w in &mut out.workflows {
+            for p in &mut w.phases {
+                let blockers = self.skill_blockers(repo, &p.skills);
+                p.problems.extend(blockers);
+                p.legacy_skill = p.skill.as_deref().filter(|s| !s.trim().is_empty()).map(|s| self.legacy_skill(repo, s));
+            }
+        }
         out
     }
 
@@ -194,7 +210,11 @@ impl Engine {
                             waits: p.waits(),
                             on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
                             skill: p.skill.clone(),
+                            legacy_skill: None,
+                            skills: p.skills.clone(),
                             prompt: p.prompt.clone(),
+                            goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
+                            done_when: p.done_when.clone(),
                             file: p.file.clone(),
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w
@@ -235,6 +255,7 @@ impl Engine {
                 id: t.id.into(),
                 name: t.name.into(),
                 summary: t.summary.into(),
+                skills: t.skills.iter().map(|s| s.name.to_string()).collect(),
                 phases: self.workflow_outline_of(t.text).workflows.into_iter().next().map(|w| w.phases).unwrap_or_default(),
             })
             .collect()
@@ -415,6 +436,7 @@ impl Engine {
                         && r.state != RunState::Running
                         && self.state.project.as_ref().is_none_or(|p| p.git),
                     reason: r.reason.clone(),
+                    skills: r.skills.clone(),
                     brief: r.brief.clone(),
                 }
             }),
@@ -798,7 +820,12 @@ impl Engine {
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
+            Command::SaveOrchestratorInstructions { repo, workflow, text, previous } => {
+                self.save_orchestrator_instructions(&repo, &workflow, &text, previous)
+            }
+            Command::AddTemplateSkills { repo, template } => self.add_template_skills(&repo, &template),
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
+            Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
                 if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {

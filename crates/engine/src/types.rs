@@ -154,6 +154,14 @@ pub struct BoardState {
     /// so the board needs no file at hand to know what comes after a phase.
     #[serde(default)]
     pub workflows: std::collections::BTreeMap<String, crate::workflow::Workflow>,
+    /// The text of the skills each Workflow's phases name, as the Project had them when last
+    /// read. A Card takes a copy when it leaves the Inbox (`Placement.pinned_skills`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workflow_skills: std::collections::BTreeMap<String, crate::skills::SkillTexts>,
+    /// The Orchestrator's instructions for each Workflow as the Project had them when last read
+    /// (`orchestrator/instructions.rs`); a Card takes a copy when it leaves the Inbox.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workflow_instructions: std::collections::BTreeMap<String, String>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
@@ -522,6 +530,9 @@ pub struct RunRecord {
     /// run again before the card moves on.
     #[serde(default)]
     pub rework: bool,
+    /// The Project skills the latest run was given, by name.
+    #[serde(default)]
+    pub skills: Vec<String>,
     /// The Worker's brief; the card's run is a Worker's while this is set.
     #[serde(default)]
     pub brief: Option<String>,
@@ -873,6 +884,9 @@ pub struct RunSummary {
     pub discardable: bool,
     /// Plain words saying why the run ended, when it did not complete.
     pub reason: Option<String>,
+    /// The Project skills this run was given, by name.
+    #[serde(default)]
+    pub skills: Vec<String>,
     /// What the Orchestrator told the Worker to do, as the Worker received it. `None` for a run
     /// the founder started.
     pub brief: Option<String>,
@@ -924,6 +938,13 @@ pub struct WorkflowUpdate {
     pub workflow: String,
     /// The phase the Card would land in.
     pub lands_in: Phase,
+    /// The skills whose text differs between the Card's version and the current one.
+    #[serde(default)]
+    pub changed_skills: Vec<String>,
+    /// The Orchestrator's instructions for the Workflow differ between the Card's version and
+    /// the current one.
+    #[serde(default)]
+    pub instructions_changed: bool,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -1095,9 +1116,22 @@ pub struct PhaseSummary {
     /// The skill an agent phase starts with.
     #[serde(default)]
     pub skill: Option<String>,
+    /// Where that old-style `skill` stands, with a project folder known (`workflow_outline_in`):
+    /// found in the Project, installed here, or nowhere (flagged). Absent when there is none.
+    #[serde(default)]
+    pub legacy_skill: Option<crate::LegacySkill>,
+    /// The Project skills an agent phase gives its run.
+    #[serde(default)]
+    pub skills: Vec<String>,
     /// The instructions an agent phase adds to the card's text.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// What an agent phase is for. An older `prompt` shows here until the goal is saved.
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// How to tell an agent phase is done. Judged by the Orchestrator; never a Check.
+    #[serde(default)]
+    pub done_when: Option<String>,
     /// The file a wait phase ends on.
     #[serde(default)]
     pub file: Option<String>,
@@ -1119,7 +1153,12 @@ pub struct PhaseSummary {
 pub enum PhaseField {
     Name,
     Skill,
+    Skills,
     Prompt,
+    /// What an agent phase is for.
+    Goal,
+    /// How to tell an agent phase is done.
+    DoneWhen,
     /// The file a wait phase ends on.
     File,
     /// Whether a person must say so before the card leaves.
@@ -1160,7 +1199,11 @@ pub enum ShapeChange {
 pub enum PhaseChange {
     Name(String),
     Skill(Option<String>),
+    /// The Project skills an agent phase gives its run; empty removes the setting.
+    Skills(Vec<String>),
     Prompt(Option<String>),
+    Goal(Option<String>),
+    DoneWhen(Option<String>),
     File(Option<String>),
     Wait(bool),
     ReturnTo(Option<String>),
@@ -1308,18 +1351,36 @@ pub enum Command {
     SetSecret { repo: String, name: String, value: crate::Secret },
     /// A person removes a stored secret. A delivery that needs it asks again.
     RemoveSecret { repo: String, name: String },
-    /// Add a shared Workflow file to the project's `workflow.toml`, under `name` when given. Refused
-    /// when it does not parse or the board cannot run it, when the name is taken, or when a label
-    /// is in use (unless `without_labels`). Its commands stay unapproved: nothing runs on import.
+    /// Add a shared Workflow bundle (or plain Workflow file) to the project, under `name` when
+    /// given, with its skills and Orchestrator instructions. Refused when it does not parse or the
+    /// board cannot run it, when the name is taken, when a label is in use (unless `without_labels`),
+    /// when a skill or the instructions are already here with other text, or when any file looks
+    /// like it holds a credential; then nothing is written. Its commands stay unapproved.
     ImportWorkflow { repo: String, text: String, name: Option<String>, without_labels: bool },
     /// Create or edit a skill of the project: the folder `.claude/skills/<name>` with its
     /// `SKILL.md`. `previous` is the text the person opened (`None` when creating): creating never
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
     /// invalid name, empty content and credential-like content (the message never repeats it).
     SaveSkill { repo: String, name: String, text: String, previous: Option<String> },
+    /// Create or edit the Orchestrator's instructions for one Workflow: the file
+    /// `.claude/orchestrator/<workflow>.md`. `previous` is the text the person opened (`None` when
+    /// creating). Refused for an unknown Workflow, a file that changed since, and credential-like
+    /// content (the message never repeats it). The text steers the Orchestrator; it cannot widen
+    /// what it may do.
+    SaveOrchestratorInstructions { repo: String, workflow: String, text: String, previous: Option<String> },
+    /// Write a Template's skills into the project's `.claude/skills`. A skill the project already
+    /// has under the same name is left exactly as it is and reported. This is the founder adding a
+    /// Template, so it needs no approval. Event `TemplateSkillsAdded`.
+    AddTemplateSkills { repo: String, template: String },
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
+    /// Copy a skill installed on this machine into the project's `.claude/skills`, with its
+    /// supporting files. `name` is the installed skill's folder name or the name Claude Code
+    /// invokes it by; `source` picks one when several places hold that name. Never overwrites a
+    /// project skill of the same name (refused, nothing written) and refuses a skill holding
+    /// something that looks like a credential, without repeating it.
+    CopySkill { repo: String, name: String, source: Option<String> },
     /// The founder sends a Proving card to Review (the PR ready gate). With a criterion still
     /// pending or unproved this is refused unless `approve_unproved` is true; the approval is
     /// recorded on the timeline.
@@ -1423,11 +1484,18 @@ pub enum Event {
     /// A secret was stored or replaced. Never carries the value.
     SecretStored { name: String },
     SecretRemoved { name: String },
-    /// A shared Workflow was added to the project's `workflow.toml`.
-    WorkflowImported { repo: String, workflow: String },
+    /// A shared Workflow was added to the project's `workflow.toml`, with the skills (names) and
+    /// Orchestrator instructions its bundle brought.
+    WorkflowImported { repo: String, workflow: String, skills: Vec<String>, instructions: bool },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
+    /// The Orchestrator's instructions for a Workflow were created or edited.
+    OrchestratorInstructionsSaved { repo: String, workflow: String },
     SkillDeleted { repo: String, name: String },
+    /// A Template's skills were written; `clashes` are the names the project already had and kept.
+    TemplateSkillsAdded { repo: String, template: String, added: Vec<String>, clashes: Vec<String> },
+    /// An installed skill was copied into the project. `skipped` lists files that are not text and were left out.
+    SkillCopied { repo: String, name: String, files: Vec<String>, skipped: Vec<String> },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
     RunProgress { card: CardId, text: String },
@@ -1534,7 +1602,10 @@ impl Command {
             | Command::RemoveSecret { repo, .. }
             | Command::ImportWorkflow { repo, .. }
             | Command::SaveSkill { repo, .. }
+            | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }
+            | Command::AddTemplateSkills { repo, .. }
+            | Command::CopySkill { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }

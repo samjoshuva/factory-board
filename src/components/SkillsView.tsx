@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, BookOpenText, FolderOpen, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, BookOpenText, Download, FolderOpen, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -19,17 +19,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tray, TrayHeader } from "@/components/ui/card";
 import { ErrorState } from "@/components/card-bits";
 import { Markdown } from "@/components/Markdown";
-import { engine, type Skill } from "@/lib/engine";
+import { engine, type InstalledSkill, type Skill } from "@/lib/engine";
+import { message } from "@/lib/message";
 import { repoForRun } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const STARTER = (name: string) =>
   `---\nname: ${name || "my-skill"}\ndescription: Say when an agent should use this skill\n---\n\n# ${name || "My skill"}\n\nWrite the instructions here.\n`;
 
 /** Everything after the front matter, for the formatted view. */
-const bodyOf = (content: string) => content.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 
 /** The Project's skills: a list, each shown formatted, with create, edit, delete and open in my editor. */
 export function SkillsView() {
@@ -38,6 +37,7 @@ export function SkillsView() {
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [copying, setCopying] = useState(false);
 
   const load = useCallback(async () => {
     if (!folder) {
@@ -65,6 +65,9 @@ export function SkillsView() {
           {skills ? `${skills.length} ${skills.length === 1 ? "skill" : "skills"}` : ""}
         </span>
         <span className="flex-1" />
+        <Button variant="outline" onClick={() => setCopying(true)} disabled={!folder}>
+          <Download /> Copy in an installed skill
+        </Button>
         <Button variant="outline" onClick={() => setCreating(true)} disabled={!folder}>
           <Plus /> New skill
         </Button>
@@ -81,21 +84,26 @@ export function SkillsView() {
         ) : skills.length === 0 ? (
           <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-20 text-center">
             <BookOpenText className="size-6 text-muted-foreground" aria-hidden />
-            <p className="text-base font-medium">{folder ? "No skills in this project yet." : "Connect a project to keep skills in it."}</p>
+            <p className="text-base font-medium">{folder ? "No skills in this Project yet." : "Connect a Project to keep skills in it."}</p>
             <p className="text-sm text-muted-foreground">
-              A skill is a folder with a SKILL.md that tells an agent how to do one kind of work. It is kept in the project, in the same format Claude Code reads.
+              A skill is a folder with a SKILL.md that tells an agent how to do one kind of work. It is kept in the Project, in the same format Claude Code reads.
             </p>
             {folder && (
-              <Button onClick={() => setCreating(true)}>
-                <Plus /> Write the first skill
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={() => setCreating(true)}>
+                  <Plus /> Write the first skill
+                </Button>
+                <Button variant="outline" onClick={() => setCopying(true)}>
+                  <Download /> Copy in an installed skill
+                </Button>
+              </div>
             )}
           </div>
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-6 lg:flex-row">
             <Tray className="shrink-0 lg:w-72 lg:self-start">
               <TrayHeader>
-                <h2>In this project</h2>
+                <h2>In this Project</h2>
                 <span>{skills.length}</span>
               </TrayHeader>
               <ul className="flex flex-col gap-1 rounded-lg border bg-card p-1" aria-label="Skills">
@@ -132,6 +140,15 @@ export function SkillsView() {
           </div>
         )}
       </div>
+      <CopyInSkill
+        open={copying}
+        folder={folder}
+        onClose={() => setCopying(false)}
+        onCopied={(name) => {
+          setPicked(name);
+          void load();
+        }}
+      />
       <NewSkill
         open={creating}
         folder={folder}
@@ -246,7 +263,7 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
       ) : (
         <div className="rounded-lg border bg-card p-4">
           {skill.description && <p className="mb-3 text-sm text-muted-foreground">{skill.description}</p>}
-          <Markdown text={bodyOf(skill.content)} breaks={false} />
+          <Markdown text={skill.body} breaks={false} />
         </div>
       )}
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -257,7 +274,7 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
               {skill.used_by.length > 0
                 ? `It is used by ${skill.used_by.join(", ")}. Those phases will report a missing skill until you change them. `
                 : ""}
-              The skill's folder and its supporting files are removed from the project.
+              The skill's folder and its supporting files are removed from the Project.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -306,7 +323,7 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>New skill</DialogTitle>
-          <DialogDescription>It is saved as a folder in the project, with this text as its SKILL.md.</DialogDescription>
+          <DialogDescription>It is saved as a folder in the Project, with this text as its SKILL.md.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="skill-name">Name</Label>
@@ -341,6 +358,94 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
           </Button>
           <Button onClick={() => void create()} disabled={busy || !name.trim()}>
             Create skill
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Skills installed on this machine, each with a button to copy it (and its supporting files) into the Project. A name the Project already has is never overwritten. */
+function CopyInSkill({ open, folder, onClose, onCopied }: { open: boolean; folder: string; onClose: () => void; onCopied: (name: string) => void }) {
+  const [list, setList] = useState<InstalledSkill[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setList(await engine.installedSkills(folder));
+      setError(null);
+    } catch (e) {
+      setError(message(e));
+    }
+  }, [folder]);
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setError(null);
+    void load();
+  }, [open, load]);
+
+  const copy = async (s: InstalledSkill) => {
+    setBusy(`${s.source}/${s.name}`);
+    setError(null);
+    try {
+      await engine.copySkill(folder, s.name, s.source);
+      toast.success(`Copied ${s.name} into the Project`);
+      onCopied(s.name);
+      await load();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const shown = (list ?? []).filter((s) => `${s.name} ${s.description} ${s.source}`.toLowerCase().includes(query.trim().toLowerCase()));
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Copy in an installed skill</DialogTitle>
+          <DialogDescription>
+            These are installed on this machine. A copy goes into the Project with its supporting files and is not kept in step with the original. It never replaces a skill of the same name.
+          </DialogDescription>
+        </DialogHeader>
+        <Input aria-label="Filter installed skills" placeholder="Filter by name or place" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {error && <ErrorState message={error} />}
+        <div className="max-h-80 overflow-y-auto">
+          {!list ? (
+            <Skeleton className="h-24 w-full" />
+          ) : shown.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">{list.length === 0 ? "No skills are installed on this machine." : "No installed skill matches."}</p>
+          ) : (
+            <ul className="flex flex-col gap-1" aria-label="Installed skills">
+              {shown.map((s) => (
+                <li key={`${s.source}/${s.name}`} className="flex items-start gap-3 rounded-md border bg-card px-3 py-2">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="font-mono text-sm font-medium">{s.name}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{s.source}</span>
+                    </span>
+                    <span className="line-clamp-2 text-xs text-muted-foreground">{s.description || "No description"}</span>
+                    {s.files.length > 0 && <span className="font-mono text-xs text-muted-foreground">With {s.files.join(", ")}</span>}
+                  </div>
+                  {s.in_project ? (
+                    <span className="shrink-0 pt-1.5 text-xs text-muted-foreground">Already in this Project</span>
+                  ) : (
+                    <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void copy(s)} aria-label={`Copy ${s.name} into the Project`}>
+                      Copy in
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Done
           </Button>
         </DialogFooter>
       </DialogContent>

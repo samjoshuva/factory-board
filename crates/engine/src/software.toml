@@ -1,0 +1,40 @@
+# Software: plan a ticket, build it, prove it with checks, review it and merge the pull request.
+# Adding this Template also writes its skills (plan-ticket, build-ticket) into the Project's
+# .claude/skills. They are yours to change; the phases below name them.
+
+version = 1
+default = "software"
+
+[workflows.software]
+agent = "claude"
+
+[[workflows.software.phases]]
+name = "Planning"
+step = "agent"
+wait = true
+skills = ["plan-ticket"]
+goal = "Write a short plan for the ticket that the founder can approve: the steps, the files they touch and how each acceptance criterion will be proved."
+done_when = "The plan names every file to change, gives a proof kind for each acceptance criterion and lists any open question for the founder."
+
+[[workflows.software.phases]]
+name = "Building"
+step = "agent"
+skills = ["build-ticket"]
+goal = "Build the approved plan in small tested steps and commit them on this branch."
+done_when = "Every acceptance criterion is met in the code, the project checks pass and the diff holds only what the ticket asked for."
+
+[[workflows.software.phases]]
+name = "Proving"
+step = "checks"
+project_checks = true
+judge_criteria = true
+on_fail = { back_to = "Building" }
+
+[[workflows.software.phases]]
+name = "Review"
+step = "approval"
+
+[[workflows.software.phases]]
+name = "Merge"
+step = "deliver"
+pull_request = true

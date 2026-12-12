@@ -61,8 +61,8 @@ fn each_phase_offers_only_the_fields_its_step_type_uses() {
     assert_eq!(
         fields,
         vec![
-            (StepType::Agent, vec![Name, Skill, Prompt, Wait]),
-            (StepType::Agent, vec![Name, Skill, Prompt, Wait]),
+            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait]),
+            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait]),
             (StepType::Checks, vec![Name, ReturnTo, Retries]),
             (StepType::Approval, vec![Name, Prompt]),
             (StepType::Deliver, vec![Name]),
@@ -82,14 +82,14 @@ fn a_field_the_step_type_does_not_use_is_refused() {
 fn name_skill_prompt_and_wait_change_and_the_rest_of_the_file_is_kept() {
     let e = engine(&Fakes::new());
     let t = edit(&e, FILE, 1, PhaseChange::Skill(Some("ship-it".into()))).unwrap();
-    let t = edit(&e, &t, 1, PhaseChange::Prompt(Some("Be careful.".into()))).unwrap();
+    let t = edit(&e, &t, 1, PhaseChange::Goal(Some("Be careful.".into()))).unwrap();
     let t = edit(&e, &t, 1, PhaseChange::Wait(true)).unwrap();
     let p = phase_of(&e, &t, 1);
-    assert_eq!((p.skill.as_deref(), p.prompt.as_deref(), p.waits), (Some("ship-it"), Some("Be careful."), true));
+    assert_eq!((p.skill.as_deref(), p.goal.as_deref(), p.waits), (Some("ship-it"), Some("Be careful."), true));
     assert!(t.starts_with("# Our workflow\n"));
     assert!(t.contains("name = \"Proving\"  # the checks"));
     // A multi-line prompt on another phase is untouched.
-    assert_eq!(phase_of(&e, &t, 0).prompt.as_deref(), Some("Plan it.\n[not a header]\n"));
+    assert_eq!(phase_of(&e, &t, 0).goal.as_deref(), Some("Plan it.\n[not a header]\n"));
     // Clearing a field removes it.
     let t = edit(&e, &t, 1, PhaseChange::Skill(None)).unwrap();
     assert_eq!(phase_of(&e, &t, 1).skill, None);
@@ -99,8 +99,8 @@ fn name_skill_prompt_and_wait_change_and_the_rest_of_the_file_is_kept() {
 #[test]
 fn replacing_a_multi_line_prompt_leaves_no_stray_lines() {
     let e = engine(&Fakes::new());
-    let t = edit(&e, FILE, 0, PhaseChange::Prompt(Some("Short.".into()))).unwrap();
-    assert_eq!(phase_of(&e, &t, 0).prompt.as_deref(), Some("Short."));
+    let t = edit(&e, FILE, 0, PhaseChange::Goal(Some("Short.".into()))).unwrap();
+    assert_eq!(phase_of(&e, &t, 0).goal.as_deref(), Some("Short."));
     assert!(!t.contains("not a header"));
     assert!(e.workflow_outline_of(&t).problems.is_empty());
 }

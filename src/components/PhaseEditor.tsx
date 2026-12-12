@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,7 +12,8 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 import { TemplatePicker } from "@/components/TemplatePicker";
-import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type StepType, type WorkflowOutline } from "@/lib/engine";
+import { cn } from "@/lib/utils";
+import { engine, type PhaseChange, type PhaseSummary, type ShapeChange, type Skill, type StepType, type WorkflowOutline } from "@/lib/engine";
 
 const NONE = "__none";
 
@@ -30,7 +33,7 @@ function TextField({ label, value, onCommit, multiline }: { label: string; value
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <Label className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{label}</Label>
+      <Label className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{label}</Label>
       {children}
     </div>
   );
@@ -41,8 +44,20 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  * change that text, and the list is read back from it. A phase shows only the settings its Step
  * type uses (the engine says which), and its problems sit beside it.
  */
-export function PhaseEditor({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+export function PhaseEditor({
+  text,
+  onChange,
+  folder,
+  toolbar,
+}: {
+  text: string;
+  onChange: (text: string) => void;
+  folder?: string | null;
+  /** Extra actions for the shown Workflow (Share, Import), given its name. */
+  toolbar?: (workflow: string | null) => ReactNode;
+}) {
   const [outline, setOutline] = useState<WorkflowOutline | null>(null);
+  const [skills, setSkills] = useState<Skill[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
@@ -51,11 +66,19 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
 
   useEffect(() => {
     let stale = false;
-    engine.workflowOutlineOf(text).then((o) => !stale && setOutline(o), () => {});
+    engine.workflowOutlineOf(text, folder).then((o) => !stale && setOutline(o), () => {});
     return () => {
       stale = true;
     };
-  }, [text]);
+  }, [text, folder]);
+  useEffect(() => {
+    if (!folder) return;
+    let stale = false;
+    engine.skills(folder).then((s) => !stale && setSkills(s), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [folder]);
 
   if (!outline) return <Skeleton className="h-72 w-full" />;
   const shown = outline.workflows.find((w) => w.name === picked) ?? outline.workflows.find((w) => w.is_default) ?? outline.workflows[0];
@@ -76,6 +99,20 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
     try {
       onChange(await engine.editWorkflowShape(text, shown.name, c));
       setSaid(announce);
+    } catch (e) {
+      setRefusal(e instanceof Error ? e.message : String(e));
+    }
+  };
+  /** Copy the installed skill in when the Project lacks it (the person pressed the button, so they accept), then swap `skill` for `skills` in the text. Nothing is saved to the file here. */
+  const moveOver = async (index: number) => {
+    if (!shown || !folder) return;
+    setRefusal(null);
+    try {
+      const legacy = shown.phases[index].legacy_skill;
+      if (legacy?.state === "installed") await engine.copySkill(folder, legacy.name, legacy.source);
+      onChange(await engine.moveSkillOverText(folder, text, shown.name, index));
+      setSaid(`${shown.phases[index].name} now uses the Project skill. Save the Workflow to keep it.`);
+      engine.skills(folder).then(setSkills, () => {});
     } catch (e) {
       setRefusal(e instanceof Error ? e.message : String(e));
     }
@@ -111,6 +148,7 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
           options={outline.workflows.map((w) => ({ value: w.name, label: w.is_default ? `${w.name} (default)` : w.name }))}
         />
       )}
+      {toolbar && <div className="flex flex-wrap items-center gap-2">{toolbar(shown?.name ?? null)}</div>}
       {shown && !shown.base && (
         <>
           <ol className="flex flex-col gap-2">
@@ -124,6 +162,8 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
                 onChange={(c) => void change(i, c)}
                 onMove={(to) => move(i, to)}
                 onRemove={() => void reshape({ change: "remove", phase: i }, `${p.name} removed.`)}
+                skills={skills}
+                onMoveOver={folder ? () => void moveOver(i) : undefined}
                 dragging={dragging === i}
                 dropHere={over === i && dragging !== null && dragging !== i}
                 onDragStart={() => setDragging(i)}
@@ -157,6 +197,7 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
       )}
       <TemplatePicker
         text={text}
+        folder={folder}
         onAdded={(added) => {
           onChange(added.text);
           setPicked(added.workflow);
@@ -174,6 +215,37 @@ export function PhaseEditor({ text, onChange }: { text: string; onChange: (text:
   );
 }
 
+/** The Project's skills as a list to tick; names the phase has that the Project lacks stay shown, so they can be unticked. */
+function SkillsField({ phase: p, skills, onChange }: { phase: PhaseSummary; skills: Skill[]; onChange: (names: string[]) => void }) {
+  const chosen = p.skills ?? [];
+  const known = new Set(skills.map((s) => s.name));
+  const missing = chosen.filter((n) => !known.has(n));
+  const toggle = (name: string, on: boolean) => onChange(on ? [...chosen, name] : chosen.filter((n) => n !== name));
+  return (
+    <Field label="Skills">
+      {skills.length === 0 && missing.length === 0 ? (
+        <p className="text-sm text-muted-foreground">This Project has no skills yet. Write one on the Skills page, then pick it here.</p>
+      ) : (
+        <ul className="flex flex-col gap-1" aria-label={`Skills of ${p.name}`}>
+          {[...skills.map((s) => s.name), ...missing].map((name) => {
+            const id = `skill-${p.name}-${name}`.replace(/\s+/g, "-");
+            const absent = missing.includes(name);
+            return (
+              <li key={name} className="flex items-center gap-2">
+                <Checkbox id={id} checked={chosen.includes(name)} onCheckedChange={(v) => toggle(name, v === true)} />
+                <Label htmlFor={id} className={cn("font-mono text-sm", absent && "text-status-danger-fg")}>
+                  {name}
+                </Label>
+                {absent && <span className="text-xs text-status-danger-fg">not in this Project</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Field>
+  );
+}
+
 function PhaseRow({
   index,
   count,
@@ -182,6 +254,8 @@ function PhaseRow({
   onChange,
   onMove,
   onRemove,
+  skills,
+  onMoveOver,
   dragging,
   dropHere,
   onDragStart,
@@ -196,6 +270,10 @@ function PhaseRow({
   onChange: (c: PhaseChange) => void;
   onMove: (to: number) => void;
   onRemove: () => void;
+  /** The Project's skills, offered as a list. */
+  skills: Skill[];
+  /** Move the older `skill` over to the Project's skills (copying an installed one in first). Absent without a Project. */
+  onMoveOver?: () => void;
   dragging: boolean;
   dropHere: boolean;
   onDragStart: () => void;
@@ -231,7 +309,7 @@ function PhaseRow({
           <GripVertical className="size-4" />
         </span>
         <span className="w-5 shrink-0 font-mono text-xs text-muted-foreground">{index + 1}</span>
-        <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</span>
+        <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{STEP_LABEL[p.step]}</span>
         <span className="ml-auto flex items-center">
           <IconButton dense label="Move up" accessibleName={`Move ${p.name} up`} disabled={index === 0} onClick={() => onMove(index - 1)}>
             <ArrowUp className="size-4" />
@@ -249,9 +327,44 @@ function PhaseRow({
           <TextField label={`Name of phase ${index + 1}`} value={p.name} onCommit={(v) => onChange({ field: "name", value: v })} />
         </Field>
       )}
-      {offers("skill") && (
-        <Field label="Skill">
-          <TextField label={`Skill of ${p.name}`} value={p.skill ?? ""} onCommit={(v) => onChange({ field: "skill", value: v || null })} />
+      {offers("skills") && <SkillsField phase={p} skills={skills} onChange={(names) => onChange({ field: "skills", value: names })} />}
+      {offers("skill") && p.skill && (
+        <Field label="Older skill setting">
+          <TextField label={`Older skill setting of ${p.name}`} value={p.skill} onCommit={(v) => onChange({ field: "skill", value: v || null })} />
+          <p className="text-xs text-muted-foreground">A slash command the run starts with. It still runs as before until you move it over.</p>
+          {p.legacy_skill && (
+            <div
+              role={p.legacy_skill.state === "not_found" ? "alert" : "status"}
+              className={cn(
+                "flex flex-col gap-2 rounded-md border px-3 py-2 text-sm",
+                p.legacy_skill.state === "not_found"
+                  ? "border-status-warning-border bg-status-warning-muted text-status-warning-fg"
+                  : "border bg-muted text-foreground",
+              )}
+            >
+              <p className="flex gap-2">
+                {p.legacy_skill.state === "not_found" && <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />}
+                <span>{p.legacy_skill.message}</span>
+              </p>
+              {p.legacy_skill.state !== "not_found" && onMoveOver && (
+                <Button size="sm" variant="outline" className="w-fit" onClick={onMoveOver}>
+                  {p.legacy_skill.state === "installed" ? "Copy in and move over" : "Move over"}
+                </Button>
+              )}
+            </div>
+          )}
+        </Field>
+      )}
+      {offers("goal") && (
+        <Field label="Goal">
+          <TextField multiline label={`Goal of ${p.name}`} value={p.goal ?? ""} onCommit={(v) => onChange({ field: "goal", value: v || null })} />
+          <p className="text-xs text-muted-foreground">What this phase is for. The run is given it with the card, and the Orchestrator judges the result against it.</p>
+        </Field>
+      )}
+      {offers("done_when") && (
+        <Field label="Done when">
+          <TextField multiline label={`Done when of ${p.name}`} value={p.done_when ?? ""} onCommit={(v) => onChange({ field: "done_when", value: v || null })} />
+          <p className="text-xs text-muted-foreground">How to tell it is done. The Orchestrator uses it to send work back with what fell short. It is not a Check and approves nothing.</p>
         </Field>
       )}
       {offers("prompt") && (
