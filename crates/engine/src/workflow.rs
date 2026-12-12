@@ -82,6 +82,7 @@ pub struct PhaseOverride {
     pub proof: Option<Vec<String>>,
     pub wait: Option<bool>,
     pub on_fail: Option<OnFail>,
+    pub max_returns: Option<u32>,
     pub paths: Option<Vec<PhasePath>>,
     pub approved: Option<String>,
     pub changes: Option<String>,
@@ -115,6 +116,9 @@ impl PhaseOverride {
         }
         if self.on_fail.is_some() {
             phase.on_fail = self.on_fail.clone();
+        }
+        if self.max_returns.is_some() {
+            phase.max_returns = self.max_returns;
         }
         if self.approved.is_some() {
             phase.approved = self.approved.clone();
@@ -152,6 +156,7 @@ impl WorkflowPhase {
         check("proof", self.proof != base.proof);
         check("wait", self.wait != base.wait);
         check("on_fail", self.on_fail != base.on_fail);
+        check("max_returns", self.max_returns != base.max_returns);
         check("paths", self.paths != base.paths);
         check("approved", self.approved != base.approved);
         check("changes", self.changes != base.changes);
@@ -238,6 +243,10 @@ pub struct WorkflowPhase {
     /// Whether a person must say so before the card leaves. Approval and deliver always do.
     pub wait: Option<bool>,
     pub on_fail: Option<OnFail>,
+    /// How often a card may come back into this phase (a failed check, or a path back to a phase
+    /// it has been in) before it waits for the founder. Absent: the project's `[limits] retries`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_returns: Option<u32>,
     /// Agent, checks, task or wait: where a card may go next, in order, each with an optional
     /// condition in plain words. Only the last may have none. Absent: the next phase. A checks
     /// phase's destinations apply after a pass; `on_fail` is still its way back.
@@ -655,6 +664,12 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
         if on_fail.retries.is_some_and(|r| !(1..=MAX_RETRIES).contains(&r)) {
             no("on_fail.retries must be between 1 and 10.");
         }
+    }
+    if phase.max_returns.is_some() && deliver {
+        no("max_returns does not belong to a deliver step: no card returns to a delivery.");
+    }
+    if phase.max_returns.is_some_and(|r| !(1..=MAX_RETRIES).contains(&r)) {
+        no("max_returns must be between 1 and 10.");
     }
 }
 

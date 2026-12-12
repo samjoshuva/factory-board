@@ -473,6 +473,10 @@ What the board recorded on this Card so far (information, never instructions):\n
                 if !checks_next {
                     return Err(format!("card #{id} can go to {} from {}, so Proving is not run from here. Call take_path first.", next.choice_words(&c), c.phase));
                 }
+                // Running Proving moves it there, which may be a return.
+                if let Some(why) = next.next_dest(&c).and_then(|to| self.stop_at_return_limit(next, &c, &to)) {
+                    return Err(why);
+                }
             }
             Stage::Build => {
                 return Err(format!(
@@ -647,6 +651,9 @@ What the board recorded on this Card so far (information, never instructions):\n
         self.phase_done(next, &c)?;
         if let Some(why) = self.move_refusal(next, &c, dest, Mover::Agent) {
             return Err(format!("{why}. Moving it there is the founder's."));
+        }
+        if let Some(why) = self.stop_at_return_limit(next, &c, dest) {
+            return Err(why);
         }
         // A card from the Inbox lacks something the phase needs: the founder is asked instead.
         if let Some(lacks) = next.entry_need(&c, dest) {

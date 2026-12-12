@@ -251,6 +251,23 @@ impl BoardState {
         }
     }
 
+    /// Whether going from the card's phase to `dest` is coming back: into a phase it has been in
+    /// that the file writes no later than the one it leaves. Going on again through later phases
+    /// after a return is not, and every loop has at least one move that is.
+    fn is_return(&self, card: &Card, dest: &Dest) -> bool {
+        let (Some(flow), Some(from)) = (self.flow_of(card), self.index_of(card)) else { return false };
+        let Some(at) = flow.index_of(dest.phase.as_str()) else { return false };
+        // Starting a waiting card in its own phase moves it nowhere.
+        at <= from && !(at == from && card.waiting) && self.has_visited(card, dest.phase.as_str())
+    }
+
+    /// Count the card's move to `dest` when it is a return. Call before the card moves.
+    pub(crate) fn count_return(&mut self, card: &Card, dest: &Dest) {
+        if self.is_return(card, dest) {
+            *self.return_counts.entry(card.id).or_default().entry(dest.phase.to_string()).or_default() += 1;
+        }
+    }
+
     /// Where a path out of a card's phase puts it: queued when it enters an agent phase going
     /// forward, started when it comes back. A failure's way is always back.
     fn path_dest(&self, card: &Card, flow: &Workflow, from: usize, path: workflow::Path) -> Dest {
@@ -577,6 +594,41 @@ impl Engine {
         BoardState::dest_at(new, at, card.waiting)
     }
 
+    /// Why the card is not moved to `dest`: that would bring it back to the phase once more than
+    /// its limit, the phase's `max_returns` or else `retries`.
+    pub(crate) fn return_limit_refusal(&self, state: &BoardState, card: &Card, dest: &Dest, retries: u32) -> Option<String> {
+        if !state.is_return(card, dest) {
+            return None;
+        }
+        let limit = state.flow_of(card).and_then(|f| f.phase(dest.phase.as_str())).and_then(|p| p.max_returns).unwrap_or(retries);
+        let count = state.return_counts.get(&card.id).and_then(|c| c.get(dest.phase.as_str())).copied().unwrap_or(0);
+        (count >= limit).then(|| {
+            format!(
+                "Stopped: this card has come back to {to} {count} time(s) and the limit is {limit}, so it was not sent from {from} to {to} again. Fix: decide where it goes and move it there, which starts the count over.",
+                to = dest.phase,
+                from = card.phase
+            )
+        })
+    }
+
+    /// The project's retry limit, the limit on returns for a phase that states none.
+    pub(crate) fn project_retries(&self, state: &BoardState) -> u32 {
+        let repo = self.project_folder.as_deref().or(state.orchestrator.repo.as_deref()).unwrap_or("");
+        self.project_config(repo).map(|c| c.limits.retries).unwrap_or_else(|_| crate::config::default_retries())
+    }
+
+    /// Stop the card for the founder when moving it to `dest` would pass its limit on returns.
+    /// Returns the explanation, which is also on its timeline.
+    pub(crate) fn stop_at_return_limit(&self, next: &mut BoardState, card: &Card, dest: &Dest) -> Option<String> {
+        let retries = self.project_retries(next);
+        let reason = self.return_limit_refusal(next, card, dest, retries)?;
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card.id) {
+            c.status = crate::Status::NeedsYou;
+        }
+        self.record(next, card.id, TimelineKind::Decision, reason.clone());
+        Some(reason)
+    }
+
     /// The card's work in its phase is done. With one unconditional destination declared, the
     /// board follows it, where an agent may. With a choice, the Orchestrator makes it; when it is
     /// off, or the phase asks for a person, the card waits for the founder to pick.
@@ -599,6 +651,10 @@ impl Engine {
         if (stage == Stage::Build && to_checks) || self.agent_refusal(next, &c, &to).is_some() {
             return vec![];
         }
+        if self.stop_at_return_limit(next, &c, &to).is_some() {
+            return vec![];
+        }
+        next.count_return(&c, &to);
         next.put_card(card, &to);
         let (from, to) = (c.phase.clone(), to.phase);
         self.record(
@@ -708,6 +764,7 @@ impl Engine {
             p.pinned_instructions = current_instructions;
         }
         next.put_card(card, &dest);
+        next.return_counts.remove(&card);
         let (from, to) = (found.phase.clone(), dest.phase.clone());
         self.record(
             next,

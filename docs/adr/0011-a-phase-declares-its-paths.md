@@ -44,6 +44,8 @@ A Workflow that declares no path may still put an agent phase after its checks, 
 
 In a Workflow that declares paths, going back means going to a phase the Card has already been in, not to one written earlier. Columns stay in file order.
 
+A Card is limited in how often it comes back to a phase. Counting every entry into a visited phase would also count going on again after a fix, and whichever phase was passed first would stop the Card. Only returns count: a move into a visited phase written no later than the one left. Every loop has one, so every loop ends.
+
 Conditions are prose. The engine does not evaluate them; choosing among destinations is for whoever moves the Card. The Orchestrator takes the first that fits, with a reason, and asks the founder when none does; with it off, the founder picks. The board never picks: it follows only a single unconditional destination.
 
 Considered: conditions as expressions (the board could evaluate them, but a team would have to learn a language and the work they describe is judged, not computed); a separate list of edges beside the phases (harder to read than the destinations written on the phase they leave).
