@@ -4,7 +4,7 @@
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardKind, Command, Engine, EngineError, Event, IssueMirror, Mover, Phase, Plan, PlanState, Status,
-    TimelineKind, LOCAL_ID_BASE,
+    ProofKind, TimelineKind, LOCAL_ID_BASE,
 };
 
 const CARD: u64 = LOCAL_ID_BASE + 1;
@@ -112,4 +112,45 @@ fn nothing_is_merged_before_review_or_when_a_repo_is_connected() {
     assert!(!engine.card_page(CARD).unwrap().local_merge);
     assert!(merge(&mut engine).is_err());
     assert!(fakes.worktrees.base_merges().is_empty());
+}
+
+#[test]
+fn promoting_links_a_plan_drafted_before_the_criteria_to_them() {
+    let fakes = Fakes::new();
+    board(&fakes, "squash");
+    {
+        // An Idea that was already planned: the plan names a Proof kind and there is nothing to link.
+        let mut state = fakes.store.saved.lock().unwrap();
+        state.cards[0].kind = CardKind::Idea;
+        state.cards[0].phase = Phase::inbox();
+        state.github.issues.get_mut(&CARD).unwrap().body = String::new();
+        state.plans.get_mut(&CARD).unwrap().proof_kinds = vec![ProofKind::BehaviourOrData];
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+
+    let criteria = vec!["It says hello".to_string(), "It keeps the name".to_string()];
+    engine.dispatch(Command::PromoteToTicket { card: CARD, criteria }).unwrap();
+
+    let linked: Vec<_> = engine.state().plans[&CARD].criteria.iter().map(|c| (c.number, c.proof)).collect();
+    assert_eq!(linked, vec![(1, ProofKind::BehaviourOrData), (2, ProofKind::BehaviourOrData)]);
+}
+
+#[test]
+fn promoting_an_idea_that_is_being_planned_leaves_it_there() {
+    let fakes = Fakes::new();
+    board(&fakes, "squash");
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        state.cards[0].kind = CardKind::Idea;
+        state.cards[0].phase = Phase::new("Planning");
+        state.cards[0].waiting = false;
+        state.plans.get_mut(&CARD).unwrap().state = PlanState::Proposed;
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+
+    engine.dispatch(Command::PromoteToTicket { card: CARD, criteria: vec!["It says hello".into()] }).unwrap();
+
+    let card = &engine.state().cards[0];
+    assert_eq!((card.phase.clone(), card.kind), (Phase::new("Planning"), CardKind::Ticket));
+    assert_eq!(engine.state().plans[&CARD].state, PlanState::Proposed);
 }

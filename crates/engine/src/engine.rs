@@ -1233,10 +1233,28 @@ impl Engine {
                     next.github.outbox.retain(|w| !matches!(w, Write::SetBody { issue, .. } if *issue == card));
                     next.github.outbox.push(Write::SetBody { issue: card, body });
                 }
+                // A plan drafted while this was an Idea had no criteria to link. Now there are some,
+                // and with one Proof kind there is no doubt which settles them.
+                if let Some(plan) = next.plans.get_mut(&card).filter(|p| p.criteria.is_empty()) {
+                    let named: Vec<_> = plan.proof_kinds.iter().copied().filter(|k| *k != crate::ProofKind::None).collect();
+                    if let [only] = named[..] {
+                        plan.criteria = (1..=effective.len() as u32)
+                            .map(|number| crate::CriterionPlan { number, proof: only, recipe: None })
+                            .collect();
+                    }
+                }
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
+                let waiting_in_inbox = c.phase.is_inbox();
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
-                if self.enter_from_inbox(next, card) {
+                // Only an Idea still in the Inbox is routed on. One already being planned stays
+                // where it is, with its plan and any open question.
+                let entered = if waiting_in_inbox {
+                    self.enter_from_inbox(next, card)
+                } else {
+                    !next.plans.contains_key(&card)
+                };
+                if entered {
                     // A Ticket with no plan is the Orchestrator's to draft one for.
                     self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
                 }
