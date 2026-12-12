@@ -29,7 +29,7 @@ use factory_board_engine::EngineError;
 use serde_json::{json, Value};
 
 /// What the hook prints after this marker so the board can recognise a block in the stream.
-pub const MARKER: &str = "factory-gate:";
+pub const MARKER: &str = gates::BLOCK_MARKER;
 /// Seconds Claude Code waits for the hook before it counts as a block.
 pub const HOOK_TIMEOUT_SECS: u64 = 10;
 /// Flag that turns the binary into the hook.
@@ -126,9 +126,13 @@ pub fn write_gate_files(dir: &Path, policy: &GatePolicy, exe: &Path) -> Result<P
     Ok(settings_path)
 }
 
-/// Where a card's gate files go.
+/// Where a card's gate files go; the Orchestrator, which is no card, has its own folder.
 pub fn gate_dir(card: u64) -> PathBuf {
-    std::env::temp_dir().join("factory-board-gates").join(format!("card-{card}"))
+    let name = match card {
+        factory_board_engine::ORCHESTRATOR_RUN => "orchestrator".to_string(),
+        card => format!("card-{card}"),
+    };
+    std::env::temp_dir().join("factory-board-gates").join(name)
 }
 
 /// The hook's decision for one tool call: exit code and what to print on stderr.
@@ -229,7 +233,31 @@ pub fn canary(exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
     );
     let missing_policy = policy_path.with_file_name("no-such-policy.json");
     let fails_closed = matches!(run_hook(exe, &missing_policy, &gates::canary_allow_input())?, Some((2, _)));
-    Ok(blocked && allowed && fails_closed && settings_are_sound(exe, policy_path))
+    Ok(blocked && allowed && fails_closed && settings_are_sound(exe, policy_path) && policy_holds(exe, policy_path)?)
+}
+
+/// What this run's own policy promises, put to the hook: a read-only run refuses an edit and an
+/// unknown connected tool, and each board tool the run is offered is allowed.
+fn policy_holds(exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
+    let Some(policy) =
+        std::fs::read_to_string(policy_path).ok().and_then(|t| serde_json::from_str::<GatePolicy>(&t).ok())
+    else {
+        return Ok(false);
+    };
+    let probe = |tool: &str, input: Value| run_hook(exe, policy_path, &json!({"tool_name": tool, "tool_input": input}).to_string());
+    if policy.read_only {
+        for (tool, input) in [("Edit", json!({"file_path": "README.md"})), ("mcp__canary__write", json!({}))] {
+            if !matches!(probe(tool, input)?, Some((2, _))) {
+                return Ok(false);
+            }
+        }
+    }
+    for tool in &policy.board_tools {
+        if !matches!(probe(tool, json!({}))?, Some((0, _))) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The settings file the run will be started with: it calls this hook, allows nothing in
@@ -357,6 +385,12 @@ mod tests {
     fn the_canary_input_is_blocked_and_its_allow_probe_is_allowed() {
         assert_eq!(decide(&policy_text(), &gates::canary_input()).0, 2);
         assert_eq!(decide(&policy_text(), &gates::canary_allow_input()).0, 0);
+    }
+
+    #[test]
+    fn the_orchestrator_has_gate_files_of_its_own() {
+        assert!(gate_dir(factory_board_engine::ORCHESTRATOR_RUN).ends_with("factory-board-gates/orchestrator"));
+        assert!(gate_dir(7).ends_with("factory-board-gates/card-7"));
     }
 
     #[test]

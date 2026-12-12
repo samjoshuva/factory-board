@@ -286,7 +286,19 @@ export function seedBoard(now: number): Seed {
       },
       timeline: [
         entry(ago(5, 6), { type: "captured" }, "Captured: Fix the flaky timeline sort test"),
-        entry(ago(1, 4), { type: "proving_failed" }, "Proving failed: cargo test."),
+        entry(ago(4, 20), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+        entry(ago(1, 4) - 180, { type: "proving_started" }, "Proving run 1 started"),
+        entry(ago(1, 4), { type: "check_finished" }, 'Check "cargo test" failed'),
+        entry(ago(1, 4), { type: "check_finished" }, 'Check "lint" passed'),
+        entry(ago(1, 4), { type: "proving_failed" }, "Proving failed: cargo test. Sent back to Building."),
+        entry(ago(1, 3), { type: "comment" }, "Try the injected clock instead of sleeping."),
+        entry(ago(1, 2), { type: "run_started" }, "Building started in worktree card-9."),
+        entry(ago(1, 2) + 200, { type: "run_progress" }, "Reading the timeline sort test."),
+        entry(ago(1, 2) + 480, { type: "run_progress" }, "Replacing the sleeps with an injected clock."),
+        entry(ago(1, 2) + 720, { type: "run_progress" }, "Running cargo test for the timeline scenarios."),
+        entry(ago(1, 2) + 840, { type: "run_ended" }, "The agent finished the build."),
+        entry(ago(1, 1) - 300, { type: "proving_started" }, "Proving run 2 started"),
+        entry(ago(1, 1), { type: "check_finished" }, 'Check "cargo test" failed'),
         entry(ago(1, 1), { type: "proving_failed" }, "Proving failed again. Retry limit reached; the card needs you."),
       ],
     }),
@@ -310,6 +322,25 @@ export function seedBoard(now: number): Seed {
         runs: [
           {
             number: 1,
+            at: ago(0, 6),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [
+              {
+                kind: "ui",
+                name: "Shortcut sheet screenshot",
+                status: "failed",
+                summary: "The after screenshot could not be taken: node: command not found. Fix: install node so the capture command can start, then run Proving again.",
+                files: [],
+                failure: "environment",
+              },
+            ],
+            checklist: [],
+            passed: false,
+            explanation: "UI proof could not run: the capture command could not be started. No retry was spent.",
+            failure: "environment",
+          },
+          {
+            number: 2,
             at: ago(0, 5),
             checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
             proofs: [{ kind: "ui", name: "Shortcut sheet screenshot", status: "passed", summary: "Sheet opens on ? and lists 9 shortcuts.", files: [] }],
@@ -327,6 +358,8 @@ export function seedBoard(now: number): Seed {
       },
       timeline: [
         entry(ago(3, 2), { type: "captured" }, "Captured: Keyboard shortcut sheet"),
+        entry(ago(0, 6), { type: "proving_failed" }, "Proving run 1 failed: UI proof could not run: the capture command could not be started."),
+        entry(ago(0, 6), { type: "environment_problem" }, "Environment problem, no retry spent: install node so the capture command can start, then run Proving again."),
         entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. 2 of 3 criteria are proved; criterion 3 has no evidence yet."),
       ],
     }),
@@ -410,7 +443,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(17, "ticket", "building", "failed", "Update the proof folder path after the rename", ago(6, 1)), {
       parent: 19,
-      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found." },
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found.", brief: null },
       criteria: [crit(1, "Proof is written under proof/<card>/run-<n>/")],
       plan: {
         summary: "Move the proof root constant and migrate existing folders.",
@@ -430,7 +463,7 @@ export function seedBoard(now: number): Seed {
 
   recs.push(
     rec(card(20, "ticket", "building", "failed", "Cache the board snapshot between refreshes", ago(3, 6)), {
-      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The app closed while this ran; resume or retry." },
+      run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The app closed while this ran; resume or retry.", brief: null },
       criteria: [crit(1, "A refresh with no changes does not rebuild the snapshot")],
       plan: {
         summary: "Keep the last snapshot keyed by the board version and reuse it when the version is unchanged.",
@@ -602,6 +635,9 @@ export function pageOf(r: Rec): CardPage {
     criteria: r.criteria,
     timeline: r.timeline,
     pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),
+    questions: [],
+    questions_for_founder: [],
+    questions_earlier: [],
     carries: [],
     pending_approval: r.pending,
     gated_paths: r.gated,

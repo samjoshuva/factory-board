@@ -52,6 +52,7 @@ impl ProofRunner for UiShots {
                 status: ResultStatus::Passed,
                 summary: "Before and after of the review screen".into(),
                 files: vec![before, after.clone()],
+                failure: None,
             }],
             evidence: vec![(None, after)],
         })

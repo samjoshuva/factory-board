@@ -4,7 +4,7 @@ import { createMock } from "./mock/backend";
 
 /** The name of one of a Workflow's phases, or "Inbox" before the first and "Done" after the last. */
 export type Phase = string;
-export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked";
+export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked" | "later";
 
 export type CardKind = "idea" | "ticket" | "spec" | "review" | "retro";
 
@@ -37,6 +37,22 @@ export interface MorningReview {
   ready: Card[];
   running: Card[];
   in_review: Card[];
+  /** Questions the Orchestrator asked you that nobody has answered. */
+  questions: Question[];
+}
+
+/** A question on a card: a Worker asks the Orchestrator, the Orchestrator asks you. */
+export interface Question {
+  id: number;
+  card: number;
+  from: "worker" | "orchestrator";
+  to: "orchestrator" | "founder";
+  text: string;
+  asked_at: number;
+  /** A Worker's question the Orchestrator passed on to you. */
+  passed: boolean;
+  answer: string | null;
+  answered_at: number | null;
 }
 
 export type Mover = "founder" | "agent";
@@ -255,6 +271,13 @@ export type TimelineKind =
   | { type: "comment" }
   | { type: "criterion_updated" }
   | { type: "comments_delivered" }
+  | { type: "decision" }
+  | { type: "worker_started" }
+  | { type: "worker_report" }
+  | { type: "question_asked"; id: number }
+  | { type: "question_answered"; id: number }
+  | { type: "later" }
+  | { type: "tool_refused"; by: "orchestrator" | { worker: { card: number } }; tool: string }
   | { type: "run_started" }
   | { type: "run_progress" }
   | { type: "run_ended" }
@@ -271,6 +294,7 @@ export type TimelineKind =
   | { type: "proof_recorded" }
   | { type: "proving_passed" }
   | { type: "proving_failed" }
+  | { type: "environment_problem" }
   | { type: "sent_back" }
   | { type: "unproved_approved" }
   | { type: "pull_request_opened" }
@@ -299,6 +323,13 @@ export interface CheckResult {
   log_tail: string;
 }
 
+/**
+ * Why a Proof item or a run failed. A wrong result is the work's and spends a retry; an
+ * environment failure (no recipe, a command that cannot start, a service down) is the machine's or
+ * the project file's: no retry is spent and the card waits for you with the fix.
+ */
+export type FailureClass = "wrong" | "environment";
+
 /** One piece of Proof. `files` are evidence links into the local proof folder. */
 export interface ProofItem {
   kind: ProofKind;
@@ -306,6 +337,8 @@ export interface ProofItem {
   status: ResultStatus;
   summary: string;
   files: string[];
+  /** Set when the item failed. */
+  failure?: FailureClass | null;
 }
 
 /** A person's override of a failed checklist item. The score itself is kept. */
@@ -331,6 +364,8 @@ export interface ProvingRun {
   checklist: ChecklistResult[];
   passed: boolean;
   explanation: string | null;
+  /** Set when the run failed. */
+  failure?: FailureClass | null;
 }
 
 export interface ProvingRecord {
@@ -502,6 +537,8 @@ export interface RunSummary {
   reason: string | null;
   /** The Project skills this run was given, by name. */
   skills?: string[];
+  /** What the Orchestrator told the Worker to do; null for a run you started. */
+  brief: string | null;
 }
 
 export interface CardPage {
@@ -516,6 +553,12 @@ export interface CardPage {
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
+  /** Questions asked on this card, oldest first. */
+  questions: Question[];
+  /** Of those, the ones waiting for your answer. */
+  questions_for_founder: Question[];
+  /** The rest worth reading: answered ones, and a Worker's not yet passed on to you. */
+  questions_earlier: Question[];
   carries: Card[];
   pending_approval: PendingApproval | null;
   gated_paths: GatedPath[];
@@ -578,7 +621,7 @@ export interface WaitingFor {
   file: string | null;
 }
 
-/** A phase only a person can do. Marking it done is a person's action; the agent and Autopilot never do it. */
+/** A phase only a person can do. Marking it done is a person's action; the agent and the Orchestrator never do it. */
 export interface PersonTask {
   phase: Phase;
   instructions: string;
@@ -690,6 +733,9 @@ const tauriEngine = {
     invoke("decide_gate", { card, repo, decision }),
   addComment: (card: number, text: string) =>
     invoke("dispatch", { command: { type: "add_comment", card, text } }),
+  /** Answer a question the Orchestrator asked you; it wakes the Orchestrator. */
+  answerQuestion: (question: number, text: string) =>
+    invoke("dispatch", { command: { type: "answer_question", question, text } }),
   overrideChecklist: (card: number, run: number, item: number, note: string) =>
     invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
@@ -793,29 +839,9 @@ const mock = isDemo ? createMock() : null;
 
 export const engine: Engine = mock ? mock.engine : tauriEngine;
 
-// --- Autopilot, activity and needs-you notices (additive) ---
+// --- Activity and needs-you notices (additive) ---
 
-/** Timeline kinds added with autopilot and crash recovery: `{ type: "autopilot" }`, `{ type: "recovered" }`. */
-export interface AutopilotAction {
-  at: number;
-  card: number;
-  action: string;
-  text: string;
-}
-export interface AutopilotHeld {
-  card: number;
-  title: string;
-  reason: string;
-}
-export interface AutopilotStatus {
-  enabled: boolean;
-  from_config: boolean;
-  repo: string | null;
-  last_tick_at: number | null;
-  did: AutopilotAction[];
-  waiting_on_you: AutopilotHeld[];
-  held: AutopilotHeld[];
-}
+/** Timeline kinds added with crash recovery: `{ type: "recovered" }`. `{ type: "autopilot" }` is only in boards saved by the old Autopilot. */
 export interface RunningCard {
   card: number;
   title: string;
@@ -844,25 +870,107 @@ export interface Activity {
   avg_inbox_to_shipped_secs: number | null;
 }
 
-export const autopilot = {
-  /** `repo` is the local checkout folder. Turning it on needs a readable factory.toml. */
-  set: (repo: string, enabled: boolean): Promise<AutopilotStatus> =>
-    mock ? mock.autopilot.set(repo, enabled) : invoke<AutopilotStatus>("set_autopilot", { repo, enabled }),
-  status: (): Promise<AutopilotStatus> => (mock ? mock.autopilot.status() : invoke<AutopilotStatus>("autopilot_status")),
+export interface OrchestratorSettings {
+  agent: string;
+  /** The model chosen for each agent by id. No entry: that agent's default. */
+  models: Record<string, string>;
+  /** What its own turns may cost per day (UTC), in dollars. Null: no limit. */
+  daily_limit_usd: number | null;
+}
+
+/** An agent the Orchestrator can run on, as the adapter reports it. */
+export interface AgentChoice {
+  id: string;
+  name: string;
+  /** Models the adapter suggests. Any other name may be typed. */
+  models: string[];
+  installed: boolean;
+  signed_in: boolean;
+}
+
+/** Working, waiting for something to wake it, or stopped. */
+export interface OrchestratorStatus {
+  state: "working" | "waiting" | "stopped";
+  /** Why it is stopped and what to do. */
+  reason: string | null;
+  /** Whether a wake would start a turn now (a failed turn still allows it). */
+  can_wake: boolean;
+  /** Its own spend today, apart from the Workers'. */
+  spend_today_usd: number;
+  spend_total_usd: number;
+  daily_limit_usd: number | null;
+}
+
+/** What you told the Orchestrator and what it said back. */
+export interface OrchestratorMessage {
+  id: number;
+  at: number;
+  from: "founder" | "orchestrator";
+  /** A standing instruction, your question about what is stuck, or an answer. */
+  kind: "instruction" | "ask" | "reply";
+  text: string;
+}
+
+/** The Orchestrator's switch and how its last turn went. */
+export interface OrchestratorState {
+  /** The agent and model chosen in Settings. App-level; no agent can change it. */
+  settings: OrchestratorSettings;
+  enabled: boolean;
+  repo: string | null;
+  working: boolean;
+  /** Why the last turn failed and what to do. */
+  failure: string | null;
+  last_turn_at: number | null;
+  /** Recorded messages, oldest first. */
+  messages: OrchestratorMessage[];
+  status: OrchestratorStatus;
+}
+
+export const orchestrator = {
+  set: (repo: string, enabled: boolean): Promise<OrchestratorState> =>
+    mock ? mock.orchestrator.set(repo, enabled) : invoke<OrchestratorState>("set_orchestrator", { repo, enabled }),
+  wake: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.wake() : invoke<OrchestratorState>("wake_orchestrator")),
+  status: (): Promise<OrchestratorState> => (mock ? mock.orchestrator.status() : invoke<OrchestratorState>("orchestrator_status")),
+  agents: (): Promise<AgentChoice[]> => (mock ? mock.orchestrator.agents() : invoke<AgentChoice[]>("orchestrator_agents")),
+  /** A standing instruction. It is recorded, wakes the Orchestrator and holds for every later turn. */
+  instruct: async (text: string): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.instruct(text);
+    await invoke("dispatch", { command: { type: "send_instruction", text } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** Ask what is stuck: the board answers at once with each stuck card and its reason. */
+  askStuck: async (): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.askStuck();
+    await invoke("dispatch", { command: { type: "ask_what_is_stuck" } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** Applies from the Orchestrator's next wake. */
+  setAgent: async (agent: string): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setAgent(agent);
+    await invoke("dispatch", { command: { type: "set_orchestrator_agent", agent } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** Dollars per day for its own turns; null removes the limit. Reaching it stops it until tomorrow. */
+  setLimit: async (usd: number | null): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setLimit(usd);
+    const cents = usd === null ? null : Math.round(usd * 100);
+    await invoke("dispatch", { command: { type: "set_orchestrator_limit", cents } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** An empty model means the agent's own default. */
+  setModel: async (agent: string, model: string): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setModel(agent, model);
+    await invoke("dispatch", { command: { type: "set_orchestrator_model", agent, model } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
 };
+
 export const activity = (): Promise<Activity> => (mock ? mock.activity() : invoke<Activity>("activity"));
 
 /** A card newly needs the founder: from the engine's `needs_you` run-event (or the demo's simulation). */
 export interface NeedsYou {
   card: number;
   reason: string;
-}
-
-/** Subscribe to autopilot status pushes. In a plain browser the demo backend pushes them. Returns an unsubscribe. */
-export function onAutopilotStatus(cb: (status: AutopilotStatus) => void): () => void {
-  if (mock) return mock.onStatus(cb);
-  const pending = listen<AutopilotStatus>("autopilot-status", (e) => cb(e.payload));
-  return () => void pending.then((off) => off());
 }
 
 /**
@@ -969,6 +1077,29 @@ export interface SyncSnapshot {
 export interface RepoLabel {
   name: string;
   count: number;
+}
+
+/** The board's own browser for screenshots (Chrome for Testing, downloaded once into the app data folder). */
+export interface BrowserInfo {
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+  installing: boolean;
+  /** Why the last download failed, if it did. */
+  error: string | null;
+}
+
+export const browser = {
+  status: (): Promise<BrowserInfo> => (mock ? mock.browser.status() : invoke<BrowserInfo>("browser_status")),
+  /** Start the one-time download in the background; `onBrowserStatus` hears when it ends. */
+  install: (): Promise<BrowserInfo> => (mock ? mock.browser.install() : invoke<BrowserInfo>("install_browser")),
+};
+
+/** Subscribe to `browser-status` pushes (the download ended). Returns an unsubscribe. */
+export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
+  if (mock) return mock.browser.onStatus(cb);
+  const pending = listen<BrowserInfo>("browser-status", (e) => cb(e.payload));
+  return () => void pending.then((off) => off());
 }
 
 export const repoSync = {

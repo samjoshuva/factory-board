@@ -7,15 +7,37 @@
 
 use crate::gates::glob_match;
 use crate::proving::{ProofContext, ProofOutcome, ProofRunner};
-use crate::{EngineError, ProofItem, ProofKind, ResultStatus};
+use crate::{EngineError, FailureClass, ProofItem, ProofKind, ResultStatus};
 
 pub struct BehaviourProof;
 
 fn failed(name: &str, summary: String, files: Vec<String>) -> ProofOutcome {
+    failed_as(FailureClass::Wrong, name, summary, files)
+}
+
+fn failed_as(class: FailureClass, name: &str, summary: String, files: Vec<String>) -> ProofOutcome {
     ProofOutcome {
-        items: vec![ProofItem { kind: ProofKind::BehaviourOrData, name: name.into(), status: ResultStatus::Failed, summary, files }],
+        items: vec![ProofItem { kind: ProofKind::BehaviourOrData, name: name.into(), status: ResultStatus::Failed, summary, files, failure: Some(class) }],
         evidence: vec![],
     }
+}
+
+/// A command that could not start (or a sandbox that could not) is the environment's failure.
+fn cannot_start(name: &str, e: EngineError, files: Vec<String>) -> Result<ProofOutcome, EngineError> {
+    match e {
+        EngineError::Environment(why) => Ok(failed_as(
+            FailureClass::Environment,
+            name,
+            format!("The test command could not be started: {why} Fix: install what `test` runs and put it on the PATH, then run Proving again."),
+            files,
+        )),
+        other => Err(other),
+    }
+}
+
+/// Wrap one file name for the shell: single quotes, with any quote inside closed and escaped.
+pub(crate) fn shell_quote(file: &str) -> String {
+    format!("'{}'", file.replace('\'', "'\\''"))
 }
 
 impl ProofRunner for BehaviourProof {
@@ -25,9 +47,10 @@ impl ProofRunner for BehaviourProof {
 
     fn prove(&self, ctx: &ProofContext) -> Result<ProofOutcome, EngineError> {
         let Some(recipe) = &ctx.config.proof.behaviour else {
-            return Ok(failed(
+            return Ok(failed_as(
+                FailureClass::Environment,
                 "failing-first test",
-                "The plan asks for behaviour or data proof but factory.toml has no [proof.behaviour] section. Fix: add one with `test` and `test_paths`.".into(),
+                "The plan asks for behaviour or data proof but factory.toml has no [proof.behaviour] section. Fix: add one with `test` (use {files} for the changed test files) and `test_paths`.".into(),
                 vec![],
             ));
         };
@@ -47,9 +70,13 @@ impl ProofRunner for BehaviourProof {
                 vec![],
             ));
         }
-        let command = crate::runs::expand(&recipe.test, ctx.card, ctx.database);
+        let files = overlay.iter().map(|f| shell_quote(f)).collect::<Vec<_>>().join(" ");
+        let command = crate::runs::expand(&recipe.test, ctx.card, ctx.database).replace("{files}", &files);
 
-        let before = ctx.worktrees.run_on_base(ctx.worktree, &ctx.config.repo.base_branch, &overlay, &command, ctx.env)?;
+        let before = match ctx.worktrees.run_on_base(ctx.worktree, &ctx.config.repo.base_branch, &overlay, &command, ctx.env) {
+            Ok(o) => o,
+            Err(e) => return cannot_start("failing-first test", e, vec![]),
+        };
         let before_link = ctx.folder.write(
             "behaviour/test-before.log",
             format!("$ {command}  (base branch + {})\n{}\n[{}]\n", overlay.join(", "), before.output, if before.success { "passed" } else { "failed" }).as_bytes(),
@@ -62,7 +89,10 @@ impl ProofRunner for BehaviourProof {
             ));
         }
 
-        let after = ctx.worktrees.run_check(ctx.worktree, &command, ctx.env)?;
+        let after = match ctx.worktrees.run_check(ctx.worktree, &command, ctx.env) {
+            Ok(o) => o,
+            Err(e) => return cannot_start("failing-first test", e, vec![before_link]),
+        };
         let after_link = ctx.folder.write(
             "behaviour/test-after.log",
             format!("$ {command}\n{}\n[{}]\n", after.output, if after.success { "passed" } else { "failed" }).as_bytes(),
@@ -80,6 +110,7 @@ impl ProofRunner for BehaviourProof {
             status: ResultStatus::Passed,
             summary: format!("Failed on the base branch, passes with the change ({}).", overlay.join(", ")),
             files: vec![before_link, after_link.clone()],
+            failure: None,
         }];
 
         if let Some(query) = &recipe.query {
@@ -96,6 +127,7 @@ impl ProofRunner for BehaviourProof {
                     format!("The query failed. Last output: {}", last_line(&out.output))
                 },
                 files: vec![link],
+                failure: if out.success { None } else { Some(FailureClass::Wrong) },
             });
         }
         let evidence = if items.iter().all(|i| i.status == ResultStatus::Passed) {

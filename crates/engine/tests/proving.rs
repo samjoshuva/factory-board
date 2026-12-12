@@ -3,7 +3,7 @@
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardPage, Command, CriterionState, Engine, Event, Mover, Phase, PlanState, ProofKind, ResultStatus,
-    Status, TimelineKind, BASE_SETUP_OK,
+    FailureClass, Status, TimelineKind, BASE_SETUP_OK,
 };
 
 const FACTORY_TOML: &str = r#"
@@ -39,7 +39,11 @@ const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export wri
 
 /// A card that has been built (worktree exists) and moved to Proving by the agent.
 fn proving_card(fakes: &Fakes, kinds: &[ProofKind]) -> Engine {
-    fakes.repo.put("factory.toml", FACTORY_TOML);
+    proving_card_with(fakes, kinds, FACTORY_TOML)
+}
+
+fn proving_card_with(fakes: &Fakes, kinds: &[ProofKind], toml: &str) -> Engine {
+    fakes.repo.put("factory.toml", toml);
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards.push(Card {
@@ -508,4 +512,118 @@ fn a_failed_proving_can_resume_the_build_with_the_failure_text() {
     assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
     assert!(engine.prepare_rebuild(7, "/repo").unwrap().is_some());
     assert_eq!(phase(&engine), (Phase::new("Building"), Status::Running));
+}
+
+fn env_toml(drop_behaviour: bool) -> String {
+    let t = FACTORY_TOML.replace("query = \"psql {db} -c 'select count(*) from exports'\"\n", "");
+    if drop_behaviour {
+        t.replace("[proof.behaviour]\ntest = \"cargo test --test export\"\ntest_paths = [\"tests/**\"]\ncriteria = [1]\n", "")
+    } else {
+        t
+    }
+}
+
+#[test]
+fn files_in_the_test_command_become_the_changed_test_files_quoted_on_the_base_and_in_the_worktree() {
+    let fakes = Fakes::new();
+    let toml = env_toml(false).replace("cargo test --test export", "pnpm vitest run {files}");
+    fakes.worktrees.script_on_base("vitest", false, "FAILED");
+    fakes.worktrees.set_changed_files(&["src/export.rs", "tests/export.test.ts", "tests/it's here.test.ts"]);
+    let mut engine = proving_card_with(&fakes, &[ProofKind::BehaviourOrData], &toml);
+
+    prove(&mut engine);
+
+    let run = &page(&engine).proving.unwrap().runs[0];
+    assert!(run.passed, "{:?}", run.explanation);
+    let both = "'tests/export.test.ts' 'tests/it'\\''s here.test.ts'";
+    let cmds = fakes.worktrees.commands();
+    assert!(cmds.contains(&format!("/fake/worktrees/card-7 on main + [tests/export.test.ts, tests/it's here.test.ts]: pnpm vitest run {both}")), "{cmds:?}");
+    assert!(cmds.contains(&format!("/fake/worktrees/card-7: pnpm vitest run {both}")), "{cmds:?}");
+}
+
+#[test]
+fn a_missing_behaviour_recipe_is_an_environment_problem_that_spends_no_retry() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card_with(&fakes, &[ProofKind::BehaviourOrData], &env_toml(true));
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 0);
+    let run = &record.runs[0];
+    assert_eq!(run.failure, Some(FailureClass::Environment));
+    assert_eq!(run.proofs[0].failure, Some(FailureClass::Environment));
+    let stopped = record.stopped.unwrap();
+    assert!(stopped.contains("Fix:") && stopped.contains("[proof.behaviour]") && stopped.contains("no retry"), "{stopped}");
+    assert!(engine.timeline(7).iter().any(|e| e.kind == TimelineKind::EnvironmentProblem && e.text.contains("[proof.behaviour]")));
+}
+
+#[test]
+fn a_test_command_that_cannot_start_is_an_environment_problem_on_the_base_or_in_the_worktree() {
+    for on_base in [true, false] {
+        let fakes = Fakes::new();
+        fakes.worktrees.set_changed_files(&["tests/export.rs"]);
+        fakes.worktrees.script_on_base("cargo test --test export", false, "FAILED");
+        fakes.worktrees.script_unstartable_in(on_base, "cargo test --test export");
+        let mut engine = proving_card(&fakes, &[ProofKind::BehaviourOrData]);
+
+        prove(&mut engine);
+
+        assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou), "on_base {on_base}");
+        let record = page(&engine).proving.unwrap();
+        assert_eq!(record.retries_used, 0);
+        assert_eq!(record.runs[0].failure, Some(FailureClass::Environment));
+    }
+}
+
+#[test]
+fn a_wrong_result_is_told_apart_and_still_spends_a_retry() {
+    let fakes = Fakes::new();
+    fakes.worktrees.set_changed_files(&["tests/export.rs"]);
+    fakes.worktrees.script_on_base("cargo test --test export", false, "FAILED");
+    fakes.worktrees.script_check("cargo test --test export", false, "assertion failed");
+    let mut engine = proving_card(&fakes, &[ProofKind::BehaviourOrData]);
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 1);
+    assert_eq!(record.runs[0].failure, Some(FailureClass::Wrong));
+    assert_eq!(record.runs[0].proofs[0].failure, Some(FailureClass::Wrong));
+    assert!(!engine.timeline(7).iter().any(|e| e.kind == TimelineKind::EnvironmentProblem));
+}
+
+#[test]
+fn a_ui_proof_without_a_recipe_or_whose_capture_cannot_start_is_an_environment_problem() {
+    for no_recipe in [true, false] {
+        let fakes = Fakes::new();
+        let toml = if no_recipe { env_toml(false) } else { env_toml(false) + "\n[[proof.screenshot]]\nname = \"home\"\nurl = \"http://localhost:1/\"\ncapture = \"node shot.mjs\"\n" };
+        if !no_recipe {
+            fakes.worktrees.fail_capture_environment("node: command not found");
+        }
+        let mut engine = proving_card_with(&fakes, &[ProofKind::Ui], &toml);
+
+        prove(&mut engine);
+
+        assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou), "no_recipe {no_recipe}");
+        let record = page(&engine).proving.unwrap();
+        assert_eq!(record.retries_used, 0);
+        assert_eq!(record.runs[0].failure, Some(FailureClass::Environment));
+    }
+}
+
+#[test]
+fn a_capture_that_runs_and_fails_is_a_wrong_result() {
+    let fakes = Fakes::new();
+    let toml = env_toml(false) + "\n[[proof.screenshot]]\nname = \"home\"\nurl = \"http://localhost:1/\"\ncapture = \"node shot.mjs\"\n";
+    fakes.worktrees.fail_capture("the page threw");
+    let mut engine = proving_card_with(&fakes, &[ProofKind::Ui], &toml);
+
+    prove(&mut engine);
+
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 1);
+    assert_eq!(record.runs[0].failure, Some(FailureClass::Wrong));
 }

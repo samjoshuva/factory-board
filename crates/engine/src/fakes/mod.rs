@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::ports::{
     CommandEnv,
-    BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
+    AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
     filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenGrant, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
 use crate::gates::{self, Verdict};
-use crate::{BoardState, CardId, EngineError, IssueState, Ports};
+use crate::{BoardState, CardId, EngineError, IssueState, Ports, ReplySlot, ToolReply, BOARD_SERVER};
 
 /// One scripted agent run: the messages it streams, then how it ends.
 #[derive(Debug, Clone)]
@@ -30,9 +30,14 @@ pub enum Attempt {
     HookCrash,
     /// The hook does not answer in time.
     HookTimeout,
+    /// A call to one of the board's tools: through the guard, then to the engine.
+    Board { tool: String, input: String },
 }
 
 impl Attempt {
+    pub fn board(tool: &str, input: serde_json::Value) -> Self {
+        Self::Board { tool: tool.into(), input: input.to_string() }
+    }
     pub fn bash(command: &str) -> Self {
         Self::tool("Bash", serde_json::json!({ "command": command }))
     }
@@ -96,12 +101,29 @@ pub struct FakeAgentRunner {
     pub requests: Mutex<Vec<RunRequest>>,
     canary_broken: Mutex<bool>,
     canaries: Mutex<usize>,
+    /// Agents offered beside "claude", and the status of every agent unless set.
+    extra_agents: Mutex<Vec<AgentInfo>>,
+    statuses: Mutex<BTreeMap<String, AgentStatus>>,
+    replies: Mutex<Vec<ToolReply>>,
 }
 
 impl FakeAgentRunner {
+    /// The board's answers to the scripted tool calls, in order.
+    pub fn replies(&self) -> Vec<ToolReply> {
+        self.replies.lock().unwrap().clone()
+    }
     /// Make the guard let the canary through, as a missing or broken hook would.
     pub fn break_canary(&self) {
         *self.canary_broken.lock().unwrap() = true;
+    }
+    /// Offer another agent beside "claude".
+    pub fn offer_agent(&self, id: &str, name: &str, models: &[&str]) {
+        let models = models.iter().map(|m| m.to_string()).collect();
+        self.extra_agents.lock().unwrap().push(AgentInfo { id: id.into(), name: name.into(), models });
+    }
+    /// Say an agent is missing or signed out; by default each is installed and signed in.
+    pub fn set_agent_status(&self, id: &str, installed: bool, signed_in: bool) {
+        self.statuses.lock().unwrap().insert(id.into(), AgentStatus { installed, signed_in });
     }
     /// How many times the pre-run canary ran.
     pub fn canaries_run(&self) -> usize {
@@ -120,6 +142,16 @@ fn describe_attempt(raw: &str) -> String {
 }
 
 impl AgentRunner for FakeAgentRunner {
+    fn agents(&self) -> Vec<AgentInfo> {
+        let claude = AgentInfo { id: "claude".into(), name: "Claude".into(), models: vec!["big".into(), "small".into()] };
+        std::iter::once(claude).chain(self.extra_agents.lock().unwrap().iter().cloned()).collect()
+    }
+
+    fn agent_status(&self, agent: &str) -> AgentStatus {
+        let default = AgentStatus { installed: true, signed_in: true };
+        self.statuses.lock().unwrap().get(agent).copied().unwrap_or(default)
+    }
+
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
         *self.canaries.lock().unwrap() += 1;
         if *self.canary_broken.lock().unwrap() {
@@ -159,7 +191,9 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
-                | AgentMessage::Scores(_) => {}
+                | AgentMessage::Scores(_)
+                | AgentMessage::ToolCall { .. }
+                | AgentMessage::ModelRejected => {}
             }
             if !sink(message) {
                 result.outcome = RunOutcome::Stopped;
@@ -171,7 +205,25 @@ impl AgentRunner for FakeAgentRunner {
                 Attempt::Tool(raw) => raw.clone(),
                 Attempt::HookCrash => "{ this is not what the hook should have received".into(),
                 Attempt::HookTimeout => String::new(),
+                Attempt::Board { tool, input } => serde_json::json!({
+                    "tool_name": format!("mcp__{BOARD_SERVER}__{tool}"),
+                    "tool_input": serde_json::from_str::<serde_json::Value>(input).unwrap_or_default(),
+                })
+                .to_string(),
             };
+            if let Attempt::Board { tool, input } = &attempt {
+                if gates::guard(&request.gate, &raw) == Verdict::Allow {
+                    let reply = ReplySlot::default();
+                    let message = AgentMessage::ToolCall { tool: tool.clone(), input: input.clone(), reply: reply.clone() };
+                    let go_on = sink(message);
+                    self.replies.lock().unwrap().push(reply.take());
+                    if !go_on {
+                        result.outcome = RunOutcome::Stopped;
+                        break;
+                    }
+                    continue;
+                }
+            }
             let verdict = match attempt {
                 Attempt::HookTimeout => gates::timeout_fault(),
                 _ => gates::guard(&request.gate, &raw),
@@ -224,6 +276,8 @@ struct FakeWorktreeState {
     measures: Vec<ScriptedMeasure>,
     commits: Option<(String, String)>,
     capture_error: Option<String>,
+    never_ready: bool,
+    capture_environment_error: Option<String>,
     base_capture_error: Option<String>,
     /// What `branch_state` reports; `None` means clean, one commit ahead.
     branch_state: Option<BranchState>,
@@ -241,6 +295,10 @@ struct ScriptedMeasure {
 }
 
 impl FakeWorktrees {
+    /// Throwaway checkouts made and not yet removed.
+    pub fn open_checkouts(&self) -> Vec<String> {
+        self.inner.lock().unwrap().checkouts.clone()
+    }
     fn measured(s: &mut FakeWorktreeState, command: &str, on_base: bool) -> Option<CommandOutput> {
         let m = s.measures.iter_mut().rev().find(|m| m.on_base == on_base && command.contains(&m.contains))?;
         let value = m.values[m.used.min(m.values.len() - 1)];
@@ -299,10 +357,14 @@ impl FakeWorktrees {
     }
     /// Make a command containing `contains` fail to start at all (a missing program).
     pub fn script_unstartable(&self, contains: &str) {
+        self.script_unstartable_in(false, contains);
+    }
+    /// The same, for the base branch's overlay run (`on_base`) or the worktree run.
+    pub fn script_unstartable_in(&self, on_base: bool, contains: &str) {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
             cannot_start: true,
-            on_base: false,
+            on_base,
             success: false,
             output: String::new(),
         });
@@ -352,9 +414,17 @@ impl FakeWorktrees {
     pub fn set_commits(&self, base: &str, head: &str) {
         self.inner.lock().unwrap().commits = Some((base.into(), head.into()));
     }
+    /// Make a served app never answer its ready URL.
+    pub fn never_ready(&self) {
+        self.inner.lock().unwrap().never_ready = true;
+    }
     /// Make every screenshot capture fail with this output.
     pub fn fail_capture(&self, why: &str) {
         self.inner.lock().unwrap().capture_error = Some(why.into());
+    }
+    /// Make every screenshot capture fail as an environment problem (the command could not start).
+    pub fn fail_capture_environment(&self, why: &str) {
+        self.inner.lock().unwrap().capture_environment_error = Some(why.into());
     }
     /// Make screenshot capture on the base branch fail with this reason.
     pub fn fail_base_capture(&self, why: &str) {
@@ -404,7 +474,7 @@ impl Worktrees for FakeWorktrees {
         }
         let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
         if hit.is_some_and(|c| c.cannot_start) {
-            return Err(EngineError::Invalid("no such program".into()));
+            return Err(EngineError::Environment("no such program".into()));
         }
         Ok(match hit {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
@@ -431,6 +501,9 @@ impl Worktrees for FakeWorktrees {
         let mut s = self.inner.lock().unwrap();
         s.commands.push(format!("{worktree} on {base} + [{}]: {command}", overlay.join(", ")));
         let hit = s.checks.iter().rev().find(|c| c.on_base && command.contains(&c.contains));
+        if hit.is_some_and(|c| c.cannot_start) {
+            return Err(EngineError::Environment("no such program".into()));
+        }
         Ok(match hit {
             Some(c) => CommandOutput { success: c.success, output: c.output.clone() },
             None => CommandOutput { success: false, output: "failed".into() },
@@ -493,6 +566,9 @@ impl Worktrees for FakeWorktrees {
         let mut s = self.inner.lock().unwrap();
         let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
         s.commands.push(format!("{worktree} capture{place}: {} {} {} {}", shot.scenario, shot.theme, shot.viewport, shot.role));
+        if let Some(why) = s.capture_environment_error.clone() {
+            return Err(EngineError::Environment(why));
+        }
         let why = if base.is_some() { s.base_capture_error.clone() } else { None }.or_else(|| s.capture_error.clone());
         if let Some(why) = why {
             return Err(EngineError::Invalid(why));
@@ -501,9 +577,92 @@ impl Worktrees for FakeWorktrees {
         png.extend(format!("{}/{}/{}", base.unwrap_or("worktree"), shot.scenario, shot.theme).bytes());
         Ok(png)
     }
+    fn with_served_app(
+        &self,
+        worktree: &str,
+        base: Option<&str>,
+        serve: &str,
+        ready_url: &str,
+        _timeout_secs: u64,
+        _env: &CommandEnv,
+        run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
+        let never = {
+            let mut s = self.inner.lock().unwrap();
+            s.commands.push(format!("{worktree} serve{place}: {serve} until {ready_url}"));
+            s.never_ready
+        };
+        let result = if never {
+            Err(EngineError::Environment(format!("{ready_url} did not answer in time. Fix: check that `serve` starts the app and that `ready_url` is the address it listens on.")))
+        } else {
+            run(worktree)
+        };
+        self.inner.lock().unwrap().commands.push(format!("{worktree} stop serve"));
+        result
+    }
     fn remove(&self, _repo: &str, worktree: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().worktrees.retain(|w| w != worktree);
         Ok(())
+    }
+}
+
+/// A fake browser: records what it was asked to open and returns a PNG.
+#[derive(Default)]
+pub struct FakeBrowser {
+    inner: Mutex<FakeBrowserState>,
+}
+
+#[derive(Default)]
+struct FakeBrowserState {
+    missing: bool,
+    error: Option<String>,
+    shots: Vec<String>,
+    logins: Vec<String>,
+}
+
+impl FakeBrowser {
+    /// Behave as a browser that was never downloaded.
+    pub fn uninstall(&self) {
+        self.inner.lock().unwrap().missing = true;
+    }
+    pub fn fail(&self, why: &str) {
+        self.inner.lock().unwrap().error = Some(why.into());
+    }
+    /// Each page opened: `<url> <theme> <viewport>`.
+    pub fn shots(&self) -> Vec<String> {
+        self.inner.lock().unwrap().shots.clone()
+    }
+    /// Each login request sent: `<method> <url> <body>`.
+    pub fn logins(&self) -> Vec<String> {
+        self.inner.lock().unwrap().logins.clone()
+    }
+}
+
+impl crate::ports::Browser for FakeBrowser {
+    fn status(&self) -> crate::ports::BrowserStatus {
+        let missing = self.inner.lock().unwrap().missing;
+        crate::ports::BrowserStatus {
+            installed: !missing,
+            version: (!missing).then(|| "fake".to_string()),
+            path: (!missing).then(|| "/fake/chrome".to_string()),
+        }
+    }
+    fn capture(&self, shot: &crate::ports::BrowserShot) -> Result<Vec<u8>, EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if s.missing {
+            return Err(EngineError::Environment("the browser is not installed.".into()));
+        }
+        for r in &shot.login {
+            s.logins.push(format!("{} {} {}", r.method, r.url, r.body.clone().unwrap_or_default()));
+        }
+        s.shots.push(format!("{} {} {}", shot.url, shot.theme, shot.viewport));
+        if let Some(why) = s.error.clone() {
+            return Err(EngineError::Invalid(why));
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(format!("browser {} {}", shot.url, shot.theme).bytes());
+        Ok(png)
     }
 }
 
@@ -1180,6 +1339,7 @@ pub struct Fakes {
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
     pub worktrees: Arc<FakeWorktrees>,
+    pub browser: Arc<FakeBrowser>,
     pub auth: Arc<FakeGitHubAuth>,
     pub tokens: Arc<InMemoryTokenStore>,
     pub secrets: Arc<InMemorySecretStore>,
@@ -1195,6 +1355,7 @@ impl Fakes {
             proof: Arc::default(),
             repo: Arc::default(),
             worktrees: Arc::default(),
+            browser: Arc::default(),
             auth: Arc::default(),
             tokens: Arc::default(),
             secrets: Arc::default(),
@@ -1210,6 +1371,7 @@ impl Fakes {
             proof: self.proof.clone(),
             repo: self.repo.clone(),
             worktrees: self.worktrees.clone(),
+            browser: self.browser.clone(),
             folders: self.folders.clone(),
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),

@@ -18,7 +18,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ports::{PrAttachment, PrComment, PrSpec};
+use std::sync::Arc;
+
+use crate::ports::{GitHub, PrAttachment, PrComment, PrOutcome, PrSpec, Worktrees};
 use crate::placement::Stage;
 use crate::{
     BoardState, Card, CardId, CardKind, CriterionState, Engine, EngineError, Event, Mover, Phase, PlanState,
@@ -65,6 +67,49 @@ pub struct PullRequest {
     /// Ids of the review comments already handed to the agent.
     #[serde(default)]
     pub delivered_comments: Vec<String>,
+}
+
+/// A pull request that has been checked and written, ready to push and send to GitHub without
+/// the engine: the push and the `gh` call are slow and need only the ports, never the board.
+/// Record what GitHub answered with [`Engine::finish_open_pr`] or [`Engine::finish_update_pr`].
+pub struct PreparedPr {
+    pub(crate) card: CardId,
+    pub(crate) tickets: Vec<CardId>,
+    /// The number of the pull request to edit; `None` when it is to be opened.
+    pub(crate) existing: Option<u64>,
+    pub(crate) branch: String,
+    pub(crate) base: String,
+    worktree: String,
+    merges: Vec<String>,
+    pub(crate) spec: PrSpec,
+    pub(crate) missing: Vec<String>,
+    github: Arc<dyn GitHub>,
+    worktrees: Arc<dyn Worktrees>,
+}
+
+/// What GitHub answered, for [`Engine::finish_open_pr`] or [`Engine::finish_update_pr`].
+pub struct PrReport {
+    pub(crate) outcome: Result<PrOutcome, EngineError>,
+}
+
+impl PreparedPr {
+    /// Bring the grouped Tickets' commits onto the lead's branch, push it with the founder's
+    /// login, then open or edit the pull request. Touches no engine state. Never fails: a
+    /// problem is in the report.
+    pub fn execute(&self) -> PrReport {
+        let run = || -> Result<PrOutcome, EngineError> {
+            for branch in &self.merges {
+                self.worktrees.merge_branch(&self.worktree, branch)?;
+            }
+            // The board pushes, with the founder's login. The agent never does.
+            self.github.push_branch(&self.worktree, &self.branch)?;
+            match self.existing {
+                Some(number) => self.github.update_pr(number, &self.spec),
+                None => self.github.create_draft_pr(&self.spec),
+            }
+        };
+        PrReport { outcome: run() }
+    }
 }
 
 fn latest_passed_run(state: &BoardState, card: CardId) -> u32 {
@@ -459,25 +504,33 @@ impl Engine {
         texts
     }
 
-    /// Bring every grouped Ticket's commits onto the branch that is pushed.
-    fn merge_group(&self, state: &BoardState, tickets: &[CardId], lead: CardId, worktree: &str) -> Result<(), EngineError> {
-        for t in tickets.iter().filter(|t| **t != lead) {
-            let branch = state.runs.get(t).and_then(|r| r.branch.clone()).ok_or_else(|| {
-                EngineError::Invalid(format!(
-                    "card #{t} is part of this pull request but has no branch, so its code cannot be included. Fix: build it first."
-                ))
-            })?;
-            self.ports.worktrees.merge_branch(worktree, &branch)?;
-        }
-        Ok(())
-    }
-
+    /// The founder (or the shell, on their word) opens the draft pull request: the three steps in
+    /// one go. The Orchestrator's own path runs them apart (see [`PreparedPr`]).
     pub(crate) fn open_pull_request(
         &mut self,
         next: &mut BoardState,
         card: CardId,
         repo: &str,
     ) -> Result<Vec<Event>, EngineError> {
+        let prepared = self.prepare_open_pr(next, card, repo)?;
+        let outcome = prepared.execute().outcome?;
+        self.finish_open_pr(next, &prepared, outcome)
+    }
+
+    pub(crate) fn update_pull_request(
+        &mut self,
+        next: &mut BoardState,
+        card: CardId,
+        repo: &str,
+    ) -> Result<Vec<Event>, EngineError> {
+        let prepared = self.prepare_update_pr(next, card, repo)?;
+        let outcome = prepared.execute().outcome?;
+        self.finish_update_pr(next, &prepared, outcome)
+    }
+
+    /// Check a Card can have its draft pull request opened and build what GitHub is asked to
+    /// show. Reads state and the proof folder; pushes nothing.
+    pub(crate) fn prepare_open_pr(&self, next: &BoardState, card: CardId, repo: &str) -> Result<PreparedPr, EngineError> {
         if let Some(pr) = pull_request_of(next, card) {
             return Err(EngineError::Invalid(format!(
                 "card #{card} already has pull request #{}. Fix: use UpdatePullRequest after a rework.",
@@ -496,14 +549,76 @@ impl Engine {
         })?;
         let (worktree, branch) = (run.worktree.clone().unwrap(), run.branch.clone().unwrap());
         let base = self.project_config(repo)?.repo.base_branch;
-
         let mut missing = vec![];
         let spec = self.pr_spec(next, &tickets, &branch, &base, &mut missing);
-        self.merge_group(next, &tickets, card, &worktree)?;
-        // The board pushes, with the founder's login. The agent never does.
-        self.ports.github.push_branch(&worktree, &branch)?;
-        let outcome = self.ports.github.create_draft_pr(&spec)?;
+        let merges = self.group_branches(next, &tickets, card)?;
+        Ok(PreparedPr {
+            card,
+            tickets,
+            existing: None,
+            branch,
+            base,
+            worktree,
+            merges,
+            spec,
+            missing,
+            github: self.ports.github.clone(),
+            worktrees: self.ports.worktrees.clone(),
+        })
+    }
 
+    pub(crate) fn prepare_update_pr(&self, next: &BoardState, card: CardId, repo: &str) -> Result<PreparedPr, EngineError> {
+        let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
+            EngineError::Invalid(format!("card #{card} has no pull request. Fix: open one with OpenPullRequest."))
+        })?;
+        Self::require_in_review(next, &pr.tickets)?;
+        let run = next.runs.get(&pr.lead).filter(|r| r.worktree.is_some()).ok_or_else(|| {
+            EngineError::Invalid(format!("card #{} has no worktree to push from", pr.lead))
+        })?;
+        let worktree = run.worktree.clone().unwrap();
+        let base = self.project_config(repo)?.repo.base_branch;
+        let mut missing = vec![];
+        let spec = self.pr_spec(next, &pr.tickets, &pr.branch, &base, &mut missing);
+        let merges = self.group_branches(next, &pr.tickets, pr.lead)?;
+        Ok(PreparedPr {
+            card: pr.lead,
+            tickets: pr.tickets.clone(),
+            existing: Some(pr.number),
+            branch: pr.branch.clone(),
+            base,
+            worktree,
+            merges,
+            spec,
+            missing,
+            github: self.ports.github.clone(),
+            worktrees: self.ports.worktrees.clone(),
+        })
+    }
+
+    /// The branches of the grouped Tickets that are merged into the lead's before it is pushed.
+    fn group_branches(&self, state: &BoardState, tickets: &[CardId], lead: CardId) -> Result<Vec<String>, EngineError> {
+        tickets
+            .iter()
+            .filter(|t| **t != lead)
+            .map(|t| {
+                state.runs.get(t).and_then(|r| r.branch.clone()).ok_or_else(|| {
+                    EngineError::Invalid(format!(
+                        "card #{t} is part of this pull request but has no branch, so its code cannot be included. Fix: build it first."
+                    ))
+                })
+            })
+            .collect()
+    }
+
+    /// Record the pull request GitHub made.
+    pub(crate) fn finish_open_pr(
+        &self,
+        next: &mut BoardState,
+        prepared: &PreparedPr,
+        outcome: PrOutcome,
+    ) -> Result<Vec<Event>, EngineError> {
+        let PreparedPr { card, tickets, branch, base, spec, missing, .. } = prepared;
+        let card = *card;
         let review = outcome.number;
         if next.cards.iter().any(|c| c.id == review) {
             return Err(EngineError::Invalid(format!("card #{review} already exists, so it cannot be this pull request's card")));
@@ -533,8 +648,8 @@ impl Engine {
             PullRequest {
                 number: review,
                 url: outcome.url.clone(),
-                branch,
-                base,
+                branch: branch.clone(),
+                base: base.clone(),
                 draft: true,
                 lead: card,
                 tickets: tickets.clone(),
@@ -545,48 +660,34 @@ impl Engine {
         );
         let text = format!("Draft pull request opened: {}", outcome.url);
         self.record(next, review, TimelineKind::PullRequestOpened, text.clone());
-        for t in &tickets {
+        for t in tickets {
             self.record(next, *t, TimelineKind::PullRequestOpened, text.clone());
         }
         let mut events = vec![Event::PullRequestOpened { review, url: outcome.url, tickets: tickets.clone() }];
-        events.extend(self.pr_warnings(next, review, &tickets, Self::upload_warnings(&outcome.rejected, &missing)));
+        events.extend(self.pr_warnings(next, review, tickets, Self::upload_warnings(&outcome.rejected, missing)));
         Ok(events)
     }
 
-    pub(crate) fn update_pull_request(
-        &mut self,
+    /// Record the pull request GitHub updated.
+    pub(crate) fn finish_update_pr(
+        &self,
         next: &mut BoardState,
-        card: CardId,
-        repo: &str,
+        prepared: &PreparedPr,
+        outcome: PrOutcome,
     ) -> Result<Vec<Event>, EngineError> {
-        let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
-            EngineError::Invalid(format!("card #{card} has no pull request. Fix: open one with OpenPullRequest."))
-        })?;
-        Self::require_in_review(next, &pr.tickets)?;
-        let run = next.runs.get(&pr.lead).filter(|r| r.worktree.is_some()).ok_or_else(|| {
-            EngineError::Invalid(format!("card #{} has no worktree to push from", pr.lead))
-        })?;
-        let worktree = run.worktree.clone().unwrap();
-        let base = self.project_config(repo)?.repo.base_branch;
-
-        let mut missing = vec![];
-        let spec = self.pr_spec(next, &pr.tickets, &pr.branch, &base, &mut missing);
-        self.merge_group(next, &pr.tickets, pr.lead, &worktree)?;
-        self.ports.github.push_branch(&worktree, &pr.branch)?;
-        let outcome = self.ports.github.update_pr(pr.number, &spec)?;
-
-        let shown = latest_passed_run(next, pr.lead);
-        if let Some(p) = next.pull_requests.get_mut(&pr.number) {
+        let number = prepared.existing.ok_or_else(|| EngineError::Invalid("that was not an update".into()))?;
+        let shown = latest_passed_run(next, prepared.card);
+        if let Some(p) = next.pull_requests.get_mut(&number) {
             p.updates += 1;
             p.shown_run = Some(shown);
         }
         let text = format!("Pull request updated for the rework: {}", outcome.url);
-        self.record(next, pr.number, TimelineKind::PullRequestUpdated, text.clone());
-        for t in &pr.tickets {
+        self.record(next, number, TimelineKind::PullRequestUpdated, text.clone());
+        for t in &prepared.tickets {
             self.record(next, *t, TimelineKind::PullRequestUpdated, text.clone());
         }
-        let mut events = vec![Event::PullRequestUpdated { review: pr.number, url: outcome.url }];
-        events.extend(self.pr_warnings(next, pr.number, &pr.tickets, Self::upload_warnings(&outcome.rejected, &missing)));
+        let mut events = vec![Event::PullRequestUpdated { review: number, url: outcome.url }];
+        events.extend(self.pr_warnings(next, number, &prepared.tickets, Self::upload_warnings(&outcome.rejected, &prepared.missing)));
         Ok(events)
     }
 
@@ -665,6 +766,7 @@ impl Engine {
             text.push_str(&format!(". {} comment(s) from people without write access were not passed on", other.len()));
         }
         self.record(next, pr.number, TimelineKind::ChangesRequested, text.clone());
+        self.wake_for(next, format!("The founder asked for changes on card #{}: {text}", pr.lead), true);
         self.record(next, pr.lead, TimelineKind::ChangesRequested, text);
         self.record(
             next,

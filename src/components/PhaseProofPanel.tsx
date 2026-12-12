@@ -1,3 +1,4 @@
+import { Markdown } from "@/components/Markdown";
 import { FileText, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { CardPage as Page } from "@/lib/engine";
@@ -15,7 +16,7 @@ export function PhaseProofPanel({ page }: { page: Page }) {
       {question && (
         <div className="flex flex-col gap-1 rounded-lg border bg-muted px-4 py-3">
           <h3 className={heading}>To check: {question.phase}</h3>
-          <p className="whitespace-pre-wrap text-sm">{question.instructions}</p>
+          <Markdown text={question.instructions} />
         </div>
       )}
       {files.length > 0 && <h3 className={heading}>Evidence files</h3>}
@@ -34,7 +35,12 @@ export function PhaseProofPanel({ page }: { page: Page }) {
               <Badge variant="outline">{f.phase}</Badge>
               {f.missing && <Badge variant="outline">Missing</Badge>}
             </div>
-            {f.text !== null && (
+            {f.text !== null && /\.(md|markdown)$/i.test(f.name) && (
+              <div tabIndex={0} className="max-h-64 overflow-auto rounded-md bg-background px-3 py-2">
+                <Markdown text={f.text} breaks={false} />
+              </div>
+            )}
+            {f.text !== null && !/\.(md|markdown)$/i.test(f.name) && (
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-3 py-2 font-mono text-xs">{f.text}</pre>
             )}
             {f.truncated && <p className="text-xs text-muted-foreground">Only the start of this file is shown.</p>}

@@ -24,6 +24,8 @@ pub struct Ports {
     pub proof: Arc<dyn ProofFolder>,
     pub repo: Arc<dyn RepoFiles>,
     pub worktrees: Arc<dyn Worktrees>,
+    /// The board's own headless browser (UI proof without a capture command).
+    pub browser: Arc<dyn crate::ports::Browser>,
     /// The folders a Project without Git gives its Cards.
     pub folders: Arc<dyn crate::ports::CardFolders>,
     /// GitHub OAuth Device Flow (Sign in with GitHub).
@@ -49,6 +51,8 @@ pub struct Engine {
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
+    /// Workers the Orchestrator asked for in this turn, started once the caller takes them.
+    pub(crate) workers: std::sync::Mutex<Vec<crate::WorkerStart>>,
 }
 
 impl Engine {
@@ -66,7 +70,7 @@ impl Engine {
             state.github.client_id.clone(),
         ));
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None, workers: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -303,6 +307,7 @@ impl Engine {
         let order = &self.state.waiting_order;
         let listed = [&review.needs_you, &review.failed, &review.inbox_ideas, &review.ready, &review.running, &review.in_review];
         review.since = listed.iter().flat_map(|g| g.iter()).map(|c| (c.id, self.since_of(c))).collect();
+        review.questions = self.founder_questions();
         review.ready.sort_by_key(|c| order.iter().position(|id| *id == c.id).unwrap_or(usize::MAX));
         review
     }
@@ -385,6 +390,13 @@ impl Engine {
             criteria,
             timeline: self.state.timelines.get(&card).cloned().unwrap_or_default(),
             pending_comments: self.pending_comments(card),
+            questions: self.card_questions(card),
+            questions_for_founder: self.card_questions(card).into_iter().filter(|q| q.to == crate::Addressee::Founder && q.open()).collect(),
+            questions_earlier: self
+                .card_questions(card)
+                .into_iter()
+                .filter(|q| !(q.to == crate::Addressee::Founder && q.open()) && !(q.from == crate::Asker::Worker && q.passed && q.answer.is_none()))
+                .collect(),
             carries,
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
             // A Review card shows the badge of everything its Tickets touch.
@@ -408,6 +420,7 @@ impl Engine {
                         && self.state.project.as_ref().is_none_or(|p| p.git),
                     reason: r.reason.clone(),
                     skills: r.skills.clone(),
+                    brief: r.brief.clone(),
                 }
             }),
             proving: self.state.proving.get(&card).cloned(),
@@ -577,9 +590,6 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         match command {
-            Command::AutopilotTick { repo } => {
-                return self.autopilot_blocking(&repo, emit);
-            }
             // Sign-in commands change no board state: they only talk to the auth service.
             Command::StartGithubLogin => {
                 return Ok(vec![Event::GithubLoginStarted { login: self.auth.start()? }]);
@@ -620,6 +630,9 @@ impl Engine {
                 return self.ship_blocking(retro, &repo, emit);
             }
             Command::Sync => return self.sync_command(emit),
+            Command::WakeOrchestrator { repo } => {
+                return self.turn_blocking(&repo, emit);
+            }
             _ => {}
         }
         let mut next = self.state.clone();
@@ -734,6 +747,7 @@ impl Engine {
                     if let Some(r) = next.runs.get_mut(&card) {
                         r.rework = true;
                     }
+                    self.wake_for(next, format!("The founder moved card #{card} back to {to}: it needs rework."), true);
                 }
                 if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
                     c.status = Status::Idle;
@@ -836,6 +850,7 @@ impl Engine {
                 if text.is_empty() {
                     return Err(EngineError::Invalid("a comment is empty. Fix: write the update or instruction first.".into()));
                 }
+                self.wake_for(next, format!("The founder commented on card #{card}: {text}"), true);
                 self.record(next, card, TimelineKind::Comment, text);
                 Ok(vec![Event::CommentAdded { card, at: self.ports.clock.now_unix() }])
             }
@@ -891,10 +906,18 @@ impl Engine {
             | Command::RunRetroNow { .. }
             | Command::Tick { .. }
             | Command::ShipApprovedProposals { .. }
-            | Command::AutopilotTick { .. }
             | Command::Sync
+            | Command::WakeOrchestrator { .. }
             | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
-            Command::SetAutopilot { repo, enabled } => self.set_autopilot(next, &repo, enabled),
+            Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
+            Command::SetLater { card, later } => self.set_later(next, card, later),
+            Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
+            Command::SendInstruction { text } => self.send_instruction(next, &text),
+            Command::AskWhatIsStuck => self.ask_what_is_stuck(next),
+            Command::SetOrchestratorAgent { agent } => self.set_orchestrator_agent(next, &agent),
+            Command::SetOrchestratorLimit { cents } => self.set_orchestrator_limit(next, cents.map(|c| c as f64 / 100.0)),
+            Command::SetOrchestratorModel { agent, model } => self.set_orchestrator_model(next, &agent, &model),
+            Command::ToolCall { actor, tool, input } => Ok(self.tool_call(next, actor, &tool, &input)),
             Command::AddProposal { retro, proposal } => self.add_proposal(next, retro, proposal),
             Command::ApproveProposal { retro, number } => self.approve_proposal(next, retro, number),
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
@@ -984,7 +1007,12 @@ impl Engine {
                 }
                 Ok(events)
             }
-            Command::ApprovePlan { card } => self.approve_plan(next, card),
+            Command::ApprovePlan { card } => {
+                let events = self.approve_plan(next, card)?;
+                // An approved plan makes the Card ready to start: the Orchestrator hears of it.
+                self.wake_for(next, format!("The founder approved the plan on card #{card}: it can start."), true);
+                Ok(events)
+            }
             Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds, Mover::Founder),
@@ -1101,6 +1129,8 @@ impl Engine {
                 let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
                 c.kind = CardKind::Ticket;
                 self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
+                // A Ticket with no plan is the Orchestrator's to draft one for.
+                self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
                 Ok(vec![])
             }
             Command::AddSubIssue { parent, child } => {

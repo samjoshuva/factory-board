@@ -238,7 +238,19 @@ fn a_behaviour_proof_recipe_is_read_and_one_without_test_paths_is_refused_with_t
 }
 
 #[test]
-fn the_autopilot_default_is_optional_and_must_be_true_or_false() {
+fn files_belongs_in_the_test_command_only() {
+    let ok = format!("{VALID}\n[proof.behaviour]\ntest = \"pnpm vitest run {{files}}\"\ntest_paths = [\"tests/**\"]\n");
+    let (_f, engine) = engine_with(&[("factory.toml", &ok)]);
+    assert!(engine.project_config(REPO).is_ok());
+
+    let bad = format!("{VALID}\n[proof.behaviour]\ntest = \"pnpm test\"\ntest_paths = [\"tests/**\"]\nquery = \"psql {{db}} -c {{files}}\"\n");
+    let (_f, engine) = engine_with(&[("factory.toml", &bad)]);
+    let err = engine.project_config(REPO).unwrap_err().to_string();
+    assert!(err.contains("{files}") && err.contains("test") && err.contains("Fix"), "{err}");
+}
+
+#[test]
+fn the_old_autopilot_default_is_still_read_but_must_be_true_or_false() {
     let (_f, engine) = engine_with(&[("factory.toml", VALID)]);
     assert_eq!(engine.project_config(REPO).unwrap().limits.autopilot, None);
 

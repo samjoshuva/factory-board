@@ -94,7 +94,7 @@ impl PreparedPlan {
                 plan = Some(draft);
                 true
             }
-            AgentMessage::Retro(_) | AgentMessage::Scores(_) => true,
+            AgentMessage::Retro(_) | AgentMessage::Scores(_) | AgentMessage::ToolCall { .. } | AgentMessage::ModelRejected => true,
             AgentMessage::GateBlocked { action, approvable, .. } => {
                 if approvable && blocked.is_none() {
                     blocked = Some(action);
@@ -272,6 +272,7 @@ impl Engine {
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(card, &database_name(card)),
             gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(card, &config, &gates) },
+            tools: vec![],
         };
 
         let mut next = self.state.clone();

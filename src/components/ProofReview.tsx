@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ExternalLink, ShieldAlert } from "lucide-react";
 import { ResultBadge } from "@/components/ProvingPanel";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { ImageViewer } from "@/components/ImageViewer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardNumber, cardRef } from "@/components/card-bits";
 import { engine, type CardPage, type CheckResult, type CriterionState } from "@/lib/engine";
@@ -41,7 +41,6 @@ export function NoteList({ notes, className }: { notes: Note[]; className?: stri
 function Shot({ card, run, file, label, missing }: { card: number; run: number; file: string | null; label: string; missing: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!file) return;
     let made: string | null = null;
@@ -70,19 +69,12 @@ function Shot({ card, run, file, label, missing }: { card: number; run: number; 
       {note ? (
         <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">{note}</p>
       ) : url ? (
-        <button type="button" onClick={() => setOpen(true)} aria-label={`Open full size: ${label}`} className="self-start rounded-md border bg-muted ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+        <ImageViewer src={url} label={label} className="self-start rounded-md border bg-muted">
           <img src={url} alt={label} className="max-h-[28rem] w-auto max-w-full rounded-md" />
-        </button>
+        </ImageViewer>
       ) : (
         <Skeleton className="aspect-video w-full" />
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[94vh] w-[96vw] max-w-[1600px] overflow-auto max-[768px]:max-w-none">
-          <DialogTitle>{label}</DialogTitle>
-          <DialogDescription className="sr-only">Screenshot at full size. Press Escape to go back.</DialogDescription>
-          {url && <img src={url} alt={label} className="mx-auto h-auto max-w-full" />}
-        </DialogContent>
-      </Dialog>
     </figure>
   );
 }

@@ -76,6 +76,8 @@ pub enum Status {
     NeedsYou,
     Failed,
     Blocked,
+    /// Its owner decided not to work on it yet. Nothing starts it.
+    Later,
 }
 
 /// What kind of card this is. A Spec is a parent issue: it is kept on the board for its
@@ -204,9 +206,9 @@ pub struct BoardState {
     /// When the last Retro card was created; the next is due two weeks later.
     #[serde(default)]
     pub last_retro_at: Option<u64>,
-    /// Autopilot: the project-level switch and what the last passes did.
+    /// The Orchestrator: its switch and how its last turn went. See `orchestrator/`.
     #[serde(default)]
-    pub autopilot: crate::autopilot::AutopilotState,
+    pub orchestrator: crate::orchestrator::OrchestratorState,
     /// Per-card caps the founder set, used instead of the project file's.
     #[serde(default)]
     pub cap_overrides: std::collections::BTreeMap<CardId, CapOverride>,
@@ -263,6 +265,17 @@ pub struct CheckResult {
     pub log_tail: String,
 }
 
+/// Why a Proof item or a Proving run failed. A wrong result is the work's (a test fails with the
+/// change, a check fails): it counts toward `[limits] retries`. An environment failure is the
+/// machine's or the project file's (no recipe, a command that cannot start, a service that is
+/// down): rebuilding cannot fix it, so it spends no retry and waits for the founder with the fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClass {
+    Wrong,
+    Environment,
+}
+
 /// One piece of Proof a proof runner produced. `files` are evidence links.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofItem {
@@ -272,6 +285,9 @@ pub struct ProofItem {
     /// What it shows, in plain words (for behaviour proof: the record count).
     pub summary: String,
     pub files: Vec<String>,
+    /// Set when `status` is failed: a wrong result or an environment failure.
+    #[serde(default)]
+    pub failure: Option<FailureClass>,
 }
 
 /// A person's override of a failed checklist item. The score stays as the agent gave it.
@@ -315,6 +331,9 @@ pub struct ProvingRun {
     pub passed: bool,
     /// Plain words on what failed. Set when `passed` is false.
     pub explanation: Option<String>,
+    /// Set when `passed` is false: whether the work or the environment failed.
+    #[serde(default)]
+    pub failure: Option<FailureClass>,
 }
 
 /// Everything the board keeps about a card's Proving.
@@ -475,6 +494,9 @@ pub struct RunRecord {
     /// The Project skills the latest run was given, by name.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// The Worker's brief; the card's run is a Worker's while this is set.
+    #[serde(default)]
+    pub brief: Option<String>,
 }
 
 /// A changed file that matches a gate pattern from the project file.
@@ -567,6 +589,20 @@ pub struct Criterion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TimelineKind {
+    /// What the Orchestrator would do with the card, and why.
+    Decision,
+    /// The Orchestrator started a Worker on the card.
+    WorkerStarted,
+    /// A Worker reported progress through its own tool.
+    WorkerReport,
+    /// A question was asked on the card: by a Worker of the Orchestrator, or by the Orchestrator of the founder.
+    QuestionAsked { id: u64 },
+    /// A question on the card was answered.
+    QuestionAnswered { id: u64 },
+    /// The card was put in Later, or taken up again.
+    Later,
+    /// A board tool call the engine refused.
+    ToolRefused { by: crate::Actor, tool: String },
     Moved { from: Phase, to: Phase, by: Mover },
     /// A person marked their task in `phase` done; the card moved on.
     TaskDone { phase: Phase },
@@ -602,6 +638,8 @@ pub enum TimelineKind {
     ProofRecorded,
     ProvingPassed,
     ProvingFailed,
+    /// A Proving run stopped by the machine or the project file, not the work: no retry was spent.
+    EnvironmentProblem,
     /// A failed run sent the card back to Building for another try.
     SentBack,
     /// The founder sent the card to review with unproved criteria, on purpose.
@@ -630,7 +668,7 @@ pub enum TimelineKind {
     CapsChanged,
     /// A worktree could not be torn down after a merge.
     TeardownFailed,
-    /// Autopilot did something board-owned and non-gate (the text says what and why).
+    /// Written by the old Autopilot; kept so boards saved with it still load. Nothing writes it now.
     Autopilot,
     /// The app closed while this card ran; the board put it right at the next start.
     Recovered,
@@ -716,6 +754,16 @@ pub struct CardPage {
     pub timeline: Vec<TimelineEntry>,
     /// Comments not yet passed to an agent run.
     pub pending_comments: Vec<TimelineEntry>,
+    /// Questions asked on this card, oldest first.
+    #[serde(default)]
+    pub questions: Vec<crate::Question>,
+    /// Of those, the ones waiting for the founder's answer.
+    #[serde(default)]
+    pub questions_for_founder: Vec<crate::Question>,
+    /// The rest the founder may read: answered ones, and a Worker's not yet passed on. A Worker's
+    /// question the Orchestrator passed to the founder shows once, as the founder's.
+    #[serde(default)]
+    pub questions_earlier: Vec<crate::Question>,
     /// For a Review card, the Tickets it carries.
     pub carries: Vec<Card>,
     /// The blocked action waiting for the founder, when the card needs an approval.
@@ -800,6 +848,9 @@ pub struct RunSummary {
     /// The Project skills this run was given, by name.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// What the Orchestrator told the Worker to do, as the Worker received it. `None` for a run
+    /// the founder started.
+    pub brief: Option<String>,
 }
 
 /// A delivery that saves to a folder, as shown on the card.
@@ -966,6 +1017,9 @@ pub struct MorningReview {
     /// Idle cards in the Review phase: waiting for the founder to merge or send back.
     #[serde(default)]
     pub in_review: Vec<Card>,
+    /// Questions the Orchestrator asked the founder and nobody has answered.
+    #[serde(default)]
+    pub questions: Vec<crate::Question>,
 }
 
 /// The project file shown in the board's editor.
@@ -1105,6 +1159,28 @@ pub struct FailRoute {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    /// Turn the Orchestrator on or off for the project (`repo` is the local checkout).
+    SetOrchestrator { repo: String, enabled: bool },
+    /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
+    SetOrchestratorAgent { agent: String },
+    /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
+    SetOrchestratorModel { agent: String, model: String },
+    /// What its own turns may cost per day; `None` removes the limit. The founder's only.
+    SetOrchestratorLimit { cents: Option<u64> },
+    /// One Orchestrator turn, blocking.
+    WakeOrchestrator { repo: String },
+    /// The founder answers a question the Orchestrator asked on a Card. Wakes the Orchestrator.
+    AnswerQuestion { question: u64, text: String },
+    /// The founder gives the Orchestrator a standing instruction. Recorded, wakes it and goes into
+    /// every later turn.
+    SendInstruction { text: String },
+    /// The founder asks what is stuck. The board answers at once and the Orchestrator is woken.
+    AskWhatIsStuck,
+    /// Put a card in or out of Later. Only its owner does this.
+    SetLater { card: CardId, later: bool },
+    /// A board tool called by an agent actor; `input` is the call's JSON arguments. Answered by
+    /// `Event::ToolAnswered`.
+    ToolCall { actor: crate::Actor, tool: String, input: String },
     /// Capture a thought as an Idea card (creates the GitHub issue).
     CaptureIdea { title: String },
     /// Connect a repo (`owner/name`) through the existing `gh` login.
@@ -1283,13 +1359,6 @@ pub enum Command {
     /// Ship the approved proposals for one project: one card carries the change, an agent run
     /// in a worktree makes it, then it goes through Proving and one pull request like any card.
     ShipApprovedProposals { retro: CardId, repo: String },
-    /// Turn autopilot on or off for the project. `repo` is the local checkout (the shell ticks
-    /// this one). Never crosses a founder gate; see the README's Autopilot section.
-    SetAutopilot { repo: String, enabled: bool },
-    /// One autopilot pass (the shell calls this every 30 seconds while it is on). Does nothing
-    /// when autopilot is off. Blocks until the work it starts ends; the shell uses
-    /// `Engine::autopilot_next` instead so the board stays usable.
-    AutopilotTick { repo: String },
     /// Start Sign in with GitHub (OAuth Device Flow): ask GitHub for a one-time code.
     StartGithubLogin,
     /// Poll the sign-in once. On approval the token goes to the token store, never to the board.
@@ -1306,6 +1375,16 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    OrchestratorSet { enabled: bool },
+    OrchestratorSettingsChanged,
+    QuestionAnswered { card: CardId, question: u64 },
+    InstructionRecorded,
+    /// Each Card that cannot go on by itself, with its reason.
+    StuckReported { stuck: Vec<crate::StuckCard> },
+    ToolAnswered { actor: crate::Actor, tool: String, text: String, is_error: bool },
+    OrchestratorTurnEnded { failure: Option<String> },
+    /// Its spend today reached the daily limit; it runs again tomorrow.
+    OrchestratorLimitReached { message: String },
     CardCaptured { card: Card },
     RepoConnected { repo: String },
     FolderConnected { folder: String, git: bool },
@@ -1391,12 +1470,6 @@ pub enum Event {
     ProposalDecided { retro: CardId, number: u32, approved: bool },
     /// The approved changes of a Retro are being made on this card.
     RetroChangesStarted { retro: CardId, ticket: CardId },
-    /// Autopilot was turned on or off.
-    AutopilotSet { enabled: bool },
-    /// Autopilot did one thing for a card (`action` is a short key, `text` says what and why).
-    AutopilotActed { card: CardId, action: String, text: String },
-    /// An autopilot pass ended: how many things it did.
-    AutopilotTicked { did: usize },
     /// A card newly needs the founder: an approval, a failure, a plan, or ready to send to review.
     NeedsYou { card: CardId, reason: String },
     /// A sign-in started: the code to type on GitHub.
@@ -1419,6 +1492,9 @@ pub enum EngineError {
     Agent(String),
     #[error("proof folder: {0}")]
     Proof(String),
+    /// A command could not start, a service is unreachable or a recipe is missing: not the work's fault.
+    #[error("{0}")]
+    Environment(String),
 }
 
 impl Command {
@@ -1454,8 +1530,8 @@ impl Command {
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }
             | Command::ShipApprovedProposals { repo, .. }
-            | Command::SetAutopilot { repo, .. }
-            | Command::AutopilotTick { repo } => Some(repo),
+            | Command::SetOrchestrator { repo, .. }
+            | Command::WakeOrchestrator { repo } => Some(repo),
             _ => None,
         }
     }

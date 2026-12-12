@@ -291,6 +291,9 @@ impl Engine {
         let was_closed: Vec<CardId> =
             next.github.issues.iter().filter(|(_, m)| m.state == IssueState::Closed).map(|(n, _)| *n).collect();
 
+        let was_blocked: Vec<CardId> =
+            next.cards.iter().map(|c| c.id).filter(|id| crate::plans::has_open_blocker(next, *id)).collect();
+
         if let IssueList::Modified { etag, issues } = list {
             fetched = true;
             // Local Ideas from before the repo was connected must not share a number with a
@@ -357,6 +360,10 @@ impl Engine {
                     self.record(next, id, TimelineKind::Imported, text);
                     events.push(Event::IdeaImported { card });
                     imported += 1;
+                    if !shipped {
+                        // The title is GitHub text: it reaches the Orchestrator as information.
+                        self.wake_for(next, format!("A new issue #{id} arrived in Inbox: {}", remote.title), false);
+                    }
                 }
             }
             // A parent of a card that is not a card yet is a Spec: keep it for its rollup.
@@ -395,6 +402,11 @@ impl Engine {
             }
             next.github.etag = etag;
             next.github.sync_status.imported_total += imported;
+        }
+        for id in was_blocked {
+            if !crate::plans::has_open_blocker(next, id) && !crate::plans::issue_closed(next, id) {
+                self.wake_for(next, format!("Card #{id} is no longer blocked: its blockers are closed."), false);
+            }
         }
         events.extend(self.follow_issue_states(next, &was_closed));
         let mut error = None;

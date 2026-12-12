@@ -1,3 +1,5 @@
+import { ImageViewer } from "@/components/ImageViewer";
+import { Markdown } from "@/components/Markdown";
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleSlash, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +9,7 @@ import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
-import { engine, type CardPage, type CheckResult, type ChecklistResult, type ResultStatus } from "@/lib/engine";
+import { engine, type CardPage, type CheckResult, type ChecklistResult, type FailureClass, type ResultStatus } from "@/lib/engine";
 
 const TONE: Record<ResultStatus, string> = {
   passed: "bg-status-success-muted text-status-success-fg",
@@ -23,6 +25,21 @@ export function ResultBadge({ status }: { status: ResultStatus }) {
     <Badge variant="outline" className={cn("gap-1 border-transparent capitalize", TONE[status])}>
       <Icon className="size-3" aria-hidden />
       {status}
+    </Badge>
+  );
+}
+
+/** Whether the work or the environment failed. Only shown for a failure that says. */
+export function FailureBadge({ failure }: { failure?: FailureClass | null }) {
+  if (!failure) return null;
+  const environment = failure === "environment";
+  return (
+    <Badge
+      variant="outline"
+      className={cn("border-transparent", environment ? "bg-status-warning-muted text-status-warning-fg" : "bg-muted text-muted-foreground")}
+      title={environment ? "The machine or the project file, not the work. No retry was spent." : "The work did not pass. This spent a retry."}
+    >
+      {environment ? "Environment" : "Wrong result"}
     </Badge>
   );
 }
@@ -51,7 +68,9 @@ function ProofImage({ card, run, link }: { card: number; run: number; link: stri
   return (
     <figure className="flex w-28 flex-col gap-1">
       {url ? (
-        <img src={url} alt={label} className="w-full rounded-md border" />
+        <ImageViewer src={url} label={label} className="rounded-md">
+          <img src={url} alt={label} className="w-full rounded-md border" />
+        </ImageViewer>
       ) : (
         <div className="aspect-[9/19] w-full rounded-md border bg-muted" aria-hidden />
       )}
@@ -115,7 +134,7 @@ function ChecklistRow({ card, run, c }: { card: number; run: number; c: Checklis
           </Button>
         )}
       </div>
-      <p className="text-muted-foreground">{c.reason}</p>
+      <Markdown text={c.reason} className="text-muted-foreground" />
       {c.overridden && (
         <p className="rounded-md bg-muted p-2 text-xs">
           <span className="font-mono uppercase tracking-wider text-muted-foreground">Overridden by you</span> {c.overridden.note}
@@ -138,42 +157,59 @@ function ChecklistRow({ card, run, c }: { card: number; run: number; c: Checklis
   );
 }
 
-/** Check results and Proof per run, why a stopped card stopped, and the send to review control. */
-export function ProvingPanel({ page }: { page: CardPage }) {
-  const { card, proving, criteria } = page;
+/** Run proving again, or send the card on to review. */
+function ProvingControls({ cardId, running, criteria }: { cardId: number; running: boolean; criteria: CardPage["criteria"] }) {
   const actions = useActions();
-  const inProving = useBoard().stage(card) === "proving";
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  if (!inProving && !proving) return null;
   const unproved = criteria.filter((c) => c.state === "pending" || c.state === "unproved");
-
   const run = async (fn: () => Promise<boolean>) => {
     setBusy(true);
     await fn();
     setBusy(false);
   };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="outline" disabled={busy || running} onClick={() => void run(() => actions.runProving(cardId))}>
+        Run proving
+      </Button>
+      <Button size="sm" disabled={busy || running} onClick={() => (unproved.length > 0 ? setConfirm(true) : void run(() => actions.sendToReview(cardId, false)))}>
+        {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
+      </Button>
+      <SendAnywayConfirm open={confirm} onOpenChange={setConfirm} cardId={cardId} unproved={unproved} />
+    </div>
+  );
+}
+
+/** A card stopped in Proving, waiting for your call. Pinned above the card. */
+export function ProvingDecision({ page }: { page: CardPage }) {
+  const { card, proving, criteria } = page;
+  const inProving = useBoard().stage(card) === "proving";
+  if (!inProving || card.status !== "needs_you") return null;
+  return (
+    <section aria-label="Proving needs you" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-warning-border bg-status-warning-muted px-4 py-3">
+      <p className="min-w-0 flex-1 basis-80 text-sm">{proving?.stopped ?? "Proving stopped and needs your call."}</p>
+      <ProvingControls cardId={card.id} running={false} criteria={criteria} />
+    </section>
+  );
+}
+
+/** Check results and Proof per run, why a stopped card stopped, and the send to review control. */
+export function ProvingPanel({ page }: { page: CardPage }) {
+  const { card, proving, criteria } = page;
+  const actions = useActions();
+  const inProving = useBoard().stage(card) === "proving";
+  if (!inProving && !proving) return null;
+  // While the card waits on you, the controls and the reason are pinned above it instead.
+  const deciding = inProving && card.status === "needs_you";
 
   return (
     <section aria-label="Checks and Proof" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Checks and Proof</h3>
-        {inProving && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={busy || card.status === "running"} onClick={() => void run(() => actions.runProving(card.id))}>
-              Run proving
-            </Button>
-            <Button
-              size="sm"
-              disabled={busy || card.status === "running"}
-              onClick={() => (unproved.length > 0 ? setConfirm(true) : void run(() => actions.sendToReview(card.id, false)))}
-            >
-              {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
-            </Button>
-          </div>
-        )}
+        {inProving && !deciding && <ProvingControls cardId={card.id} running={card.status === "running"} criteria={criteria} />}
       </div>
-      {proving?.stopped && (
+      {proving?.stopped && card.status !== "failed" && !deciding && (
         <p role="alert" className="rounded-md border border-status-warning-border bg-status-warning-muted p-3 text-sm text-status-warning-fg">
           {proving.stopped}
         </p>
@@ -181,13 +217,18 @@ export function ProvingPanel({ page }: { page: CardPage }) {
       {!proving || proving.runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing has been checked yet. Run proving to run the project's Checks.</p>
       ) : (
-        [...proving.runs].reverse().map((r) => (
-          <div key={r.number} className="rounded-lg border bg-card p-3 shadow-card">
-            <div className="flex items-center gap-2">
+        [...proving.runs].reverse().map((r, i) => (
+          <details key={r.number} open={i === 0} className="rounded-lg border bg-card p-3 shadow-card">
+            <summary className="cursor-pointer">
+              <span className="inline-flex items-center gap-2 align-middle">
               <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Run {r.number}</span>
               <ResultBadge status={r.passed ? "passed" : "failed"} />
-            </div>
-            {r.explanation && <p className="mt-1 text-sm text-status-danger-fg">{r.explanation}</p>}
+              {!r.passed && <FailureBadge failure={r.failure} />}
+              </span>
+            </summary>
+            {r.explanation && (
+              <p className={cn("mt-1 text-sm", r.failure === "environment" ? "text-status-warning-fg" : "text-status-danger-fg")}>{r.explanation}</p>
+            )}
             <ul className="divide-y">
               {r.checks.map((c) => (
                 <CheckRow key={c.name} card={card.id} run={r.number} c={c} />
@@ -205,6 +246,7 @@ export function ProvingPanel({ page }: { page: CardPage }) {
                 {r.proofs.map((p) => (
                   <li key={p.name} className="flex flex-wrap items-center gap-2 text-sm">
                     <ResultBadge status={p.status} />
+                    {p.status === "failed" && <FailureBadge failure={p.failure} />}
                     <span className="font-medium">{p.name}</span>
                     <span className="text-muted-foreground">{p.summary}</span>
                     {p.files.some((f) => f.endsWith(".png")) && (
@@ -227,10 +269,9 @@ export function ProvingPanel({ page }: { page: CardPage }) {
                 ))}
               </ul>
             )}
-          </div>
+          </details>
         ))
       )}
-      <SendAnywayConfirm open={confirm} onOpenChange={setConfirm} cardId={card.id} unproved={unproved} />
     </section>
   );
 }
