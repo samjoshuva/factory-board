@@ -121,7 +121,7 @@ pub(crate) fn plan_text(plan: Option<&Plan>) -> String {
 
 /// A review that did not happen, with why.
 pub(crate) fn not_run(status: ReviewStatus, reason: &str) -> Review {
-    Review { status, reason: reason.into(), findings: vec![], e2e: None }
+    Review { status, reason: reason.into(), findings: vec![], e2e: None, overridden: None, no_answer: false, held: vec![] }
 }
 
 fn finding_line(f: &ReviewFinding) -> String {
@@ -224,6 +224,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
         } else {
             let mut done = self.ask(already, &suite);
             if suite.result.status == ResultStatus::Failed {
+                done.review.no_answer = done.review.status == ReviewStatus::NoVerdict;
                 done.review.reason = match done.review.status {
                     ReviewStatus::NoVerdict => format!("The end-to-end suite failed. {}", done.review.reason),
                     _ => "Problems found.".into(),
@@ -321,7 +322,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
         };
         let review = match answer {
             Ok(a) if a.result == ReviewResult::Pass => not_run(ReviewStatus::Passed, "Nothing found."),
-            Ok(a) => Review { status: ReviewStatus::Failed, reason: "Problems found.".into(), findings: a.findings, e2e: None },
+            Ok(a) => Review { findings: a.findings, ..not_run(ReviewStatus::Failed, "Problems found.") },
             Err(reason) => not_run(ReviewStatus::NoVerdict, &reason),
         };
         Reviewed { review, spent, guard_notes, store_note }

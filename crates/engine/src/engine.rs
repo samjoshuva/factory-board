@@ -984,6 +984,7 @@ impl Engine {
             Command::RestoreVersion { card, repo, version } => self.restore_version(next, card, &repo, &version),
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::OverrideCriterion { card, run, criterion, note } => self.override_criterion(next, card, run, criterion, &note),
+            Command::OverrideReview { card, run, note } => self.override_review(next, card, run, &note),
             Command::ApproveCommands { repo, workflow, phase, commands } => self.approve_commands(next, &repo, &workflow, &phase, &commands),
             Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
             Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),

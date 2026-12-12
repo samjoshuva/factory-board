@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use crate::checklist::ChecklistJob;
-use crate::judge::JudgeJob;
+use crate::judge::{JudgeJob, Kept};
 use crate::review::ReviewJob;
 use crate::config::ProjectConfig;
 use crate::ports::{CommandEnv, ProofFolder, RunFolder, RunRequest, Worktrees};
@@ -98,6 +98,8 @@ pub struct PreparedProving {
     judge: Option<JudgeJob>,
     /// The phase's reviewer, when `review` is set.
     reviewer: Option<ReviewJob>,
+    /// A person's overrides this run keeps, so that it can reach the reviewer. Empty without one.
+    kept: Kept,
     /// The phase's own commands, every one already approved by a person. Run after the project's Checks.
     commands: Vec<String>,
 }
@@ -113,7 +115,7 @@ pub struct ProvingReport {
     /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
     could_not_start: Option<String>,
     nothing_to_run: bool,
-    /// What the guard refused the scoring agent or the criteria judge.
+    /// What the guard refused the scoring agent or the criteria judge, and which overrides were kept.
     scorer_notes: Vec<String>,
     /// What the judge and scorer spent: ledger kind, dollars, turns.
     spend: Vec<(crate::LedgerKind, f64, u32)>,
@@ -262,13 +264,14 @@ impl PreparedProving {
             } else if proved.is_empty() {
                 judge_note = Some("Criteria judge skipped: no criterion has evidence from this run.".to_string());
             } else {
-                let judged = job.run(&proved);
+                let mut judged = job.run(&proved);
                 scorer_notes.extend(judged.notes);
                 spend.push((crate::LedgerKind::Judge, judged.cost_usd, judged.turns));
                 if let Some(failure) = judged.failure {
                     judge_could_not_run = true;
                     why = Some(failure);
                 } else {
+                    scorer_notes.extend(self.kept.on_verdicts(&mut judged.verdicts));
                     why = crate::judge::rejection_text(&judged.verdicts);
                     // The judge can only withhold: only what it says shows the criterion is proved.
                     proved.retain(|(n, _)| judged.verdicts.iter().any(|v| v.number == *n && v.verdict == crate::Verdict::Shows));
@@ -283,7 +286,8 @@ impl PreparedProving {
             if checklist_blocked {
                 run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
             } else {
-                let scored = job.run();
+                let mut scored = job.run();
+                scorer_notes.extend(self.kept.on_checklist(&mut scored.results));
                 scorer_notes.extend(scored.notes);
                 spend.push((crate::LedgerKind::Checklist, scored.cost_usd, scored.turns));
                 let scoring = scored.failure.or_else(|| crate::checklist::failure_text(&scored.results));
@@ -296,7 +300,9 @@ impl PreparedProving {
         }
         // A pass has to rest on something: a Check, a Proof or a checklist item that passed.
         let verified = run.checks.iter().map(|c| c.status).chain(run.proofs.iter().map(|p| p.status)).chain(run.checklist.iter().map(|c| c.status));
-        let nothing_to_run = why.is_none() && !verified.into_iter().any(|s| s == ResultStatus::Passed);
+        // An item a person overrode counts too: they have said it is met.
+        let accepted = run.checklist.iter().any(|c| c.overridden.is_some());
+        let nothing_to_run = why.is_none() && !accepted && !verified.into_iter().any(|s| s == ResultStatus::Passed);
         if nothing_to_run {
             why = Some("Nothing verified this card: there is no Check, Proof or checklist item to run.".into());
         }
@@ -318,7 +324,11 @@ impl PreparedProving {
                 }
                 review_could_not_run = done.review.status == crate::ReviewStatus::NoVerdict;
                 why = crate::review::failure_text(&done.review);
-                done.review
+                let mut review = done.review;
+                if review.status == crate::ReviewStatus::Failed {
+                    review.held = proved.clone();
+                }
+                review
             }
         });
         if let Some(reason) = why {
@@ -557,6 +567,8 @@ impl Engine {
         let next_run = number_of_next_run(&self.state, card);
         let judge = judges.then(|| self.judge_job(card, next_run, &config, &worktree));
         let reviewer = reviews.then(|| self.review_job(card, next_run, &config, &worktree));
+        // Without a reviewer an override passes its run at once, so a later run judges afresh.
+        let kept = if reviewer.is_some() { Kept::of(&self.state, card) } else { Kept::default() };
         let commands = self.approved_phase_commands(card, repo)?;
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
         let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
@@ -604,6 +616,7 @@ impl Engine {
             checklist,
             judge,
             reviewer,
+            kept,
             commands,
         })
     }

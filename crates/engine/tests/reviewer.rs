@@ -9,7 +9,7 @@ use factory_board_engine::ports::{AgentInfo, AgentMessage, AgentRunner, AgentSta
 use factory_board_engine::review::parse_review;
 use factory_board_engine::workflow::DEFAULT_WORKFLOW;
 use factory_board_engine::{
-    Card, CardKind, CardPage, CheckResult, Command, CriterionPlan, Engine, EngineError, Event, FailureClass, LedgerKind, Mover, Phase, Plan, PlanState, ProofContext,
+    Actor, Card, CardKind, CardPage, CheckResult, Command, CriterionPlan, Engine, EngineError, Event, FailureClass, LedgerKind, Mover, Phase, Plan, PlanState, ProofContext,
     ProofItem, ProofKind, ProofOutcome, ProofRunner, ProvingRun, ResultStatus, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, Status, Verdict,
 };
 
@@ -764,4 +764,401 @@ fn the_suite_command_is_checked_like_the_projects_other_commands() {
         let problems = factory_board_engine::config::describe(&factory_board_engine::config::parse(&text).unwrap_err());
         assert!(problems.contains("line 5") && problems.contains(why), "{problems}");
     }
+}
+
+// Overriding a failed review.
+
+/// Card 7 in Proving after a run the reviewer failed: the founder has moved it back to override.
+fn review_failed(fakes: &Fakes) -> Engine {
+    let mut engine = built(fakes);
+    shows(fakes);
+    finds_a_problem(fakes);
+    prove(&mut engine);
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+    engine
+}
+
+fn override_review(engine: &mut Engine, run: u32) -> Result<Vec<Event>, EngineError> {
+    engine.dispatch(Command::OverrideReview { card: 7, run, note: "An empty board is never exported".into() })
+}
+
+#[test]
+fn a_person_overrides_a_failed_review_and_the_run_passes_with_the_note_on_record() {
+    let fakes = Fakes::new();
+    let mut engine = review_failed(&fakes);
+
+    override_review(&mut engine, 1).unwrap();
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!((run.failure, run.explanation.clone()), (None, None));
+    let review = run.review.unwrap();
+    assert_eq!(review.status, ReviewStatus::Failed, "the finding is kept");
+    assert_eq!(review.overridden.unwrap().note, "An empty board is never exported");
+    assert!(said(&engine, "You overrode the failed review of run 1: An empty board is never exported"), "{:?}", timeline(&engine));
+    assert!(!engine.state().unchecked.contains(&7));
+    assert_eq!(page(&engine).proving.unwrap().feedback, None, "nothing is left to fix");
+    let proved = &page(&engine).criteria[0];
+    assert!(proved.evidence.is_some(), "what the judge showed is proved: {proved:?}");
+}
+
+fn refusal(engine: &mut Engine, run: u32) -> String {
+    let before = engine.state().clone();
+    let why = override_review(engine, run).expect_err("refused").to_string();
+    assert_eq!(*engine.state(), before, "nothing changes on a refusal");
+    why
+}
+
+#[test]
+fn only_a_failed_review_can_be_overridden_once_and_with_a_note() {
+    let fakes = Fakes::new();
+    let mut engine = review_failed(&fakes);
+
+    let blank = engine.dispatch(Command::OverrideReview { card: 7, run: 1, note: "  ".into() }).unwrap_err().to_string();
+    assert!(blank.contains("note"), "{blank}");
+    override_review(&mut engine, 1).unwrap();
+    assert!(refusal(&mut engine, 1).contains("already overridden"));
+    assert!(refusal(&mut engine, 9).contains("no Proving run 9"));
+
+    shows(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    assert!(refusal(&mut engine, 2).contains("did not fail"), "a pass");
+
+    script(&fakes, ScriptedRun::judging(&[(1, Verdict::DoesNotShow, "Wrong file")], 0.2));
+    prove(&mut engine);
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+    assert!(refusal(&mut engine, 3).contains("did not fail"), "a skipped review");
+}
+
+#[test]
+fn a_review_with_no_verdict_cannot_be_overridden_even_when_the_suite_also_failed() {
+    for suite_fails in [false, true] {
+        let fakes = Fakes::new();
+        let mut engine = built_with_suite(&fakes);
+        fakes.worktrees.script_check("pnpm e2e", !suite_fails, "journey");
+        shows(&fakes);
+        script(&fakes, ScriptedRun::clean("r", &["hm"], 0.3, 1));
+        prove(&mut engine);
+        if suite_fails {
+            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+        }
+
+        let why = refusal(&mut engine, 1);
+
+        assert!(why.contains(if suite_fails { "nobody has read this work" } else { "did not fail" }), "{why}");
+        assert!(engine.state().unchecked.contains(&7));
+    }
+}
+
+#[test]
+fn a_review_is_not_overridden_while_the_card_is_running() {
+    let fakes = Fakes::new();
+    let mut engine = review_failed(&fakes);
+    let _going = engine.prepare_proving(7, "/repo").unwrap();
+
+    assert!(refusal(&mut engine, 1).contains("running"));
+}
+
+#[test]
+fn only_the_latest_runs_review_can_be_overridden() {
+    let fakes = Fakes::new();
+    let mut engine = review_failed(&fakes);
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+
+    assert!(refusal(&mut engine, 1).contains("not the latest"));
+}
+
+#[test]
+fn a_review_of_work_an_agent_has_since_changed_cannot_be_overridden() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    script(&fakes, ScriptedRun::clean("build-session", &["Fixed"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+
+    assert!(refusal(&mut engine, 1).contains("changed since run 1"));
+}
+
+#[test]
+fn a_card_sent_back_is_moved_to_its_checks_before_the_override() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+
+    assert!(refusal(&mut engine, 1).contains("move it to Proving"));
+}
+
+#[test]
+fn an_override_releases_a_card_the_retry_limit_stopped() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    fakes.repo.put("factory.toml", &TOML.replace("retries = 2", "retries = 0"));
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::NeedsYou));
+
+    override_review(&mut engine, 1).unwrap();
+
+    assert_eq!(card_at(&engine).1, Status::Idle);
+    assert_eq!(page(&engine).proving.unwrap().stopped, None);
+    assert!(!refused_for_checks(&mut engine));
+}
+
+#[test]
+fn a_new_proving_run_starts_without_the_override() {
+    let fakes = Fakes::new();
+    let mut engine = review_failed(&fakes);
+    override_review(&mut engine, 1).unwrap();
+
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(!run.passed);
+    assert_eq!(run.review.unwrap().overridden, None);
+    assert!(engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn no_agent_can_override_a_review() {
+    let fakes = Fakes::new();
+    let mut engine = review_failed(&fakes);
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+
+    for actor in [Actor::Orchestrator, Actor::Worker { card: 7 }] {
+        let input = serde_json::json!({ "card": 7, "run": 1, "note": "fine" }).to_string();
+        let events = engine.dispatch(Command::ToolCall { actor, tool: "override_review".into(), input }).unwrap();
+        assert!(events.iter().any(|e| matches!(e, Event::ToolAnswered { is_error: true, .. })), "{events:?}");
+    }
+
+    assert_eq!(last_run(&engine).review.unwrap().overridden, None);
+    assert!(!last_run(&engine).passed);
+}
+
+// Pull requests over a failed review.
+
+const SENDS: &str = "\n[autopilot]\nopen_pull_request = true\n";
+
+/// Card 7 in Proving, with the Orchestrator allowed to send pull requests.
+fn built_to_send(fakes: &Fakes) -> Engine {
+    let mut engine = built(fakes);
+    fakes.repo.put("factory.toml", &format!("{TOML}{SENDS}"));
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    engine
+}
+
+fn orchestrator_calls(engine: &mut Engine, fakes: &Fakes, tool: &str) {
+    script(fakes, ScriptedRun::attempting("orch", vec![Attempt::board(tool, serde_json::json!({ "card": 7 }))]));
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+}
+
+fn pushes(fakes: &Fakes) -> usize {
+    fakes.github.pushes().len()
+}
+
+#[test]
+fn the_orchestrator_opens_the_pull_request_only_once_a_failed_review_is_overridden() {
+    let fakes = Fakes::new();
+    let mut engine = built_to_send(&fakes);
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+
+    orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+    assert!(fakes.github.pull_requests().is_empty(), "{:?}", timeline(&engine));
+
+    override_review(&mut engine, 1).unwrap();
+    orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+    assert_eq!(fakes.github.pull_requests().len(), 1, "{:?}", timeline(&engine));
+}
+
+#[test]
+fn a_passed_or_switched_off_review_does_not_block_the_orchestrators_pull_request() {
+    for workflow in [reviewing_workflow(), DEFAULT_WORKFLOW.to_string()] {
+        let fakes = Fakes::new();
+        let mut engine = built_on(&fakes, &workflow);
+        fakes.repo.put("factory.toml", &format!("{TOML}{SENDS}"));
+        engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+        shows(&fakes);
+        if workflow.contains("review = true") {
+            nothing_found(&fakes);
+        }
+        prove(&mut engine);
+
+        orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+
+        assert_eq!(fakes.github.pull_requests().len(), 1, "{:?}", timeline(&engine));
+    }
+}
+
+#[test]
+fn the_orchestrator_updates_the_pull_request_only_once_a_failed_review_is_overridden() {
+    let fakes = Fakes::new();
+    let mut engine = built_to_send(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+    orchestrator_calls(&mut engine, &fakes, "open_pull_request");
+    let review = fakes.github.pull_requests().len() as u64;
+    assert_eq!(review, 1, "{:?}", timeline(&engine));
+    let number = *engine.state().pull_requests.keys().next().unwrap();
+    engine.dispatch(Command::RequestChanges { card: number, note: "Tidy it".into() }).unwrap();
+    script(&fakes, ScriptedRun::clean("build-session", &["Tidied"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    shows(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+    let before = pushes(&fakes);
+
+    orchestrator_calls(&mut engine, &fakes, "update_pull_request");
+    assert_eq!(pushes(&fakes), before, "{:?}", timeline(&engine));
+
+    override_review(&mut engine, 2).unwrap();
+    orchestrator_calls(&mut engine, &fakes, "update_pull_request");
+    assert_eq!(pushes(&fakes), before + 1, "{:?}", timeline(&engine));
+}
+
+// The way out when the reviewer was skipped over a judge or checklist failure.
+
+fn judge_rejects(fakes: &Fakes) {
+    script(fakes, ScriptedRun::judging(&[(1, Verdict::DoesNotShow, "Wrong file")], 0.2));
+}
+
+/// Card 7 after a run the judge rejected, so the reviewer was skipped, and the founder overrode it.
+fn rejection_overridden(fakes: &Fakes) -> Engine {
+    let mut engine = built(fakes);
+    judge_rejects(fakes);
+    prove(&mut engine);
+    engine.dispatch(Command::OverrideCriterion { card: 7, run: 1, criterion: 1, note: "It is right".into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+    engine
+}
+
+#[test]
+fn the_next_run_keeps_an_overridden_rejection_and_reaches_the_reviewer() {
+    let fakes = Fakes::new();
+    let mut engine = rejection_overridden(&fakes);
+    assert!(!last_run(&engine).passed, "never without a review");
+    judge_rejects(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!(run.review.unwrap().status, ReviewStatus::Passed);
+    assert_eq!(run.verdicts[0].overridden.as_ref().unwrap().note, "It is right");
+    assert!(said(&engine, "Your override of criterion 1 still stands: It is right"), "{:?}", timeline(&engine));
+    assert_eq!(page(&engine).criteria[0].evidence, None, "an overridden criterion stays unproved");
+    assert!(!engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn a_kept_override_does_not_stop_the_reviewer_failing_the_run_and_lasts_to_the_run_after() {
+    let fakes = Fakes::new();
+    let mut engine = rejection_overridden(&fakes);
+    judge_rejects(&fakes);
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    let run = last_run(&engine);
+    assert!(!run.passed);
+    assert!(!run.explanation.unwrap().contains("criteria judge"), "the rejection no longer counts");
+
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+    judge_rejects(&fakes);
+    nothing_found(&fakes);
+    prove(&mut engine);
+
+    assert!(last_run(&engine).passed, "{:?}", last_run(&engine).explanation);
+}
+
+#[test]
+fn an_override_is_not_kept_once_an_agent_has_worked_on_the_card_or_the_criterion_reads_differently() {
+    for agent_works in [true, false] {
+        let fakes = Fakes::new();
+        let mut engine = rejection_overridden(&fakes);
+        if agent_works {
+            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
+            script(&fakes, ScriptedRun::clean("build-session", &["Changed"], 0.1, 1));
+            engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+            engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+        } else {
+            let body = BODY.replace("Export writes a file", "Export writes a PDF");
+            engine.dispatch(Command::SetBody { card: 7, body }).unwrap();
+        }
+        judge_rejects(&fakes);
+
+        prove(&mut engine);
+
+        let run = last_run(&engine);
+        assert!(!run.passed);
+        assert_eq!(run.verdicts[0].overridden, None, "agent works: {agent_works}");
+        assert_eq!(run.review.unwrap().status, ReviewStatus::Skipped);
+    }
+}
+
+#[test]
+fn the_next_run_keeps_an_overridden_checklist_item_and_reaches_the_reviewer() {
+    let scores = |fakes: &Fakes| {
+        script(fakes, ScriptedRun {
+            messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: false, reason: "none".into() }])],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        });
+    };
+    // With no project checks the overridden item is all this run rests on besides the reviewer.
+    for project_checks in [true, false] {
+        let mut workflow = reviewing_workflow().replace("review = true", "review = true\nchecklist = \"- Cites a source\"");
+        if !project_checks {
+            workflow = workflow.replace("project_checks = true", "project_checks = false").replace("judge_criteria = true", "judge_criteria = false");
+        }
+        let fakes = Fakes::new();
+        let mut engine = built_on(&fakes, &workflow);
+        if project_checks {
+            shows(&fakes);
+        }
+        scores(&fakes);
+        prove(&mut engine);
+        engine.dispatch(Command::OverrideChecklist { card: 7, run: 1, item: 1, note: "fine".into() }).unwrap();
+        engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+
+        if project_checks {
+            shows(&fakes);
+        }
+        scores(&fakes);
+        nothing_found(&fakes);
+        prove(&mut engine);
+
+        let run = last_run(&engine);
+        assert!(run.passed, "project checks {project_checks}: {:?}", run.explanation);
+        assert_eq!(run.checklist[0].overridden.as_ref().unwrap().note, "fine");
+        assert_eq!(run.review.unwrap().status, ReviewStatus::Passed);
+    }
+}
+
+#[test]
+fn with_no_judge_an_overridden_review_proves_what_the_proof_had() {
+    let fakes = Fakes::new();
+    let mut engine = built_on(&fakes, &reviewing_workflow().replace("judge_criteria = true", "judge_criteria = false"));
+    finds_a_problem(&fakes);
+    prove(&mut engine);
+    assert_eq!(page(&engine).criteria[0].evidence, None);
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
+
+    override_review(&mut engine, 1).unwrap();
+
+    assert!(page(&engine).criteria[0].evidence.is_some());
 }

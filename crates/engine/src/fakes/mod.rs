@@ -89,6 +89,7 @@ impl ScriptedRun {
             .iter()
             .map(|(number, verdict, reason)| crate::CriterionJudgement {
                 number: *number,
+                criterion: String::new(),
                 verdict: *verdict,
                 reason: (*reason).into(),
                 evidence: None,
