@@ -177,7 +177,7 @@ impl Engine {
             next.workflows.insert(name.clone(), workflow.clone());
             next.placements.insert(
                 id,
-                Placement { workflow: name.clone(), phase: Phase::inbox().to_string(), step: None, waiting: false, pinned: None, pinned_skills: Default::default(), skills_read: false },
+                Placement { workflow: name.clone(), phase: Phase::inbox().to_string(), step: None, waiting: false, pinned: None, pinned_skills: Default::default(), skills_read: false, pinned_instructions: None },
             );
             next.scheduled_cards.insert(id, name.clone());
             self.record(next, id, TimelineKind::Captured, format!("Created by the schedule of the {name} Workflow"));

@@ -196,6 +196,13 @@ pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_bo
     engine.lock().skills(folder.trim()).map_err(|e| e.to_string())
 }
 
+/// The Orchestrator's instructions for each Workflow of the Project. Create and edit them with
+/// the `save_orchestrator_instructions` command through `dispatch`.
+#[tauri::command(async)]
+pub fn orchestrator_instructions(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::WorkflowInstructions>, String> {
+    engine.lock().orchestrator_instructions(folder.trim()).map_err(|e| e.to_string())
+}
+
 /// Open a skill's folder in the machine's file manager or default editor. The engine names the
 /// folder, so only a skill folder of the project can be opened.
 #[tauri::command(async)]

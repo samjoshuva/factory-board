@@ -109,6 +109,9 @@ export function createMock() {
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
 
+  // --- Orchestrator instructions: one file per Workflow, kept in the Project ---
+  const instructionFiles = new Map<string, string>();
+
   // --- Skills: folders with a SKILL.md, kept in the Project ---
   const skillFiles = new Map<string, { content: string; files: string[] }>(
     empty
@@ -149,7 +152,7 @@ export function createMock() {
     const secret = /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY)/;
     const at = text.split("\n").findIndex((l) => secret.test(l));
     if (at >= 0)
-      out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a skill.`);
+      out.push(`line ${at + 1} looks like a credential. Fix: remove it; keep secrets in the keychain or an environment variable, never in a file an agent reads.`);
     return out;
   };
   /** `workflow / phase` for each phase of the default file naming `skill = "..."`. */
@@ -1514,7 +1517,7 @@ export function createMock() {
         for (const r of recs.values()) {
           const at = ph(r.card);
           if (at === "inbox" || at === "shipped") continue;
-          const update = r.workflowUpdate ?? { workflow: "software", lands_in: r.card.phase, changed_skills: [] };
+          const update = r.workflowUpdate ?? { workflow: "software", lands_in: r.card.phase, changed_skills: [], instructions_changed: false };
           if (!update.changed_skills.includes(name)) update.changed_skills = [...update.changed_skills, name].sort();
           r.workflowUpdate = update;
         }
@@ -1529,6 +1532,43 @@ export function createMock() {
       skillFiles.delete(name);
       return delay([{ type: "skill_deleted", repo: _repo, name }], 60);
     },
+    orchestratorInstructions: async () =>
+      delay(
+        outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.map((w) => {
+          const content = instructionFiles.get(w.name) ?? null;
+          return {
+            workflow: w.name,
+            path: `.claude/orchestrator/${w.name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}.md`,
+            content,
+            problems: content ? skillProblems(content).filter((p) => p.includes("credential")) : [],
+          };
+        }),
+        70,
+      ),
+    saveOrchestratorInstructions: async (_repo, workflow, text, previous) => {
+      if (!outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.some((w) => w.name === workflow))
+        throw new Error(`this project has no workflow "${workflow}". Fix: pick one from the Workflows page; nothing was changed.`);
+      const current = instructionFiles.get(workflow);
+      if (previous === null && current !== undefined)
+        throw new Error(`the workflow "${workflow}" already has instructions. Fix: edit those instead; nothing was changed.`);
+      if (previous !== null && current !== previous)
+        throw new Error(`the instructions for "${workflow}" changed on disk since you opened them. Fix: reload them, then make your edit again.`);
+      const refused = skillProblems(text).filter((p) => p.includes("credential"));
+      if (refused.length) throw new Error(`the instructions for "${workflow}" were not saved: ${refused.join(" ")}`);
+      instructionFiles.set(workflow, text);
+      // A started card keeps the instructions it started with; it is offered the new ones.
+      for (const r of recs.values()) {
+        const at = ph(r.card);
+        if (at === "inbox" || at === "shipped") continue;
+        r.workflowUpdate = {
+          workflow: "software",
+          lands_in: r.card.phase,
+          changed_skills: r.workflowUpdate?.changed_skills ?? [],
+          instructions_changed: true,
+        };
+      }
+      return delay([{ type: "orchestrator_instructions_saved", repo: _repo, workflow }], 60);
+    },
     openSkillFolder: async () => delay(undefined, 40),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
@@ -1540,7 +1580,7 @@ export function createMock() {
         const started = at !== "inbox" && at !== "shipped";
         if (started && nm(at) !== name) {
           retired.set(name, at);
-          r.workflowUpdate = { workflow: "software", lands_in: nm(at), changed_skills: r.workflowUpdate?.changed_skills ?? [] };
+          r.workflowUpdate = { workflow: "software", lands_in: nm(at), changed_skills: r.workflowUpdate?.changed_skills ?? [], instructions_changed: r.workflowUpdate?.instructions_changed ?? false };
         } else {
           r.card.phase = nm(at);
         }

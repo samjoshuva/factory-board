@@ -158,6 +158,10 @@ pub struct BoardState {
     /// read. A Card takes a copy when it leaves the Inbox (`Placement.pinned_skills`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub workflow_skills: std::collections::BTreeMap<String, crate::skills::SkillTexts>,
+    /// The Orchestrator's instructions for each Workflow as the Project had them when last read
+    /// (`orchestrator/instructions.rs`); a Card takes a copy when it leaves the Inbox.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workflow_instructions: std::collections::BTreeMap<String, String>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
@@ -902,6 +906,10 @@ pub struct WorkflowUpdate {
     /// The skills whose text differs between the Card's version and the current one.
     #[serde(default)]
     pub changed_skills: Vec<String>,
+    /// The Orchestrator's instructions for the Workflow differ between the Card's version and
+    /// the current one.
+    #[serde(default)]
+    pub instructions_changed: bool,
 }
 
 /// Whether an issue is open or closed. GitHub always decides this.
@@ -1306,6 +1314,12 @@ pub enum Command {
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
     /// invalid name, empty content and credential-like content (the message never repeats it).
     SaveSkill { repo: String, name: String, text: String, previous: Option<String> },
+    /// Create or edit the Orchestrator's instructions for one Workflow: the file
+    /// `.claude/orchestrator/<workflow>.md`. `previous` is the text the person opened (`None` when
+    /// creating). Refused for an unknown Workflow, a file that changed since, and credential-like
+    /// content (the message never repeats it). The text steers the Orchestrator; it cannot widen
+    /// what it may do.
+    SaveOrchestratorInstructions { repo: String, workflow: String, text: String, previous: Option<String> },
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
@@ -1416,6 +1430,8 @@ pub enum Event {
     WorkflowImported { repo: String, workflow: String },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
+    /// The Orchestrator's instructions for a Workflow were created or edited.
+    OrchestratorInstructionsSaved { repo: String, workflow: String },
     SkillDeleted { repo: String, name: String },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
     /// One live line of the agent's progress.
@@ -1523,6 +1539,7 @@ impl Command {
             | Command::RemoveSecret { repo, .. }
             | Command::ImportWorkflow { repo, .. }
             | Command::SaveSkill { repo, .. }
+            | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }

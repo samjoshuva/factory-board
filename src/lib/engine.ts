@@ -235,6 +235,17 @@ export interface WorkflowImportPreview {
   problems: string[];
 }
 
+/** The Orchestrator's instructions for one Workflow: a file in the Project, kept with a card's version like its skills. */
+export interface WorkflowInstructions {
+  workflow: string;
+  /** Where the file is, relative to the Project. */
+  path: string;
+  /** The text as written; null when there is no file yet. */
+  content: string | null;
+  /** What is wrong with it, in words that never repeat the text. */
+  problems: string[];
+}
+
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
 export interface Skill {
   /** The folder name. */
@@ -640,6 +651,8 @@ export interface WorkflowUpdate {
   lands_in: Phase;
   /** Skills whose text differs between the card's version and the current one. */
   changed_skills: string[];
+  /** The Orchestrator's instructions for the Workflow differ between the card's version and the current one. */
+  instructions_changed: boolean;
 }
 
 export interface RepoInspection {
@@ -797,6 +810,11 @@ const tauriEngine = {
   /** Delete a skill's folder. Rejects naming the phases that use it unless `evenIfUsed`. */
   deleteSkill: (repo: string, name: string, evenIfUsed: boolean) =>
     invoke("dispatch", { command: { type: "delete_skill", repo, name, even_if_used: evenIfUsed } }),
+  /** The Orchestrator's instructions for each Workflow of the Project. */
+  orchestratorInstructions: (folder: string) => invoke<WorkflowInstructions[]>("orchestrator_instructions", { folder }),
+  /** Create (`previous` null) or edit a Workflow's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
+  saveOrchestratorInstructions: (repo: string, workflow: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, workflow, text, previous } }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),

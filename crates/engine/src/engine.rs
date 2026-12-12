@@ -804,6 +804,9 @@ impl Engine {
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
+            Command::SaveOrchestratorInstructions { repo, workflow, text, previous } => {
+                self.save_orchestrator_instructions(&repo, &workflow, &text, previous)
+            }
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
