@@ -795,6 +795,10 @@ pub struct CardPage {
     pub card: Card,
     pub criteria: Vec<Criterion>,
     pub timeline: Vec<TimelineEntry>,
+    /// The Workflow the card follows as a state diagram, with the route it has taken. None when
+    /// the board cannot tell which Workflow that is.
+    #[serde(default)]
+    pub diagram: Option<crate::CardDiagram>,
     /// Comments not yet passed to an agent run.
     pub pending_comments: Vec<TimelineEntry>,
     /// Questions asked on this card, oldest first.
@@ -1107,6 +1111,9 @@ pub struct WorkflowSummary {
     #[serde(default)]
     pub schedule: Option<crate::schedule::ScheduleSummary>,
     pub phases: Vec<PhaseSummary>,
+    /// The phases and the paths between them, to draw.
+    #[serde(default)]
+    pub diagram: crate::Diagram,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -80,6 +80,9 @@ pub struct WorkflowImportPreview {
     pub workflow: Option<String>,
     pub labels: Vec<String>,
     pub phases: Vec<ImportPhase>,
+    /// The phases and the paths between them, to draw.
+    #[serde(default)]
+    pub diagram: crate::Diagram,
     /// A Workflow of that name already exists here.
     pub name_taken: bool,
     pub label_conflicts: Vec<ImportLabelConflict>,
@@ -198,6 +201,7 @@ impl Engine {
         let (name, w) = file.workflows.iter().next().expect("one workflow");
         out.workflow = Some(name.clone());
         out.labels = w.labels.clone();
+        out.diagram = crate::diagram::of(w);
         out.phases = w
             .phases
             .iter()

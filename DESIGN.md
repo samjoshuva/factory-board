@@ -62,7 +62,11 @@ Columns are the Workflow's phases between Inbox and Done. They share the width (
 
 ### Workflows
 
-`workflow.toml` as a page: the phases as fields, or the text. Both edit the same file. Same header as Project settings (state, view switch, Reload from disk, Save); unsaved edits stay when you leave the page.
+`workflow.toml` as a page: the phases as fields, a read-only state diagram, or the text. Fields and text edit the same file. Same header as Project settings (state, view switch, Reload from disk, Save); unsaved edits stay when you leave the page.
+
+### State diagram
+
+One component (`WorkflowDiagram.tsx`) for a Workflow, a Template, an import preview and a Card's Route tab. Phases run top to bottom in file order; a step to the next is a straight arrow and every other path runs down a lane at the right with its condition where it leaves. Paths back are dashed. A Card's route is the thick `status-info` line, its phase is marked "Card is here", and the order is also written out below. Read only: the engine says what the paths are.
 
 ### Card
 

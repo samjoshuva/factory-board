@@ -3,11 +3,11 @@ import { LayoutTemplate } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { STEP_LABEL } from "@/components/WorkflowPhases";
+import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { engine, type TemplateAdded, type WorkflowTemplate } from "@/lib/engine";
 
 /**
- * Start a Workflow from a Template. The Template's phases are shown before anything is written;
+ * Start a Workflow from a Template. The Template's diagram is shown before anything is written;
  * adding appends it to the text as a new Workflow and leaves the rest of the file as it is.
  */
 export function TemplatePicker({ text, folder, onAdded }: { text: string; folder?: string | null; onAdded: (added: TemplateAdded) => void }) {
@@ -58,10 +58,10 @@ export function TemplatePicker({ text, folder, onAdded }: { text: string; folder
         New workflow from a template
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>New workflow from a template</DialogTitle>
-            <DialogDescription>Pick one to see its phases. Adding it keeps your existing workflows as they are.</DialogDescription>
+            <DialogDescription>Pick one to see what it does. Adding it keeps your existing workflows as they are.</DialogDescription>
           </DialogHeader>
           {templates && templates.length > 1 && (
             <div role="radiogroup" aria-label="Template" className="flex flex-wrap gap-2">
@@ -87,14 +87,7 @@ export function TemplatePicker({ text, folder, onAdded }: { text: string; folder
                   Also adds {shown.skills.length === 1 ? "this skill" : "these skills"} to the Project: <span className="font-mono text-xs">{shown.skills.join(", ")}</span>. A skill the Project already has is kept.
                 </p>
               )}
-              <ol className="flex flex-col gap-1">
-                {shown.phases.map((p, i) => (
-                  <li key={i} className="flex items-center justify-between rounded-md border px-3 py-1.5 text-sm">
-                    <span>{p.name}</span>
-                    <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</span>
-                  </li>
-                ))}
-              </ol>
+              <WorkflowDiagram diagram={shown.diagram} label={`What the ${shown.name} template does`} />
             </div>
           )}
           {error && <p role="alert" className="text-sm text-status-danger-fg">{error}</p>}
