@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest};
 use crate::{
-    BoardState, CardId, ChecklistOverride, ChecklistResult, Engine, EngineError, Event, ItemScore, ResultStatus, Status,
+    BoardState, CardId, ChecklistOverride, ChecklistResult, Engine, EngineError, Event, ItemScore, ResultStatus,
     TimelineKind,
 };
 
@@ -59,6 +59,9 @@ pub(crate) struct Scored {
     pub failure: Option<String>,
     /// Plain lines about what the guard refused the scorer.
     pub notes: Vec<String>,
+    /// What the scorer spent, for the ledger and the card's cap.
+    pub cost_usd: f64,
+    pub turns: u32,
 }
 
 pub(crate) fn prompt(card: CardId, title: &str, body: &str, items: &[String]) -> String {
@@ -91,14 +94,18 @@ impl ChecklistJob {
             }
             true
         });
+        let (mut cost_usd, mut turns) = (0.0, 0);
         let failure = match outcome {
             Err(e) => Some(format!("The scoring agent could not run: {e}.")),
-            Ok(r) => match r.outcome {
-                RunOutcome::Completed if answer.is_some() => None,
-                RunOutcome::Completed => Some("The scoring agent finished without scoring the checklist.".to_string()),
-                RunOutcome::Failed { reason } => Some(format!("The scoring agent failed: {reason}")),
-                _ => Some("The scoring agent stopped before it finished.".to_string()),
-            },
+            Ok(r) => {
+                (cost_usd, turns) = (r.cost_usd, r.turns);
+                match r.outcome {
+                    RunOutcome::Completed if answer.is_some() => None,
+                    RunOutcome::Completed => Some("The scoring agent finished without scoring the checklist.".to_string()),
+                    RunOutcome::Failed { reason } => Some(format!("The scoring agent failed: {reason}")),
+                    _ => Some("The scoring agent stopped before it finished.".to_string()),
+                }
+            }
         };
         let answer = answer.unwrap_or_default();
         let results = self
@@ -115,7 +122,7 @@ impl ChecklistJob {
                 ChecklistResult { number, item: item.clone(), status, reason, overridden: None }
             })
             .collect();
-        Scored { results, failure, notes }
+        Scored { results, failure, notes, cost_usd, turns }
     }
 }
 
@@ -182,24 +189,7 @@ impl Engine {
         entry.overridden = Some(ChecklistOverride { note: note.to_string(), at });
         let name = entry.item.clone();
 
-        let clear = found.checks.iter().all(|c| c.status == ResultStatus::Passed)
-            && found.proofs.iter().all(|p| p.status != ResultStatus::Failed)
-            && found.checklist.iter().all(|c| c.status == ResultStatus::Passed || c.overridden.is_some());
-        let newly_passes = clear && !found.passed;
-        if newly_passes {
-            found.passed = true;
-            found.explanation = None;
-        }
-        let latest = record.runs.last().is_some_and(|r| r.number == run);
-        let released = newly_passes && latest && record.stopped.take().is_some();
-        if released {
-            record.retries_used = 0;
-            if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
-                if c.status == Status::NeedsYou {
-                    c.status = Status::Idle;
-                }
-            }
-        }
+        crate::judge::settle_override(next, card, run);
         self.record(
             next,
             card,

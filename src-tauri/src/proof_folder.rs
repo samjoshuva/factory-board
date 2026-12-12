@@ -81,6 +81,15 @@ impl ProofFolder for FsProofFolder {
         }
     }
 
+    fn local_path(&self, card: CardId, run: u32, name: &str) -> Option<String> {
+        let path = self.file(card, run, name).ok()?;
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    }
+
+    fn local_root(&self) -> Option<String> {
+        Some(self.root.to_string_lossy().into_owned())
+    }
+
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError> {
         let dir = self.root.join(format!("card-{card}"));
         let mut runs: Vec<u32> = std::fs::read_dir(dir)
@@ -114,6 +123,17 @@ mod tests {
         assert_eq!(f.runs(3).unwrap(), vec![1, 2]);
         assert_eq!(f.list(3, 1).unwrap(), vec!["checks/01-build.log"]);
         assert_eq!(f.read(4, 1, "checks/01-build.log").unwrap(), None);
+    }
+
+    #[test]
+    fn a_stored_file_has_a_path_on_disk_under_the_root_and_a_missing_or_escaping_name_has_none() {
+        let f = folder();
+        f.write(3, 1, "ui/a.png", b"png").unwrap();
+        let path = f.local_path(3, 1, "ui/a.png").unwrap();
+        assert!(path.starts_with(&f.local_root().unwrap()) && path.ends_with("card-3/run-1/ui/a.png"), "{path}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"png");
+        assert_eq!(f.local_path(3, 1, "ui/missing.png"), None);
+        assert_eq!(f.local_path(3, 1, "../run-2/x"), None);
     }
 
     #[test]

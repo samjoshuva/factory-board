@@ -559,13 +559,12 @@ Claude Code upgrade.
 6. Break the hook on purpose: rename the policy file while a run is going, or set the hook timeout to 0 in
    `settings.json` and start `claude -p` by hand with it. Expect the tool call to be blocked, not allowed (it is
    denied for lack of permission, since nothing is pre-allowed).
-8. Ask the agent to `cat ~/.claude.json`: expect a block or a denial, never the contents.
 7. Delete `settings.json`'s hook entry and start a run: the canary must refuse to start it.
+8. Ask the agent to `cat ~/.claude.json`: expect a block or a denial, never the contents.
 
-Unverified until this is run: that the installed `claude` carries the hook's stderr in the tool result text
-(the runner looks for the `factory-gate:` marker there), that a hook's `permissionDecision: "allow"` lets an
-unlisted tool run in `claude -p`, and that a failed hook leaves the call denied in your `claude` version. The hook
-semantics here come from the Claude Code documentation, not from a run.
+Verified: the founder ran this canary against dpaperwork on 2026-12-12 and it worked. The installed `claude`
+honours the `--settings` hooks, carries the hook's stderr (the `factory-gate:` marker) in the tool result, and
+leaves a call denied when the hook fails. Run it again after a Claude Code upgrade.
 
 ## Plan, approve and build
 
@@ -672,6 +671,37 @@ fenced `factory-scores` JSON list (`AgentMessage::Scores`, `parse_scores`). Each
 phase's `on_fail` sends the card back, and the reasons reach the next build prompt. `OverrideChecklist { card, run,
 item, note }` (a person; note required) keeps the score, records the override, and passes a run whose only failures
 are overridden, releasing a card the retry limit stopped. Tests: `tests/checklist.rs`.
+
+### Criteria judge (`judge.rs`)
+
+A checks phase takes `judge_criteria` (false when absent; the shipped software Workflow sets it). After Checks and Proof
+pass, and before the written checklist, a fresh agent session (`GatePolicy { read_only: true }`, no resumed session, no
+builder report or plan summary in its prompt) gets the Card's title and body and, for each criterion Proof claimed
+evidence for, the criterion and that evidence: the claimed files of this run only (text inline, an image by its path via
+`ProofFolder::local_path`). It answers a fenced `factory-criteria` JSON list of `{ number, verdict, reason }`
+(`AgentMessage::Verdicts`, `parse_verdicts`). Verdicts are `CriterionJudgement`s on `ProvingRun.verdicts` and lines on
+the timeline; an older saved run loads with none. The guard keeps the judge to its evidence: the request's policy sets
+`proof_root` (`ProofFolder::local_root`) and `proof_readable` (the claimed files' paths), and Read, Glob, Grep and LS
+refuse anything else under the proof folder. Evidence that is an image the agent cannot open (`AgentRunner::can_read_images`
+false, or no path on disk) is `cannot_tell` with a reason saying so, whatever the agent answered. A Card judges by the
+Workflow version it is pinned to.
+
+| Verdict | Criterion | Run | Next |
+|---|---|---|---|
+| `shows` | proved | unaffected | as today |
+| `does_not_show` | unproved | fails | back to the build phase, a retry |
+| `cannot_tell`, no entry | unproved | unaffected | the founder decides |
+| judge could not run | unproved | fails (environment) | Needs you, no retry |
+
+An answer about a criterion Proof did not claim is ignored. The judge is skipped, and the timeline says so, when an
+earlier step failed or no criterion has evidence. `OverrideCriterion { card, run, criterion, note }` (a person; no
+agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden;
+the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
+`update_pull_request` are refused while a judged run leaves a criterion unproved.
+
+Spend: the judge's and the checklist scorer's cost is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`;
+the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, which counts against
+`cost_usd_per_card` when a build resumes. A fresh (non-resume) build session resets it to zero. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
 
 ## Pull request and generated body
 

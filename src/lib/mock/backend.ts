@@ -851,6 +851,7 @@ export function createMock() {
         checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
         proofs: [],
         checklist: [],
+        verdicts: [],
         passed: true,
         explanation: null,
       });
@@ -1215,6 +1216,7 @@ export function createMock() {
           checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
           proofs: [],
           checklist: [],
+          verdicts: [],
           passed: true,
           explanation: null,
         });
@@ -1418,6 +1420,43 @@ export function createMock() {
       if (!note.trim()) throw new Error("An override needs a note saying why.");
       entry.overridden = { note: note.trim(), at: nowSec() };
       log(r, { type: "proof_recorded" }, `You overrode checklist item ${item} "${entry.item}" of run ${run}: ${note.trim()}`);
+      return delay(undefined);
+    },
+    overrideCriterion: async (card, run, criterion, note) => {
+      const r = get(card);
+      const found = r.proving?.runs.find((x) => x.number === run);
+      const entry = found?.verdicts.find((x) => x.number === criterion);
+      if (!found || !entry || entry.verdict !== "does_not_show" || entry.overridden) throw new Error(`Criterion ${criterion} has no rejection to override`);
+      if (!note.trim()) throw new Error("An override needs a note saying why.");
+      entry.overridden = { note: note.trim(), at: nowSec() };
+      log(r, { type: "proof_recorded" }, `You overrode the criteria judge on criterion ${criterion} of run ${run}: ${note.trim()}`);
+      // The run passes once every rejection is overridden and nothing else failed.
+      const otherFailure =
+        found.checks.some((c) => c.status === "failed") ||
+        found.proofs.some((p) => p.status === "failed") ||
+        found.checklist.some((c) => c.status === "failed" && !c.overridden) ||
+        found.failure === "environment";
+      if (!otherFailure && !found.passed && found.verdicts.every((v) => v.verdict !== "does_not_show" || v.overridden)) {
+        found.passed = true;
+        found.explanation = null;
+        found.failure = null;
+        const latest = r.proving?.runs[r.proving.runs.length - 1]?.number === run;
+        if (latest && r.proving) {
+          // Mirror the engine: what the judge showed is proved, and a card the retry limit stopped is released.
+          for (const v of found.verdicts) {
+            const c = r.criteria.find((x) => x.number === v.number);
+            if (v.verdict === "shows" && c && v.evidence) {
+              c.state = "proved";
+              c.evidence = v.evidence;
+            }
+          }
+          if (r.proving.stopped) {
+            r.proving.stopped = null;
+            r.proving.retries_used = 0;
+            if (r.card.status === "needs_you") r.card.status = "idle";
+          }
+        }
+      }
       return delay(undefined);
     },
     setCriterion: async (card, number, state: CriterionState, evidence) => {

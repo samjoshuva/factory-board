@@ -83,6 +83,25 @@ impl ScriptedRun {
         }
     }
 
+    /// A criteria judge run that answers with these verdicts, costing `cost_usd` over 2 turns.
+    pub fn judging(verdicts: &[(u32, crate::Verdict, &str)], cost_usd: f64) -> Self {
+        let list = verdicts
+            .iter()
+            .map(|(number, verdict, reason)| crate::CriterionJudgement {
+                number: *number,
+                verdict: *verdict,
+                reason: (*reason).into(),
+                evidence: None,
+                overridden: None,
+            })
+            .collect();
+        Self {
+            messages: vec![AgentMessage::Verdicts(list), AgentMessage::Usage { cost_usd, turns: 2 }],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
     /// A run that opens a session and then tries these tool calls through the guard.
     pub fn attempting(session: &str, attempts: Vec<Attempt>) -> Self {
         Self {
@@ -105,9 +124,14 @@ pub struct FakeAgentRunner {
     extra_agents: Mutex<Vec<AgentInfo>>,
     statuses: Mutex<BTreeMap<String, AgentStatus>>,
     replies: Mutex<Vec<ToolReply>>,
+    blind: Mutex<bool>,
 }
 
 impl FakeAgentRunner {
+    /// Make the agent unable to open images, as an agent whose read tool takes text only.
+    pub fn cannot_read_images(&self) {
+        *self.blind.lock().unwrap() = true;
+    }
     /// The board's answers to the scripted tool calls, in order.
     pub fn replies(&self) -> Vec<ToolReply> {
         self.replies.lock().unwrap().clone()
@@ -142,6 +166,10 @@ fn describe_attempt(raw: &str) -> String {
 }
 
 impl AgentRunner for FakeAgentRunner {
+    fn can_read_images(&self) -> bool {
+        !*self.blind.lock().unwrap()
+    }
+
     fn agents(&self) -> Vec<AgentInfo> {
         let claude = AgentInfo { id: "claude".into(), name: "Claude".into(), models: vec!["big".into(), "small".into()] };
         std::iter::once(claude).chain(self.extra_agents.lock().unwrap().iter().cloned()).collect()
@@ -192,6 +220,7 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
                 | AgentMessage::Scores(_)
+                | AgentMessage::Verdicts(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
             }
@@ -1145,6 +1174,12 @@ impl ProofFolder for InMemoryProofFolder {
     fn remove(&self, card: CardId) -> Result<(), EngineError> {
         self.files.lock().unwrap().retain(|(c, _), _| *c != card);
         Ok(())
+    }
+    fn local_path(&self, card: CardId, run: u32, name: &str) -> Option<String> {
+        self.files.lock().unwrap().get(&(card, run))?.contains_key(name).then(|| format!("/fake-proof/card-{card}/run-{run}/{name}"))
+    }
+    fn local_root(&self) -> Option<String> {
+        Some("/fake-proof".into())
     }
 }
 

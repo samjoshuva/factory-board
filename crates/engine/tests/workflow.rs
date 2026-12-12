@@ -73,6 +73,7 @@ fn built(engine: &mut Engine, fakes: &Fakes) {
     );
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built it"], 0.1, 3));
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
     fakes.worktrees.set_changed_files(&["tests/export.rs"]);
@@ -289,6 +290,7 @@ fn requested_changes_go_back_to_the_build_and_block_the_merge_until_the_pr_is_up
     assert!(!prompt.contains("Delete the tests"), "{prompt}");
 
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
     prove(&mut engine);
     engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
     let err = engine.dispatch(Command::MergePullRequest { card: review, repo: "/repo".into() }).unwrap_err();

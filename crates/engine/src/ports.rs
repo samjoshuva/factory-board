@@ -23,6 +23,12 @@ pub trait AgentRunner: Send + Sync {
     /// guard missing or broken) is an error or false, and the run must not start.
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
 
+    /// Whether the agent can open an image file with its read tool under the read-only guard. The
+    /// criteria judge answers `cannot_tell` for an image it cannot open.
+    fn can_read_images(&self) -> bool {
+        true
+    }
+
     /// The agents this runner can start, with the models it suggests for each. Cheap.
     fn agents(&self) -> Vec<AgentInfo>;
 
@@ -88,6 +94,8 @@ pub enum AgentMessage {
     Retro(crate::RetroDraft),
     /// A checklist scoring run's verdict on each item.
     Scores(Vec<crate::ItemScore>),
+    /// A criteria judge run's verdict on each criterion it was given.
+    Verdicts(Vec<crate::CriterionJudgement>),
     /// The agent called a board tool. The sink leaves the answer in `reply` before returning.
     ToolCall { tool: String, input: String, reply: crate::ReplySlot },
     /// The agent would not run the model the request asked for (or its default). The run fails
@@ -572,6 +580,16 @@ pub trait ProofFolder: Send + Sync {
     /// Delete everything stored for the card (removing a test Card). Nothing stored is fine.
     fn remove(&self, _card: CardId) -> Result<(), EngineError> {
         Ok(())
+    }
+    /// Where a stored file is on disk, so an agent can open one that is not text (a screenshot).
+    /// `None` when the store has no files on disk.
+    fn local_path(&self, _card: CardId, _run: u32, _name: &str) -> Option<String> {
+        None
+    }
+    /// The folder every stored file is under on disk, so the guard can keep a run that is given
+    /// some proof files from reading the rest. `None` when the store has no files on disk.
+    fn local_root(&self) -> Option<String> {
+        None
     }
 }
 

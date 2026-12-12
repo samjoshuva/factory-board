@@ -27,6 +27,7 @@ done_when = "Every acceptance criterion is met in the code, the project checks p
 name = "Proving"
 step = "checks"
 project_checks = true
+judge_criteria = true
 on_fail = { back_to = "Building" }
 
 [[workflows.software.phases]]

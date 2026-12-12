@@ -70,6 +70,7 @@ pub struct PhaseOverride {
     pub secrets: Option<Vec<String>>,
     pub checklist: Option<String>,
     pub project_checks: Option<bool>,
+    pub judge_criteria: Option<bool>,
     pub pull_request: Option<bool>,
     pub save_to_folder: Option<bool>,
     pub tools: Option<Vec<String>>,
@@ -90,6 +91,7 @@ impl PhaseOverride {
         set(&mut phase.commands, &self.commands);
         set(&mut phase.secrets, &self.secrets);
         set(&mut phase.project_checks, &self.project_checks);
+        set(&mut phase.judge_criteria, &self.judge_criteria);
         set(&mut phase.pull_request, &self.pull_request);
         set(&mut phase.save_to_folder, &self.save_to_folder);
         set(&mut phase.tools, &self.tools);
@@ -128,6 +130,7 @@ impl WorkflowPhase {
         check("secrets", self.secrets != base.secrets);
         check("checklist", self.checklist != base.checklist);
         check("project_checks", self.project_checks != base.project_checks);
+        check("judge_criteria", self.judge_criteria != base.judge_criteria);
         check("pull_request", self.pull_request != base.pull_request);
         check("save_to_folder", self.save_to_folder != base.save_to_folder);
         check("tools", self.tools != base.tools);
@@ -198,6 +201,10 @@ pub struct WorkflowPhase {
     /// Checks: also run the checks and proof in the project's `factory.toml`.
     #[serde(default)]
     pub project_checks: bool,
+    /// Checks: after Checks and Proof pass, a fresh read-only agent judges whether the evidence
+    /// claimed for each acceptance criterion shows it. False when absent.
+    #[serde(default)]
+    pub judge_criteria: bool,
     /// Deliver: open and merge a pull request.
     #[serde(default)]
     pub pull_request: bool,
@@ -450,8 +457,8 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no("file must be a name inside the Card's folder, such as statement.pdf. Fix: remove any drive, leading slash or \"..\".");
         }
     }
-    if !checks && (phase.checklist.is_some() || phase.project_checks) {
-        no("checklist and project_checks belong to a checks step.");
+    if !checks && (phase.checklist.is_some() || phase.project_checks || phase.judge_criteria) {
+        no("checklist, project_checks and judge_criteria belong to a checks step.");
     }
     if !checks && !deliver && !phase.commands.is_empty() {
         no("commands belong to a checks or deliver step.");

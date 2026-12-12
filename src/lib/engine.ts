@@ -467,12 +467,28 @@ export interface ChecklistResult {
   overridden: ChecklistOverride | null;
 }
 
+/** What the criteria judge says one criterion's evidence does. */
+export type CriterionVerdict = "shows" | "does_not_show" | "cannot_tell";
+
+/** The criteria judge's verdict on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
+export interface CriterionJudgement {
+  number: number;
+  verdict: CriterionVerdict;
+  /** One sentence naming what was seen. */
+  reason: string;
+  /** The evidence Proof claimed for the criterion. */
+  evidence: string | null;
+  overridden: ChecklistOverride | null;
+}
+
 export interface ProvingRun {
   number: number;
   at: number;
   checks: CheckResult[];
   proofs: ProofItem[];
   checklist: ChecklistResult[];
+  /** Empty when the phase does not judge, the judge did not run, or the run is older than judging. */
+  verdicts: CriterionJudgement[];
   passed: boolean;
   explanation: string | null;
   /** Set when the run failed. */
@@ -849,6 +865,9 @@ const tauriEngine = {
   /** Answer a question the Orchestrator asked you; it wakes the Orchestrator. */
   answerQuestion: (question: number, text: string) =>
     invoke("dispatch", { command: { type: "answer_question", question, text } }),
+  /** A person's override of a `does_not_show` verdict, with a note. The engine refuses it from an agent or the Orchestrator. */
+  overrideCriterion: (card: number, run: number, criterion: number, note: string) =>
+    invoke("dispatch", { command: { type: "override_criterion", card, run, criterion, note } }),
   overrideChecklist: (card: number, run: number, item: number, note: string) =>
     invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
