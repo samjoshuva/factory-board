@@ -1668,3 +1668,25 @@ fn a_review_that_a_route_can_do_without_is_not_demanded() {
 
     assert_eq!(refused_at_review(&mut engine), None);
 }
+
+/// No paths are declared and no checks follow Polish, but it still changes what was reviewed.
+#[test]
+fn an_agent_phase_after_the_reviewing_checks_makes_the_review_stale() {
+    let fakes = Fakes::new();
+    let workflow = with_phases(&[phase_toml("Polish", "step = \"agent\"")]).replace("judge_criteria = true\n", "judge_criteria = true\nreview = true\n");
+    let mut engine = built_on(&fakes, &workflow);
+    shows(&fakes);
+    prove_reviewed(&fakes, &mut engine);
+    move_to(&mut engine, "Polish");
+    script(&fakes, ScriptedRun::clean("polish-session", &["Polished"], 0.1, 1));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+
+    let why = refused_at_review(&mut engine).expect("Polish's work has not been reviewed");
+    assert!(why.contains("Proving"), "{why}");
+    assert!(engine.dispatch(Command::OpenPullRequest { card: 7, repo: "/repo".into() }).is_err());
+
+    move_to(&mut engine, "Proving");
+    shows(&fakes);
+    prove_reviewed(&fakes, &mut engine);
+    assert_eq!(refused_at_review(&mut engine), None);
+}

@@ -784,7 +784,7 @@ A pass in one checks phase does not stand for another's review. `BoardState.revi
 needs a review before delivery, each with its reviewing phases by name (true: cleared since the last agent work;
 false: owed). A card needs one once an agent has worked on it and some reviewing phase is on every route to delivery,
 or every route enters one of several (`Workflow::reviews_after`, followed from the agent phase and from the Inbox);
-later work needs one again. Delivery asks for no owed phase and at least one cleared one. Owed are the phases every
+later work needs one again. Any agent work makes a passed review stale, in every Workflow, including a plain line where no checks follow that agent phase. The checks themselves are not held there (`checks_apply_after`): that agent's work goes to the person who approves. Delivery asks for no owed phase and at least one cleared one. Owed are the phases every
 route goes through, and any whose review failed or never finished: that mark stays until that phase passes or its
 review is overridden, wherever the card moves. A passed review is forgotten on the next agent work, so rework may
 take another branch. So a Workflow with an agent phase after its only review, and checks after that, needs the card

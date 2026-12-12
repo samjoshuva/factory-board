@@ -610,8 +610,9 @@ fn a_card_that_takes_the_current_version_again_from_the_inbox_is_held_to_its_che
 #[test]
 fn moving_to_a_version_that_reorders_the_checks_holds_the_work_to_them() {
     let polish = "[[workflows.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\n\n";
+    // Without a reviewer: this is about the checks alone.
     let before = |phase: &str| {
-        DEFAULT_WORKFLOW.replace(
+        DEFAULT_WORKFLOW.replace("review = true\n", "").replace(
             &format!("[[workflows.software.phases]]\nname = \"{phase}\""),
             &format!("{polish}[[workflows.software.phases]]\nname = \"{phase}\""),
         )
