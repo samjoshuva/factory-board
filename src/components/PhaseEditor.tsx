@@ -286,7 +286,7 @@ function Destinations({ phase: p, others, onChange }: { phase: PhaseSummary; oth
   return (
     <Field label={p.step === "checks" ? "After a pass" : "Goes to"}>
       {paths.length === 0 ? (
-        <p className="text-sm text-muted-foreground">The next phase. Add destinations to branch or skip.</p>
+        <p className="text-sm text-muted-foreground">The next phase. Add destinations to offer another Path or skip a phase.</p>
       ) : (
         <ol className="flex flex-col gap-2" aria-label={`Destinations of ${p.name}, in the order they are tried`}>
           {paths.map((path, i) => {

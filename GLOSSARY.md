@@ -136,7 +136,7 @@ _Avoid_: Suggestion, recommendation
 A file per Workflow in the Project (`.claude/orchestrator/<workflow>.md`) saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
-A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, moves a proved Card on only along an edge that is not a gate, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
+A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, routes a Ticket from the Inbox and moves a Card on along one of its declared Paths, never through a gate, with its reason on the Card, judges whether the condition on a phase's Question holds, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
 _Avoid_: Manager, lead agent, supervisor
 
 **Worker**:

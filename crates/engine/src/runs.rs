@@ -675,9 +675,7 @@ impl Engine {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = status;
         }
-        if let Some(phase) = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.to_string()) {
-            next.note_agent_work(card, &phase);
-        }
+        next.note_agent_run(card);
         let record: &mut RunRecord = next.runs.entry(card).or_default();
         let (cost_before, turns_before) = (record.cost_usd, record.turns);
         record.state = state;
@@ -781,7 +779,15 @@ impl Engine {
             .iter()
             .any(|c| c.id == card && self.state.stage_of(c) == Stage::Build && c.status == Status::Idle)
             && self.state.runs.get(&card).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some());
-        if !finished || self.state.cards.iter().any(|c| c.id == card && self.state.question_pending(c)) {
+        // A path that brought the card back here: the finished run was the work of a later phase.
+        let brought_back = self.state.runs.get(&card).is_some_and(|r| r.rework)
+            && self.state.timelines.get(&card).and_then(|t| {
+                t.iter().rev().find_map(|e| match &e.kind {
+                    TimelineKind::Moved { by, .. } => Some(*by),
+                    _ => None,
+                })
+            }) == Some(crate::Mover::Agent);
+        if !finished || brought_back || self.state.cards.iter().any(|c| c.id == card && self.state.question_pending(c)) {
             return Ok(None);
         }
         let Some(next) = self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.next_dest(c)) else { return Ok(None) };

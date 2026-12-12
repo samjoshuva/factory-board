@@ -166,6 +166,7 @@ impl PreparedProving {
             passed: true,
             explanation: None,
             failure: None,
+            superseded: false,
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];

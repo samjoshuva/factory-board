@@ -121,6 +121,8 @@ export interface DiagramPath {
   to: string;
   /** `fail` is the way back: failed checks, or changes asked for at an approval. */
   kind: "next" | "fail";
+  /** It goes back: a `fail` path, or one to a phase every card taking it has already been in. */
+  back: boolean;
   /** The condition written on the path, in plain words. */
   when: string | null;
 }
@@ -549,6 +551,8 @@ export interface ProvingRun {
   explanation: string | null;
   /** Set when the run failed. */
   failure?: FailureClass | null;
+  /** An agent has worked on the card since this run, so it says nothing about that work. */
+  superseded?: boolean;
 }
 
 export interface ProvingRecord {

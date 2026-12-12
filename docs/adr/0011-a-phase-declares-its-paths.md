@@ -38,11 +38,15 @@ ADR 0008 rejected branches because a shared file stops being something a person 
 - When the Workflow has a checks phase and declares any path, no route reaches delivery without the checks passing after the last agent phase on it.
 - Every phase is reachable and has some way to Done, and every destination exists.
 
-The founder is held to the second rule too: a Card an agent has worked on since the checks last passed cannot be moved into the approval that leads to delivery. A person's override that passes a Proving run counts as the checks passing.
+`Done` written in `paths` or `inbox` finishes the Card with nothing delivered, so the first two rules do not apply to it: no delivery command runs and no pull request is opened or merged, and the Orchestrator may take it like any other path (not past a pull request already open). Naming the delivery phase goes through the delivery. `approved = "Done"` on an approval is the delivery, as the step after an approval always was.
+
+Only a checks phase (on a failure) and an approval (on changes asked for) have a way back that nobody wrote. The reachability rules follow no other.
+
+The founder is held to the second rule too: a Card an agent has worked on since the checks last passed cannot be moved into the approval that leads to delivery, nor delivered from any approval (by a move, a merge or a save to a folder). A person's override that passes a Proving run counts as the checks passing, unless an agent has run on the Card since that run.
 
 A Workflow that declares no path may still put an agent phase after its checks, as it could before; that work goes to the person who approves. Applying the checks rule to it would have refused files that run today.
 
-In a Workflow that declares paths, going back means going to a phase the Card has already been in, not to one written earlier. Columns stay in file order.
+In a Workflow that declares paths, going back means going to a phase the Card has already been in, not to one written earlier. Columns stay in file order. The diagram, which has no Card, marks a path back when every route to where it starts has been through where it ends. A Card that goes back into an agent phase by any path needs new work there before it moves on.
 
 A Card is limited in how often it comes back to a phase. Counting every entry into a visited phase would also count going on again after a fix, and whichever phase was passed first would stop the Card. Only returns count: a move into a visited phase written no later than the one left. Every loop has one, so every loop ends.
 

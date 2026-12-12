@@ -163,3 +163,37 @@ fn a_route_out_of_an_approval_to_done_passes_the_delivery() {
     // A card with no record of being captured starts where its record does.
     assert_eq!(route(&engine, 7), ["Building", "Proving", "Review", "Merge", "Done"]);
 }
+
+#[test]
+fn a_path_to_done_that_delivers_nothing_is_drawn_to_done() {
+    let text = DEFAULT_WORKFLOW.replace(
+        "name = \"Building\"\nstep = \"agent\"",
+        "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Done\", when = \"nothing to change\" }, { to = \"Proving\" }]",
+    );
+    let out = lines(&diagram_of(&text));
+    assert!(out.contains(&"Building > Done: nothing to change".to_string()), "{out:?}");
+}
+
+/// The paths marked as going back, one `from > to` each.
+fn going_back(diagram: &Diagram) -> Vec<String> {
+    diagram.paths.iter().filter(|p| p.back).map(|p| format!("{} > {}", p.from, p.to)).collect()
+}
+
+#[test]
+fn back_is_a_path_to_a_phase_every_card_there_has_been_in_wherever_it_is_written() {
+    // Docs is written before Building, and Building may lead to it or on to the checks.
+    let text = r#"version = 1
+default = "software"
+
+[workflows.software]
+inbox = [{ to = "Building" }]
+phases = [
+  { name = "Docs", step = "agent", paths = [{ to = "Proving" }] },
+  { name = "Building", step = "agent", paths = [{ to = "Docs", when = "the help changes" }, { to = "Proving" }] },
+  { name = "Proving", step = "checks", project_checks = true, paths = [{ to = "Polish", when = "it is rough" }, { to = "Review" }], on_fail = { back_to = "Building" } },
+  { name = "Polish", step = "agent", paths = [{ to = "Proving" }] },
+  { name = "Review", step = "approval", changes = "Building" },
+]
+"#;
+    assert_eq!(going_back(&diagram_of(text)), ["Proving > Building", "Polish > Proving", "Review > Building"]);
+}
