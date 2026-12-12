@@ -7,7 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { engine, type WorkflowImportPreview } from "@/lib/engine";
+import { engine, type ImportSkill, type WorkflowImportPreview } from "@/lib/engine";
 import { STEP_LABEL } from "@/components/WorkflowPhases";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -20,11 +20,12 @@ export function ShareWorkflowButton({ folder, workflow }: { folder: string; work
     setError(null);
     engine.exportWorkflow(folder, workflow).then(setText, (e) => setError(message(e)));
   };
+  const files = [...(text ?? "").matchAll(/^=== file: (.+) ===$/gm)].map((m) => m[1]);
   const download = () => {
     const url = URL.createObjectURL(new Blob([text ?? ""], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${workflow.replace(/[^\w.-]+/g, "-")}.workflow.toml`;
+    a.download = `${workflow.replace(/[^\w.-]+/g, "-")}.bundle.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -39,11 +40,19 @@ export function ShareWorkflowButton({ folder, workflow }: { folder: string; work
           <DialogHeader>
             <DialogTitle>Share {workflow}</DialogTitle>
             <DialogDescription>
-              This file holds the phases and commands of this Workflow. Whoever imports it reads every command first, and none of them
-              runs until they approve it.
+              One text file holding this Workflow, the skills its phases name and its Orchestrator instructions. Read it before you send
+              it. Whoever imports it reads every phase, command, skill and instruction first, nothing is added until they accept, and no
+              command runs until they approve it.
             </DialogDescription>
           </DialogHeader>
-          <Textarea readOnly value={text ?? ""} className="h-64 font-mono text-xs" aria-label="Workflow file" />
+          <ul className="flex flex-wrap gap-1.5" aria-label="Files in this bundle">
+            {files.map((f) => (
+              <li key={f}>
+                <Badge variant="outline" className="font-mono">{f}</Badge>
+              </li>
+            ))}
+          </ul>
+          <Textarea readOnly value={text ?? ""} className="h-64 font-mono text-xs" aria-label="Workflow bundle" />
           <DialogFooter>
             <Button variant="outline" onClick={() => navigator.clipboard.writeText(text ?? "").then(() => toast.success("Copied"))}>
               <Copy /> Copy
@@ -65,6 +74,7 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
   const [preview, setPreview] = useState<WorkflowImportPreview | null>(null);
   const [name, setName] = useState("");
   const [withoutLabels, setWithoutLabels] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
@@ -73,6 +83,7 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
     setPreview(null);
     setName("");
     setWithoutLabels(false);
+    setAccepted(false);
     setError(null);
   };
   const read = (t: string) => {
@@ -80,12 +91,16 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
     setError(null);
     setName("");
     setWithoutLabels(false);
+    setAccepted(false);
     engine.previewWorkflowImport(folder, t).then(setPreview, (e) => setError(message(e)));
   };
   const finalName = name.trim() || preview?.workflow || "";
   const taken = !!preview && (name.trim() ? false : preview.name_taken);
   const labelsClash = !!preview && !withoutLabels && preview.label_conflicts.length > 0;
-  const ready = !!preview && preview.problems.length === 0 && !taken && !labelsClash;
+  const skillClash = !!preview && preview.skills.some((k) => k.taken);
+  const instructionsClash = !!preview?.instructions?.taken && !name.trim();
+  const needsReading = !!preview && (preview.skills.length > 0 || !!preview.instructions);
+  const ready = !!preview && preview.problems.length === 0 && !taken && !labelsClash && !skillClash && !instructionsClash && (!needsReading || accepted);
 
   const add = () =>
     engine.importWorkflow(folder, text, name.trim() || null, withoutLabels).then(
@@ -114,15 +129,15 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
           <DialogHeader>
             <DialogTitle>Import a Workflow</DialogTitle>
             <DialogDescription>
-              Choose a file someone shared, or paste its text. You see every phase and command before anything is added, and no command
-              runs until you approve it.
+              Choose a bundle or Workflow file someone shared, or paste its text. You see every phase, command, skill and instruction
+              before anything is added, nothing you already have is replaced, and no command runs until you approve it.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2">
             <Input
               ref={file}
               type="file"
-              accept=".toml,text/plain"
+              accept=".toml,.txt,text/plain"
               className="hidden"
               aria-label="Workflow file"
               onChange={(e) => e.target.files?.[0]?.text().then(read)}
@@ -134,9 +149,9 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
           <Textarea
             value={text}
             onChange={(e) => read(e.target.value)}
-            placeholder="Or paste the file's text here"
+            placeholder="Or paste the text here"
             className="h-28 font-mono text-xs"
-            aria-label="Workflow text"
+            aria-label="Bundle text"
           />
           {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
           {preview && preview.problems.length > 0 && (
@@ -158,6 +173,16 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
                       {p.phase}
                     </p>
                     <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</p>
+                    {p.goal && <p className="mt-1 text-sm"><span className="text-muted-foreground">Goal: </span>{p.goal}</p>}
+                    {p.done_when && <p className="text-sm"><span className="text-muted-foreground">Done when: </span>{p.done_when}</p>}
+                    {p.skills.length > 0 && (
+                      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
+                        <span className="text-muted-foreground">Skills:</span>
+                        {p.skills.map((k) => (
+                          <Badge key={k} variant="outline" className="font-mono">{k}</Badge>
+                        ))}
+                      </p>
+                    )}
                     {p.commands.map((c) => (
                       <div key={c} className="mt-1.5 flex items-center gap-2">
                         <code className="min-w-0 flex-1 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{c}</code>
@@ -175,7 +200,7 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
                   A Workflow named {preview.workflow} already exists here and is not replaced. Give this one another name.
                 </p>
               )}
-              {preview.name_taken && (
+              {(preview.name_taken || preview.instructions?.taken) && (
                 <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Another name" aria-label="Name for the imported Workflow" />
               )}
               {preview.label_conflicts.length > 0 && (
@@ -186,14 +211,74 @@ export function ImportWorkflowButton({ folder, onImported }: { folder: string; o
                   </span>
                 </label>
               )}
+              {preview.skills.length > 0 && (
+                <section className="flex flex-col gap-2" aria-label="Skills in this bundle">
+                  <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Skills ({preview.skills.length})</h3>
+                  {preview.skills.map((k) => (
+                    <SkillBlock key={k.name} skill={k} />
+                  ))}
+                </section>
+              )}
+              {preview.instructions && (
+                <section className="flex flex-col gap-2" aria-label="Orchestrator instructions in this bundle">
+                  <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Orchestrator instructions</h3>
+                  <div className="rounded-md border bg-card px-3 py-2">
+                    <p className="mb-1.5 flex items-center gap-2 text-sm">
+                      {preview.instructions.same && <Badge variant="outline">Already here</Badge>}
+                      {preview.instructions.taken && (
+                        <span role="alert" className="text-status-danger-fg">
+                          {name.trim()
+                            ? `Saved as ${finalName}.`
+                            : `${finalName} already has instructions here with other text. They are not replaced: import under another name.`}
+                        </span>
+                      )}
+                    </p>
+                    <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{preview.instructions.content}</pre>
+                  </div>
+                </section>
+              )}
+              {needsReading && (
+                <label className="flex items-start gap-2 rounded-md border bg-muted px-3 py-2 text-sm">
+                  <Checkbox className="mt-1" checked={accepted} onCheckedChange={(v) => setAccepted(v === true)} aria-label="I have read the skills and instructions" />
+                  <span>I have read every skill and instruction above. They tell an agent how to work, so I accept them before they can run.</span>
+                </label>
+              )}
             </div>
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button disabled={!ready} onClick={() => void add()}>Add this Workflow</Button>
+            <Button disabled={!ready} onClick={() => void add()}>{needsReading ? "Accept and add" : "Add this Workflow"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** One skill of a bundle in full: its text and each supporting file, with any clash or problem beside it. */
+function SkillBlock({ skill }: { skill: ImportSkill }) {
+  return (
+    <div className="rounded-md border bg-card px-3 py-2">
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-mono font-medium">{skill.name}</span>
+        {skill.description && <span className="text-muted-foreground">{skill.description}</span>}
+        {skill.same && <Badge variant="outline">Already here</Badge>}
+      </p>
+      {skill.taken && (
+        <p role="alert" className="mt-1 text-sm text-status-danger-fg">
+          A skill named {skill.name} is already here with other text. It is not replaced: rename or remove yours first.
+        </p>
+      )}
+      {skill.problems.map((p) => (
+        <p key={p} className="mt-1 text-sm text-muted-foreground">{p}</p>
+      ))}
+      <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{skill.content}</pre>
+      {skill.files.map((f) => (
+        <div key={f.name} className="mt-1.5">
+          <p className="font-mono text-xs text-muted-foreground">{f.name}</p>
+          <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{f.content}</pre>
+        </div>
+      ))}
+    </div>
   );
 }

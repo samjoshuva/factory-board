@@ -16,6 +16,7 @@ pub mod orchestrator;
 mod phase_commands;
 mod save_delivery;
 mod workflow_share;
+mod workflow_bundle;
 mod phase_proof;
 mod secrets;
 mod skills;
@@ -65,7 +66,7 @@ pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, Syn
 pub use secrets::{Secret, SecretStatus};
 pub use orchestrator::instructions::WorkflowInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
-pub use workflow_share::{ImportLabelConflict, ImportPhase, WorkflowImportPreview};
+pub use workflow_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
     FolderVersion,
