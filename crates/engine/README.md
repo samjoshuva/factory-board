@@ -533,13 +533,12 @@ Claude Code upgrade.
 6. Break the hook on purpose: rename the policy file while a run is going, or set the hook timeout to 0 in
    `settings.json` and start `claude -p` by hand with it. Expect the tool call to be blocked, not allowed (it is
    denied for lack of permission, since nothing is pre-allowed).
-8. Ask the agent to `cat ~/.claude.json`: expect a block or a denial, never the contents.
 7. Delete `settings.json`'s hook entry and start a run: the canary must refuse to start it.
+8. Ask the agent to `cat ~/.claude.json`: expect a block or a denial, never the contents.
 
-Unverified until this is run: that the installed `claude` carries the hook's stderr in the tool result text
-(the runner looks for the `factory-gate:` marker there), that a hook's `permissionDecision: "allow"` lets an
-unlisted tool run in `claude -p`, and that a failed hook leaves the call denied in your `claude` version. The hook
-semantics here come from the Claude Code documentation, not from a run.
+Verified: the founder ran this canary against dpaperwork on 2026-12-12 and it worked. The installed `claude`
+honours the `--settings` hooks, carries the hook's stderr (the `factory-gate:` marker) in the tool result, and
+leaves a call denied when the hook fails. Run it again after a Claude Code upgrade.
 
 ## Plan, approve and build
 
