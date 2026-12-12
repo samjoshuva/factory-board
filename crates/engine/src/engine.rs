@@ -190,7 +190,8 @@ impl Engine {
         let workflows = file
             .workflows
             .iter()
-            .map(|(name, w)| WorkflowSummary {
+            .map(|(name, w)| (name, w, workflow::stuck_phases(w)))
+            .map(|(name, w, stuck)| WorkflowSummary {
                 name: name.clone(),
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
@@ -199,11 +200,20 @@ impl Engine {
                 phases: w
                     .phases
                     .iter()
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(at, p)| {
                         let prefix = format!("workflow \"{name}\", phase \"{}\": ", p.name);
-                        let mine: Vec<String> =
+                        let mut mine: Vec<String> =
                             problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
                         rest.retain(|x| !x.starts_with(&prefix));
+                        // Said once for the whole Workflow too; beside the phase it names the paths.
+                        if stuck.contains(&at) {
+                            let to: Vec<String> = w.paths_from(at).iter().filter_map(|path| match path.to {
+                                workflow::PathTo::Phase(i) => Some(format!("\"{}\"", w.phases[i].name)),
+                                workflow::PathTo::Done => None,
+                            }).collect();
+                            mine.push(format!("there is no way to Done: the paths from here to {} only lead round. Fix: give one of them a path that leads on.", to.join(" and ")));
+                        }
                         PhaseSummary {
                             name: p.name.clone(),
                             step: p.step,
@@ -216,6 +226,9 @@ impl Engine {
                             goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
                             done_when: p.done_when.clone(),
                             file: p.file.clone(),
+                            paths: p.paths.clone(),
+                            approved: p.approved.clone(),
+                            changes: p.changes.clone(),
                             editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
                             changed: w
                                 .base

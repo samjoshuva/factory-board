@@ -125,6 +125,12 @@ export interface PhaseSummary {
   done_when?: string | null;
   /** The file a wait phase ends on. */
   file?: string | null;
+  /** Where the card may go next, in order; empty means the next phase. */
+  paths?: PhasePath[];
+  /** Where an approval leads when approved; null means the next phase. */
+  approved?: string | null;
+  /** Where an approval leads when changes are requested; null means the nearest agent phase before. */
+  changes?: string | null;
   /** The settings the editor offers: only what this Step type uses. */
   editable?: PhaseField[];
   /** What is wrong with this phase, in plain words. */
@@ -133,7 +139,13 @@ export interface PhaseSummary {
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries";
+export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes";
+
+/** One destination of a phase: a phase name or "Done", and when it is the one, in plain words. */
+export interface PhasePath {
+  to: string;
+  when?: string | null;
+}
 
 /** One change to one phase, applied to the file's text by the engine. */
 export type PhaseChange =
@@ -146,7 +158,10 @@ export type PhaseChange =
   | { field: "file"; value: string | null }
   | { field: "wait"; value: boolean }
   | { field: "return_to"; value: string | null }
-  | { field: "retries"; value: number | null };
+  | { field: "retries"; value: number | null }
+  | { field: "paths"; value: PhasePath[] }
+  | { field: "approved"; value: string | null }
+  | { field: "changes"; value: string | null };
 
 /** A change to which phases a Workflow has and in what order. */
 export type ShapeChange =

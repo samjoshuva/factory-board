@@ -1139,6 +1139,15 @@ pub struct PhaseSummary {
     /// The file a wait phase ends on.
     #[serde(default)]
     pub file: Option<String>,
+    /// Where an agent, checks, task or wait phase may go next, in order. Empty: the next phase.
+    #[serde(default)]
+    pub paths: Vec<crate::workflow::PhasePath>,
+    /// Where an approval leads when approved. Absent: the next phase.
+    #[serde(default)]
+    pub approved: Option<String>,
+    /// Where an approval leads when changes are requested. Absent: the nearest agent phase before.
+    #[serde(default)]
+    pub changes: Option<String>,
     /// The settings the editor offers for this phase: only what its Step type uses.
     #[serde(default)]
     pub editable: Vec<PhaseField>,
@@ -1170,6 +1179,12 @@ pub enum PhaseField {
     /// The earlier phase a failure goes back to.
     ReturnTo,
     Retries,
+    /// The destinations, in order, with their conditions.
+    Paths,
+    /// Where an approval leads when approved.
+    Approved,
+    /// Where an approval leads when changes are requested.
+    Changes,
 }
 
 /// One change to one phase of one Workflow in the file's text.
@@ -1212,6 +1227,10 @@ pub enum PhaseChange {
     Wait(bool),
     ReturnTo(Option<String>),
     Retries(Option<u32>),
+    /// Every destination, in the order they are tried; empty removes the list.
+    Paths(Vec<crate::workflow::PhasePath>),
+    Approved(Option<String>),
+    Changes(Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

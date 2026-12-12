@@ -462,7 +462,7 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
                 no(format!("the destination \"{to}\" is not a phase of this workflow. Fix: name one of its phases, or Done."));
             }
             if to == phase.name {
-                no("a path leads back to the phase itself. Fix: name another phase.".into());
+                no(format!("the path to \"{to}\" leads back to the phase itself. Fix: name another phase."));
             }
         }
         for (i, declared) in phase.paths.iter().enumerate() {
@@ -470,7 +470,7 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
                 no(format!("the condition on the path to \"{}\" is empty. Fix: say in words when it applies, or leave it out.", declared.to));
             }
             if declared.when.as_deref().is_some_and(text_holds_secret) {
-                no("a condition looks like it holds a password or key. Fix: keep credentials out of this file.".into());
+                no(format!("the condition on the path to \"{}\" looks like it holds a password or key. Fix: keep credentials out of this file.", declared.to));
             }
             if declared.when.is_none() && i + 1 < phase.paths.len() {
                 no(format!("only the last destination may have no condition, but the path to \"{}\" comes before others. Fix: add when = \"...\" to it, or move it last.", declared.to));
@@ -503,6 +503,20 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
             ));
         }
     }
+    let stuck: Vec<String> = stuck_phases(workflow).into_iter().map(|i| format!("\"{}\"", workflow.phases[i].name)).collect();
+    if !stuck.is_empty() {
+        out.push(format!(
+            "workflow \"{name}\": {} {} no way to Done. Fix: give one of them a path that leads on.",
+            stuck.join(", "),
+            if stuck.len() == 1 { "has" } else { "have" }
+        ));
+    }
+}
+
+/// The positions of the phases with no way to Done: every path from them only leads round.
+pub(crate) fn stuck_phases(workflow: &Workflow) -> Vec<usize> {
+    let count = workflow.phases.len();
+    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| workflow.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
     let mut done = vec![false; count];
     loop {
         let before = done.iter().filter(|d| **d).count();
@@ -516,17 +530,9 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
             break;
         }
     }
-    let stuck: Vec<String> = (0..line)
-        .filter(|i| !done[*i])
-        .map(|i| format!("\"{}\"", workflow.phases[i].name))
-        .collect();
-    if !stuck.is_empty() {
-        out.push(format!(
-            "workflow \"{name}\": {} {} no way to Done. Fix: give one of them a path that leads on.",
-            stuck.join(", "),
-            if stuck.len() == 1 { "has" } else { "have" }
-        ));
-    }
+    // Phases after a delivery are already refused for being there.
+    let line = workflow.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
+    (0..line).filter(|i| !done[*i]).collect()
 }
 
 /// Why a proof file name cannot be named, when it cannot: it must stay inside the Card's folder.
@@ -745,6 +751,19 @@ impl Workflow {
         out
     }
 
+    /// The name the file gives the end of the `kind` path from the phase at `at` that reaches Done:
+    /// as written, else the delivery phase next in line.
+    fn written_to_done(&self, at: usize, kind: PathKind) -> String {
+        let Some(phase) = self.phases.get(at) else { return "Done".into() };
+        let written = match (kind, phase.step == StepType::Approval) {
+            (PathKind::Next, true) => phase.approved.as_deref(),
+            (PathKind::Next, false) => phase.paths.iter().map(|p| p.to.as_str()).find(|to| self.target_of(to) == Some(PathTo::Done)),
+            (PathKind::Fail, true) => phase.changes.as_deref(),
+            (PathKind::Fail, false) => None,
+        };
+        written.or_else(|| self.phases.get(at + 1).map(|p| p.name.as_str())).unwrap_or("Done").to_string()
+    }
+
     /// The path of `kind` out of the phase at `at`, if it has one.
     pub fn path_of(&self, at: usize, kind: PathKind) -> Option<Path> {
         self.paths_from(at).into_iter().find(|p| p.kind == kind)
@@ -847,8 +866,8 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
     }
     let has_checks = workflow.declares_paths() && workflow.checks_phase().is_some();
     let mut seen = BTreeSet::new();
-    let mut unapproved = BTreeSet::new();
-    let mut unchecked = BTreeSet::new();
+    let mut unapproved = BTreeMap::new();
+    let mut unchecked = BTreeMap::new();
     let mut todo = vec![(0, false, false)];
     while let Some((at, approved, checked)) = todo.pop() {
         let Some(phase) = workflow.phases.get(at) else { continue };
@@ -861,11 +880,12 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
             let checked = checked || (passed && phase.step == StepType::Checks);
             match path.to {
                 PathTo::Done => {
+                    let named = || workflow.written_to_done(at, path.kind);
                     if !approved {
-                        unapproved.insert(at);
+                        unapproved.entry(at).or_insert_with(named);
                     }
                     if has_checks && !checked {
-                        unchecked.insert(at);
+                        unchecked.entry(at).or_insert_with(named);
                     }
                 }
                 PathTo::Phase(to) => {
@@ -876,9 +896,9 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
         }
     }
     for (found, missing) in [(unapproved, "an approval"), (unchecked, "the checks")] {
-        for at in found {
+        for (at, to) in found {
             out.push(format!(
-                "workflow \"{name}\", phase \"{}\": its path to delivery can be taken without {missing} after the last agent phase. Fix: send it through {missing} first.",
+                "workflow \"{name}\", phase \"{}\": its path to delivery can be taken without {missing} after the last agent phase (the path to \"{to}\"). Fix: send it through {missing} first.",
                 workflow.phases[at].name
             ));
         }

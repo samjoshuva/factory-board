@@ -1,7 +1,7 @@
 //! Changing a phase's settings with fields, then saving the same workflow.toml.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::workflow::StepType;
+use factory_board_engine::workflow::{PhasePath, StepType};
 use factory_board_engine::{Command, Engine, PhaseChange, PhaseEdit, PhaseField};
 
 const FILE: &str = r#"# Our workflow
@@ -61,10 +61,10 @@ fn each_phase_offers_only_the_fields_its_step_type_uses() {
     assert_eq!(
         fields,
         vec![
-            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait]),
-            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait]),
-            (StepType::Checks, vec![Name, ReturnTo, Retries]),
-            (StepType::Approval, vec![Name, Prompt]),
+            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths]),
+            (StepType::Agent, vec![Name, Skill, Skills, Goal, DoneWhen, Wait, Paths]),
+            (StepType::Checks, vec![Name, ReturnTo, Retries, Paths]),
+            (StepType::Approval, vec![Name, Prompt, Approved, Changes]),
             (StepType::Deliver, vec![Name]),
         ]
     );
@@ -267,4 +267,150 @@ fn text_that_is_not_toml_cannot_be_edited_by_field() {
     let e = engine(&Fakes::new());
     assert!(edit(&e, "version = [", 0, PhaseChange::Name("x".into())).is_err());
     assert!(e.edit_workflow_text(FILE, &PhaseEdit { workflow: "nope".into(), phase: 0, change: PhaseChange::Name("x".into()) }).is_err());
+}
+
+fn to(name: &str, when: Option<&str>) -> PhasePath {
+    PhasePath { to: name.into(), when: when.map(String::from) }
+}
+
+#[test]
+fn destinations_are_set_in_order_with_their_conditions() {
+    let e = engine(&Fakes::new());
+    let chosen = vec![to("Review", Some("nothing can be checked")), to("Proving", None)];
+    let t = edit(&e, FILE, 1, PhaseChange::Paths(chosen.clone())).unwrap();
+    assert_eq!(phase_of(&e, &t, 1).paths, chosen);
+    // Every other line is as it was.
+    let added = "paths = [\n  { to = \"Review\", when = \"nothing can be checked\" },\n  { to = \"Proving\" },\n]\n";
+    assert_eq!(t, FILE.replace("skill = \"build\"\n", &format!("skill = \"build\"\n{added}")));
+    // None listed means the next phase again, and the file is as it began.
+    let t = edit(&e, &t, 1, PhaseChange::Paths(vec![])).unwrap();
+    assert_eq!(t, FILE);
+}
+
+/// FILE with a commented list of destinations on Building.
+fn with_list() -> String {
+    FILE.replace(
+        "skill = \"build\"\n",
+        "skill = \"build\"\npaths = [ # where next\n  # the rare one\n  { to = \"Review\", when = \"nothing can be checked\" }, # ask Ann\n  # the usual\n  {to=\"Proving\"}\n  # more to come\n] # end\n\n# About the checks.\n",
+    )
+}
+
+#[test]
+fn reordering_and_changing_destinations_keeps_their_comments() {
+    let e = engine(&Fakes::new());
+    let text = with_list();
+    let t = edit(&e, &text, 1, PhaseChange::Paths(vec![to("Proving", Some("there is code")), to("Review", Some("nothing can be checked"))])).unwrap();
+    let expected = "paths = [ # where next\n  # the usual\n  { to = \"Proving\", when = \"there is code\" },\n  # the rare one\n  { to = \"Review\", when = \"nothing can be checked\" }, # ask Ann\n  # more to come\n] # end\n\n# About the checks.\n\n";
+    let from = text.find("paths = [").unwrap();
+    let after = text.find("[[workflows.software.phases]]\nname = \"Proving\"").unwrap();
+    assert_eq!(t, format!("{}{expected}{}", &text[..from], &text[after..]));
+}
+
+#[test]
+fn removing_a_destination_keeps_every_comment() {
+    let e = engine(&Fakes::new());
+    let text = with_list();
+    let t = edit(&e, &text, 1, PhaseChange::Paths(vec![to("Proving", None)])).unwrap();
+    for comment in ["# where next", "# the rare one", "# ask Ann", "# the usual", "# more to come", "] # end", "# About the checks."] {
+        assert!(t.contains(comment), "{comment}\n{t}");
+    }
+    assert_eq!(phase_of(&e, &t, 1).paths, vec![to("Proving", None)]);
+    let t = edit(&e, &t, 1, PhaseChange::Paths(vec![])).unwrap();
+    for comment in ["# where next", "# the rare one", "# ask Ann", "# the usual", "# more to come", "# end", "# About the checks."] {
+        assert!(t.contains(comment), "{comment}\n{t}");
+    }
+    assert!(!t.contains("paths"), "{t}");
+}
+
+#[test]
+fn a_new_list_goes_above_the_comment_that_introduces_the_next_phase() {
+    let e = engine(&Fakes::new());
+    let text = FILE.replace("skill = \"build\"\n\n", "skill = \"build\"\n\n# About the checks.\n");
+    let t = edit(&e, &text, 1, PhaseChange::Paths(vec![to("Proving", None)])).unwrap();
+    assert_eq!(t, text.replace("skill = \"build\"\n", "skill = \"build\"\npaths = [{ to = \"Proving\" }]\n"));
+}
+
+#[test]
+fn destinations_written_as_their_own_tables_are_left_to_the_text_view() {
+    let e = engine(&Fakes::new());
+    let text = FILE.replace("skill = \"build\"\n", "skill = \"build\"\n\n[[workflows.software.phases.paths]]\nto = \"Proving\"\n");
+    let why = edit(&e, &text, 1, PhaseChange::Paths(vec![to("Review", None)])).unwrap_err();
+    assert!(why.contains("text view"), "{why}");
+}
+
+#[test]
+fn where_an_approval_leads_is_chosen_and_cleared() {
+    let e = engine(&Fakes::new());
+    let t = edit(&e, FILE, 3, PhaseChange::Approved(Some("Done".into()))).unwrap();
+    let t = edit(&e, &t, 3, PhaseChange::Changes(Some("Planning".into()))).unwrap();
+    let p = phase_of(&e, &t, 3);
+    assert_eq!((p.approved.as_deref(), p.changes.as_deref()), (Some("Done"), Some("Planning")));
+    let t = edit(&e, &t, 3, PhaseChange::Approved(None)).unwrap();
+    let t = edit(&e, &t, 3, PhaseChange::Changes(None)).unwrap();
+    assert_eq!(t, FILE);
+    // A new line stays with its phase, above the comment that introduces the next one.
+    let text = FILE.replace("step = \"approval\"\n\n", "step = \"approval\"\n\n# Out it goes.\n");
+    let t = edit(&e, &text, 3, PhaseChange::Approved(Some("Done".into()))).unwrap();
+    assert_eq!(t, text.replace("step = \"approval\"\n", "step = \"approval\"\napproved = \"Done\"\n"));
+    assert!(edit(&e, FILE, 1, PhaseChange::Approved(Some("Done".into()))).is_err());
+    assert!(edit(&e, FILE, 3, PhaseChange::Paths(vec![to("Done", None)])).is_err());
+}
+
+#[test]
+fn renaming_changes_only_the_names_that_lead_to_the_phase() {
+    let e = engine(&Fakes::new());
+    let text = FILE
+        .replace("skill = \"build\"\n", "skill = \"build\"\n# was: to = \"Proving\"\ngoal = 'set to = \"Proving\"'\n\n[[workflows.software.phases.paths]]\nto = 'Proving'  # tables too\n")
+        .replace("name = \"Review\"\nstep = \"approval\"\n", "name = \"Review\"\nstep = \"approval\"\napproved = \"Done\"\n");
+    let t = edit(&e, &text, 2, PhaseChange::Name("Testing".into())).unwrap();
+    let expected = text.replace("name = \"Proving\"  # the checks", "name = \"Testing\"  # the checks").replace("to = 'Proving'", "to = \"Testing\"");
+    assert_eq!(t, expected);
+    // The way back written as its own table follows too.
+    let text = FILE.replace("on_fail = { back_to = \"Building\", retries = 2 }\n", "\n[workflows.software.phases.on_fail]\nback_to = \"Building\" # here\n");
+    let t = edit(&e, &text, 1, PhaseChange::Name("Coding".into())).unwrap();
+    assert!(t.contains("back_to = \"Coding\" # here"), "{t}");
+}
+
+#[test]
+fn renaming_a_phase_updates_the_workflows_based_on_this_one() {
+    let e = engine(&Fakes::new());
+    let text = format!(
+        "{FILE}\n[workflows.fast]\nbase = \"software\"\n\n[workflows.fast.override.Building] # shorter\npaths = [{{ to = \"Proving\" }}]\n\n[workflows.fast.override.Review]\nchanges = \"Building\"\n"
+    );
+    let t = edit(&e, &text, 1, PhaseChange::Name("Making it".into())).unwrap();
+    assert!(t.contains("[workflows.fast.override.\"Making it\"] # shorter"), "{t}");
+    assert!(t.contains("changes = \"Making it\""), "{t}");
+    assert!(e.workflow_outline_of(&t).problems.is_empty(), "{:?}", e.workflow_outline_of(&t).problems);
+}
+
+#[test]
+fn removing_a_phase_a_path_leads_to_shows_the_path_beside_the_phase() {
+    use factory_board_engine::ShapeChange::Remove;
+    let e = engine(&Fakes::new());
+    let text = FILE.replace("skill = \"build\"\n", "skill = \"build\"\npaths = [{ to = \"Docs\", when = \"a doc is stale\" }, { to = \"Proving\" }]\n")
+        .replace("[[workflows.software.phases]]\nname = \"Proving\"", "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Proving\"");
+    assert!(e.workflow_outline_of(&text).problems.is_empty());
+    let t = shape(&e, &text, Remove { phase: 2 }).unwrap();
+    let building = phase_of(&e, &t, 1);
+    assert!(building.problems.iter().any(|p| p.contains("\"Docs\"")), "{:?}", building.problems);
+    assert_eq!(building.paths.len(), 2);
+    assert!(e.workflow_text_problems(&t).iter().any(|p| p.contains("\"Docs\"")));
+}
+
+#[test]
+fn a_path_that_gets_round_the_approval_is_named_beside_its_phase() {
+    let e = engine(&Fakes::new());
+    let t = edit(&e, FILE, 1, PhaseChange::Paths(vec![to("Merge", Some("trivial")), to("Proving", None)])).unwrap();
+    let p = phase_of(&e, &t, 1);
+    assert!(p.problems.iter().any(|x| x.contains("path to \"Merge\"") && x.contains("approval")), "{:?}", p.problems);
+}
+
+#[test]
+fn phases_with_no_way_to_done_say_so_beside_each() {
+    let e = engine(&Fakes::new());
+    let t = edit(&e, FILE, 2, PhaseChange::Paths(vec![to("Building", None)])).unwrap();
+    for i in [1, 2] {
+        let p = phase_of(&e, &t, i);
+        assert!(p.problems.iter().any(|x| x.contains("no way to Done")), "{i}: {:?}", p.problems);
+    }
 }
