@@ -48,8 +48,9 @@ export function BuildRecovery({ page, primaryOnly }: { page: CardPage; primaryOn
   const { card, run } = page;
   const recovered = page.timeline.some((e) => e.kind.type === "recovered");
   const resume = !!run?.resumable;
-  // The engine also starts a fresh run in the same worktree when a crash left no session.
-  const start = !resume && (!run?.has_worktree || recovered);
+  // The engine also starts a fresh run in the same worktree when a crash, or a Stop, left no
+  // session.
+  const start = !resume && (!run?.has_worktree || recovered || run.state === "stopped");
   const restart = !!run?.discardable;
 
   const go = async (resuming: boolean) => {

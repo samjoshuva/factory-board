@@ -35,10 +35,20 @@ const CREDENTIAL_ENV: &[&str] = &[
 ];
 
 #[derive(Default)]
+struct UnderWay {
+    stop_asked: bool,
+    /// Setup commands are running in the card's sandbox.
+    setting_up: bool,
+}
+
+#[derive(Default)]
 pub struct ClaudeRunner {
     /// Process ids of running children, by card, so a run can be stopped.
     running: Mutex<HashMap<CardId, u32>>,
     stopping: Mutex<Vec<CardId>>,
+    /// Cards whose build run has begun, so a Stop counts before there is a process to signal.
+    /// Locked after `running`, never before it.
+    under_way: Mutex<HashMap<CardId, UnderWay>>,
     /// Where sandboxed runs go (ADR 0012). `None`: a run that asks for a sandbox does not start.
     sandbox: Option<DockerSandbox>,
     /// The running cards whose agent is inside its sandbox.
@@ -53,14 +63,36 @@ impl ClaudeRunner {
     /// Ask a running card's agent to stop. It ends the turn cleanly (SIGINT); the run then
     /// returns `Stopped` and can be resumed from its stored session.
     pub fn stop(&self, card: CardId) -> bool {
-        let pid = self.running.lock().unwrap().get(&card).copied();
-        match pid {
-            Some(pid) => {
-                self.stopping.lock().unwrap().push(card);
-                self.halt(card, pid);
-                true
+        let running = self.running.lock().unwrap();
+        if let Some(pid) = running.get(&card).copied() {
+            drop(running);
+            self.stopping.lock().unwrap().push(card);
+            self.halt(card, pid);
+            return true;
+        }
+        // No process yet: note it for the run to see. `running` stays locked so the run cannot
+        // start its agent in between.
+        let setting_up = match self.under_way.lock().unwrap().get_mut(&card) {
+            None => return false,
+            Some(run) => {
+                run.stop_asked = true;
+                run.setting_up
             }
-            None => false,
+        };
+        drop(running);
+        if let (true, Some(sandbox)) = (setting_up, &self.sandbox) {
+            sandbox.abort(card);
+        }
+        true
+    }
+
+    fn stop_asked(&self, card: CardId) -> bool {
+        self.under_way.lock().unwrap().get(&card).is_some_and(|r| r.stop_asked)
+    }
+
+    fn setting_up(&self, card: CardId, now: bool) {
+        if let Some(run) = self.under_way.lock().unwrap().get_mut(&card) {
+            run.setting_up = now;
         }
     }
 
@@ -417,6 +449,14 @@ impl AgentRunner for ClaudeRunner {
         }
     }
 
+    fn starting(&self, card: CardId) {
+        self.under_way.lock().unwrap().insert(card, UnderWay::default());
+    }
+
+    fn finished(&self, card: CardId) {
+        self.under_way.lock().unwrap().remove(&card);
+    }
+
     fn release(&self, card: CardId) {
         if let Some(sandbox) = &self.sandbox {
             sandbox.release(card);
@@ -443,9 +483,24 @@ impl AgentRunner for ClaudeRunner {
         request: &RunRequest,
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError> {
+        // Stopped before the agent started: nothing to bring back, and a stored session is kept.
+        let not_started = || {
+            Ok(RunResult { outcome: RunOutcome::Stopped, session_id: request.resume_session.clone(), cost_usd: 0.0, turns: 0 })
+        };
+        let card = request.card;
+        if self.stop_asked(card) {
+            return not_started();
+        }
         let sandboxed = self.sandbox_for(request)?;
         if let Some((sandbox, prep)) = &sandboxed {
-            sandbox.set_up(prep, &sandbox_env(request, &|n| std::env::var(n).ok()), &request.setup)?;
+            let env = sandbox_env(request, &|n| std::env::var(n).ok());
+            self.setting_up(card, true);
+            let ready = sandbox.set_up(prep, &env, &request.setup, &|| self.stop_asked(card));
+            self.setting_up(card, false);
+            if self.stop_asked(card) {
+                return not_started();
+            }
+            ready?;
         }
         // The child's output and its tool calls come in on one channel, so the sink only ever
         // runs on this thread.
@@ -484,6 +539,9 @@ impl AgentRunner for ClaudeRunner {
                 sandbox.command(prep, &env, "claude", &build_args(request, &settings, mcp_config.as_deref()))?
             }
         };
+        if self.stop_asked(card) {
+            return not_started();
+        }
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -492,6 +550,11 @@ impl AgentRunner for ClaudeRunner {
             .map_err(not_found)?;
         let pid = child.id();
         self.running.lock().unwrap().insert(request.card, pid);
+        // A Stop that arrived while the process was being started.
+        if self.stop_asked(card) {
+            self.stopping.lock().unwrap().push(card);
+            self.halt(card, pid);
+        }
 
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(request.prompt.as_bytes());
@@ -879,5 +942,62 @@ echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","t
         r.setup = vec!["echo installed > deps".into()];
         runner.run(&r, &mut |_| true).unwrap();
         assert_eq!(std::fs::read_to_string(Path::new(&r.cwd).join("saw-setup")).unwrap(), "installed\n");
+    }
+
+    const DONE: &str = "#!/bin/sh\ncat >/dev/null\ntouch agent-ran\necho '{\"type\":\"result\",\"subtype\":\"success\"}'\n";
+
+    #[test]
+    fn a_stop_pressed_before_the_agent_exists_keeps_it_from_starting() {
+        let (runner, mut r, _) = sandboxed("run-early-stop", DONE);
+        r.resume_session = Some("s1".into());
+        runner.starting(7);
+        assert!(runner.stop(7));
+        let result = runner.run(&r, &mut |_| true).unwrap();
+        assert_eq!(result.outcome, RunOutcome::Stopped);
+        assert_eq!(result.session_id.as_deref(), Some("s1"), "it can still be resumed");
+        assert!(!Path::new(&r.cwd).join("agent-ran").exists());
+        runner.finished(7);
+    }
+
+    #[test]
+    fn a_stop_during_sandbox_setup_ends_it_and_the_agent_does_not_start() {
+        let (runner, mut r, dir) = sandboxed("run-setup-stop", DONE);
+        let marks = dir.join("marks");
+        std::fs::create_dir_all(&marks).unwrap();
+        let m = marks.display();
+        r.setup = vec![
+            format!("touch '{m}/started'; while [ ! -f '{m}/go' ]; do sleep 0.02; done"),
+            format!("touch '{m}/second'"),
+        ];
+        let runner = std::sync::Arc::new(runner);
+        runner.starting(7);
+        let stopper = {
+            let (runner, marks) = (runner.clone(), marks.clone());
+            std::thread::spawn(move || {
+                while !marks.join("started").exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let taken = runner.stop(7);
+                std::fs::write(marks.join("go"), "").unwrap();
+                taken
+            })
+        };
+        let result = runner.run(&r, &mut |_| true).unwrap();
+        assert!(stopper.join().unwrap());
+        assert_eq!(result.outcome, RunOutcome::Stopped);
+        assert!(!marks.join("second").exists(), "the rest of setup is skipped");
+        assert!(!Path::new(&r.cwd).join("agent-ran").exists());
+        assert!(std::fs::read_to_string(dir.join("calls")).unwrap().lines().any(|l| l.starts_with("stop factory-")), "the sandbox is stopped, which ends the command");
+    }
+
+    #[test]
+    fn a_stop_with_no_run_under_way_is_not_kept_for_the_next_one() {
+        let (runner, r, _) = sandboxed("run-stale-stop", DONE);
+        assert!(!runner.stop(7));
+        runner.starting(7);
+        runner.finished(7);
+        assert!(!runner.stop(7));
+        runner.starting(7);
+        assert_eq!(runner.run(&r, &mut |_| true).unwrap().outcome, RunOutcome::Completed);
     }
 }

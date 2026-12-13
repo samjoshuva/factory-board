@@ -91,8 +91,15 @@ impl DockerSandbox {
         Ok(prep)
     }
 
-    /// Run the project's setup commands in the clone, once per sandbox.
-    pub fn set_up(&self, prep: &Prepared, env: &[(String, String)], commands: &[String]) -> Result<(), EngineError> {
+    /// Run the project's setup commands in the clone, once per sandbox. Once `stopped` says so,
+    /// no further command starts and the setup counts as not done.
+    pub fn set_up(
+        &self,
+        prep: &Prepared,
+        env: &[(String, String)],
+        commands: &[String],
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(), EngineError> {
         let done = prep.card_dir.join(SETUP_DONE);
         let wanted = commands.join("\n");
         if commands.is_empty() || std::fs::read_to_string(&done).is_ok_and(|d| d == wanted) {
@@ -101,6 +108,9 @@ impl DockerSandbox {
         // Work a crashed run left uncommitted must survive, so only a clean tree is tidied.
         let clean = self.inside(prep, "git status --porcelain", &[])?.is_empty();
         let ran = commands.iter().try_for_each(|command| {
+            if stopped() {
+                return Err(EngineError::Agent("setup was stopped".into()));
+            }
             let args = ["-c".to_string(), command.clone()];
             let out = self.command(prep, env, "sh", &args)?.stdin(Stdio::null()).output().map_err(sbx_missing)?;
             succeeded(&out).map(|_| ()).map_err(|e| {
@@ -168,6 +178,11 @@ impl DockerSandbox {
     /// Stop the agent. Interrupting `sbx exec` on the host does not reach into the sandbox.
     pub fn interrupt(&self, card: CardId) {
         let _ = self.sbx_output(&["exec", &self.name(card), "pkill", "-INT", "-x", "claude"]);
+    }
+
+    /// Stop the card's sandbox, ending whatever runs in it. It starts again when next used.
+    pub fn abort(&self, card: CardId) {
+        let _ = self.sbx_output(&["stop", &self.name(card)]);
     }
 
     /// Remove the card's sandbox and clone, if it ever had one.
@@ -373,8 +388,8 @@ esac
         let env = vec![("FACTORY_CARD".to_string(), "7".to_string())];
 
         let prep = f.sandbox.prepare(7, wt).unwrap();
-        f.sandbox.set_up(&prep, &env, &commands).unwrap();
-        f.sandbox.set_up(&prep, &env, &commands).unwrap();
+        f.sandbox.set_up(&prep, &env, &commands, &|| false).unwrap();
+        f.sandbox.set_up(&prep, &env, &commands, &|| false).unwrap();
 
         assert_eq!(std::fs::read_to_string(prep.clone.join("deps/installed")).unwrap(), "7\n", "ran once");
         f.run_inside(&prep, "echo work > made");
@@ -389,10 +404,10 @@ esac
         let f = fixture("setup-fails");
         let prep = f.sandbox.prepare(7, f.worktree.to_str().unwrap()).unwrap();
         let commands = vec!["test -e ready || { echo nothing to install from >&2; exit 3; }".to_string()];
-        let why = f.sandbox.set_up(&prep, &[], &commands).unwrap_err().to_string();
+        let why = f.sandbox.set_up(&prep, &[], &commands, &|| false).unwrap_err().to_string();
         assert!(why.contains("test -e ready") && why.contains("nothing to install from"), "{why}");
         std::fs::write(prep.clone.join("ready"), "").unwrap();
-        f.sandbox.set_up(&prep, &[], &commands).unwrap();
+        f.sandbox.set_up(&prep, &[], &commands, &|| false).unwrap();
     }
 
     #[test]
@@ -401,11 +416,11 @@ esac
         let wt = f.worktree.to_str().unwrap();
         let commands = vec!["echo x >> ../runs".to_string()];
         let prep = f.sandbox.prepare(7, wt).unwrap();
-        f.sandbox.set_up(&prep, &[], &commands).unwrap();
+        f.sandbox.set_up(&prep, &[], &commands, &|| false).unwrap();
         // Someone removed the sandbox by hand.
         std::fs::remove_file(f.dir.join("list")).unwrap();
         let prep = f.sandbox.prepare(7, wt).unwrap();
-        f.sandbox.set_up(&prep, &[], &commands).unwrap();
+        f.sandbox.set_up(&prep, &[], &commands, &|| false).unwrap();
         assert_eq!(std::fs::read_to_string(prep.clone.join("../runs")).unwrap(), "x\nx\n");
     }
 
@@ -428,7 +443,7 @@ esac
 
         let checked = (|| -> Result<(), EngineError> {
             let prep = sandbox.prepare(7, wt)?;
-            sandbox.set_up(&prep, &[], &["npm install --no-audit --no-fund".to_string()])?;
+            sandbox.set_up(&prep, &[], &["npm install --no-audit --no-fund".to_string()], &|| false)?;
             let args = ["-c".to_string(), "cat node_modules/dep/built-on && echo agent > made".to_string()];
             let out = sandbox.command(&prep, &[], "sh", &args)?.output().unwrap();
             assert_eq!(succeeded(&out)?, "Linux", "installed by and for the sandbox");
@@ -439,5 +454,35 @@ esac
         assert!(worktree.join("made").exists());
         let tracked = git(&worktree, &["ls-files"]);
         assert_eq!(tracked, "dep/package.json\nmade\npackage.json", "nothing setup made was committed");
+    }
+
+    /// By hand, like the test above: `real_sandbox_stop -- --ignored`.
+    #[test]
+    #[ignore = "needs sbx and a signed-in Docker account"]
+    fn real_sandbox_stop_ends_a_setup_command_and_the_sandbox_works_again() {
+        let dir = PathBuf::from(std::env::var("FB_SBX_DIR").unwrap());
+        let (repo, worktree) = (dir.join("repo"), dir.join("wt"));
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&repo, &["worktree", "add", "-q", "-b", "factory/card-8", worktree.to_str().unwrap()]);
+        let sandbox = DockerSandbox::new("sbx", dir.join("sandboxes"), PathBuf::from(std::env::var("FB_SBX_HOOK").unwrap()));
+
+        let checked = (|| -> Result<(), EngineError> {
+            let prep = sandbox.prepare(8, worktree.to_str().unwrap())?;
+            let long = ["touch ../started; sleep 90".to_string()];
+            let (ended, took) = std::thread::scope(|scope| {
+                let setup = scope.spawn(|| sandbox.set_up(&prep, &[], &long, &|| false));
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                let at = std::time::Instant::now();
+                sandbox.abort(8);
+                (setup.join().unwrap(), at.elapsed())
+            });
+            assert!(ended.is_err(), "the command was cut short");
+            assert!(took.as_secs() < 30, "took {took:?}");
+            sandbox.set_up(&prep, &[], &["true".to_string()], &|| false)
+        })();
+        sandbox.release(8);
+        checked.unwrap();
     }
 }
