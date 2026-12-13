@@ -563,6 +563,22 @@ default permission mode, an empty allow list, deny rules (`gh pr merge`, force p
 blocked tool result into `GateBlocked` and interrupts the child. The `decide_gate(card, repo, decision)`
 Tauri command records the decision and resumes the run.
 
+### The hook inside a sandbox (by hand)
+
+The hook also builds alone as `factory-gate-hook` (`crates/gate-hook`), for the Linux inside a Docker Sandbox
+([ADR 0012](../../docs/adr/0012-agent-runs-in-docker-sandboxes.md)); real runs do not use it yet. To check it in a
+real sandbox, from the repo root, with `sbx` signed in:
+
+```sh
+rustup target add aarch64-unknown-linux-musl
+cargo build -p factory-board-gate-hook --release --target aarch64-unknown-linux-musl
+mkdir ~/fb-hook-check && sbx create --name fb-hook-check claude ~/fb-hook-check
+FB_SBX_DIR=~/fb-hook-check FB_SBX_NAME=fb-hook-check \
+  FB_SBX_HOOK=$PWD/target/aarch64-unknown-linux-musl/release/factory-gate-hook \
+  cargo test -p factory-board --lib inside_a_real_sandbox -- --ignored
+sbx rm --force fb-hook-check && rm -rf ~/fb-hook-check
+```
+
 ### Manual real-agent canary (the founder runs it)
 
 Not run in tests or CI; needs a signed-in `claude`. Do this before accepting the gates ticket, and again after a
