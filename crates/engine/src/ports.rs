@@ -109,10 +109,14 @@ pub enum AgentMessage {
     Plan(crate::PlanDraft),
     /// A Retro run's report and proposals, as the Retro agent wrote them.
     Retro(crate::RetroDraft),
+    /// A setup run's drafted files and its words on them.
+    Setup(crate::SetupAnswer),
     /// A checklist scoring run's verdict on each item.
     Scores(Vec<crate::ItemScore>),
     /// A criteria judge run's verdict on each criterion it was given.
     Verdicts(Vec<crate::CriterionJudgement>),
+    /// A done check's answer.
+    Done(crate::done_check::DoneAnswer),
     /// A reviewer's `factory-review` block, or why the block it wrote cannot be read. The last
     /// one wins, so a broken answer after a pass cancels it.
     Review(Result<crate::ReviewAnswer, String>),
@@ -236,6 +240,11 @@ pub trait Worktrees: Send + Sync {
         branches: &[(String, String)],
         method: crate::config::MergeMethod,
     ) -> Result<(), EngineError>;
+    /// The branch the repo's work starts from: its remote's default, else the one checked out.
+    /// None when it cannot be told.
+    fn main_branch(&self, repo: &str) -> Result<Option<String>, EngineError>;
+    /// Every branch work could start from, here or on the remote. Empty when it cannot be told.
+    fn branches(&self, repo: &str) -> Result<Vec<String>, EngineError>;
     /// A throwaway checkout of `base_branch` outside the repo, for a run that only reads.
     /// Returns its folder; remove it with [`Worktrees::remove_checkout`].
     fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError>;
@@ -609,10 +618,6 @@ pub trait ProofFolder: Send + Sync {
     fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError>;
     /// The runs that have proof for this card, ascending.
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError>;
-    /// Delete everything stored for the card (removing a test Card). Nothing stored is fine.
-    fn remove(&self, _card: CardId) -> Result<(), EngineError> {
-        Ok(())
-    }
     /// Where a stored file is on disk, so an agent can open one that is not text (a screenshot).
     /// `None` when the store has no files on disk.
     fn local_path(&self, _card: CardId, _run: u32, _name: &str) -> Option<String> {

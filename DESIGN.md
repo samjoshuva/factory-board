@@ -1,6 +1,6 @@
 # Factory: design specification
 
-How the desktop board looks and behaves, as built (2026-12-11). Words are fixed in `GLOSSARY.md`. Token values live in `design-tokens/tokens.css` and the Tailwind preset in `design-tokens/tailwind-preset.ts`.
+How the desktop board looks and behaves, as built (2026-12-13). Words are fixed in `GLOSSARY.md`. Token values live in `design-tokens/tokens.css` and the Tailwind preset in `design-tokens/tailwind-preset.ts`.
 
 The look is Northlight, copied once from dpaperwork. `docs/design-system.md` is that copy, kept for the token table, type and motion. Its pages, navigation and features belong to the dpaperwork product and do not apply here. Where the two disagree about this app, this file wins.
 
@@ -16,7 +16,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 | Activity | What ran, and what did it cost? |
 | Retro | What should change? |
 | Project settings | How does the board work on this repo? |
-| Workflows | What steps does a card go through? |
+| How you work | What happens to a piece of work? |
 
 ## Principles
 
@@ -60,9 +60,11 @@ Columns are the Workflow's phases between Inbox and Done. They share the width (
 
 `factory.toml` as a form with instructions, or as text; both edit the same file. A section index on the left (hidden below 1024px) jumps to each section and counts its problems. Every setting shows its name, the key it writes, one line of help and its control, stacked. Placeholders show a default, or an example starting "For example:". Proof recipes and sandbox are written as text. Save is off while the file has a problem; unsaved edits stay when you leave the page.
 
-### Workflows
+### How you work
 
-`workflow.toml` as a page: the phases as fields, a read-only state diagram, or the text. Fields and text edit the same file. Same header as Project settings (state, view switch, Reload from disk, Save); unsaved edits stay when you leave the page.
+The Project's way of working as sentences: each phase with what happens in it and where it stops for you, then what done means and what runs by itself. Every line comes from a setting in the files. A box at the foot, always in view, changes it in words. Diagram and Text (`workflow.toml`, with its own Save) are the other two views.
+
+Without a Project or a way of working, this page is the setup, one question at a time: where the work is, how you work, is this right. Morning review shows the same setup while the board is empty. A draft is read in the same summary, with the agent's note above it and every file in full under Files. "Use this" is the primary button until a change is typed; then it is "Draft again", so an unsent change is never accepted over. A failed draft keeps what was typed and says why at the top.
 
 ### State diagram
 
@@ -72,7 +74,7 @@ One component (`WorkflowDiagram.tsx`) for a Workflow, a Template, an import prev
 
 Two columns from 1100px, each scrolling on its own; below that they stack. The Phase field is in the header.
 
-- **Left, the card:** task and wait panels, a stopped action, questions, the issue text, then the panels for where the card stands (plan, proof, pull request), criteria with the proved count, and a Details strip. Only the latest Proving run is open.
+- **Left, the card:** task and wait panels, a stopped action, questions, the issue text (a card with no GitHub issue has an editable Card text box instead), then the panels for where the card stands (plan, proof, pull request), criteria with the proved count, and a Details strip. Only the latest Proving run is open.
 - **Right, the activity:** a filter (All, You, Agents, Problems), whatever stopped the card with its way on, the comment box, then the timeline newest first and grouped by day. A build run and a Proving run each read as one item; a build shows its latest step and folds the earlier ones. On a narrow window the stopped banner leads the card instead.
 
 - Issue text is plain text, never rendered as markup, folded when long.
@@ -99,6 +101,9 @@ shadcn components in `src/components/ui`; add new ones in the same style (Radix,
 
 ## Keyboard and access
 
+- The box that asks what needs doing: Enter makes the card and starts it, Shift+Enter is a new line, a long or many-lined text becomes the card's text, and the clock button keeps it for later. A card nothing has started on shows one Start button, on its row and at the top of its page. Criteria are optional.
+- The Orchestrator is one switch until it is turned on or has messages.
+- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Kanban and How you work, with the other pages under More; Project settings shows Checks and Limits, with the rest under More settings (a search or a problem shows the section anyway); How you work shows the summary, with the diagram, file and sharing under one button.
 - `g` then `r`, `k`, `s`, `a`, `t` to move between pages; `Cmd+K` to search; `c` to capture; `a` for Run activity; `?` for the list.
 - `j` and `k` move the selection and focus together; Enter opens; `y` approves, `d` denies, `p` promotes the selected row. Decision keys act only on a selected row and ignore key repeat. Nothing merges from a single key.
 - Text contrast at least 4.5:1 in both themes. Targets at least 24px. Every control shows a focus ring.

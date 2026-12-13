@@ -79,23 +79,8 @@ pub fn workflow_outline_of(engine: State<AppEngine>, text: String, folder: Optio
 }
 
 #[tauri::command(async)]
-pub fn edit_workflow_text(engine: State<AppEngine>, text: String, edit: factory_board_engine::PhaseEdit) -> Result<String, String> {
-    engine.lock().edit_workflow_text(&text, &edit)
-}
-
-#[tauri::command(async)]
-pub fn edit_workflow_shape(engine: State<AppEngine>, text: String, edit: factory_board_engine::ShapeEdit) -> Result<String, String> {
-    engine.lock().edit_workflow_shape(&text, &edit)
-}
-
-#[tauri::command(async)]
 pub fn workflow_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
     engine.lock().workflow_templates()
-}
-
-#[tauri::command(async)]
-pub fn add_workflow_from_template(engine: State<AppEngine>, text: String, template: String) -> Result<factory_board_engine::TemplateAdded, String> {
-    engine.lock().add_workflow_from_template(&text, &template)
 }
 
 #[tauri::command(async)]
@@ -217,12 +202,6 @@ pub fn orchestrator_instructions(engine: State<AppEngine>, folder: String) -> Re
 #[tauri::command(async)]
 pub fn installed_skills(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::InstalledSkill> {
     engine.lock().installed_skills(folder.trim())
-}
-
-/// The workflow text with one phase's old-style skill moved over to the Project's skills. Writes nothing.
-#[tauri::command(async)]
-pub fn move_skill_over_text(engine: State<AppEngine>, folder: String, text: String, workflow: String, phase: usize) -> Result<String, String> {
-    engine.lock().move_skill_over_text(folder.trim(), &text, &workflow, phase)
 }
 
 /// Open a skill's folder in the machine's file manager or default editor. The engine names the

@@ -13,7 +13,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
       { keys: ["g", "t"], text: "Retro" },
       { keys: ["g", "l"], text: "Skills" },
       { keys: ["g", "p"], text: "Project settings" },
-      { keys: ["g", "w"], text: "Workflows" },
+      { keys: ["g", "w"], text: "How you work" },
     ],
   },
   {
@@ -32,7 +32,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
     label: "Anywhere",
     rows: [
       { keys: ["⌘", "K"], text: "Search and commands" },
-      { keys: ["c"], text: "Capture an idea" },
+      { keys: ["c"], text: "Add work" },
       { keys: ["a"], text: "Show or hide Run activity" },
       { keys: ["?"], text: "This sheet" },
     ],

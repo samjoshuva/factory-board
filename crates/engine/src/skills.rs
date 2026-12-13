@@ -175,6 +175,33 @@ pub(crate) fn problems_of(text: &str) -> Vec<String> {
     out
 }
 
+/// What stops a run given these skills from `files`; see [`Engine::skill_blockers`].
+pub(crate) fn blockers(files: &dyn crate::ports::RepoFiles, repo: &str, names: &[String]) -> Vec<String> {
+    let mut out = vec![];
+    for name in names {
+        if !valid_name(name) {
+            out.push(format!("the skill \"{name}\" is not a usable name. Fix: pick one of the Project's skills."));
+            continue;
+        }
+        match files.exists(repo, &format!("{SKILLS_DIR}/{name}")) {
+            Ok(true) => {}
+            _ => {
+                out.push(format!("the skill \"{name}\" is not in this Project. Fix: write it on the Skills page, or pick another."));
+                continue;
+            }
+        }
+        match files.read(repo, &path_of(name)) {
+            Ok(Some(text)) => {
+                for p in problems_of(&text).into_iter().filter(|p| p.contains("credential") || p.contains("empty")) {
+                    out.push(format!("the skill \"{name}\" {p}"));
+                }
+            }
+            _ => out.push(format!("the skill \"{name}\" has no {SKILL_FILE}. Fix: add a {SKILL_FILE} with the instructions.")),
+        }
+    }
+    out
+}
+
 impl Engine {
     /// The Project's skills, sorted by name, each with what is wrong with it. Empty when it has
     /// none. Reads only; the Project's workflow file is read to say which phases use each.
@@ -213,8 +240,8 @@ impl Engine {
         for (wname, w) in &file.workflows {
             for p in &w.phases {
                 let at = format!("{wname} / {}", p.name);
-                for s in p.skills.iter().chain(p.skill.iter()) {
-                    out.push((s.trim_start_matches('/').to_string(), at.clone()));
+                for s in &p.skills {
+                    out.push((s.clone(), at.clone()));
                 }
             }
         }
@@ -224,29 +251,7 @@ impl Engine {
     /// What stops a run that is given these skills, as plain sentences naming each skill. Empty
     /// when every one is in the Project, has its SKILL.md, is not empty and holds no credential.
     pub(crate) fn skill_blockers(&self, repo: &str, names: &[String]) -> Vec<String> {
-        let mut out = vec![];
-        for name in names {
-            if !valid_name(name) {
-                out.push(format!("the skill \"{name}\" is not a usable name. Fix: pick one of the Project's skills."));
-                continue;
-            }
-            match self.ports.repo.exists(repo, &format!("{SKILLS_DIR}/{name}")) {
-                Ok(true) => {}
-                _ => {
-                    out.push(format!("the skill \"{name}\" is not in this Project. Fix: write it on the Skills page, or pick another."));
-                    continue;
-                }
-            }
-            match self.ports.repo.read(repo, &path_of(name)) {
-                Ok(Some(text)) => {
-                    for p in problems_of(&text).into_iter().filter(|p| p.contains("credential") || p.contains("empty")) {
-                        out.push(format!("the skill \"{name}\" {p}"));
-                    }
-                }
-                _ => out.push(format!("the skill \"{name}\" has no {SKILL_FILE}. Fix: add a {SKILL_FILE} with the instructions.")),
-            }
-        }
-        out
+        blockers(self.ports.repo.as_ref(), repo, names)
     }
 
     /// The skill as the Project has it now, when it can be used; none when missing or invalid.
@@ -378,29 +383,6 @@ impl Engine {
         }
         self.ports.repo.write(repo, &path, text)?;
         Ok(vec![Event::SkillSaved { repo: repo.to_string(), name: name.to_string() }])
-    }
-
-    /// Write a Template's skills into the Project. A name the Project already has is kept as it
-    /// is and reported; nothing existing is overwritten or merged.
-    pub(crate) fn add_template_skills(&self, repo: &str, template: &str) -> Result<Vec<Event>, EngineError> {
-        let t = crate::templates::ALL
-            .iter()
-            .find(|t| t.id == template)
-            .ok_or_else(|| EngineError::Invalid(format!("there is no template \"{template}\".")))?;
-        let (mut added, mut clashes) = (vec![], vec![]);
-        for skill in t.skills {
-            if self.ports.repo.exists(repo, &format!("{SKILLS_DIR}/{}", skill.name))? {
-                clashes.push(skill.name.to_string());
-                continue;
-            }
-            for (file, text) in skill.files {
-                self.ports.repo.write(repo, &format!("{SKILLS_DIR}/{}/{file}", skill.name), text)?;
-            }
-            added.push(skill.name.to_string());
-        }
-        let mut events: Vec<Event> = added.iter().map(|name| Event::SkillSaved { repo: repo.to_string(), name: name.clone() }).collect();
-        events.push(Event::TemplateSkillsAdded { repo: repo.to_string(), template: template.to_string(), added, clashes });
-        Ok(events)
     }
 
     pub(crate) fn delete_skill(&self, repo: &str, name: &str, even_if_used: bool) -> Result<Vec<Event>, EngineError> {

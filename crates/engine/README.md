@@ -35,7 +35,7 @@ connected, new Ideas get local numbers from `LocalIssues`.
 
 `ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag
 so an unchanged repo is a 304, imports issues labelled `inbox` as Ideas (label removed through
-the outbox), and merges per field: GitHub wins open or closed (a card whose issue is closed moves to Done, and back to Inbox if it is reopened; a running card moves once its run ends). The same holds the other way: `commit` queues a close when a card reaches Done on the board and a reopen when it leaves (not for local or test cards), and a write not yet sent outranks what GitHub still says. Labels follow GitHub, so one removed there leaves the card; board additions not yet sent stay. A body
+the outbox), and merges per field: GitHub wins open or closed (a card whose issue is closed moves to Done, and back to Inbox if it is reopened; a running card moves once its run ends). The same holds the other way: `commit` queues a close when a card reaches Done on the board and a reopen when it leaves (not for local cards), and a write not yet sent outranks what GitHub still says. Labels follow GitHub, so one removed there leaves the card; board additions not yet sent stay. A body
 changed on both sides keeps the board's text, holds GitHub's in `body_conflict` and emits
 `BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
@@ -88,6 +88,13 @@ organization member, sorted by push) up to three pages and filters client-side. 
 
 ## Tickets, Specs and dependencies
 
+`TakeOn` turns an Idea into a Ticket with no criteria asked for, routed as below. A finished build whose Workflow has no
+checks and whose next phase is an approval moves there by itself, even with no declared path; nothing is approved by it.
+The done check (`done_check.rs`): a clean run in a phase with `done_when`, in a Workflow with no checks phase, sets
+`RunRecord.check_due` and holds the card there; `prepare_done_check` / `finish_done_check` run a read-only agent that
+answers in a ```` ```factory-done ```` block. `NotDone` leaves feedback for `prepare_rebuild` (limit: `limits.retries`);
+`NeedsYou`, or the limit, asks the founder (`Asker::Check`), withdrawing any other open question on the card so
+it holds one. The check is told the founder's earlier answers. Tests: `tests/done_check.rs`.
 `PromoteToTicket` needs at least one non-empty criterion and writes them as a numbered list
 under "Acceptance criteria" in the issue body (Idea to Ticket, Inbox to Planning).
 `AddSubIssue` and `AddBlockedBy` queue outbox writes; both GitHub endpoints take the other
@@ -199,9 +206,9 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 (name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
 `project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
-`workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates every `back_to`, `paths`, `approved` and `changes` that names the phase, and the overrides of Workflows based on this one, rewriting only the names). `PhaseChange::Paths` takes the whole ordered list: a destination that stays keeps its line and no comment is dropped (a list written as `[[...phases.paths]]` tables is left to the text view); `Approved` and `Changes` set an approval's ways on. Each `PhaseSummary` carries `paths`, `approved` and `changes`, and a phase with no way to Done says so itself; the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. `edit_workflow_shape(text, ShapeEdit)` adds a phase (by Step type), removes one or moves one, as whole blocks (comments above a header and sub-tables travel with it). `back_to` is by name and is not repaired: a return left pointing at a missing or later phase shows as a problem on that phase and `SaveWorkflow` refuses it. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
+`workflow_outline_of(text)` gives the same list for unsaved text; each phase carries its settings (`skills`, `goal`, `done_when`, `paths`, `approved`, `changes`, `question`, ...) and its own `problems` (a phase with no way to Done says so itself), the rest are `file_problems`. `SaveWorkflow` refuses a file with problems or one changed on disk since it was opened. Tests: `tests/workflow_outline.rs`.
 
-Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `software.toml`, the built-in `default_workflow.toml`'s phases plus skills, goals, done-when and paths: the Inbox sends a small, spelled-out change to Building and everything else to Planning, Planning asks its question when the request or the plan leaves something open, and Review's `changes` returns to Building; the built-in one names no skills because a Project may have none, and no paths, so a Project without a file is unchanged. A Project that added the Template earlier keeps its own copy of the file and skills. Tests: `tests/software_template.rs`; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases (shown before anything is written); `add_workflow_from_template(text, id)` appends one as a new Workflow named `id`, `id-2`... (never an existing name), keeps the existing text untouched, and drops from the new Workflow any `labels` another Workflow already has (`dropped_labels`). Empty text becomes the Template itself. Tests: `tests/workflow_templates.rs`. A Template also ships skills (`ShippedSkill`, folders under `src/template_skills/<template>/<skill>/`, `SKILL.md` plus supporting files; the phases name them with `skills`, and carry `goal` and `done_when` instead of a prompt). `Command::AddTemplateSkills { repo, template }` writes them into `.claude/skills` and returns `SkillSaved` per skill and `TemplateSkillsAdded { added, clashes }`; a skill the Project already has under that name is left exactly as it is and listed in `clashes`. It is a founder action in the app (adding a Template), so it needs no approval. Tests: `tests/template_skills.rs`.
+Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `software.toml`, the built-in `default_workflow.toml`'s phases plus skills, goals, done-when and paths: the Inbox sends a small, spelled-out change to Building and everything else to Planning, Planning asks its question when the request or the plan leaves something open, and Review's `changes` returns to Building; the built-in one names no skills because a Project may have none, and no paths, so a Project without a file is unchanged. A Project that added the Template earlier keeps its own copy of the file and skills. Tests: `tests/software_template.rs`; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases. `StandardSetup` drafts a setup from one without an agent (see Setup), with the skills it ships (`ShippedSkill`, folders under `src/template_skills/<template>/<skill>/`, `SKILL.md` plus supporting files; the phases name them with `skills`, and carry `goal` and `done_when` instead of a prompt). A skill the Project already has under that name is left as it is. Tests: `tests/workflow_templates.rs`.
 
 ## Delivery without GitHub: `MergeLocally`
 
@@ -222,7 +229,7 @@ says whether the folder is a Git repository and makes folders. When it is not, `
 
 - `StartRun` makes `ports::card_folder(project, card)` (`<project>-cards/card-<n>`, beside the project) instead of a
   worktree: no branch, no `[worktree]` setup, no changed-file diff. `RunRecord.worktree` holds that folder and `branch`
-  is `None`. Resume uses the stored folder. `TeardownRun` is refused: the board never deletes a Card's folder.
+  is `None`. Its prompt names the project folder, to read and not change. Resume uses the stored folder. `TeardownRun` is refused: the board never deletes a Card's folder.
 - `project_config` falls back to a built-in default when there is no `factory.toml` (a folder has no branch or merge to describe).
   A Git project with no file is still an error. The Workflow file is read as before (built-in software Workflow when absent).
 - `GatePolicy.card_folder` / `cards_root` are set, so the guard denies (not approvable) any Edit/Write outside the Card's own
@@ -251,8 +258,7 @@ command, valid only while the Card waits at the approval phase: the board copies
 file would be replaced and `overwrite` is false, nothing is saved and `SaveNeedsYes { existing }` lists them; the same
 command with `overwrite = true` replaces them. A relative path, `..`, or a Card folder under `<project>-cards` is refused.
 `TimelineKind::SavedToFolder` records what was saved and where. `MoveCard` to Done on such a phase is refused ("use Save to
-folder"), and by an agent as for any delivery. On a test Card `SaveToFolder` is skipped like the pull-request commands
-(`DeliverySkipped`, nothing copied). `CardPage.save_delivery { phase, folder }` is set while the Card waits for it.
+folder"), and by an agent as for any delivery. `CardPage.save_delivery { phase, folder }` is set while the Card waits for it.
 Fake: `fakes.folders.put_file / file / saved_count`. Tests: `tests/save_delivery.rs`.
 
 A phase's `proof = ["draft.md", "notes/sources.md"]` names files that are its evidence. `CardPage.proof_files` lists them
@@ -272,16 +278,38 @@ assert on internals or adapter call order beyond what the outcome needs.
 
 Each repo keeps `factory.toml` (this repo's own is at the root). `engine.project_config(repo)` loads
 and validates it (`config.rs`); errors name the line and the fix, and the file is rejected if it
-holds a secret value or a database that is not on this machine. The wizard is a command pair:
-`ProposeConfig { repo }` drafts a file from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`,
-CI workflows (leaving out commands a root script already runs; a step's `working-directory` and plain `env` values
-come with it, and a command whose job starts a service or uses a CI expression is left out with a note) and rules files
-into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
-`RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
+holds a secret value or a database that is not on this machine. For a Project without one the board drafts it as part of
+Setup, from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`, CI workflows (leaving out commands a root
+script already runs; a step's `working-directory` and plain `env` values come with it, and a command whose job starts a
+service or uses a CI expression is left out with a note) and rules files (`connect.rs`). Tests: `tests/config.rs`.
 
 The Project settings page edits that text as fields: `config_outline_of(text)` returns the values, which settings are
 written in the text and the problems by section; `edit_config_text(text, change)` rewrites one setting and keeps
 comments (`config_edit.rs`). Saving is `Command::SaveConfig`.
+
+## Setup (`setup/`)
+
+How a Project comes to have its files, and how a person changes them (ADR 0013). `DraftSetup { repo, words }` has an agent
+read the Project and draft `workflow.toml`, `factory.toml`, skills and Orchestrator instructions; the shell runs it as
+`prepare_setup`, `PreparedSetup::execute`, `finish_setup`. `StandardSetup { repo, template }` makes the draft from a Template
+with no agent. The draft is `BoardState.setup`; nothing is in the Project until `AcceptSetup { repo, number }`.
+`DiscardSetup` drops it.
+
+- Read with `setup_view(repo)` (the words, the files with what they replace, the problems, and the draft as a
+  `WayOfWorking`) and `way_of_working(repo)` (the same summary of the files on disk). Both are read from the files, never
+  from what the agent said about them; `SetupView.summary` is the agent's own note.
+- With a draft, `DraftSetup` changes the draft; without one it starts from the files on disk and the words accepted before
+  (`BoardState.described`). `setup/guide.md` is what the agent is told about the two files: change it with the settings.
+- The agent is given `read_only` and `read_within`: a throwaway checkout of the base branch, or the folder without Git. Its
+  answer is text (`parse_setup`). The board checks it (both files parse, every phase can run, skills are there, the base
+  branch exists, no credential) and sends the problems back once; what is left is shown and blocks accepting.
+- `AcceptSetup` names the draft that was shown, is refused when a file changed on disk since, writes the files (into the
+  working tree, not committed) and approves the phase commands in them.
+- Events: `SetupProgress`, `SetupDrafted`, `SetupFailed` (the words and any earlier draft are kept), `SetupAccepted`,
+  `SetupDiscarded`.
+
+Tests: `tests/setup.rs`. One real draft by hand, with your Claude login and at the cost of one agent run:
+`cargo run -p factory-board --example setup_live -- <folder> "<how you work>"`.
 
 ## Skills
 
@@ -290,30 +318,24 @@ instructions), read and written through the `RepoFiles` adapter (`list_dirs` and
 Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with `fakes.repo`).
 
 - `engine.skills(repo) -> Vec<Skill>`: name, description, whole content, supporting files, `problems` and `used_by`
-  (the `workflow / phase` entries whose `skill` names it). Problems: folder without SKILL.md, no name, no description,
+  (the `workflow / phase` entries whose `skills` name it). Problems: folder without SKILL.md, no name, no description,
   empty content, credential-like content. A problem never repeats the text it found, only the line number and kind.
-- Phases use skills: an agent phase takes `skills = ["name", ...]` (an Override can change it; `PhaseChange::Skills` edits it).
+- Phases use skills: an agent phase takes `skills = ["name", ...]` (an Override can change it).
   A new build or planning run is given each skill's whole `SKILL.md` in its prompt, plus the full paths of the skill's
   supporting files, and does not rely on the coding agent's own skill discovery. A name the Project lacks, a folder with no
   SKILL.md, empty or credential-like content is a problem on the phase (`workflow_outline(repo)` / `workflow_outline_in(repo, text)`)
-  and refuses the run, naming the skill, before anything changes. `RunSummary.skills` is what the Card's run was given. The old
-  single `skill` still starts the run with `/name` as before. `Skill.used_by` counts both settings, so `DeleteSkill` names the
-  phases. A Retro proposal targeting a skill is refused unless the Project has it. Tests: `tests/phase_skills.rs`.
+  and refuses the run, naming the skill, before anything changes. `RunSummary.skills` is what the Card's run was given. `Skill.used_by` names the
+  phases, and so does a refused `DeleteSkill`. A Retro proposal targeting a skill is refused unless the Project has it. Tests: `tests/phase_skills.rs`.
 - `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
 - `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
   changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.
-- Moving over (`skills_installed.rs`, tests `tests/skill_move_over.rs`): the skills installed on this machine come from the
+- Installed skills (`skills_installed.rs`, tests `tests/installed_skills.rs`): the skills installed on this machine come from the
   `InstalledSkills` port (`list`, `files`, `read`; fake `FakeInstalledSkills`, real `FsInstalledSkills` reading
   `~/.claude/skills`, `~/.agents/skills` and each plugin's newest `skills`). `engine.installed_skills(repo)` lists them and
   says which names the Project already has. `CopySkill { repo, name, source }` (name is the folder name or the name Claude
   Code invokes it by, such as `plugin:tdd`) copies `SKILL.md` and every supporting file, nested ones included, when the person
   accepts; it never overwrites a Project skill of the same name (refused, nothing written), and refuses a skill with
   credential-like text in any file without repeating it. Event `SkillCopied { files, skipped }` (skipped = not text).
-  The old single `skill = "x"` is a slash command; once moved it is `skills`. `PhaseSummary.legacy_skill` (with a folder) says
-  where it stands: `in_project`, `installed` or `not_found` (flagged on the phase). `engine.move_skill_over_text(repo, text,
-  workflow, phase)` returns the text with `skill` swapped for `skills`, comments and the prompt kept (the prompt already
-  shows as the goal until saved); it needs the skill in the Project (copy it first) and writes nothing. A file is only
-  rewritten when the person saves the text, and reading or listing never writes.
 - `DeleteSkill { repo, name, even_if_used }` removes the folder; refused while a phase uses it, naming the phases, unless
   `even_if_used`. Event `SkillDeleted`.
 
@@ -354,6 +376,8 @@ that `api_key_switch = true` passes `ANTHROPIC_API_KEY` from the board's own env
 `stop_run` command sends SIGINT; the run ends as Stopped. The worktree adapter uses `git worktree` and
 `sh -c`. Tauri commands: `start_run(card, repo, prompt, resume)` (events on `run-event`), `stop_run(card)`, `teardown_run(card, repo)`. `CardPage.run` says whether the card's run can be resumed or its worktree torn down; the UI offers Stop, Resume and Restart from it.
 The child runs in the default permission mode with `--settings <file>` holding the gate hook (next section).
+A run whose gate is `read_only` also gets `--tools` with the reading tools by name: Claude Code 2.1 no longer offers Glob and
+Grep otherwise and searches through Bash, which the guard refuses such a run.
 
 ### Orchestrator
 
@@ -768,8 +792,7 @@ agent or Orchestrator tool) keeps a rejection, records the note, and passes a ru
 
 ### Reviewer (`review.rs`)
 
-A checks phase takes `review` (false when absent; the built-in software Workflow and the software Template set it). The
-phase editor switches it with `PhaseChange::Review` (off removes the line). A Card
+A checks phase takes `review` (false when absent; the built-in software Workflow and the software Template set it). A Card
 is held to the version it started with, as for `judge_criteria`, so one started before the switch is not reviewed
 until it takes the newer version. A Project that keeps its own `workflow.toml` is reviewed only if its file says so.
 
@@ -1058,11 +1081,15 @@ shell's `publish` forwards every event on `run-event` and raises a native macOS 
 `tauri-plugin-notification` (capability `notification:default`). Unverified: that macOS shows the notification from an
 unsigned dev build and that the user has granted permission.
 
-## Build skill and rebuilds
+## Settings the board no longer has
 
-`[agent] build_skill = "plugin:skill"` in `factory.toml` makes every new build start with that
-slash command (it must be installed on the machine running the board). A resumed run does not
-repeat it. A Proving failure that sends a card back resumes the build with the failure text
+`Retired` (`workflow.rs`) stands in for a Workflow's `schedule`, a phase's one-line `skill` and `[agent] build_skill`. They are
+still read, so a file that has one is refused with the fix, and a saved board whose cards carry them loads. They are never acted
+on and never written. Tests: `tests/retired_settings.rs`.
+
+## Rebuilds
+
+A Proving failure that sends a card back resumes the build with the failure text
 (`prepare_rebuild`), until the retry limit; the Orchestrator does the same when woken.
 
 ## Base branch
@@ -1080,15 +1107,6 @@ approved plan, send to review needs proved criteria, and delivery of a pull requ
 refuses `wait = false` on an approval or deliver step, `not_runnable` refuses skipping the plan approval, and
 unknown keys are refused, so no Workflow removes a hold. Tests: `tests/approval.rs`.
 
-## Test Cards (`test_card.rs`)
-
-`StartTestCard { repo, workflow }` makes a Ticket in the Inbox (id from `TEST_ID_BASE`, no issue on the remote) that follows the
-named Workflow through every phase by the ordinary commands. It is marked in `BoardState.test_cards` and
-`CardPage.test_workflow`. Delivery is skipped: `OpenPullRequest` and `MergePullRequest` on a test Card push, open and merge
-nothing, record `DeliverySkipped` and bring the Card to Done (only from the approval phase, found by Step type); the founder's `MoveCard` to Done does the same, so no delivery command runs and no secret is read. Every command
-that would write to the remote (`SetBody`, `AddLabel`, sub-issue, blocked-by) is refused. A test Card is left out of Activity and
-Retros. `RemoveTestCard { card, repo }` tears down its worktree, deletes its proof (`ProofFolder::remove`) and drops every record
-of it; it refuses any other Card. The safety floor is unchanged: guard, canary and gates still apply to its runs. Tests: `tests/test_card.rs`.
 ## A phase's own commands (`phase_commands.rs`)
 
 A checks or deliver phase may list `commands`. The board runs them in the card's worktree and only after a person
@@ -1101,10 +1119,6 @@ Checks named by their command, and a failure sends the card back like any failed
 when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
 reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
 with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
-
-## Schedules (`schedule.rs`)
-
-A Workflow may carry `[workflows.<name>.schedule]` (`every` = daily, weekly or monthly; `title`; `brief`; optional `starts` = YYYY-MM-DD, UTC; not inherited from a base). `Command::RunSchedules { repo }` reads the clock port: for each Workflow whose next date has passed it creates one Idea in the Inbox (id from `SCHEDULED_ID_BASE`, text = the brief, `BoardState.scheduled_cards` names its Workflow) and moves the next date to the first one still to come, so a schedule missed while the app was closed makes one Card, not one per missed date. `Command::SetSchedulePaused` pauses or resumes; a paused schedule makes nothing and resuming does not make up what was skipped. State is `BoardState.schedules`; `WorkflowSummary.schedule` shows every, title, paused and next date. The shell ticks every 60 seconds (`src-tauri/src/schedules.rs`, no behaviour). A scheduled Card has no special path: same phases, same gates, an agent still cannot approve or deliver. Tests: `tests/schedules.rs`.
 
 ## The environment of project commands
 

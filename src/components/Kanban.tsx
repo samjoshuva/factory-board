@@ -277,9 +277,9 @@ export function Kanban() {
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
           <div className="flex flex-col gap-1">
             <h2 className="font-medium">No cards yet</h2>
-            <p className="max-w-[45ch] text-sm text-muted-foreground">Capture an idea in one line. It starts in the Inbox, and you promote it when it is worth building.</p>
+            <p className="max-w-[45ch] text-sm text-muted-foreground">Say what needs doing and press Enter. Work starts, and it comes back to you to check.</p>
           </div>
-          <Button onClick={focusCapture}>Capture an idea</Button>
+          <Button onClick={focusCapture}>Add work</Button>
           <ImportHint />
         </div>
       ) : (

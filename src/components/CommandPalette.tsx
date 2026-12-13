@@ -48,7 +48,7 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
   { view: "skills", label: "Skills", icon: BookOpenText, keys: "g l" },
   { view: "project", label: "Project settings", icon: FileCog, keys: "g p" },
-  { view: "workflows", label: "Workflows", icon: Workflow, keys: "g w" },
+  { view: "workflows", label: "How you work", icon: Workflow, keys: "g w" },
 ];
 
 /** Cmd+K: search cards by number or title, jump to views, run quick actions. */
@@ -109,18 +109,18 @@ export function CommandPalette() {
         <CommandGroup heading="Actions">
           {q.length > 2 && (
             <CommandItem
-              value={`capture idea ${q}`}
+              value={`start capture add ${q}`}
               onSelect={done(() => {
-                void capture(q);
+                void capture(q).then((card) => card !== null && actions.start(card));
               })}
             >
               <Lightbulb aria-hidden />
-              <span className="truncate">Capture idea: {q}</span>
+              <span className="truncate">Start on: {q}</span>
             </CommandItem>
           )}
-          <CommandItem value="capture idea" onSelect={done(focusCapture)}>
+          <CommandItem value="add work capture idea" onSelect={done(focusCapture)}>
             <Lightbulb aria-hidden />
-            Capture idea
+            Add work
             <CommandShortcut>c</CommandShortcut>
           </CommandItem>
           <CommandItem value="toggle orchestrator on off" onSelect={done(() => orchestrator.set(!(orchestrator.status?.enabled ?? false)))}>
@@ -140,9 +140,9 @@ export function CommandPalette() {
             <Play aria-hidden />
             Run retro now
           </CommandItem>
-          <CommandItem value="connect repo" onSelect={done(() => setConnectOpen(true))}>
+          <CommandItem value="connect project repo folder" onSelect={done(() => setConnectOpen(true))}>
             <Plug aria-hidden />
-            Connect repo
+            Connect a project
           </CommandItem>
           <CommandItem value="choose which github issues to import filter labels" onSelect={done(() => setImportPanelOpen(true))}>
             <Download aria-hidden />

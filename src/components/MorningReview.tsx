@@ -1,7 +1,7 @@
 import { cardRef } from "@/lib/engine";
 import { BuildAsWritten } from "@/components/BuildAsWritten";
 import { Fragment, useMemo, useState } from "react";
-import { Hammer, Plug, Sparkles } from "lucide-react";
+import { Hammer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
 import { IconButton } from "@/components/ui/icon-button";
@@ -17,6 +17,9 @@ import { useActions } from "@/lib/actions";
 import { ageOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { focusCapture, useQueue, useUi } from "@/lib/ui";
+import { repoForRun, useRepoFolder } from "@/lib/repoFolder";
+import { useSetup } from "@/lib/useSetup";
+import { needsSetup, SetupSteps } from "@/components/SetupSteps";
 import { cn } from "@/lib/utils";
 import type { Card as CardData } from "@/lib/engine";
 
@@ -70,7 +73,10 @@ function BandSkeleton({ rows }: { rows: number }) {
 export function MorningReview() {
   const { review, kanban, error, refresh, reorderReady, cardById } = useBoard();
   const actions = useActions();
-  const { toggleActivity, activityOpen, setConnectOpen, setFocusedId } = useUi();
+  const { toggleActivity, activityOpen, setFocusedId } = useUi();
+  useRepoFolder();
+  const folder = repoForRun();
+  const setup = useSetup(folder);
   const [dragId, setDragId] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
 
@@ -95,7 +101,7 @@ export function MorningReview() {
           {review === null ? (
             error ? "The board did not load." : <Skeleton className="h-4 w-48 max-w-full" />
           ) : counts.length === 0 ? (
-            firstVisit ? "The board is empty." : (review.questions ?? []).length > 0 ? "A question is waiting for you." : "All clear. Nothing needs you."
+            firstVisit ? (needsSetup(folder, setup) ? "Set up how you work to start." : "The board is empty.") : (review.questions ?? []).length > 0 ? "A question is waiting for you." : "All clear. Nothing needs you."
           ) : (
             counts.map(({ band, n }, i) => (
               <Fragment key={band.key}>
@@ -114,12 +120,15 @@ export function MorningReview() {
             ))
           )}
         </div>
-        <CaptureBox className="w-full sm:w-72" />
+        <CaptureBox className="w-full sm:w-96" />
         <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
           <Activity />
         </IconButton>
       </header>
 
+      {firstVisit && needsSetup(folder, setup) ? (
+        <SetupSteps folder={folder} setup={setup} />
+      ) : (
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         {error && !review ? (
           <ErrorState message={error} onRetry={() => void refresh()} />
@@ -131,15 +140,9 @@ export function MorningReview() {
           </div>
         ) : firstVisit ? (
           <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-20 text-center">
-            <span className="flex size-10 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-card">
-              <Sparkles className="size-5" aria-hidden />
-            </span>
             <p className="text-base font-medium">Nothing on the board yet. Start with one idea.</p>
             <ImportHint />
-            <Button onClick={focusCapture}>Capture your first idea</Button>
-            <Button variant="ghost" size="sm" onClick={() => setConnectOpen(true)}>
-              <Plug /> Connect a repo
-            </Button>
+            <Button onClick={focusCapture}>Add your first piece of work</Button>
           </div>
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
@@ -224,6 +227,7 @@ export function MorningReview() {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

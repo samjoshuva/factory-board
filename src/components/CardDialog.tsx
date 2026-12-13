@@ -1,6 +1,7 @@
-import { cardRef } from "@/lib/engine";
+import { cardRef, LOCAL_ID_BASE } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
+import { StartButton } from "@/components/StartButton";
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import {
@@ -26,6 +27,7 @@ import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { QuestionsPanel } from "@/components/QuestionsPanel";
 import { GateNotice } from "@/components/Decisions";
 import { ActionError } from "@/components/ActionError";
+import { CardText } from "@/components/CardText";
 import { IssueText } from "@/components/IssueText";
 import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanDecision, PlanPanel } from "@/components/PlanPanel";
@@ -303,33 +305,6 @@ function awaitingRework(page: Page, stage: Stage): boolean {
   return last?.kind.type === "changes_requested";
 }
 
-function TestCardBanner({ page }: { page: Page }) {
-  const actions = useActions();
-  const [busy, setBusy] = useState(false);
-  if (!page.test_workflow) return null;
-  return (
-    <section aria-label="Test card" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-info-border bg-status-info-muted px-4 py-3">
-      <p className="text-sm">
-        <Badge variant="outline" className="mr-2">Test</Badge>
-        This Card is trying the {page.test_workflow} workflow. Nothing it does is delivered: no pull request, no merge, nothing sent. It is left out of Activity.
-      </p>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          const ok = await actions.removeTestCard(page.card.id);
-          setBusy(false);
-          if (ok) closeCard();
-        }}
-      >
-        <Trash2 /> Remove test Card
-      </Button>
-    </section>
-  );
-}
-
 function WorkflowUpdateBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
@@ -453,7 +428,16 @@ function ReworkBanner({ page }: { page: Page }) {
   );
 }
 
+/** Criteria are optional, so the form stays out of the way until asked for. */
 function PromoteIdea({ page }: { page: Page }) {
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <Button size="sm" variant="ghost" className="self-start" onClick={() => setOpen(true)}>
+        Add criteria first
+      </Button>
+    );
+  }
   return (
     <PromoteForm
       cardId={page.card.id}
@@ -642,7 +626,6 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <PlanDecision page={page} />
         <ProvingDecision page={page} />
         <PullRequestPanel page={page} />
-        <TestCardBanner page={page} />
         <WorkflowUpdateBanner page={page} />
       </div>
 
@@ -659,7 +642,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           )}
 
           <TabsContent value="brief" forceMount className={panel}>
-            <IssueText key={card.id} body={page.body} />
+            {card.id >= LOCAL_ID_BASE ? <CardText key={card.id} cardId={card.id} body={page.body} /> : <IssueText key={card.id} body={page.body} />}
             {card.kind === "idea" && <PromoteIdea page={page} />}
             {retro && page.retro && (
               <section aria-label="Retro report" className="flex flex-col gap-3">
@@ -680,7 +663,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
                 {criteria.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     {card.kind === "idea"
-                      ? "An idea has no criteria yet. Write them above and promote it to a ticket."
+                      ? "None yet. Press Start to go without them."
                       : "No numbered criteria were found. Add an Acceptance criteria list to the issue body and sync."}
                   </p>
                 ) : (
@@ -765,6 +748,7 @@ export function CardDialog() {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <PhaseField key={shown} page={page} />
                   <StatusDot status={page.card.status} />
+                  <StartButton page={page} />
                   {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
                   <GateNotice page={page} />
                   {page.pending_approval && (

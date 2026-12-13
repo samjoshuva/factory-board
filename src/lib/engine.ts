@@ -45,7 +45,7 @@ export interface MorningReview {
 export interface Question {
   id: number;
   card: number;
-  from: "worker" | "orchestrator" | "phase";
+  from: "worker" | "orchestrator" | "phase" | "check";
   to: "orchestrator" | "founder";
   text: string;
   asked_at: number;
@@ -143,10 +143,6 @@ export interface PhaseSummary {
   waits: boolean;
   /** Where a failure goes; null means it stops and asks. */
   on_fail: { back_to: string; retries: number | null } | null;
-  /** The older single setting: a slash command the run starts with. Still runs as before. */
-  skill?: string | null;
-  /** Where that older skill stands once the Project is looked at (only with a folder): flagged when found nowhere. */
-  legacy_skill?: LegacySkill | null;
   /** The Project's skills whose full text the run is given. */
   skills?: string[];
   prompt?: string | null;
@@ -166,15 +162,22 @@ export interface PhaseSummary {
   question?: PhaseQuestion | null;
   /** Whether a checks phase runs the reviewer after everything else has passed. */
   review: boolean;
-  /** The settings the editor offers: only what this Step type uses. */
-  editable?: PhaseField[];
+  /** The shell commands a checks or deliver phase runs itself. */
+  commands?: string[];
+  /** The checklist a checks phase scores the work against. */
+  checklist?: string | null;
+  /** Whether a checks phase runs the project's own checks. */
+  project_checks?: boolean;
+  /** Whether a checks phase judges the evidence for each acceptance criterion. */
+  judge_criteria?: boolean;
+  /** Where a delivery goes. Neither: its own commands deliver. */
+  pull_request?: boolean;
+  save_to_folder?: boolean;
   /** What is wrong with this phase, in plain words. */
   problems?: string[];
   /** Settings that differ from the Workflow's base (names as in the file); empty without a base. */
   changed: string[];
 }
-
-export type PhaseField = "name" | "skill" | "skills" | "prompt" | "goal" | "done_when" | "file" | "wait" | "return_to" | "retries" | "paths" | "approved" | "changes" | "question" | "review";
 
 /** A phase's question: what you are asked, and when (in plain words; absent means always). */
 export interface PhaseQuestion {
@@ -188,30 +191,6 @@ export interface PhasePath {
   when?: string | null;
 }
 
-/** One change to one phase, applied to the file's text by the engine. */
-export type PhaseChange =
-  | { field: "name"; value: string }
-  | { field: "skill"; value: string | null }
-  | { field: "skills"; value: string[] }
-  | { field: "prompt"; value: string | null }
-  | { field: "goal"; value: string | null }
-  | { field: "done_when"; value: string | null }
-  | { field: "file"; value: string | null }
-  | { field: "wait"; value: boolean }
-  | { field: "return_to"; value: string | null }
-  | { field: "retries"; value: number | null }
-  | { field: "paths"; value: PhasePath[] }
-  | { field: "approved"; value: string | null }
-  | { field: "changes"; value: string | null }
-  | { field: "question"; value: PhaseQuestion | null }
-  | { field: "review"; value: boolean };
-
-/** A change to which phases a Workflow has and in what order. */
-export type ShapeChange =
-  | { change: "add"; step: StepType; at: number | null }
-  | { change: "remove"; phase: number }
-  | { change: "move"; from: number; to: number };
-
 export interface WorkflowSummary {
   name: string;
   /** The Workflow a card takes when no label picks another. */
@@ -219,18 +198,8 @@ export interface WorkflowSummary {
   labels: string[];
   /** The Workflow this one is based on; `phases` is the combined result. */
   base: string | null;
-  /** Creates a Card by itself now and then; null when it does not. */
-  schedule?: ScheduleSummary | null;
   phases: PhaseSummary[];
   diagram: Diagram;
-}
-
-/** A Workflow's schedule: how often, and the next date a Card is made (unix seconds, UTC). */
-export interface ScheduleSummary {
-  every: "daily" | "weekly" | "monthly";
-  title: string;
-  paused: boolean;
-  next_due: number;
 }
 
 /** A Project's Workflows as a list of phases. `workflows` is empty when the file cannot be read; `problems` says why. */
@@ -250,25 +219,8 @@ export interface WorkflowTemplate {
   summary: string;
   phases: PhaseSummary[];
   diagram: Diagram;
-  /** The skills adding it writes into the Project. */
+  /** The skills it comes with. */
   skills: string[];
-}
-
-/** The file text with a Template added as a new Workflow. */
-export interface TemplateAdded {
-  text: string;
-  /** The name the new Workflow has in the file. */
-  workflow: string;
-  /** Labels the Template names that another Workflow already has; the new one does not take them. */
-  dropped_labels: string[];
-}
-
-/** What adding a Template's skills did. */
-export interface TemplateSkillsAdded {
-  /** The skills written into the Project. */
-  added: string[];
-  /** Skills the Project already had under the same name; they were kept as they are. */
-  clashes: string[];
 }
 
 /** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
@@ -344,17 +296,6 @@ export interface WorkflowInstructions {
   problems: string[];
 }
 
-/** What a phase's older `skill` comes to: a skill of the Project, one installed on this machine, or found nowhere (flagged). */
-export interface LegacySkill {
-  name: string;
-  /** What it is called in the Project once moved over; null when found nowhere. */
-  project_name: string | null;
-  state: "in_project" | "installed" | "not_found";
-  /** Where the installed one was found. */
-  source: string | null;
-  message: string;
-}
-
 /** A skill installed on this machine that can be copied into the Project. */
 export interface InstalledSkill {
   /** The folder name; what the copy is called in the Project. */
@@ -397,7 +338,7 @@ export interface ConfigCheck {
 /** factory.toml with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
 export interface ConfigValues {
   repo: { base_branch: string; merge_method: Record<string, MergeMethod> };
-  agent: { model: string | null; build_skill: string | null; api_key_switch: boolean; allowed_env: string[] };
+  agent: { model: string | null; api_key_switch: boolean; allowed_env: string[] };
   worktree: { setup: string[]; teardown: string[] };
   checks: ConfigCheck[];
   proof: { screenshot: unknown[]; performance: unknown | null; behaviour: unknown | null };
@@ -426,10 +367,53 @@ export interface ConfigFile {
   on_disk: boolean;
 }
 
-export interface ConfigDraft {
-  repo: string;
+/** How a Project works, read from its files: every sentence comes from a setting, so it holds whoever wrote the file. */
+export interface WayOfWorking {
+  outline: WorkflowOutline;
+  /** The Project has a workflow.toml or factory.toml of its own. */
+  set_up: boolean;
+  /** The branch work starts from; null for a folder without Git. */
+  base_branch: string | null;
+  /** Commands run once in each card's copy. */
+  prepare: string[];
+  /** What "done" means: the project's checks, in order. */
+  checks: ConfigCheck[];
+  /** What it does without asking, and where it stops by itself. */
+  alone: string[];
+  /** What agents and commands may use beyond the card's own folder. */
+  reach: string[];
+  /** Commands the phases themselves run, with what a person has approved. */
+  commands: PhaseCommands[];
+}
+
+/** One file a setup writes. `before` is what it holds now; null when it is new. */
+export interface SetupFile {
+  path: string;
   text: string;
+  before: string | null;
+}
+
+/** A setup being worked out, as you read it before accepting. Nothing is written until then. */
+export interface SetupView {
+  repo: string;
+  /** Accepting names it, so it is the draft that was shown. */
+  number: number;
+  state: "drafting" | "ready" | "failed";
+  /** What you wrote that this draft answers: how you work, then each change. */
+  words: string[];
+  /** What you wrote last, until a draft answers it. */
+  asked: string | null;
+  failure: string | null;
+  /** The agent's own account of the draft. Show it as that, never as what the files do. */
+  summary: string;
+  /** What to check in a project file the board drafted itself. */
   notes: string[];
+  cost_usd: number;
+  /** How the Project would work, read from the drafted files. Null when there is no draft yet. */
+  way: WayOfWorking | null;
+  files: SetupFile[];
+  /** Why it cannot be accepted as it is. */
+  problems: string[];
 }
 
 export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable";
@@ -453,6 +437,7 @@ export type TimelineKind =
   | { type: "tool_refused"; by: "orchestrator" | { worker: { card: number } }; tool: string }
   | { type: "run_started" }
   | { type: "run_progress" }
+  | { type: "done_checked" }
   | { type: "run_ended" }
   | { type: "run_cap_reached" }
   | { type: "version_kept" }
@@ -476,7 +461,6 @@ export type TimelineKind =
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
   | { type: "merged_locally" }
-  | { type: "delivery_skipped" }
   | { type: "saved_to_folder" }
   | { type: "save_held" }
   | { type: "merge_refused" }
@@ -804,8 +788,6 @@ export interface CardPage {
   /** The person's task the card waits on, with the phase's instructions. */
   task: PersonTask | null;
   approval_question: PersonTask | null;
-  /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
-  test_workflow: string | null;
   /** A project without Git: the kept versions of the Card's folder, newest first. */
   versions: FolderVersion[];
   /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
@@ -982,10 +964,19 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
     invoke("dispatch", { command: { type: "set_criterion", card, number, state, evidence } }),
-  pendingConfigs: async () =>
-    (await invoke<{ pending_configs?: ConfigDraft[] }>("board_state")).pending_configs ?? [],
-  proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),
-  approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
+  /** How the project works now, read from its files. */
+  wayOfWorking: (folder: string) => invoke<WayOfWorking>("way_of_working", { folder }),
+  /** The setup being worked out for this folder, or null. */
+  setupView: (folder: string) => invoke<SetupView | null>("setup_view", { folder }),
+  /** Ask Claude Code for a draft from your words, or for a change to the one shown. Runs in the background; `run-event`s say how it goes. */
+  draftSetup: (folder: string, words: string) => invoke<void>("draft_setup", { folder, words }),
+  /** Stop the agent that is drafting. */
+  stopSetup: () => invoke<boolean>("stop_setup"),
+  /** Draft from a ready-made way of working, with no agent. */
+  standardSetup: (repo: string, template: string) => invoke("dispatch", { command: { type: "standard_setup", repo, template } }),
+  /** Write the draft that was shown and approve the commands in it. Refused when the draft or a file it replaces changed since. */
+  acceptSetup: (repo: string, number: number) => invoke("dispatch", { command: { type: "accept_setup", repo, number } }),
+  discardSetup: () => invoke("dispatch", { command: { type: "discard_setup" } }),
   readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
   checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
   /** factory.toml text as form fields, saved or not. */
@@ -997,20 +988,10 @@ const tauriEngine = {
   readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
   /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
   workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
-  /** The same list for text being edited, saved or not. */
-  /** With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
+  /** The same list for text being edited, saved or not. With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
   workflowOutlineOf: (text: string, folder?: string | null) => invoke<WorkflowOutline>("workflow_outline_of", { text, folder: folder ?? null }),
-  /** The text with one phase setting changed; rejects with the reason it cannot be. */
-  editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
-    invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
-  /** The text with a phase added, removed or moved. A return phase left pointing nowhere shows as a problem on that phase; saving refuses it. */
-  editWorkflowShape: (text: string, workflow: string, change: ShapeChange) =>
-    invoke<string>("edit_workflow_shape", { text, edit: { workflow, change } }),
   /** The built-in Templates, each with its phases. */
   workflowTemplates: () => invoke<WorkflowTemplate[]>("workflow_templates"),
-  /** The text with a Template added as a new Workflow; what is there is kept, and no taken label is claimed. */
-  addWorkflowFromTemplate: (text: string, template: string) =>
-    invoke<TemplateAdded>("add_workflow_from_template", { text, template }),
   /** The commands the workflow file asks to run, with what is approved. */
   commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
@@ -1029,14 +1010,6 @@ const tauriEngine = {
   /** Add a shared Workflow to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
   importWorkflow: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
     invoke("dispatch", { command: { type: "import_workflow", repo, text, name, without_labels: withoutLabels } }),
-  /** Write a Template's skills into the Project; a skill already there is kept and reported in `clashes`. */
-  addTemplateSkills: async (repo: string, template: string): Promise<TemplateSkillsAdded> => {
-    const events = await invoke<{ type: string; added?: string[]; clashes?: string[] }[]>("dispatch", {
-      command: { type: "add_template_skills", repo, template },
-    });
-    const done = events.find((e) => e.type === "template_skills_added");
-    return { added: done?.added ?? [], clashes: done?.clashes ?? [] };
-  },
   /** The Project's skills, each with its problems and the phases using it. */
   skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
   /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */
@@ -1055,23 +1028,11 @@ const tauriEngine = {
   /** Copy an installed skill into the Project with its supporting files. Rejects, writing nothing, when the Project has one of that name or the skill holds a credential (never repeated). */
   copySkill: (repo: string, name: string, source: string | null) =>
     invoke("dispatch", { command: { type: "copy_skill", repo, name, source } }),
-  /** The workflow text with a phase's older `skill` replaced by `skills`. Writes nothing; the person saves the text. Rejects while the Project lacks the skill. */
-  moveSkillOverText: (folder: string, text: string, workflow: string, phase: number) =>
-    invoke<string>("move_skill_over_text", { folder, text, workflow, phase }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
-  /** Try a Workflow end to end with a test Card that delivers nothing. */
-  startTestCard: (repo: string, workflow: string) =>
-    invoke("dispatch", { command: { type: "start_test_card", repo, workflow } }),
-  /** Pause or resume a Workflow's schedule. Resuming does not make up the dates skipped. */
-  setSchedulePaused: (repo: string, workflow: string, paused: boolean) =>
-    invoke("dispatch", { command: { type: "set_schedule_paused", repo, workflow, paused } }),
-  /** Remove a test Card and what it created. */
-  removeTestCard: (card: number, repo: string) =>
-    invoke("dispatch", { command: { type: "remove_test_card", card, repo } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
@@ -1088,6 +1049,11 @@ const tauriEngine = {
   asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
+  /** "Do this": the idea goes on from the Inbox with no criteria to write first. */
+  orchestratorEnabled: (): Promise<boolean> => orchestrator.status().then((s) => s.enabled),
+  takeOn: (card: number) => invoke("dispatch", { command: { type: "take_on", card } }),
+  /** Replace a card's text (its issue body on GitHub, when it has one). */
+  setBody: (card: number, body: string) => invoke("dispatch", { command: { type: "set_body", card, body } }),
   captureIdea: (title: string) => invoke<EngineEvent[]>("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
   /** Connect any folder as the Project, Git or not. Without Git each card works in its own folder beside it (`<folder>-cards/card-<n>`). */
@@ -1251,6 +1217,19 @@ export interface NeedsYou {
 export function onRunEvent(cb: () => void): () => void {
   if (mock) return () => undefined;
   const pending = listen("run-event", () => cb());
+  return () => void pending.then((off) => off());
+}
+
+/** What the setup is doing: a line of progress, or a change worth reading `setupView` again for. */
+export type SetupNews = { type: "progress"; text: string } | { type: "changed" };
+
+/** Subscribe to the setup being drafted. Returns an unsubscribe. */
+export function onSetup(cb: (news: SetupNews) => void): () => void {
+  if (mock) return mock.onSetup(cb);
+  const pending = listen<{ type: string; text?: string }>("run-event", (e) => {
+    if (e.payload.type === "setup_progress") cb({ type: "progress", text: e.payload.text ?? "" });
+    else if (e.payload.type.startsWith("setup_")) cb({ type: "changed" });
+  });
   return () => void pending.then((off) => off());
 }
 

@@ -477,7 +477,7 @@ impl Engine {
             .iter()
             .filter_map(|c| {
                 let before = self.state.cards.iter().find(|b| b.id == c.id)?;
-                if before.phase.is_done() == c.phase.is_done() || next.test_cards.contains_key(&c.id)
+                if before.phase.is_done() == c.phase.is_done()
                 {
                     return None;
                 }

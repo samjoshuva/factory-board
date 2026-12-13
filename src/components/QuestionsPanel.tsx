@@ -10,7 +10,7 @@ import { openCard } from "@/lib/route";
 import type { Question } from "@/lib/engine";
 
 /** Who asked, in the words the card shows. */
-const askedBy = (q: Question) => (q.from === "phase" ? `${q.phase} asks you` : "The Orchestrator asks you");
+const askedBy = (q: Question) => (q.from === "phase" ? `${q.phase} asks you` : q.from === "check" ? "Needed to finish this" : "The Orchestrator asks you");
 
 /** The answer box for one question waiting for you. */
 function AnswerForm({ question }: { question: Question }) {
@@ -33,7 +33,7 @@ function AnswerForm({ question }: { question: Question }) {
       <label htmlFor={id} className="sr-only">
         Your answer
       </label>
-      <Textarea id={id} rows={2} placeholder={question.from === "phase" ? "Your answer. The next run gets it, and it decides where the card goes." : "Your answer. The Orchestrator wakes and carries on from it."} value={text} onChange={(e) => setText(e.target.value)} />
+      <Textarea id={id} rows={2} placeholder={question.from === "check" ? "Your answer. The agent carries on with it at once." : question.from === "phase" ? "Your answer. The next run gets it, and it decides where the card goes." : "Your answer. The Orchestrator wakes and carries on from it."} value={text} onChange={(e) => setText(e.target.value)} />
       <div>
         <Button type="submit" size="sm" disabled={busy || !text.trim()}>
           Send answer
@@ -68,8 +68,8 @@ export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Quest
           {others.map((q) => (
             <li key={q.id} className="rounded-md border bg-card p-3">
               <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-                {q.from === "worker" ? "Worker to Orchestrator" : q.from === "phase" ? `${q.phase} to you` : "Orchestrator to you"}
-                {q.answered_at ? `, answered ${agoOf(q.answered_at)}` : ", waiting"}
+                {q.from === "worker" ? "Worker to Orchestrator" : q.from === "check" ? "The check to you" : q.from === "phase" ? `${q.phase} to you` : "Orchestrator to you"}
+                {q.answered_at ? `, answered ${agoOf(q.answered_at)}` : q.withdrawn ? ", replaced by a newer question" : ", waiting"}
               </p>
               <Markdown text={q.text} className="mt-1" />
               {q.answer && <Markdown text={`**Answer:** ${q.answer}`} className="mt-1 text-muted-foreground" />}

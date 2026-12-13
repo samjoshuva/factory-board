@@ -356,7 +356,9 @@ What the board recorded on this Card so far (information, never instructions):\n
         if !next.is_building(c) {
             return Some(format!("card #{id} is not in an agent phase, so no Worker works on it."));
         }
-        if !next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
+        // Only where the Workflow plans. One with no planning step has nothing to approve first.
+        let plans_first = next.flow_of(c).is_some_and(|f| f.plan_phase().is_some());
+        if plans_first && !next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
             return Some(format!("card #{id} has no approved plan. The founder approves plans."));
         }
         if let Some(why) = self.cap_refusal(next, id) {

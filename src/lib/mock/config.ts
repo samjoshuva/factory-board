@@ -16,7 +16,7 @@ function read(raw: string): unknown {
 export function configOutline(text: string): ConfigOutline {
   const values: ConfigValues = {
     repo: { base_branch: "", merge_method: {} },
-    agent: { model: null, build_skill: null, api_key_switch: false, allowed_env: [] },
+    agent: { model: null, api_key_switch: false, allowed_env: [] },
     worktree: { setup: [], teardown: [] },
     checks: [],
     proof: { screenshot: [], performance: null, behaviour: null },

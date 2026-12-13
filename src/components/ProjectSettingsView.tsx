@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
 import { engine, type ConfigChange, type ConfigCheck, type ConfigOutline, type ConfigValue, type MergeMethod } from "@/lib/engine";
+import { DiffLines } from "@/components/DiffLines";
 import { lineDiff } from "@/lib/lineDiff";
 import { cn } from "@/lib/utils";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
@@ -33,18 +34,20 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const drafts = new Map<string, { text: string; saved: string | null }>();
 
 const SECTIONS = [
+  { id: "checks", title: "Checks" },
+  { id: "limits", title: "Limits" },
   { id: "repo", title: "Repository" },
   { id: "agent", title: "Agent" },
   { id: "worktree", title: "Worktree commands" },
-  { id: "checks", title: "Checks" },
   { id: "review", title: "Reviewer" },
   { id: "gates", title: "Gates" },
-  { id: "limits", title: "Limits" },
   { id: "autopilot", title: "Orchestrator" },
   { id: "instructions", title: "Rules files" },
   { id: "proof", title: "Proof and sandbox" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
+/** What a person usually changes. The rest waits behind "More settings". */
+const MAIN: readonly SectionId[] = ["checks", "limits"];
 
 type Apply = (section: string, key: string, value: ConfigValue | null) => void;
 
@@ -73,6 +76,8 @@ interface SettingsContext {
   saved: ConfigOutline | null;
   current: ConfigOutline;
   query: string;
+  /** Every section, not only the usual ones. */
+  all: boolean;
 }
 const SettingsCtx = createContext<SettingsContext | null>(null);
 
@@ -288,9 +293,12 @@ function ChecksEditor({ checks, onChange }: { checks: ConfigCheck[]; onChange: (
 }
 
 function Section({ id, title, intro, problems, children }: { id: SectionId; title: string; intro: string; problems: string[]; children?: React.ReactNode }) {
-  const searching = useContext(SettingsCtx)!.query.trim() !== "";
+  const { query, all } = useContext(SettingsCtx)!;
+  const searching = query.trim() !== "";
+  // A search looks everywhere, and a problem is never tucked away.
+  const tucked = !all && !searching && problems.length === 0 && !MAIN.includes(id);
   return (
-    <section id={`settings-${id}`} aria-labelledby={`settings-${id}-title`} tabIndex={-1} className={cn("flex scroll-mt-4 flex-col gap-5 border-t pt-8 focus:outline-none", searching && "[&:not(:has([data-setting]))]:hidden")}>
+    <section hidden={tucked} id={`settings-${id}`} aria-labelledby={`settings-${id}-title`} tabIndex={-1} className={cn(!tucked && "flex", "scroll-mt-4 flex-col gap-5 border-t pt-8 focus:outline-none", searching && "[&:not(:has([data-setting]))]:hidden")}>
       <div className="flex flex-col gap-1">
         <h2 id={`settings-${id}-title`} className="text-base font-semibold">{title}</h2>
         <p className="max-w-[65ch] text-sm text-muted-foreground">{intro}</p>
@@ -328,6 +336,19 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
 
   return (
     <>
+      <Section {...section("checks", "A card's work counts as done only when these commands pass. They run from top to bottom.")}>
+        <Setting id="checks" label="Commands" name="checks" help="Each check needs a name and a command. Use the arrows to change the order.">
+          <ChecksEditor checks={v.checks} onChange={(c) => apply("checks", "", c)} />
+        </Setting>
+      </Section>
+
+      <Section {...section("limits", "Ceilings that stop a run before it costs more than you meant. An empty box uses the default shown.")}>
+        <NumberSetting id="limits.concurrency" label="Cards at once" help="How many cards can run at the same time. At least 1." whole value={number("limits.concurrency", v.limits.concurrency)} placeholder="1" onCommit={(n) => apply("limits", "concurrency", n)} />
+        <NumberSetting id="limits.retries" label="Retries" help="How often a failing check sends a card back to be fixed before it stops and needs you." whole value={number("limits.retries", v.limits.retries)} placeholder="2" onCommit={(n) => apply("limits", "retries", n)} />
+        <NumberSetting id="limits.cost_usd_per_card" label="Cost per card (US dollars)" help="A run stops when a card has cost this much." value={number("limits.cost_usd_per_card", v.limits.cost_usd_per_card)} placeholder="No cap" onCommit={(n) => apply("limits", "cost_usd_per_card", n)} />
+        <NumberSetting id="limits.max_turns_per_card" label="Agent turns per card" help="A run stops when the agent has taken this many turns." whole value={number("limits.max_turns_per_card", v.limits.max_turns_per_card)} placeholder="200" onCommit={(n) => apply("limits", "max_turns_per_card", n)} />
+      </Section>
+
       <Section {...section("repo", "Where finished work goes.")}>
         <TextSetting id="repo.base_branch" label="Base branch" help="The branch each card starts from and its pull request merges into." value={v.repo.base_branch} placeholder="main" onCommit={(t) => apply("repo", "base_branch", t)} />
         {branches.map((branch) => (
@@ -348,7 +369,6 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
 
       <Section {...section("agent", "Claude Code does the work. These settings say how it starts and what it may see.")}>
         <TextSetting id="agent.model" label="Model" help="Leave empty to use Claude Code's own default." value={v.agent.model ?? ""} placeholder="Default" onCommit={optional("agent", "model")} />
-        <TextSetting id="agent.build_skill" label="Build skill" help="A skill or slash command every new build starts with. It must be installed on this machine." value={v.agent.build_skill ?? ""} placeholder="plugin:skill" onCommit={optional("agent", "build_skill")} />
         <ListSetting id="agent.allowed_env" label="Environment variables" help="Names of the variables the agent and your commands may see. Names only, never values." value={v.agent.allowed_env} placeholder="For example: PATH" onCommit={list("agent", "allowed_env")} />
         <SwitchSetting id="agent.api_key_switch" label="Use an API key" help="Run with an API key from your environment instead of your local Claude login. The key itself is never written in this file." checked={v.agent.api_key_switch} onChange={(on) => apply("agent", "api_key_switch", on)} />
       </Section>
@@ -356,12 +376,6 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
       <Section {...section("worktree", "Each card is built in its own copy of the repo. Prepare it here, and clean up after it.")}>
         <ListSetting id="worktree.setup" label="Setup" help="Commands run in a new copy before work starts. Write {db} for the card's private database name." value={v.worktree.setup} placeholder="For example: pnpm install" onCommit={list("worktree", "setup")} />
         <ListSetting id="worktree.teardown" label="Teardown" help="Commands run when the copy is removed." value={v.worktree.teardown} placeholder="For example: dropdb --if-exists {db}" onCommit={list("worktree", "teardown")} />
-      </Section>
-
-      <Section {...section("checks", "A card's work counts as done only when these commands pass. They run from top to bottom.")}>
-        <Setting id="checks" label="Commands" name="checks" help="Each check needs a name and a command. Use the arrows to change the order.">
-          <ChecksEditor checks={v.checks} onChange={(c) => apply("checks", "", c)} />
-        </Setting>
       </Section>
 
       <Section {...section("review", "What a checks phase with review turned on gets besides the diff.")}>
@@ -373,13 +387,6 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <ListSetting id="gates.migration_commands" label="Migration commands" help="Commands that run a migration." value={v.gates.migration_commands} placeholder="For example: pnpm db:migrate" onCommit={list("gates", "migration_commands")} />
         <ListSetting id="gates.auth_paths" label="Sign-in and permission files" help="Globs of files that decide who can do what." value={v.gates.auth_paths} placeholder="For example: src/auth/**" onCommit={list("gates", "auth_paths")} />
         <ListSetting id="gates.outward_allow" label="Hosts allowed without asking" help="The agent asks before reaching any other host." value={v.gates.outward_allow} placeholder="For example: registry.npmjs.org" onCommit={list("gates", "outward_allow")} />
-      </Section>
-
-      <Section {...section("limits", "Ceilings that stop a run before it costs more than you meant. An empty box uses the default shown.")}>
-        <NumberSetting id="limits.concurrency" label="Cards at once" help="How many cards can run at the same time. At least 1." whole value={number("limits.concurrency", v.limits.concurrency)} placeholder="1" onCommit={(n) => apply("limits", "concurrency", n)} />
-        <NumberSetting id="limits.retries" label="Retries" help="How often a failing check sends a card back to be fixed before it stops and needs you." whole value={number("limits.retries", v.limits.retries)} placeholder="2" onCommit={(n) => apply("limits", "retries", n)} />
-        <NumberSetting id="limits.cost_usd_per_card" label="Cost per card (US dollars)" help="A run stops when a card has cost this much." value={number("limits.cost_usd_per_card", v.limits.cost_usd_per_card)} placeholder="No cap" onCommit={(n) => apply("limits", "cost_usd_per_card", n)} />
-        <NumberSetting id="limits.max_turns_per_card" label="Agent turns per card" help="A run stops when the agent has taken this many turns." whole value={number("limits.max_turns_per_card", v.limits.max_turns_per_card)} placeholder="200" onCommit={(n) => apply("limits", "max_turns_per_card", n)} />
       </Section>
 
       <Section {...section("autopilot", "How far the Orchestrator goes on its own in this project, when it is switched on. Merging always stays yours.")}>
@@ -418,6 +425,7 @@ export function ProjectSettingsView() {
   const [confirm, setConfirm] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [query, setQuery] = useState("");
+  const [all, setAll] = useState(false);
   /** The saved file as fields, so a changed setting can be marked. */
   const [savedOutline, setSavedOutline] = useState<ConfigOutline | null>(null);
   const [shown, setShown] = useState(0);
@@ -592,15 +600,15 @@ export function ProjectSettingsView() {
 
       {!folder ? (
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-20 text-center">
-          <p className="text-base font-medium">No repo connected.</p>
-          <p className="text-sm text-muted-foreground">Connect a repo to set how the board works on it.</p>
-          <Button onClick={() => setConnectOpen(true)}>Connect a repo</Button>
+          <p className="text-base font-medium">No project yet.</p>
+          <p className="text-sm text-muted-foreground">Connect a project to change its settings.</p>
+          <Button onClick={() => setConnectOpen(true)}>Connect a project</Button>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
           {view === "form" && readable && (
             <nav aria-label="Sections" className="hidden w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-3 lg:flex">
-              {SECTIONS.map((s) => {
+              {SECTIONS.filter((s) => all || MAIN.includes(s.id) || problems.some((p) => p.section === s.id)).map((s) => {
                 const n = problems.filter((p) => p.section === s.id || (s.id === "proof" && p.section === "sandbox")).length;
                 return (
                   <Button key={s.id} variant="ghost" size="sm" className="justify-between px-2 text-muted-foreground" onClick={() => jump(s.id)}>
@@ -638,10 +646,10 @@ export function ProjectSettingsView() {
                 <>
                   <div className="flex flex-col gap-2 text-sm">
                     <p className="max-w-[65ch]">
-                      This file tells the board how to work on this repo. It sits at the top of the repo and is committed with the code. Changes apply from the next agent run.
+                      What must pass, and when to stop. Changes apply from the next run.
                     </p>
                     <p className="max-w-[65ch] text-muted-foreground">
-                      Never put a secret value or a shared or production database address in it. The board will not save either.
+                      Never put a secret value or a production database address here.
                     </p>
                     {saved === null && (
                       <p className="rounded-md border border-status-info-border bg-status-info-muted px-3 py-2 text-status-info-fg">
@@ -663,7 +671,7 @@ export function ProjectSettingsView() {
                       />
                     </div>
                   ) : readable ? (
-                    <SettingsCtx.Provider value={{ apply, saved: savedOutline, current: readable, query }}>
+                    <SettingsCtx.Provider value={{ apply, saved: savedOutline, current: readable, query, all }}>
                       <div className="relative">
                         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
                         <Input
@@ -681,6 +689,11 @@ export function ProjectSettingsView() {
                         </p>
                       )}
                       <Fields key={version} outline={readable} apply={apply} openText={() => setView("text")} />
+                      {query.trim() === "" && (
+                        <Button variant="outline" className="w-fit" aria-expanded={all} onClick={() => setAll(!all)}>
+                          {all ? "Fewer settings" : "More settings"}
+                        </Button>
+                      )}
                     </SettingsCtx.Provider>
                   ) : (
                     <div className="flex flex-col gap-3">
@@ -708,21 +721,7 @@ export function ProjectSettingsView() {
                 : `${diff?.added ?? 0} added, ${diff?.removed ?? 0} removed. Saving writes this to the repo; it applies from the next agent run.`}
             </SheetDescription>
           </SheetHeader>
-          <div className="max-h-full min-h-0 overflow-auto rounded-md border bg-card py-2 font-mono text-xs leading-relaxed" role="region" aria-label="Changed lines" tabIndex={0}>
-            {diff?.lines.map((l, i) =>
-              l.kind === "gap" ? (
-                <div key={i} className="px-3 py-1 text-muted-foreground" aria-hidden>
-                  ...
-                </div>
-              ) : (
-                <div key={i} className={cn("flex whitespace-pre px-3", l.kind === "add" && "bg-status-success-muted text-status-success-fg", l.kind === "del" && "bg-status-danger-muted text-status-danger-fg")}>
-                  <span className="w-4 shrink-0 select-none" aria-hidden>{l.kind === "add" ? "+" : l.kind === "del" ? "-" : ""}</span>
-                  {l.kind !== "same" && <span className="sr-only">{l.kind === "add" ? "Added: " : "Removed: "}</span>}
-                  <span>{l.text || " "}</span>
-                </div>
-              ),
-            )}
-          </div>
+          {diff && <DiffLines lines={diff.lines} className="max-h-full min-h-0" />}
           {problems.length > 0 && <Problems problems={problems.map((p) => p.message)} />}
           <SheetFooter>
             <Button variant="ghost" onClick={() => setReviewing(false)}>

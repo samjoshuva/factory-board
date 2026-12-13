@@ -3,7 +3,13 @@
 
 use crate::config::{self, line_problems};
 use crate::ports::RepoFiles;
-use crate::{ConfigDraft, EngineError};
+use crate::EngineError;
+
+/// A drafted project file, and what its reader should know about it.
+pub struct Draft {
+    pub text: String,
+    pub notes: Vec<String>,
+}
 
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -21,17 +27,14 @@ fn slug(command: &str) -> String {
     s.split('-').filter(|p| !p.is_empty()).take(4).collect::<Vec<_>>().join("-")
 }
 
-pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineError> {
+pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, EngineError> {
     if files.exists(repo, config::CONFIG_FILE)? {
         return Err(EngineError::Invalid(format!(
             "{} already exists in this repo. Edit it directly; the connect wizard only drafts a new one.",
             config::CONFIG_FILE
         )));
     }
-    let mut notes = vec![
-        "The base branch is assumed to be main with squash merges. Change it if the repo differs."
-            .to_string(),
-    ];
+    let mut notes = vec![format!("Work starts from {branch} and is merged into it with a squash merge. Change it if the repo differs.")];
     let mut setup: Vec<String> = Vec::new();
     let mut checks: Vec<(String, String)> = Vec::new();
     // Root scripts that became checks, and whether each is a plain `turbo run`.
@@ -156,7 +159,7 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
 
     let mut t = String::new();
     t.push_str("# Factory project file. Never put secret values or production database addresses here.\n\n");
-    t.push_str("[repo]\nbase_branch = \"main\"\n\n[repo.merge_method]\nmain = \"squash\"\n\n");
+    t.push_str(&format!("[repo]\nbase_branch = {0}\n\n[repo.merge_method]\n{0} = \"squash\"\n\n", quote(branch)));
     t.push_str("[agent]\nagent = \"claude\"\napi_key_switch = false\nallowed_env = [\"PATH\", \"HOME\"]\n\n");
     t.push_str(&format!("[worktree]\nsetup = {}\nteardown = []\n\n", list(&setup)));
     for (name, command) in &checks {
@@ -189,7 +192,7 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     t.push_str(&format!("[instructions]\nfiles = {}\n", list(&rules)));
 
     config::parse(&t).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
-    Ok(ConfigDraft { repo: repo.to_string(), text: t, notes })
+    Ok(Draft { text: t, notes })
 }
 
 /// The root script that already runs a CI command: the script itself under any package

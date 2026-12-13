@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "r
 import { ArrowRight, Hand, MapPin } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
-import { STEP_LABEL } from "@/components/WorkflowPhases";
+import { STEP_LABEL } from "@/lib/steps";
 import { engine, type Diagram, type DiagramPath, type WorkflowOutline } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { cn } from "@/lib/utils";
@@ -266,44 +266,5 @@ export function WorkflowDiagram({ diagram, route = [], label }: { diagram: Diagr
         )}
       </figcaption>
     </figure>
-  );
-}
-
-/** The diagrams of a workflow file's Workflows, for the text the Workflows page holds. */
-export function WorkflowDiagramView({ text }: { text: string }) {
-  const [outline, setOutline] = useState<WorkflowOutline | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
-
-  useEffect(() => {
-    let stale = false;
-    engine.workflowOutlineOf(text).then(
-      (o) => !stale && setOutline(o),
-      (e) => !stale && setError(message(e)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [text]);
-
-  if (error) return <p role="alert" className="text-sm text-status-danger-fg">{error}</p>;
-  if (!outline) return <Skeleton role="status" aria-label="Loading the diagram" className="h-72 w-full" />;
-  const shown = outline.workflows.find((w) => w.name === picked) ?? outline.workflows.find((w) => w.is_default) ?? outline.workflows[0];
-  return (
-    <div className="flex flex-col gap-4">
-      {outline.problems.map((p) => (
-        <p key={p} className="whitespace-pre-line text-sm text-status-danger-fg">{p}</p>
-      ))}
-      {outline.workflows.length > 1 && (
-        <SegmentedControl
-          className="w-fit"
-          label="Workflow"
-          value={shown?.name ?? ""}
-          onChange={setPicked}
-          options={outline.workflows.map((w) => ({ value: w.name, label: w.is_default ? `${w.name} (default)` : w.name }))}
-        />
-      )}
-      {shown && <WorkflowDiagram diagram={shown.diagram} label={`State diagram of the ${shown.name} workflow`} />}
-    </div>
   );
 }

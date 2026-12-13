@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useActions } from "@/lib/actions";
-import type { CardPage } from "@/lib/engine";
+import { LOCAL_ID_BASE, type CardPage } from "@/lib/engine";
 import { useCardPage } from "@/lib/useCardPage";
 
 /**
@@ -78,7 +78,9 @@ export function PromoteForm({
           ? `Taken from the issue's Acceptance criteria list (${fromIssue.length}). Edit them if you like; the issue is updated to match.`
           : loading
             ? "Checking the issue for an Acceptance criteria list."
-            : "The issue has no Acceptance criteria list yet, so write them here."}
+            : cardId >= LOCAL_ID_BASE
+              ? "What must be true when it is done."
+              : "The issue has no Acceptance criteria list yet, so write them here."}
       </p>
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={lines.length === 0 || busy}>

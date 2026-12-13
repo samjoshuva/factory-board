@@ -1,9 +1,8 @@
-//! Moving over: skills installed on this machine are copied into the Project when the person
-//! accepts, never over a skill of the same name, and a phase naming an old-style `skill` that is
-//! nowhere is flagged. The machine's skills come from the `InstalledSkills` adapter (a fake here).
+//! Skills installed on this machine are copied into the Project when the person accepts, never
+//! over a skill of the same name. The machine's skills come from the `InstalledSkills` adapter (a fake here).
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{Command, Engine, Event, LegacySkillState};
+use factory_board_engine::{Command, Engine, Event};
 
 const REPO: &str = "/repo";
 const HOME: &str = "~/.claude/skills";
@@ -81,73 +80,4 @@ fn a_skill_holding_a_credential_is_refused_without_repeating_it_and_nothing_is_w
     let err = copy(&mut engine, "leaky2", None).unwrap_err();
     assert!(err.contains("credential") && !err.contains(key), "{err}");
     assert!(f.repo.list_all().iter().all(|p| !p.starts_with(".claude/skills/leaky2")));
-}
-
-const LEGACY: &str = r#"# My workflow, comments stay.
-version = 1
-default = "software"
-
-[workflows.software]
-
-[[workflows.software.phases]]
-name = "Drafting"
-step = "agent"
-skill = "review"
-prompt = "Write the article."
-
-[[workflows.software.phases]]
-name = "Review"
-step = "approval"
-"#;
-
-fn phase(e: &Engine, text: &str) -> factory_board_engine::PhaseSummary {
-    e.workflow_outline_in(REPO, text).workflows[0].phases[0].clone()
-}
-
-#[test]
-fn an_old_style_skill_that_cannot_be_found_is_flagged_on_its_phase() {
-    let (_f, engine) = engine();
-    let p = phase(&engine, LEGACY);
-    let l = p.legacy_skill.expect("flagged");
-    assert_eq!(l.state, LegacySkillState::NotFound);
-    assert!(l.message.contains("\"review\""), "{}", l.message);
-}
-
-#[test]
-fn an_old_style_skill_is_found_installed_or_in_the_project() {
-    let (f, engine) = engine();
-    f.installed.put(HOME, "review", &[("SKILL.md", REVIEW)]);
-    let l = phase(&engine, LEGACY).legacy_skill.unwrap();
-    assert_eq!((l.state, l.source.as_deref()), (LegacySkillState::Installed, Some(HOME)));
-    f.repo.put(".claude/skills/review/SKILL.md", REVIEW);
-    assert_eq!(phase(&engine, LEGACY).legacy_skill.unwrap().state, LegacySkillState::InProject);
-    // A phase with no old-style skill has nothing to flag.
-    assert!(engine.workflow_outline_in(REPO, LEGACY).workflows[0].phases[1].legacy_skill.is_none());
-}
-
-#[test]
-fn moving_a_phase_over_swaps_skill_for_skills_and_keeps_everything_written() {
-    let (f, mut engine) = engine();
-    f.installed.put(HOME, "review", &[("SKILL.md", REVIEW)]);
-    let err = engine.move_skill_over_text(REPO, LEGACY, "software", 0).unwrap_err();
-    assert!(err.contains("copy"), "{err}");
-    copy(&mut engine, "review", None).unwrap();
-    let out = engine.move_skill_over_text(REPO, LEGACY, "software", 0).unwrap();
-    assert!(out.contains("skills = [\"review\"]"), "{out}");
-    assert!(!out.contains("skill = \"review\""), "{out}");
-    assert!(out.contains("# My workflow, comments stay."));
-    let p = phase(&engine, &out);
-    assert_eq!((p.skills, p.skill, p.goal.as_deref()), (vec!["review".to_string()], None, Some("Write the article.")));
-    assert!(p.legacy_skill.is_none() && p.problems.is_empty(), "{:?}", p.problems);
-}
-
-#[test]
-fn reading_and_listing_never_rewrite_the_workflow_file() {
-    let (f, engine) = engine();
-    f.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
-    f.repo.put("workflow.toml", LEGACY);
-    f.installed.put(HOME, "review", &[("SKILL.md", REVIEW)]);
-    let _ = engine.workflow_outline(REPO);
-    let _ = engine.installed_skills(REPO);
-    assert_eq!(f.repo.get("workflow.toml").as_deref(), Some(LEGACY));
 }

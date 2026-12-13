@@ -9,8 +9,12 @@ One piece of work on the board, from a Source or captured on the board. Where a 
 _Avoid_: Task, item
 
 **Idea**:
-A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted.
+A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, or when the founder says Start.
 _Avoid_: Inbox item
+
+**Done check**:
+The proof of work nothing else proves. When an agent finishes a phase that says when it is done, in a Workflow with no checks phase, a fresh read-only agent looks at the work. Done moves the Card on; not done sends the same session back with what is missing, up to the retry limit; something only the founder can supply is asked as a question, and the answer starts the work again. It approves nothing.
+_Avoid_: validation, QA step
 
 **Ticket**:
 A card with numbered acceptance criteria, small enough for one agent run.
@@ -44,8 +48,12 @@ _Avoid_: Gate, prompt
 A folder the board works in, with its Workflows. It may or may not be a Git repository.
 _Avoid_: Workspace, repo (when Git is not meant)
 
+**Setup**:
+How a Project comes to work the way its person does: they say it in their own words, an agent drafts the Workflow, project file and skills, and nothing is written until they accept. The app calls the result "How you work". Saying what to change later is the same Setup.
+_Avoid_: Onboarding, configuration, wizard
+
 **Template**:
-A ready-made Workflow someone starts from and changes.
+A ready-made way of working someone starts from and changes.
 Shipped: Software, and SEO article (a brief to a saved article).
 _Avoid_: Preset, boilerplate
 
@@ -54,7 +62,7 @@ One of the kinds of work a Workflow's phases are built from: agent run, checks a
 _Avoid_: Node, action
 
 **Skill**:
-A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission. A skill installed on the machine can be copied into the Project (moving over); the copy never replaces a Project skill of the same name and is not kept in step with the original.
+A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission. A skill installed on the machine can be copied into the Project; the copy never replaces a Project skill of the same name and is not kept in step with the original.
 _Avoid_: Prompt, plugin, slash command
 
 **Bundle**:
@@ -67,10 +75,6 @@ _Avoid_: Integration, tracker
 **Deliver**:
 Work leaving the board after a person approves it: a merged pull request, files saved to a folder, a sent report, a published page. Never done by an agent.
 _Avoid_: Ship (a delivered Card ends in Done), deploy
-
-**Schedule**:
-A Workflow's rule for creating a Card by itself on a date, such as a weekly article. A date missed while the app was closed creates one Card, not one for each. The Card goes through the same approvals as any other.
-_Avoid_: Cron, recurring task
 
 **Later**:
 The status of a Card its owner has decided not to work on yet. Nothing starts it, and what it blocks waits.

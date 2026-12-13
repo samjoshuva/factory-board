@@ -55,7 +55,7 @@ export function useOrchestrator() {
     (enabled: boolean) => {
       const repo = enabled ? readRepoFolder() : (status?.repo ?? readRepoFolder());
       if (!repo) {
-        toast.error("Connect a repo first", { description: "The Orchestrator reads the repo's checkout." });
+        toast.error("Connect a project first", { description: "The Orchestrator reads the project's folder." });
         setConnectOpen(true);
         return;
       }

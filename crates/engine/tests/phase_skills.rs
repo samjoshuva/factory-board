@@ -123,28 +123,3 @@ fn deleting_a_skill_says_which_phases_use_it() {
     let err = engine.dispatch(Command::DeleteSkill { repo: REPO.into(), name: "review".into(), even_if_used: false }).unwrap_err();
     assert!(err.to_string().contains("software / Building"), "{err}");
 }
-
-#[test]
-fn the_old_single_skill_setting_still_starts_the_run_as_before() {
-    let old = DEFAULT_WORKFLOW.replacen("name = \"Building\"\n", "name = \"Building\"\nskill = \"team:build\"\n", 1);
-    let (fakes, mut engine) = board(&old);
-    plan(&mut engine, &fakes);
-    build(&mut engine, &fakes).unwrap();
-    assert!(prompts(&fakes).pop().unwrap().starts_with("/team:build "));
-}
-
-#[test]
-fn the_editor_can_set_the_skills_of_a_phase() {
-    use factory_board_engine::{PhaseChange, PhaseEdit};
-    let (_f, engine) = board(DEFAULT_WORKFLOW);
-    let text = engine
-        .edit_workflow_text(DEFAULT_WORKFLOW, &PhaseEdit { workflow: "software".into(), phase: 1, change: PhaseChange::Skills(vec!["review".into(), "write".into()]) })
-        .unwrap();
-    assert!(text.contains("skills = [\"review\", \"write\"]"), "{text}");
-    let o = engine.workflow_outline_of(&text);
-    assert_eq!(o.workflows[0].phases[1].skills, vec!["review", "write"]);
-    let cleared = engine
-        .edit_workflow_text(&text, &PhaseEdit { workflow: "software".into(), phase: 1, change: PhaseChange::Skills(vec![]) })
-        .unwrap();
-    assert!(!cleared.contains("skills = "), "{cleared}");
-}

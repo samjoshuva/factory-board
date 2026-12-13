@@ -1,5 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { PromoteForm } from "@/components/PromoteForm";
+import { StartButton } from "@/components/StartButton";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, FolderDown, GitMerge, GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,8 +32,8 @@ const DECIDES: BandKey[] = ["needs_you", "failed", "in_review"];
 const ACTIONS_WIDTH: Record<BandKey, string> = {
   needs_you: "w-full lg:w-[22.5rem]",
   failed: "md:w-[10rem]",
-  inbox_ideas: "md:w-[10rem]",
-  ready: "md:w-[4.5rem]",
+  inbox_ideas: "md:w-[14rem]",
+  ready: "md:w-[11rem]",
   in_review: "md:w-[17rem]",
   running: "md:w-[4.5rem]",
 };
@@ -245,7 +246,7 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
   const actions = useActions();
   const stage = useBoard().stage(card);
   const decides = DECIDES.includes(band);
-  const { page } = useCardPage(decides ? card.id : null);
+  const { page } = useCardPage(decides || band === "ready" || band === "inbox_ideas" ? card.id : null);
   const [denying, setDenying] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const focused = focusedId === card.id;
@@ -294,9 +295,10 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
           {decides && !page && <Skeleton className="h-8 w-36" />}
           {page && decides && <Decisions card={card} page={page} onDeny={() => setDenying(true)} />}
           {band === "running" && stage === "building" && <StopRunButton cardId={card.id} />}
+          {page && (inboxIdea || band === "ready") && <StartButton page={page} variant="outline" />}
           {inboxIdea && (
-            <Button size="sm" variant="outline" data-key="promote" aria-label={`Promote to ticket, ${cardRef(card.id)}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
-              Promote to ticket
+            <Button size="sm" variant="ghost" data-key="promote" aria-label={`Promote to ticket, ${cardRef(card.id)}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
+              Add criteria
             </Button>
           )}
           {ready && (

@@ -502,10 +502,7 @@ fn the_orchestrator_does_not_open_the_pull_request_while_a_criterion_is_unproved
 
 #[test]
 fn the_shipped_workflow_and_its_template_judge_criteria_and_review() {
-    let engine = Engine::new(Fakes::new().ports(100)).unwrap();
-    let software = engine.workflow_templates().into_iter().find(|t| t.id == "software").expect("software template");
-    let added = engine.add_workflow_from_template("", &software.id).unwrap();
-    for text in [added.text.as_str(), DEFAULT_WORKFLOW] {
+    for text in [include_str!("../src/software.toml"), DEFAULT_WORKFLOW] {
         assert!(text.contains("judge_criteria = true\nreview = true"), "Proving turns the judge and the reviewer on");
     }
 }
@@ -515,7 +512,7 @@ fn a_card_pinned_to_an_older_version_keeps_judging_after_the_file_drops_it() {
     let fakes = Fakes::new();
     let mut engine = built(&fakes, "");
     // The file is edited so its Proving phase no longer judges; the card keeps the version it started with.
-    let shipped = Engine::new(Fakes::new().ports(100)).unwrap().add_workflow_from_template("", "software").unwrap().text;
+    let shipped = include_str!("../src/software.toml");
     let without = shipped.replace("judge_criteria = true\n", "");
     let previous = fakes.repo.get("workflow.toml");
     engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: without, previous }).unwrap();

@@ -142,7 +142,7 @@ function LocalMergePanel({ page }: { page: CardPage }) {
           </ul>
         </div>
       )}
-      <div>
+      <div className="flex flex-wrap items-start gap-2">
         {gated ? (
           <Button
             size="sm"
@@ -161,9 +161,39 @@ function LocalMergePanel({ page }: { page: CardPage }) {
             Merge
           </Button>
         )}
+        <AskForChanges cardId={page.card.id} />
       </div>
       <LocalMergeConfirm open={open} onOpenChange={setOpen} page={page} />
     </section>
+  );
+}
+
+/** Send the work back with a note; the agent starts on it at once. */
+function AskForChanges({ cardId }: { cardId: number }) {
+  const actions = useActions();
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        Ask for changes
+      </Button>
+    );
+  }
+  return (
+    <div className="w-full">
+      <NoteDecision
+        id={`changes-${cardId}`}
+        label="What should change?"
+        placeholder="For example: make it shorter and friendlier"
+        confirm="Send back"
+        onSubmit={async (note) => {
+          const ok = await actions.requestChanges(cardId, note);
+          if (ok) setOpen(false);
+          return ok;
+        }}
+        onCancel={() => setOpen(false)}
+      />
+    </div>
   );
 }
 
@@ -195,7 +225,7 @@ function SaveDeliveryPanel({ page }: { page: CardPage }) {
           </ul>
         </div>
       )}
-      <div>
+      <div className="flex flex-wrap items-start gap-2">
         {gated ? (
           <Button
             size="sm"
@@ -214,6 +244,7 @@ function SaveDeliveryPanel({ page }: { page: CardPage }) {
             Save to folder
           </Button>
         )}
+        <AskForChanges cardId={page.card.id} />
       </div>
       <SaveToFolderConfirm open={open} onOpenChange={setOpen} page={page} />
     </section>

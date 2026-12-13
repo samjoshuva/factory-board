@@ -2,7 +2,7 @@
 //! the run and the Orchestrator, and done-when never stands in for a Check.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{Engine, PhaseChange, PhaseEdit, PhaseField};
+use factory_board_engine::Engine;
 
 const FILE: &str = r#"version = 1
 default = "software"
@@ -33,10 +33,6 @@ fn phase_of(e: &Engine, text: &str, i: usize) -> factory_board_engine::PhaseSumm
     e.workflow_outline_of(text).workflows[0].phases[i].clone()
 }
 
-fn edit(e: &Engine, text: &str, phase: usize, change: PhaseChange) -> Result<String, String> {
-    e.edit_workflow_text(text, &PhaseEdit { workflow: "software".into(), phase, change })
-}
-
 #[test]
 fn a_phase_reads_its_goal_and_done_when_and_an_old_prompt_shows_as_the_goal() {
     let e = engine();
@@ -45,24 +41,6 @@ fn a_phase_reads_its_goal_and_done_when_and_an_old_prompt_shows_as_the_goal() {
     let (old, new) = (phase_of(&e, FILE, 0), phase_of(&e, FILE, 1));
     assert_eq!((old.goal.as_deref(), old.done_when.as_deref()), (Some("Write the article."), None));
     assert_eq!((new.goal.as_deref(), new.done_when.as_deref()), (Some("Make it read well."), Some("No sentence runs past 25 words.")));
-    assert!(new.editable.contains(&PhaseField::Goal) && new.editable.contains(&PhaseField::DoneWhen));
-    assert!(!new.editable.contains(&PhaseField::Prompt));
-}
-
-#[test]
-fn the_file_is_only_rewritten_when_saved_and_then_the_goal_replaces_the_prompt() {
-    let e = engine();
-    // Reading changes nothing in the text.
-    assert!(FILE.contains("prompt = \"Write the article.\""));
-    let t = edit(&e, FILE, 0, PhaseChange::Goal(Some("Write a better article.".into()))).unwrap();
-    assert!(!t.contains("prompt ="), "{t}");
-    assert_eq!(phase_of(&e, &t, 0).goal.as_deref(), Some("Write a better article."));
-    let t = edit(&e, &t, 0, PhaseChange::DoneWhen(Some("It has an H1.".into()))).unwrap();
-    assert_eq!(phase_of(&e, &t, 0).done_when.as_deref(), Some("It has an H1."));
-    let t = edit(&e, &t, 0, PhaseChange::DoneWhen(None)).unwrap();
-    assert_eq!(phase_of(&e, &t, 0).done_when, None);
-    // Not offered on a phase that is not an agent's.
-    assert!(edit(&e, &t, 2, PhaseChange::Goal(Some("x".into()))).is_err());
 }
 
 #[test]

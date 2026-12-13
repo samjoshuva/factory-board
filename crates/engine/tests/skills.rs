@@ -142,7 +142,7 @@ fn deleting_a_skill_a_phase_uses_is_refused_naming_the_phase_unless_confirmed() 
     f.repo.put(".claude/skills/review/SKILL.md", REVIEW);
     f.repo.put(
         "workflow.toml",
-        "version = 1\ndefault = \"w\"\n[workflows.w]\n[[workflows.w.phases]]\nname = \"Build\"\nstep = \"agent\"\nskill = \"review\"\n",
+        "version = 1\ndefault = \"w\"\n[workflows.w]\n[[workflows.w.phases]]\nname = \"Build\"\nstep = \"agent\"\nskills = [\"review\"]\n",
     );
     let skills = engine.skills(REPO).unwrap();
     assert_eq!(skills[0].used_by, vec!["w / Build"]);

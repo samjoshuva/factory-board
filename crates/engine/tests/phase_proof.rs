@@ -49,7 +49,7 @@ fn at_the_approval() -> (Fakes, Engine) {
     engine.dispatch(Command::StartRun { card: 7, repo: NOTES.into(), prompt: None }).unwrap();
     fakes.folders.put_file(FOLDER, "draft.md", "# Hello\n");
     fakes.folders.put_file(FOLDER, "sources/links.md", "one\n");
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Look"), by: Mover::Founder }).unwrap();
+    assert_eq!(engine.state().cards[0].phase.as_str(), "Look");
     (fakes, engine)
 }
 

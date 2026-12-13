@@ -31,7 +31,8 @@ pub struct PreparedPlan {
     card: CardId,
     request: RunRequest,
     repo: String,
-    base_branch: String,
+    /// `None` for a folder without Git: planning reads the folder itself.
+    base_branch: Option<String>,
     agent: Arc<dyn AgentRunner>,
     worktrees: Arc<dyn Worktrees>,
 }
@@ -49,19 +50,27 @@ impl PreparedPlan {
     /// Run the planning agent in a throwaway checkout of the base branch, so it reads current
     /// code and cannot touch the founder's own checkout. Never fails: problems are in the report.
     pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> PlanReport {
-        let path = match self.worktrees.checkout_base(&self.repo, &self.base_branch) {
-            Ok(path) => path,
-            Err(e) => {
-                let why = format!(
-                    "The planning run did not start: could not check out {} to read ({e}). Fix: check the repo, then plan again.",
-                    self.base_branch
-                );
-                return PlanReport { plan: None, failure: Some(why), cost_usd: 0.0 };
-            }
+        let checkout = match &self.base_branch {
+            Some(branch) => match self.worktrees.checkout_base(&self.repo, branch) {
+                Ok(path) => Some(path),
+                Err(e) => {
+                    let why = format!(
+                        "The planning run did not start: could not check out {branch} to read ({e}). Fix: check the repo, then plan again."
+                    );
+                    return PlanReport { plan: None, failure: Some(why), cost_usd: 0.0 };
+                }
+            },
+            None => None,
         };
-        let request = RunRequest { cwd: path.clone(), ..self.request.clone() };
+        let cwd = checkout.clone().unwrap_or_else(|| self.repo.clone());
+        let mut request = RunRequest { cwd: cwd.clone(), ..self.request.clone() };
+        if checkout.is_none() {
+            request.gate.read_within = Some(cwd);
+        }
         let report = self.run_agent(&request, emit);
-        self.worktrees.remove_checkout(&self.repo, &path);
+        if let Some(path) = checkout {
+            self.worktrees.remove_checkout(&self.repo, &path);
+        }
         report
     }
 
@@ -94,7 +103,7 @@ impl PreparedPlan {
                 plan = Some(draft);
                 true
             }
-            AgentMessage::Retro(_) | AgentMessage::Scores(_) | AgentMessage::Verdicts(_) | AgentMessage::Review(_) | AgentMessage::ToolCall { .. } | AgentMessage::ModelRejected => true,
+            AgentMessage::Retro(_) | AgentMessage::Setup(_) | AgentMessage::Scores(_) | AgentMessage::Verdicts(_) | AgentMessage::Done(_) | AgentMessage::Review(_) | AgentMessage::ToolCall { .. } | AgentMessage::ModelRejected => true,
             AgentMessage::GateBlocked { action, approvable, .. } => {
                 if approvable && blocked.is_none() {
                     blocked = Some(action);
@@ -287,7 +296,7 @@ impl Engine {
             card,
             request,
             repo: repo.to_string(),
-            base_branch: config.repo.base_branch.clone(),
+            base_branch: (!self.is_card_folder_project(repo)).then(|| config.repo.base_branch.clone()),
             agent: self.ports.agent.clone(),
             worktrees: self.ports.worktrees.clone(),
         })
@@ -368,10 +377,7 @@ impl Engine {
     fn with_planning_step(&self, card: CardId, repo: &str, prompt: String) -> Result<String, EngineError> {
         let workflow = self.card_workflow(card, repo)?;
         let Some(phase) = workflow.plan_phase() else { return Ok(prompt) };
-        let mut out = match phase.skill.as_deref().map(|s| s.trim().trim_start_matches('/')).filter(|s| !s.is_empty()) {
-            Some(skill) => format!("/{skill} {prompt}"),
-            None => prompt,
-        };
+        let mut out = prompt;
         if let Some(goal) = phase.goal_text() {
             out.push_str(&format!("\nThe goal of this phase:\n{goal}\n"));
         }

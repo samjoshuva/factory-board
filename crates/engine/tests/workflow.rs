@@ -168,11 +168,11 @@ fn complete_tickets_are_listed_for_approval_as_written_until_approved() {
 }
 
 #[test]
-fn a_repos_workflow_sets_the_skills_and_instructions_a_label_picks() {
+fn a_repos_workflow_sets_the_instructions_a_run_is_given() {
     let (fakes, mut engine) = ticket_in_planning();
     let own = DEFAULT_WORKFLOW
-        .replacen("name = \"Planning\"\n", "name = \"Planning\"\nskill = \"team:plan\"\n", 1)
-        .replacen("name = \"Building\"\n", "name = \"Building\"\nskill = \"team:build\"\nprompt = \"Ship small.\"\n", 1);
+        .replacen("name = \"Planning\"\n", "name = \"Planning\"\ngoal = \"Plan small.\"\n", 1)
+        .replacen("name = \"Building\"\n", "name = \"Building\"\ngoal = \"Ship small.\"\n", 1);
     let previous = fakes.repo.get("workflow.toml");
     engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: own, previous }).unwrap();
     // The card keeps the version it started with; a person moves it to the edited one.
@@ -181,8 +181,8 @@ fn a_repos_workflow_sets_the_skills_and_instructions_a_label_picks() {
     built(&mut engine, &fakes);
 
     let prompts: Vec<String> = fakes.agent.requests.lock().unwrap().iter().map(|r| r.prompt.clone()).collect();
-    assert!(prompts[0].starts_with("/team:plan "), "{}", prompts[0]);
-    assert!(prompts[1].starts_with("/team:build ") && prompts[1].contains("Ship small."), "{}", prompts[1]);
+    assert!(prompts[0].contains("Plan small."), "{}", prompts[0]);
+    assert!(prompts[1].contains("Ship small."), "{}", prompts[1]);
 }
 
 #[test]

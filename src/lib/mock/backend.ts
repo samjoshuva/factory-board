@@ -9,7 +9,6 @@ import type {
   Question,
   Card,
   CardPage,
-  ConfigDraft,
   CriterionState,
   Engine,
   GateDecision,
@@ -25,14 +24,10 @@ import type {
   SecretStatus,
   Skill,
   InstalledSkill,
-  LegacySkill,
   WorkflowOutline,
   WorkflowImportPreview,
   CheckResult,
   WorkflowTemplate,
-  PhaseChange,
-  ShapeChange,
-  PhaseField,
   WorkflowSummary,
   Phase,
   RepoLabel,
@@ -45,7 +40,11 @@ import type {
   RunSummary,
 } from "../engine";
 import { diagramOf, inboxIn, routeOf } from "./diagram";
+import { LOCAL_ID_BASE } from "@/lib/engine";
 import { configEdit, configOutline } from "@/lib/mock/config";
+import { createSetup } from "./setup";
+import { writePref } from "@/lib/prefs";
+import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
 import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
@@ -112,13 +111,19 @@ type TemplateSkill = [string, string, string[]];
 export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
   const empty = new URLSearchParams(location.search).get("demo") === "empty";
+  // The first visit has no project either, whatever an earlier visit chose.
+  if (empty) {
+    writePref("factory-board.repo-folder", "");
+    writePref("factory-board.repo-slug", "");
+  }
   const seed = empty ? { recs: [], readyOrder: [], nextId: 1 } : seedBoard(nowSec());
   const recs = new Map<number, Rec>(seed.recs.map((r) => [r.card.id, r]));
   let readyOrder = [...seed.readyOrder];
   let nextId = seed.nextId;
-  let configs: ConfigDraft[] = [];
-  let projectFile =
+  const demoConfig =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
+  /** Null when the Project has no factory.toml: a first visit (`?demo=empty`). */
+  let projectFile: string | null = empty ? null : demoConfig;
 
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
@@ -147,7 +152,7 @@ export function createMock() {
               files: [],
             },
           ],
-          ["legacy-notes", { content: "---\nname: legacy-notes\n---\n\nOld notes copied in by hand.\n", files: [] }],
+          ["house-notes", { content: "---\nname: house-notes\n---\n\nOld notes copied in by hand.\n", files: [] }],
         ],
   );
   const skillName = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -240,7 +245,6 @@ export function createMock() {
       }
       const kv = /^(\w+)\s*=\s*"(.*)"$/.exec(line);
       if (kv?.[1] === "name") phase = kv[2];
-      if (kv?.[1] === "skill" && kv[2].replace(/^\//, "") === name) users.push(`${wf} / ${phase}`);
       const list = /^skills\s*=\s*\[(.*)\]$/.exec(line);
       if (list && [...list[1].matchAll(/"([^"]*)"/g)].some((m) => m[1] === name)) users.push(`${wf} / ${phase}`);
     }
@@ -255,17 +259,6 @@ export function createMock() {
     { name: "tdd", invoked_as: "mattpocock-skills:tdd", source: "plugin mattpocock-skills", content: "---\nname: tdd\ndescription: Test-driven development, one failing test at a time\n---\n\n# TDD\n\nRed, then green.\n", files: ["tests.md"] },
     { name: "find-skills", invoked_as: "find-skills", source: "~/.agents/skills", content: "---\nname: find-skills\ndescription: Help find an installable skill\n---\n\nSearch first.\n", files: [] },
   ];
-  const legacyOf = (raw: string): LegacySkill => {
-    const name = raw.trim().replace(/^\//, "");
-    const found = installedSkills.find((i) => i.invoked_as === name || i.name === name);
-    const local = found?.name ?? name;
-    if (skillFiles.has(local))
-      return { name, project_name: local, state: "in_project", source: found?.source ?? null, message: `"${name}" is a skill of this Project. Move it over to give the run its full text.` };
-    if (found)
-      return { name, project_name: found.name, state: "installed", source: found.source, message: `"${name}" is installed on this machine (${found.source}), not in this Project. Copy it in to keep it with the Project.` };
-    return { name, project_name: null, state: "not_found", source: null, message: `"${name}" is not in this Project and not installed on this machine. Fix: write it on the Skills page, copy another in, or clear it.` };
-  };
-
   /** The default Workflow's phases (name and step) read from its text, the way the engine reads the file. */
   const workflowPhases = (): { name: string; step: StepType }[] => {
     const fallback: { name: string; step: StepType }[] = [
@@ -301,7 +294,6 @@ export function createMock() {
   };
   // `?demo=workflows` adds a second Workflow ("docs") with its own columns and cards, and one card
   // whose labels match both Workflows (refused, but visible in every Inbox).
-  const pausedSchedules = new Set<string>();
   const demoWorkflows = new URLSearchParams(location.search).get("demo") === "workflows";
   const docsCards = new Set<number>();
   const conflictCards = new Set<number>();
@@ -312,6 +304,7 @@ export function createMock() {
     { name: "Legal check", step: "task", plan: false, phase: "Legal check" },
     { name: "Bank statement", step: "wait", plan: false, phase: "Bank statement", waiting_for: WAIT_WORDS },
     { name: "Sign off", step: "approval", plan: false, phase: "Sign off" },
+    { name: "Publish", step: "deliver", plan: false, phase: "Publish" },
     { name: "Done", step: null, plan: false, phase: "Done" },
   ];
   const CONFLICT_REASON =
@@ -320,32 +313,6 @@ export function createMock() {
     { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
     { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
-  /** Write a Template's skills into the Project; a name the Project already has is kept and reported. */
-  const addTemplateSkills = (id: string) => {
-    const t = TEMPLATES.find((x) => x.id === id);
-    if (!t) throw new Error(`there is no template "${id}".`);
-    const added: string[] = [];
-    const clashes: string[] = [];
-    for (const [name, content, files] of t.skills) {
-      if (skillFiles.has(name)) clashes.push(name);
-      else {
-        skillFiles.set(name, { content, files });
-        added.push(name);
-      }
-    }
-    return { added, clashes };
-  };
-  /** Add a Template to the text the way the engine does: a free name, nothing else touched, no taken label. */
-  const addTemplate = (text: string, id: string) => {
-    const t = TEMPLATES.find((x) => x.id === id);
-    if (!t) throw new Error(`there is no template "${id}".`);
-    if (!text.trim()) return { text: t.text, workflow: id, dropped_labels: [] as string[] };
-    const names = new Set(outlineOf(text).workflows.map((w) => w.name));
-    let name = id;
-    for (let n = 2; names.has(name); n++) name = `${id}-${n}`;
-    const body = t.text.slice(t.text.indexOf("[workflows.")).replaceAll(`workflows.${id}`, `workflows.${name}`);
-    return { text: `${text.trimEnd()}\n\n# From the ${id} template.\n${body}`, workflow: name, dropped_labels: [] as string[] };
-  };
   /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
   const defaultWorkflowFull = (): string => {
     const software =
@@ -359,7 +326,8 @@ export function createMock() {
       '\n[workflows.docs]\nlabels = ["docs"]\n\n[[workflows.docs.phases]]\nname = "Draft"\nstep = "agent"\ngoal = "Write the first draft from the brief"\nskills = ["write-article"]\n\n' +
       '[[workflows.docs.phases]]\nname = "Legal check"\nstep = "task"\nprompt = "Ask legal to read the terms and reply on the card."\n\n' +
       '[[workflows.docs.phases]]\nname = "Bank statement"\nstep = "wait"\nprompt = "The March bank statement."\nfile = "statement.pdf"\n\n' +
-      '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n';
+      '[[workflows.docs.phases]]\nname = "Sign off"\nstep = "approval"\n\n' +
+      '[[workflows.docs.phases]]\nname = "Publish"\nstep = "deliver"\ncommands = ["./scripts/publish.sh docs"]\nsecrets = ["DOCS_PUBLISH_TOKEN"]\n';
     const demo = new URLSearchParams(window.location.search).get("demo");
     if (demo === "paths") {
       // The same phases, with a Docs phase and conditions on the paths.
@@ -371,19 +339,8 @@ export function createMock() {
     }
     return demo === "workflows" ? software + docs : software;
   };
-  // `?demo=moveover` starts from a Workflow file written before skills lived in the Project: phases
-  // naming a skill that is installed here, one the Project has, and one found nowhere.
-  if (new URLSearchParams(window.location.search).get("demo") === "moveover") {
-    workflowFile =
-      'version = 1\ndefault = "software"\n\n[workflows.software]\n\n' +
-      '[[workflows.software.phases]]\nname = "Planning"\nstep = "agent"\nwait = true\nskill = "mattpocock-skills:tdd"\nprompt = "Plan it in small steps."\n\n' +
-      '[[workflows.software.phases]]\nname = "Building"\nstep = "agent"\nskill = "review-diff"\nprompt = "Keep the diff small."\n\n' +
-      '[[workflows.software.phases]]\nname = "Polish"\nstep = "agent"\nskill = "ghost-writer"\nprompt = "Tidy the wording."\n\n' +
-      '[[workflows.software.phases]]\nname = "Review"\nstep = "approval"\n\n' +
-      '[[workflows.software.phases]]\nname = "Merge"\nstep = "deliver"\npull_request = true\n';
-  }
   /** Read a workflow file's phases the way the engine's outline does (a small reader, not a TOML parser). */
-  const outlineOf = (text: string): WorkflowOutline => {
+  const outlineOf = (text: string, drafted: Record<string, string> = {}): WorkflowOutline => {
     const found = new Map<string, WorkflowSummary>();
     let dflt = "";
     let phase: PhaseSummary | null = null;
@@ -391,8 +348,6 @@ export function createMock() {
     type Over = { workflow: string; phase: string; keys: Record<string, string> };
     let over = null as Over | null;
     const overrides: Over[] = [];
-    const schedLines = new Map<string, Record<string, string>>();
-    let sched = null as Record<string, string> | null;
     /** A `paths` list still open across lines. */
     let openList: string | null = null;
     const readQuestion = (written: string) => {
@@ -428,21 +383,14 @@ export function createMock() {
         overrides.push(over);
         phase = null;
         owner = null;
-      } else if (/^\[workflows\.([^.\]]+)\.schedule\]$/.test(line)) {
-        owner = found.get(/^\[workflows\.([^.\]]+)/.exec(line)![1]) ?? null;
-        if (owner) schedLines.set(owner.name, {});
-        sched = owner ? schedLines.get(owner.name)! : null;
-        phase = null;
-        over = null;
       } else if (head) {
-        sched = null;
-        owner = { name: head[1], is_default: false, labels: [], base: null, schedule: null, phases: [], diagram: { nodes: [], paths: [] } };
+        owner = { name: head[1], is_default: false, labels: [], base: null, phases: [], diagram: { nodes: [], paths: [] } };
         found.set(head[1], owner);
         phase = null;
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skill: null, skills: [], prompt: null, goal: null, done_when: null, review: false, editable: [], problems: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skills: [], prompt: null, goal: null, done_when: null, review: false, commands: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -454,7 +402,12 @@ export function createMock() {
         }
         if (kv[1] === "wait" && kv[2] === "true") phase.waits = true;
         if (kv[1] === "review") phase.review = kv[2].startsWith("true");
-        if (kv[1] === "skill") phase.skill = kv[2].replace(/^"|"$/g, "");
+        if (kv[1] === "commands") phase.commands = [...kv[2].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`) as string);
+        if (kv[1] === "project_checks") phase.project_checks = kv[2].startsWith("true");
+        if (kv[1] === "judge_criteria") phase.judge_criteria = kv[2].startsWith("true");
+        if (kv[1] === "pull_request") phase.pull_request = kv[2].startsWith("true");
+        if (kv[1] === "save_to_folder") phase.save_to_folder = kv[2].startsWith("true");
+        if (kv[1] === "checklist") phase.checklist = /checklist\s*=\s*"""\n?([\s\S]*?)"""/.exec(text.slice(text.indexOf(raw)))?.[1].trim() ?? kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "skills") phase.skills = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "goal") phase.goal = kv[2].replace(/^"|"$/g, "");
@@ -472,9 +425,6 @@ export function createMock() {
           const retries = /retries\s*=\s*(\d+)/.exec(kv[2]);
           if (back) phase.on_fail = { back_to: back[1], retries: retries ? Number(retries[1]) : null };
         }
-      } else if (sched) {
-        const kv = /^(\w+)\s*=\s*"?([^"]*)"?$/.exec(line);
-        if (kv) sched[kv[1]] = kv[2];
       } else if (over) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
         if (kv) over.keys[kv[1]] = kv[2];
@@ -517,15 +467,6 @@ export function createMock() {
       }
     };
     for (const w of found.values()) resolve(w, []);
-    // A schedule shows its next date: the first date, or one period after now.
-    const PERIOD_DAYS = { daily: 1, weekly: 7, monthly: 30 } as const;
-    for (const [name, s] of schedLines) {
-      const every = (s.every ?? "weekly") as keyof typeof PERIOD_DAYS;
-      const first = s.starts ? Date.parse(s.starts) / 1000 : Math.floor(Date.now() / 1000) + PERIOD_DAYS[every] * 86400;
-      let next = first;
-      while (next * 1000 <= Date.now()) next += PERIOD_DAYS[every] * 86400;
-      found.get(name)!.schedule = { every, title: s.title ?? "", paused: pausedSchedules.has(name), next_due: next };
-    }
     const list = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
     for (const w of list) w.is_default = w.name === dflt;
     const problems = !/^\s*version\s*=\s*1\s*$/m.test(text)
@@ -538,7 +479,6 @@ export function createMock() {
         // An older prompt on an agent phase shows as its goal; the text changes only when saved.
         if (ph.step === "agent" && !ph.goal && ph.prompt) ph.goal = ph.prompt;
         if (ph.step !== "agent") ph.goal = null;
-        ph.editable = w.base ? [] : EDITABLE[ph.step];
         if (!ph.name.trim()) ph.problems!.push("the name is empty.");
         if (ph.name === "Inbox" || ph.name === "Done") ph.problems!.push("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
         const targets = [...(ph.paths ?? []).map((x) => x.to), ph.approved, ph.changes].filter((x): x is string => !!x);
@@ -557,9 +497,9 @@ export function createMock() {
         if (ph.on_fail && !w.phases.slice(0, i).some((x) => x.name === ph.on_fail!.back_to)) ph.problems!.push("on_fail.back_to must name an earlier phase.");
         if (ph.question && ph.step !== "agent" && ph.step !== "checks") ph.problems!.push("question belongs to an agent or checks step. The other steps already stop for a person: put it in prompt, or move the question to the phase before.");
         if (ph.question && !ph.question.ask.trim()) ph.problems!.push("the question is empty. Fix: write what to ask in ask, or remove question.");
-        ph.legacy_skill = ph.skill?.trim() ? legacyOf(ph.skill) : null;
         for (const s of ph.skills ?? []) {
-          const have = skillFiles.get(s);
+          const text = drafted[`.claude/skills/${s}/SKILL.md`];
+          const have = text === undefined ? skillFiles.get(s) : { content: text };
           if (!have) ph.problems!.push(`the skill "${s}" is not in this Project. Fix: write it on the Skills page, or pick another.`);
           else for (const p of skillProblems(have.content).filter((x) => x.includes("credential") || x.includes("empty"))) ph.problems!.push(`the skill "${s}" ${p}`);
         }
@@ -583,145 +523,6 @@ export function createMock() {
       problems: [...problems, ...(problems.length ? [] : onPhases)],
       file_problems: problems,
     };
-  };
-  const EDITABLE: Record<StepType, PhaseField[]> = {
-    agent: ["name", "skill", "skills", "goal", "done_when", "wait", "paths", "question"],
-    checks: ["name", "review", "return_to", "retries", "paths", "question"],
-    approval: ["name", "prompt", "approved", "changes"],
-    task: ["name", "prompt", "paths"],
-    wait: ["name", "prompt", "file", "paths"],
-    deliver: ["name"],
-  };
-  /** Change one setting of one phase in the text: a small line editor, as the engine's is. */
-  const editText = (text: string, workflow: string, index: number, change: PhaseChange): string => {
-    const out = outlineOf(text).workflows.find((w) => w.name === workflow)?.phases[index];
-    if (!out) throw new Error("there is no such phase in this file.");
-    const field = change.field;
-    if (!out.editable?.includes(field)) throw new Error(`phase "${out.name}" does not use that setting: its step type does not.`);
-    if (field === "retries" && !out.on_fail) throw new Error("a retry limit needs a phase to go back to. Fix: pick the return phase first.");
-    const lines = text.split("\n");
-    let seen = -1;
-    let start = -1;
-    let end = lines.length;
-    lines.forEach((l, i) => {
-      const t = l.trim();
-      if (start >= 0 && i > start && end === lines.length && t.startsWith("[")) end = i;
-      if (start < 0 && t === `[[workflows.${workflow}.phases]]` && ++seen === index) start = i;
-    });
-    const set = (key: string, line: string | null) => {
-      let at = -1;
-      for (let i = start + 1; i < end; i++) if (new RegExp(`^${key}\\s*=`).test(lines[i].trim())) at = i;
-      if (at >= 0) {
-        // A list may run over several lines, to the one that closes it.
-        let last = at;
-        if (/=\s*\[/.test(lines[at]) && !/\]\s*(#.*)?$/.test(lines[at])) while (last + 1 < end && !lines[last].trim().startsWith("]")) last++;
-        const removed = lines.splice(at, last - at + 1, ...(line ? line.split("\n") : []));
-        end += (line ? line.split("\n").length : 0) - removed.length;
-      } else if (line) {
-        let ins = end;
-        while (ins > start + 1 && !lines[ins - 1].trim()) ins--;
-        lines.splice(ins, 0, ...line.split("\n"));
-        end += line.split("\n").length;
-      }
-    };
-    const q = (s: string) => JSON.stringify(s);
-    const route = (back: string, retries: number | null) => `on_fail = { back_to = ${q(back)}${retries != null ? `, retries = ${retries}` : ""} }`;
-    switch (change.field) {
-      case "name": {
-        const name = change.value.trim();
-        set("name", `name = ${q(name)}`);
-        const here = outlineOf(text).workflows.find((w) => w.name === workflow)!.phases;
-        if (here.length) {
-          for (let i = 0; i < lines.length; i++) {
-            if (/^(on_fail|approved|changes|paths|inbox|to|\{)/.test(lines[i].trim()))
-              lines[i] = lines[i].replace(/\b(to|back_to|approved|changes)(\s*=\s*)("[^"]*")/g, (all, key, eq, value) => (value === q(out.name) ? `${key}${eq}${q(name)}` : all));
-          }
-        }
-        break;
-      }
-      case "skills":
-        set("skills", change.value.length ? `skills = [${change.value.map(q).join(", ")}]` : null);
-        break;
-      case "goal":
-        set("prompt", null);
-        set("goal", change.value?.trim() ? `goal = ${q(change.value.trim())}` : null);
-        break;
-      case "done_when":
-      case "skill":
-      case "file":
-      case "prompt":
-        set(change.field, change.value?.trim() ? `${change.field} = ${q(change.value.trim())}` : null);
-        break;
-      case "paths": {
-        const entries = change.value.map((p) => `{ to = ${q(p.to)}${p.when?.trim() ? `, when = ${q(p.when.trim())}` : ""} }`);
-        set("paths", !entries.length ? null : entries.length === 1 ? `paths = [${entries[0]}]` : `paths = [\n${entries.map((e) => `  ${e},`).join("\n")}\n]`);
-        break;
-      }
-      case "question": {
-        const ask = change.value?.ask.trim();
-        const when = change.value?.when?.trim();
-        set("question", ask ? `question = { ask = ${q(ask)}${when ? `, when = ${q(when)}` : ""} }` : null);
-        break;
-      }
-      case "approved":
-      case "changes":
-        set(change.field, change.value ? `${change.field} = ${q(change.value)}` : null);
-        break;
-      case "wait":
-        set("wait", change.value ? "wait = true" : null);
-        break;
-      case "review":
-        set("review", change.value ? "review = true" : null);
-        break;
-      case "return_to":
-        set("on_fail", change.value ? route(change.value, out.on_fail?.retries ?? null) : null);
-        break;
-      case "retries":
-        set("on_fail", route(out.on_fail!.back_to, change.value));
-        break;
-    }
-    return lines.join("\n");
-  };
-  /** Add, remove or move whole phases in the text: a small line editor, as the engine's is. */
-  const reshapeText = (text: string, workflow: string, change: ShapeChange): string => {
-    const w = outlineOf(text).workflows.find((x) => x.name === workflow);
-    if (!w) throw new Error(`there is no workflow "${workflow}" in this file.`);
-    if (w.base) throw new Error(`workflow "${workflow}" takes its phases from "${w.base}". Fix: edit "${w.base}", or change this one with an override in the text view.`);
-    const lines = text.split("\n");
-    const head = `[[workflows.${workflow}.phases]]`;
-    const starts = lines.flatMap((l, i) => (l.trim() === head ? [i] : []));
-    if (starts.length !== w.phases.length) throw new Error("cannot find every phase in the text. Fix: edit it in the text view.");
-    const isHeader = (l: string) => l.trim().startsWith("[") && !/^\[workflows\.[^\]]*\.phases\./.test(l.trim());
-    const blocks = starts.map((a, n) => {
-      let b = n + 1 < starts.length ? starts[n + 1] : lines.length;
-      for (let i = a + 1; i < b; i++) if (isHeader(lines[i]) && lines[i].trim() !== head) b = i;
-      while (b > a + 1 && !lines[b - 1].trim()) b--;
-      return { a, b, lines: lines.slice(a, b) };
-    });
-    const list = blocks.map((b) => b.lines);
-    const count = list.length;
-    const bad = (n: number) => new Error(`workflow "${workflow}" has no phase ${n + 1}.`);
-    if (change.change === "add") {
-      const at = change.at ?? (w.phases[count - 1]?.step === "deliver" ? count - 1 : count);
-      if (at > count) throw new Error(`workflow "${workflow}" has no position ${at + 1}.`);
-      const label = { agent: "New agent phase", checks: "New checks phase", approval: "New approval phase", task: "New task phase", wait: "New wait phase", deliver: "New delivery phase" }[change.step];
-      let name = label;
-      for (let n = 2; w.phases.some((p) => p.name === name); n++) name = `${label} ${n}`;
-      const extra = change.step === "checks" ? ["project_checks = true"] : change.step === "deliver" ? ["pull_request = true"] : [];
-      list.splice(at, 0, [head, `name = ${JSON.stringify(name)}`, `step = ${JSON.stringify(change.step)}`, ...extra]);
-    } else if (change.change === "remove") {
-      if (change.phase >= count) throw bad(change.phase);
-      list.splice(change.phase, 1);
-    } else {
-      if (change.from >= count) throw bad(change.from);
-      if (change.to >= count) throw bad(change.to);
-      list.splice(change.to, 0, ...list.splice(change.from, 1));
-    }
-    const out: string[] = [...lines.slice(0, blocks[0].a)];
-    list.forEach((b, i) => out.push(...(i ? [""] : []), ...b));
-    const rest = lines.slice(blocks[count - 1].b);
-    if (rest.length && rest[0].trim()) out.push("");
-    return [...out, ...rest].join("\n");
   };
   /** Commands a person approved, by Workflow, phase and exact text: a changed command is a new one. */
   const approvedCommands = new Set<string>();
@@ -1100,7 +901,7 @@ export function createMock() {
     const today0 = dayStart(now);
     const sum = (list: LedgerEntry[]) => Math.round(list.reduce((n, e) => n + e.cost, 0) * 100) / 100;
     // A test Card is left out of every figure.
-    const all = [...recs.values()].filter((r) => !r.testWorkflow);
+    const all = [...recs.values()];
     const mine = new Set(all.map((r) => r.card.id));
     const led = ledger.filter((e) => mine.has(e.card));
     const week = led.filter((e) => e.at >= today0 - 6 * DAY);
@@ -1168,7 +969,32 @@ export function createMock() {
     });
   };
 
+  // --- Setup: say how you work, read the draft, accept it ---
+  const setup = createSetup({
+    templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
+    outlineOf,
+    commandsOf,
+    read: (path) => {
+      if (path === "workflow.toml") return workflowFile;
+      if (path === "factory.toml") return projectFile;
+      return skillFiles.get(/^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1] ?? "")?.content ?? null;
+    },
+    write: async (path, text) => {
+      if (path === "workflow.toml") await engine.saveWorkflow("", text, null);
+      else if (path === "factory.toml") projectFile = text;
+      else {
+        const name = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
+        if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
+      }
+    },
+    approve: (list) => list.forEach((p) => p.commands.forEach((c) => approvedCommands.add(`${p.workflow}\n${p.phase}\n${c.command}`))),
+    defaultWorkflow: defaultWorkflowFull,
+    hasGit: () => demoFolderSlug(readRepoFolder()) !== null || !empty,
+    defaultConfig: demoConfig,
+  });
+
   const engine: Engine = {
+    ...setup.engine,
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
       // The phase's skills: a missing or invalid one stops the run before it starts, saying which.
@@ -1386,33 +1212,8 @@ export function createMock() {
       log(r, { type: "moved", from: nm("proving"), to: nm("review"), by: "founder" }, `Sent to ${nm("review")} by you.`);
       return delay(undefined);
     },
-    setSchedulePaused: async (_repo, workflow, paused) => {
-      if (paused) pausedSchedules.add(workflow);
-      else pausedSchedules.delete(workflow);
-      return delay(undefined);
-    },
-    startTestCard: async (_repo, workflow) => {
-      const r = create({ title: `Test: ${workflow}`, kind: "ticket", phase: "inbox", status: "idle" }, {
-        testWorkflow: workflow,
-        criteria: [{ number: 1, text: "The Card moves through every phase of the Workflow", state: "pending", evidence: null }],
-      });
-      log(r, { type: "captured" }, `Test Card for the ${workflow} Workflow. Nothing it does is delivered.`);
-      return delay(undefined, 150);
-    },
-    removeTestCard: async (card) => {
-      const r = get(card);
-      if (!r.testWorkflow) throw new Error("That card is not a test Card, so it cannot be removed this way");
-      recs.delete(card);
-      readyOrder = readyOrder.filter((id) => id !== card);
-      return delay(undefined);
-    },
     openPullRequest: async (card) => {
       const r = get(card);
-      if (r.testWorkflow) {
-        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
-        place(r, "shipped", "idle");
-        return delay(undefined);
-      }
       const id = nextId++;
       const review = create(
         { title: `Pull request #${id}: ${r.card.title}`, kind: "review", phase: "review", status: "idle" },
@@ -1456,11 +1257,6 @@ export function createMock() {
     },
     mergePullRequest: async (card) => {
       const r = get(card);
-      if (r.testWorkflow) {
-        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
-        place(r, "shipped", "idle");
-        return delay([{ type: "delivery_skipped" }]);
-      }
       if (!r.pr) throw new Error("This card has no pull request");
       if (r.gated.length > 0 && !r.gateApproved) {
         log(r, { type: "merge_refused" }, "GitHub refused the merge: required status check has not passed.");
@@ -1488,11 +1284,6 @@ export function createMock() {
     },
     saveToFolder: async (card, _repo, folder, overwrite) => {
       const r = get(card);
-      if (r.testWorkflow) {
-        log(r, { type: "delivery_skipped" }, "Test Card: nothing was delivered. No pull request was opened, nothing was merged or sent.");
-        place(r, "shipped", "idle");
-        return delay([{ type: "delivery_skipped" }]);
-      }
       if (!r.savesToFolder || r.card.phase !== nm("review")) {
         throw new Error(`Card #${card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Workflow that saves to a folder.`);
       }
@@ -1672,22 +1463,7 @@ export function createMock() {
       log(get(card), { type: "criterion_updated" }, `Criterion ${number} is now ${state.replace("_", " ")}.`);
       return delay(undefined);
     },
-    pendingConfigs: async () => delay(clone(configs), 30),
-    proposeConfig: async (repo) => {
-      configs = [
-        {
-          repo,
-          text: '[project]\nname = "factory-demo"\n\n[checks]\nbuild = "pnpm build"\ntest = "cargo test"\n\n[merge]\nmethod = "squash"\n',
-          notes: ["Found a build script and a test script.", "No CI config found; Checks are read from package.json."],
-        },
-      ];
-      return delay(undefined);
-    },
-    approveConfig: async (repo) => {
-      configs = configs.filter((c) => c.repo !== repo);
-      return delay(undefined);
-    },
-    readConfig: async () => delay({ text: projectFile, on_disk: true }, 80),
+    readConfig: async () => delay({ text: projectFile ?? demoConfig, on_disk: projectFile !== null }, 80),
     checkWorkflow: async () =>
       delay(
         new URLSearchParams(window.location.search).get("demo") === "badworkflow"
@@ -1700,36 +1476,8 @@ export function createMock() {
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
     readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null }, 80),
     workflowOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),
-    editWorkflowText: async (text, workflow, phase, change) => {
-      try {
-        return await delay(editText(text, workflow, phase, change), 30);
-      } catch (e) {
-        throw e instanceof Error ? e : new Error(String(e));
-      }
-    },
-    editWorkflowShape: async (text, workflow, change) => {
-      try {
-        return await delay(reshapeText(text, workflow, change), 30);
-      } catch (e) {
-        throw e instanceof Error ? e : new Error(String(e));
-      }
-    },
     workflowTemplates: async () =>
       delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, diagram: outlineOf(t.text).workflows[0].diagram, skills: t.skills.map(([n]) => n) })), 30),
-    addTemplateSkills: async (_repo, template) => {
-      try {
-        return await delay(addTemplateSkills(template), 60);
-      } catch (e) {
-        throw e instanceof Error ? e : new Error(String(e));
-      }
-    },
-    addWorkflowFromTemplate: async (text, template) => {
-      try {
-        return await delay(addTemplate(text, template), 30);
-      } catch (e) {
-        throw e instanceof Error ? e : new Error(String(e));
-      }
-    },
     workflowOutline: async () => {
       const bad = new URLSearchParams(window.location.search).get("demo") === "badworkflow";
       const out = outlineOf(workflowFile ?? defaultWorkflowFull());
@@ -1738,9 +1486,9 @@ export function createMock() {
         80,
       );
     },
-    commandApprovals: async () => delay(commandsOf(workflowFile ?? ""), 60),
+    commandApprovals: async () => delay(commandsOf(workflowFile ?? defaultWorkflowFull()), 60),
     approveCommands: async (_repo, workflow, phase, commands) => {
-      const shown = commandsOf(workflowFile ?? "").find((p) => p.workflow === workflow && p.phase === phase);
+      const shown = commandsOf(workflowFile ?? defaultWorkflowFull()).find((p) => p.workflow === workflow && p.phase === phase);
       if (!shown || shown.commands.map((c) => c.command).join("\n") !== commands.join("\n")) {
         throw new Error(`the commands of phase "${phase}" are not what you were shown: workflow.toml changed. Fix: reload and read them again.`);
       }
@@ -1751,7 +1499,7 @@ export function createMock() {
       const found = new Map<string, SecretStatus>();
       let workflow = "";
       let phase = "";
-      for (const raw of (workflowFile ?? "").split("\n")) {
+      for (const raw of (workflowFile ?? defaultWorkflowFull()).split("\n")) {
         const line = raw.trim();
         const head = /^\[\[workflows\.([^.\]]+)\.phases\]\]$/.exec(line);
         if (head) {
@@ -2024,16 +1772,6 @@ export function createMock() {
       skillFiles.set(found.name, { content: found.content, files: found.files.filter((f) => !f.includes("/")) });
       return delay([{ type: "skill_copied", repo: _repo, name: found.name, files: found.files, skipped: [] }], 80);
     },
-    moveSkillOverText: async (_folder, text, workflow, phase) => {
-      const p = outlineOf(text).workflows.find((w) => w.name === workflow)?.phases[phase];
-      if (!p?.skill?.trim()) throw new Error("this phase has no old-style skill to move over.");
-      const l = legacyOf(p.skill);
-      if (l.state === "installed") throw new Error(`"${l.name}" is installed here but not in this Project. Fix: copy it in first, then move the phase over.`);
-      if (l.state === "not_found") throw new Error(`"${l.name}" is not in this Project and not installed here. Fix: write it on the Skills page first.`);
-      const names = [...new Set([...(p.skills ?? []), l.project_name!])];
-      const once = editText(text, workflow, phase, { field: "skills", value: names });
-      return delay(editText(once, workflow, phase, { field: "skill", value: null }), 40);
-    },
     openSkillFolder: async () => delay(undefined, 40),
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
@@ -2181,8 +1919,21 @@ export function createMock() {
       log(r, { type: "promoted" }, `Promoted to a ticket with ${criteria.length} criteria.`);
       return delay(undefined);
     },
+    orchestratorEnabled: async () => false,
+    takeOn: async (card) => {
+      const r = get(card);
+      r.card.kind = "ticket";
+      place(r, "planning", "idle");
+      log(r, { type: "promoted" }, "Promoted to a ticket");
+      return delay(undefined);
+    },
+    setBody: async (card, body) => {
+      get(card).body = body;
+      return delay(undefined);
+    },
     captureIdea: async (title) => {
-      const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" });
+      // A first visit has no repo, so its cards are local ones, as in the app.
+      const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" }, {}, empty ? LOCAL_ID_BASE + nextId++ : undefined);
       log(r, { type: "captured" }, `Captured: ${r.card.title}`);
       return delay([{ type: "card_captured", card: { id: r.card.id } }], 150);
     },
@@ -2291,7 +2042,7 @@ export function createMock() {
     return { number: n, title: `Repo issue ${n}`, labels, closed: n % 6 === 0 };
   });
   const importedNumbers = new Set<number>();
-  let syncRepo: string | null = syncFlag === "notconnected" ? null : "samjoshuva/factory-demo";
+  let syncRepo: string | null = syncFlag === "notconnected" || empty ? null : "samjoshuva/factory-demo";
   let syncFilter: ImportFilter = { mode: "inbox", include_closed: false };
   let filterChanged = false;
   let syncing = false;
@@ -2413,6 +2164,7 @@ export function createMock() {
 
   return {
     engine,
+    onSetup: setup.subscribe,
     browser,
     sync,
     githubAuth,

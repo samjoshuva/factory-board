@@ -31,13 +31,12 @@ default = "software"
 name = "Think"
 step = "agent"
 wait = true
-skill = "team:plan"
+goal = "Plan small."
 
 [[workflows.software.phases]]
 name = "Make"
 step = "agent"
-skill = "team:build"
-prompt = "Ship small."
+goal = "Ship small."
 
 [[workflows.software.phases]]
 name = "Verify"
@@ -96,7 +95,7 @@ fn a_workflow_with_renamed_agent_and_checks_phases_is_runnable() {
 }
 
 #[test]
-fn a_run_takes_its_skill_and_instructions_from_the_agent_phase_whatever_it_is_called() {
+fn a_run_takes_its_goal_from_the_agent_phase_whatever_it_is_called() {
     let (fakes, mut engine) = renamed_board();
     plan(&mut engine, &fakes);
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
@@ -104,8 +103,8 @@ fn a_run_takes_its_skill_and_instructions_from_the_agent_phase_whatever_it_is_ca
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
 
     let prompts = prompts(&fakes);
-    assert!(prompts[0].starts_with("/team:plan "), "{}", prompts[0]);
-    assert!(prompts[1].starts_with("/team:build ") && prompts[1].contains("Ship small."), "{}", prompts[1]);
+    assert!(prompts[0].contains("Plan small."), "{}", prompts[0]);
+    assert!(prompts[1].contains("Ship small."), "{}", prompts[1]);
     assert_eq!(where_is(&engine), (Phase::new("Make"), "Make".into(), Some(StepType::Agent)));
 }
 

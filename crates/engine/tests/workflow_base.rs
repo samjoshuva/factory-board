@@ -13,7 +13,7 @@ default = "software"
 [[workflows.software.phases]]
 name = "Building"
 step = "agent"
-skill = "build"
+goal = "Build it."
 
 [[workflows.software.phases]]
 name = "Proving"
@@ -43,7 +43,7 @@ fn outline(text: &str) -> factory_board_engine::WorkflowOutline {
 
 #[test]
 fn a_workflow_takes_the_phases_of_its_base_and_marks_what_it_changed() {
-    let o = outline(&file("base = \"software\"\n[workflows.bugs.override.Building]\nskill = \"fix-bug\"\n"));
+    let o = outline(&file("base = \"software\"\n[workflows.bugs.override.Building]\ngoal = \"Fix the bug.\"\n"));
     assert!(o.problems.is_empty(), "{:?}", o.problems);
     let bugs = o.workflows.iter().find(|w| w.name == "bugs").unwrap();
     assert_eq!(bugs.base.as_deref(), Some("software"));
@@ -52,7 +52,7 @@ fn a_workflow_takes_the_phases_of_its_base_and_marks_what_it_changed() {
     assert_eq!(
         shape,
         vec![
-            ("Building", StepType::Agent, vec!["skill".to_string()]),
+            ("Building", StepType::Agent, vec!["goal".to_string()]),
             ("Proving", StepType::Checks, vec![]),
             ("Review", StepType::Approval, vec![]),
             ("Merge", StepType::Deliver, vec![]),
@@ -89,7 +89,7 @@ fn a_loop_of_bases_is_refused_with_a_reason() {
 
 #[test]
 fn a_base_of_a_base_is_followed() {
-    let text = file("base = \"software\"\n[workflows.bugs.override.Building]\nskill = \"fix-bug\"\n")
+    let text = file("base = \"software\"\n[workflows.bugs.override.Building]\ngoal = \"Fix the bug.\"\n")
         + "\n[workflows.hotfix]\nbase = \"bugs\"\n[workflows.hotfix.override.Building]\nprompt = \"urgent\"\n";
     let o = outline(&text);
     assert!(o.problems.is_empty(), "{:?}", o.problems);
@@ -100,7 +100,7 @@ fn a_base_of_a_base_is_followed() {
 
 #[test]
 fn an_override_naming_a_phase_the_base_lacks_is_refused() {
-    let o = outline(&file("base = \"software\"\n[workflows.bugs.override.Shipping]\nskill = \"x\"\n"));
+    let o = outline(&file("base = \"software\"\n[workflows.bugs.override.Shipping]\ngoal = \"x\"\n"));
     assert!(o.problems.iter().any(|p| p.contains("Shipping") && p.contains("base")), "{:?}", o.problems);
 }
 

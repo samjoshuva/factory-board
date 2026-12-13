@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { engine, type ImportSkill, type WorkflowImportPreview } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { WorkflowDiagram } from "@/components/WorkflowDiagram";
-import { STEP_LABEL } from "@/components/WorkflowPhases";
+import { STEP_LABEL } from "@/lib/steps";
 
 
 /** Save one Workflow out as a file to give to another team. */
@@ -106,7 +106,7 @@ export function ImportWorkflowButton({ folder, onImported, disabled }: { folder:
   const add = () =>
     engine.importWorkflow(folder, text, name.trim() || null, withoutLabels).then(
       () => {
-        toast.success(`Imported ${finalName}`, { description: "Its commands are not approved yet. Approve them in the Workflow view." });
+        toast.success(`Imported ${finalName}`, { description: "Its commands are not approved yet. Approve them on this page, where each phase shows its own." });
         setOpen(false);
         reset();
         onImported();

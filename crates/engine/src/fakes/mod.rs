@@ -69,6 +69,17 @@ impl ScriptedRun {
         }
     }
 
+    /// A setup run that ends with this text, read the way the real runner reads it.
+    pub fn setting_up(session: &str, text: &str, cost_usd: f64) -> Self {
+        let mut messages = vec![
+            AgentMessage::Session { id: session.into() },
+            AgentMessage::Progress { text: "Reading the project".into() },
+        ];
+        messages.extend(crate::parse_setup(text).map(AgentMessage::Setup));
+        messages.push(AgentMessage::Usage { cost_usd, turns: 6 });
+        Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
+    }
+
     /// A Retro run: a session, a line of progress, then the report and proposals.
     pub fn retro(session: &str, draft: crate::RetroDraft) -> Self {
         Self {
@@ -281,8 +292,10 @@ impl AgentRunner for FakeAgentRunner {
                 | AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
+                | AgentMessage::Setup(_)
                 | AgentMessage::Scores(_)
                 | AgentMessage::Verdicts(_)
+                | AgentMessage::Done(_)
                 | AgentMessage::Review(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
@@ -380,6 +393,8 @@ struct FakeWorktreeState {
     base_merges: Vec<String>,
     checkouts: Vec<String>,
     checkouts_made: usize,
+    main_branch: Option<String>,
+    missing_branch: bool,
 }
 
 struct ScriptedMeasure {
@@ -390,6 +405,14 @@ struct ScriptedMeasure {
 }
 
 impl FakeWorktrees {
+    /// The repo's one branch, which work starts from (none is known by default).
+    pub fn set_main_branch(&self, name: &str) {
+        self.inner.lock().unwrap().main_branch = Some(name.into());
+    }
+    /// Make every base checkout fail, as in a repo with no commits.
+    pub fn fail_checkouts(&self) {
+        self.inner.lock().unwrap().missing_branch = true;
+    }
     /// Throwaway checkouts made and not yet removed.
     pub fn open_checkouts(&self) -> Vec<String> {
         self.inner.lock().unwrap().checkouts.clone()
@@ -667,8 +690,17 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(())
     }
+    fn main_branch(&self, _repo: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().main_branch.clone())
+    }
+    fn branches(&self, _repo: &str) -> Result<Vec<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().main_branch.iter().cloned().collect())
+    }
     fn checkout_base(&self, _repo: &str, base: &str) -> Result<String, EngineError> {
         let mut s = self.inner.lock().unwrap();
+        if s.missing_branch {
+            return Err(EngineError::Environment(format!("no branch {base}")));
+        }
         s.checkouts_made += 1;
         let path = format!("/fake/checkouts/{base}-{}", s.checkouts_made);
         s.checkouts.push(path.clone());
@@ -1265,10 +1297,6 @@ impl ProofFolder for InMemoryProofFolder {
     }
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError> {
         Ok(self.files.lock().unwrap().keys().filter(|(c, _)| *c == card).map(|(_, r)| *r).collect())
-    }
-    fn remove(&self, card: CardId) -> Result<(), EngineError> {
-        self.files.lock().unwrap().retain(|(c, _), _| *c != card);
-        Ok(())
     }
     fn local_path(&self, card: CardId, run: u32, name: &str) -> Option<String> {
         self.files.lock().unwrap().get(&(card, run))?.contains_key(name).then(|| format!("/fake-proof/card-{card}/run-{run}/{name}"))

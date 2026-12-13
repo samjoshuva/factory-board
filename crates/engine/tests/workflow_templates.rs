@@ -1,75 +1,79 @@
-//! Starting a Workflow from a Template: the list shows phases first, adding keeps what is there.
+//! The ready-made Workflows: each is whole, runnable, and comes with the skills its phases name.
+
+use std::collections::BTreeSet;
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::Engine;
+use factory_board_engine::workflow::StepType;
+use factory_board_engine::{Command, Engine, PhaseSummary};
 
-fn engine() -> Engine {
-    Engine::new(Fakes::new().ports(100)).unwrap()
+const REPO: &str = "/repo";
+
+/// A folder Project, or a Git one for a Template that opens a pull request.
+fn board(git: bool) -> (Fakes, Engine) {
+    let fakes = Fakes::new();
+    fakes.folders.set_folder(REPO, git);
+    let engine = Engine::new(fakes.ports(1)).unwrap();
+    (fakes, engine)
 }
 
-const FILE: &str = r#"# Ours
-version = 1
-default = "software"
-
-[workflows.software]
-labels = ["feature"]
-
-[[workflows.software.phases]]
-name = "Building"
-step = "agent"
-
-[[workflows.software.phases]]
-name = "Review"
-step = "approval"
-"#;
+fn set_up(engine: &mut Engine, template: &str) {
+    engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: template.into() }).unwrap();
+    let number = engine.setup_view(REPO).unwrap().number;
+    engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number }).unwrap();
+}
 
 #[test]
-fn the_software_workflow_is_a_template_that_shows_its_phases() {
-    let e = engine();
-    let t = e.workflow_templates();
-    let software = t.iter().find(|t| t.id == "software").expect("software template");
+fn the_list_shows_each_ones_phases_before_anything_is_written() {
+    let (fakes, engine) = board(true);
+    let software = engine.workflow_templates().into_iter().find(|t| t.id == "software").expect("software template");
     let names: Vec<_> = software.phases.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Planning", "Building", "Proving", "Review", "Merge"]);
-    assert!(!software.summary.is_empty());
+    assert!(!software.summary.is_empty() && fakes.repo.list_all().is_empty());
 }
 
 #[test]
-fn every_template_parses_and_is_runnable() {
-    let e = engine();
-    for t in e.workflow_templates() {
-        let added = e.add_workflow_from_template("", &t.id).unwrap();
-        assert!(e.workflow_text_problems(&added.text).is_empty(), "{}: {:?}", t.id, e.workflow_text_problems(&added.text));
+fn every_template_is_runnable_with_the_skills_it_ships() {
+    for t in board(true).1.workflow_templates() {
+        let (_f, mut engine) = board(t.phases.iter().any(|p| p.pull_request));
+        set_up(&mut engine, &t.id);
+        assert_eq!(engine.workflow_problem(REPO), None, "{}", t.id);
+        let skills = engine.skills(REPO).unwrap();
+        for s in &skills {
+            assert!(s.problems.is_empty(), "{}: {:?}", s.name, s.problems);
+            assert!(s.description.len() > 20 && s.body.trim().len() > 200, "{} is too thin", s.name);
+        }
+        let names: BTreeSet<_> = skills.iter().map(|s| s.name.clone()).collect();
+        assert_eq!(names, t.skills.iter().cloned().collect(), "{}", t.id);
+        for p in engine.workflow_outline(REPO).workflows[0].phases.iter().filter(|p| p.step == StepType::Agent) {
+            assert!(p.goal.is_some() && p.done_when.is_some(), "{} / {} needs a goal and done-when", t.id, p.name);
+            assert!(!p.skills.is_empty() && p.skills.iter().all(|s| names.contains(s)), "{} / {}", t.id, p.name);
+        }
     }
 }
 
 #[test]
-fn adding_to_a_file_keeps_it_and_picks_a_free_name() {
-    let e = engine();
-    let added = e.add_workflow_from_template(FILE, "software").unwrap();
-    assert_eq!(added.workflow, "software-2");
-    assert!(added.text.starts_with(FILE.trim_end()), "existing text untouched");
-    let out = e.workflow_outline_of(&added.text);
-    assert!(out.problems.is_empty(), "{:?}", out.problems);
-    assert_eq!(out.workflows.len(), 2);
-    let old = out.workflows.iter().find(|w| w.name == "software").unwrap();
-    assert_eq!(old.phases.len(), 2);
-    assert_eq!(old.labels, ["feature"]);
-    assert!(old.is_default);
-    let again = e.add_workflow_from_template(&added.text, "software").unwrap();
-    assert_eq!(again.workflow, "software-3");
+fn an_existing_skill_of_the_same_name_is_kept() {
+    let (fakes, mut engine) = board(true);
+    let ours = "---\nname: plan-ticket\ndescription: Ours.\n---\nOur way of planning.\n";
+    fakes.repo.put(".claude/skills/plan-ticket/SKILL.md", ours);
+    set_up(&mut engine, "software");
+    assert_eq!(fakes.repo.get(".claude/skills/plan-ticket/SKILL.md").as_deref(), Some(ours));
+    assert!(fakes.repo.get(".claude/skills/build-ticket/SKILL.md").is_some());
 }
 
 #[test]
-fn a_file_that_is_not_toml_or_an_unknown_template_is_refused() {
-    let e = engine();
-    assert!(e.add_workflow_from_template("not = [", "software").is_err());
-    assert!(e.add_workflow_from_template(FILE, "nope").unwrap_err().contains("nope"));
+fn the_software_template_is_the_built_in_workflow_with_skills() {
+    let (_f, engine) = board(true);
+    let built_in = engine.workflow_outline(REPO);
+    assert!(built_in.problems.is_empty(), "{:?}", built_in.problems);
+    let template = engine.workflow_templates().into_iter().find(|t| t.id == "software").unwrap();
+    let phases = |ps: &[PhaseSummary]| ps.iter().map(|p| (p.name.clone(), p.step)).collect::<Vec<_>>();
+    assert_eq!(phases(&template.phases), phases(&built_in.workflows[0].phases));
 }
 
 #[test]
-fn an_empty_file_becomes_the_template_itself() {
-    let e = engine();
-    let added = e.add_workflow_from_template("  \n", "software").unwrap();
-    assert_eq!(added.workflow, "software");
-    assert_eq!(e.workflow_outline_of(&added.text).workflows[0].phases.len(), 5);
+fn an_unknown_template_is_refused() {
+    let (_f, mut engine) = board(true);
+    let no = engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: "nope".into() }).unwrap_err();
+    assert!(no.to_string().contains("nope") && engine.setup_view(REPO).is_none());
 }
