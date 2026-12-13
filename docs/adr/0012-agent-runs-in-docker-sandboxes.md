@@ -73,7 +73,7 @@ Projects that build only on macOS cannot be built or tested by the agent inside 
    database. A real sandbox installed a local npm package this way; an install from a registry is not tried.
 
 Also not built: the app does not ship the Linux hook (see the engine README), planning, review and Orchestrator runs
-stay on the host, and `[sandbox] domains` does not yet add network rules for the agent. Stop pressed while the sandbox is being made or set
-up is not honoured.
+stay on the host, and `[sandbox] domains` does not yet add network rules for the agent. Stop pressed before the agent exists keeps it from
+starting; while setup runs it stops the sandbox, which ends the command.
 
 Auto-merge still waits (0009, step 6).

@@ -29,6 +29,13 @@ pub trait AgentRunner: Send + Sync {
         true
     }
 
+    /// A card's build run is about to begin: from here to [`Self::finished`] a Stop for it has to
+    /// be honoured, also while there is no agent process yet.
+    fn starting(&self, _card: CardId) {}
+
+    /// The card's build run is over, however it ended.
+    fn finished(&self, _card: CardId) {}
+
     /// Free what was kept for a card between runs, such as its sandbox. Called when the card is
     /// torn down.
     fn release(&self, _card: CardId) {}

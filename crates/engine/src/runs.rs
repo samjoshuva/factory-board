@@ -171,6 +171,14 @@ impl PreparedRun {
     /// Create the worktree (unless resuming), run setup, then the agent. Every progress line
     /// is passed to `emit` as it happens. Never fails: problems are in the report.
     pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> RunReport {
+        // A Stop pressed while the run is still being made ready must not be lost.
+        self.agent.starting(self.card);
+        let report = self.make_ready_and_run(emit);
+        self.agent.finished(self.card);
+        report
+    }
+
+    fn make_ready_and_run(&self, emit: &mut dyn FnMut(Event)) -> RunReport {
         let card = self.card;
         let mut report = RunReport {
             worktree: None,
@@ -489,8 +497,12 @@ impl Engine {
                 Some(run) if brief.is_some() => {
                     resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
                 }
-                // The app closed before the agent had a session: carry on in the same worktree.
-                Some(run) if run.session_id.is_none() && run.reason.as_deref() == Some(crate::recovery::RECOVERED_TEXT) => {
+                // The app closed, or you pressed Stop, before the agent had a session: carry on in the
+                // same worktree.
+                Some(run)
+                    if run.session_id.is_none()
+                        && (run.state == RunState::Stopped || run.reason.as_deref() == Some(crate::recovery::RECOVERED_TEXT)) =>
+                {
                     resume_from = Some((run.worktree.clone().unwrap_or_default(), None));
                 }
                 Some(_) => {
@@ -697,11 +709,15 @@ impl Engine {
                 Some(RunOutcome::Failed { reason }) => {
                     (RunState::Failed, Status::Failed, Some(format!("The agent failed: {reason}")))
                 }
-                Some(RunOutcome::Stopped) => (
-                    RunState::Stopped,
-                    Status::Idle,
-                    Some("Stopped. Resume to continue from where it left off.".to_string()),
-                ),
+                Some(RunOutcome::Stopped) => {
+                    let had_session = report.result.as_ref().is_some_and(|r| r.session_id.is_some());
+                    let next = if had_session {
+                        "Resume to continue from where it left off."
+                    } else {
+                        "The agent had not started. Start the build to go again."
+                    };
+                    (RunState::Stopped, Status::Idle, Some(format!("Stopped. {next}")))
+                }
                 _ => (RunState::Completed, Status::Idle, None),
             }
         };

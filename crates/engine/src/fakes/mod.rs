@@ -141,6 +141,7 @@ pub struct FakeAgentRunner {
     pub scripted: Mutex<Vec<ScriptedRun>>,
     pub requests: Mutex<Vec<RunRequest>>,
     released: Mutex<Vec<CardId>>,
+    calls: Mutex<Vec<String>>,
     canary_broken: Mutex<bool>,
     canaries: Mutex<usize>,
     /// Agents offered beside "claude", and the status of every agent unless set.
@@ -179,6 +180,13 @@ impl FakeAgentRunner {
     pub fn set_agent_status(&self, id: &str, installed: bool, signed_in: bool) {
         self.statuses.lock().unwrap().insert(id.into(), AgentStatus { installed, signed_in });
     }
+    /// What the engine asked of the runner around its runs, in order.
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn call(&self, what: &str, card: CardId) {
+        self.calls.lock().unwrap().push(format!("{what} {card}"));
+    }
     /// Cards whose sandbox was freed, in order.
     pub fn released(&self) -> Vec<CardId> {
         self.released.lock().unwrap().clone()
@@ -215,12 +223,21 @@ impl AgentRunner for FakeAgentRunner {
         self.statuses.lock().unwrap().get(agent).copied().unwrap_or(default)
     }
 
+    fn starting(&self, card: CardId) {
+        self.call("starting", card);
+    }
+
+    fn finished(&self, card: CardId) {
+        self.call("finished", card);
+    }
+
     fn release(&self, card: CardId) {
         self.released.lock().unwrap().push(card);
     }
 
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
         *self.canaries.lock().unwrap() += 1;
+        self.call("canary", request.card);
         if *self.canary_broken.lock().unwrap() {
             return Ok(false);
         }
@@ -233,6 +250,7 @@ impl AgentRunner for FakeAgentRunner {
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError> {
         self.requests.lock().unwrap().push(request.clone());
+        self.call("run", request.card);
         let script = {
             let mut s = self.scripted.lock().unwrap();
             let unscripted_review = *self.lenient_reviewer.lock().unwrap()

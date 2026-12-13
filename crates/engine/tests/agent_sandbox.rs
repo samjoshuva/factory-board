@@ -2,6 +2,7 @@
 //! write go into one. Through `dispatch`, with the fakes.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
+use factory_board_engine::ports::RunOutcome;
 use factory_board_engine::{
     Card, CardKind, Command, Engine, IssueMirror, Mover, Phase, Plan, PlanState, Status, LOCAL_ID_BASE,
 };
@@ -117,4 +118,28 @@ fn a_sandbox_can_have_its_own_setup_in_place_of_the_hosts() {
     let fakes = Fakes::new();
     built(&fakes, &format!("{DOCKER}setup = []\n\n[worktree]\nsetup = [\"createdb {{db}}\"]\n"));
     assert!(fakes.agent.requests.lock().unwrap()[0].setup.is_empty(), "an empty list runs nothing inside");
+}
+
+#[test]
+fn the_runner_is_told_when_a_build_run_begins_and_ends_so_a_stop_is_not_lost() {
+    let fakes = Fakes::new();
+    built(&fakes, DOCKER);
+    let calls = fakes.agent.calls();
+    let expected = ["starting", "canary", "run", "finished"].map(|c| format!("{c} {CARD}"));
+    assert_eq!(calls[..4], expected);
+}
+
+#[test]
+fn a_run_stopped_before_the_agent_had_a_session_can_be_started_again() {
+    let fakes = Fakes::new();
+    let mut engine = board(&fakes, DOCKER);
+    let stopped = ScriptedRun { messages: vec![], outcome: RunOutcome::Stopped, attempts: vec![] };
+    fakes.agent.scripted.lock().unwrap().push(stopped);
+    let start = || Command::StartRun { card: CARD, repo: "/repo".into(), prompt: None };
+    engine.dispatch(start()).unwrap();
+    assert!(!engine.card_page(CARD).unwrap().run.unwrap().resumable, "there is nothing to resume");
+
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
+    engine.dispatch(start()).unwrap();
+    assert_eq!(fakes.agent.requests.lock().unwrap().len(), 2);
 }
