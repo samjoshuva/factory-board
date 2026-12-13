@@ -1,12 +1,13 @@
 # 0012. Agent runs in Docker Sandboxes
 
-Status: proposed. Chosen by the founder; steps 2 to 4 are built. A project turns it on with `[sandbox] agent = "docker"`. Changes step 4 of
+Status: proposed. Chosen by the founder; steps 2 to 5 are built. A project turns it on with `[sandbox] agent = "docker"`. Changes step 4 of
 [ADR 0009](0009-sandbox-for-agent-code.md); the rest of 0009 stands.
 
 ## Decision
 
 The agent runs inside a local Docker Sandbox (`sbx`, a small virtual machine), not on the host under Claude Code's own
-sandbox. Checks, Proof and setup stay under `sandbox-runtime` until a later ticket moves them.
+sandbox. Checks and Proof stay under `sandbox-runtime` until a later ticket moves them, as does the setup of the worktree they run
+in.
 
 ## What was tried (macOS 27, `sbx` 0.38.0, global network policy `balanced`)
 
@@ -67,9 +68,12 @@ Projects that build only on macOS cannot be built or tested by the agent inside 
    its own network rule on the sandbox; step 4 adds it and removes it.
 4. The runner starts agent runs through `sbx`; a run does not start if the sandbox cannot: done for runs that write.
    One sandbox per Card, removed at teardown. One sample Ticket ran through the app to Proving.
-5. Setup inside the sandbox.
+5. Setup inside the sandbox: done. It runs once per sandbox, in the clone, and what it installs or rewrites is not
+   committed. `[sandbox] setup` replaces `[worktree] setup` inside, for projects whose setup needs the host, such as a
+   database. A real sandbox installed a local npm package this way; an install from a registry is not tried.
 
 Also not built: the app does not ship the Linux hook (see the engine README), planning, review and Orchestrator runs
-stay on the host, and `[sandbox] domains` does not yet add network rules for the agent.
+stay on the host, and `[sandbox] domains` does not yet add network rules for the agent. Stop pressed while the sandbox is being made or set
+up is not honoured.
 
 Auto-merge still waits (0009, step 6).

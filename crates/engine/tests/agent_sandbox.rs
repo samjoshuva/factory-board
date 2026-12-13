@@ -88,3 +88,33 @@ fn an_unknown_sandbox_is_refused_before_anything_runs() {
     assert!(engine.dispatch(Command::StartRun { card: CARD, repo: "/repo".into(), prompt: None }).is_err());
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
 }
+
+#[test]
+fn a_sandboxed_run_is_given_the_projects_setup_and_the_host_still_runs_it() {
+    let setup = "\n[worktree]\nsetup = [\"npm ci\", \"createdb {db}\"]\n";
+    let fakes = Fakes::new();
+    built(&fakes, &format!("{DOCKER}{setup}"));
+    let request = fakes.agent.requests.lock().unwrap()[0].clone();
+    assert_eq!(request.setup, vec!["npm ci".to_string(), format!("createdb factory_card_{CARD}")]);
+    // Checks and Proof run in the worktree on the host, so it is set up too.
+    let on_host: Vec<String> = request.setup.iter().map(|c| format!("/fake/worktrees/card-{CARD}: {c}")).collect();
+    assert_eq!(fakes.worktrees.commands(), on_host);
+
+    let fakes = Fakes::new();
+    built(&fakes, setup);
+    assert!(fakes.agent.requests.lock().unwrap()[0].setup.is_empty(), "a host run has its setup already");
+}
+
+#[test]
+fn a_sandbox_can_have_its_own_setup_in_place_of_the_hosts() {
+    let extra = "setup = [\"npm ci\", \"echo {db}\"]\n\n[worktree]\nsetup = [\"createdb {db}\"]\n";
+    let fakes = Fakes::new();
+    built(&fakes, &format!("{DOCKER}{extra}"));
+    let request = fakes.agent.requests.lock().unwrap()[0].clone();
+    assert_eq!(request.setup, vec!["npm ci".to_string(), format!("echo factory_card_{CARD}")]);
+    assert_eq!(fakes.worktrees.commands(), vec![format!("/fake/worktrees/card-{CARD}: createdb factory_card_{CARD}")]);
+
+    let fakes = Fakes::new();
+    built(&fakes, &format!("{DOCKER}setup = []\n\n[worktree]\nsetup = [\"createdb {{db}}\"]\n"));
+    assert!(fakes.agent.requests.lock().unwrap()[0].setup.is_empty(), "an empty list runs nothing inside");
+}

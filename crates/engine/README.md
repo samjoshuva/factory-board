@@ -568,6 +568,8 @@ Tauri command records the decision and resumes the run.
 ```toml
 [sandbox]
 agent = "docker"
+# Optional: setup to run inside the sandbox in place of `[worktree] setup`.
+setup = ["pnpm install --frozen-lockfile"]
 ```
 
 Runs that write then happen in a sandbox, one per Card, kept until the Card is torn down
@@ -578,7 +580,12 @@ Checks, Proof and review run as usual. A run that cannot be sandboxed does not s
   a sandbox (`sbx run`). `api_key_switch` does not work there; use `sbx secret set anthropic`.
 - The Linux gate hook, which the app does not ship yet: build it as below and start the app with
   `FACTORY_BOARD_SANDBOX_HOOK` set to the file.
-- A Git project. Setup still runs on the host, so installed packages with macOS binaries will not run in the sandbox.
+- A Git project.
+
+The agent's clone has nothing installed, so the setup commands also run inside the sandbox, once, before its first agent.
+They still run in the worktree on the host, where Checks and Proof happen. A command that needs the host, such as
+`createdb {db}`, fails inside: give `[sandbox] setup` the list to use there instead (`[]` for none). The sandbox reaches
+only what the global `sbx` policy allows. Files the setup makes or edits stay out of the Card's commits.
 
 ### The hook and the board's tools inside a sandbox (by hand)
 

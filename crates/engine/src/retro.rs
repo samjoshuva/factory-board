@@ -758,6 +758,7 @@ impl Engine {
             gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, &config, &CardGates::default()) },
             tools: vec![],
             sandbox: false,
+            setup: vec![],
         };
         Ok(Some(PreparedRetro { card: id, request, agent: self.ports.agent.clone() }))
     }
