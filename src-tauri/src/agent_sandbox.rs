@@ -78,6 +78,7 @@ impl DockerSandbox {
         if !listed.lines().any(|l| l.split_whitespace().next() == Some(prep.name.as_str())) {
             let gate = format!("{}:ro", prep.gate.display());
             self.sbx_output(&["create", "--name", &prep.name, "claude", &prep.clone.to_string_lossy(), &gate])?;
+            let _ = std::fs::remove_file(prep.card_dir.join(SETUP_DONE));
         }
         let bundle = prep.gate.join("in.bundle").to_string_lossy().into_owned();
         host_git(worktree, &["bundle", "create", "--quiet", &bundle, &prep.branch])?;
@@ -88,6 +89,35 @@ impl DockerSandbox {
         )
         .map_err(|e| EngineError::Agent(format!("the sandbox's copy could not be brought up to {}: {e}", prep.branch)))?;
         Ok(prep)
+    }
+
+    /// Run the project's setup commands in the clone, once per sandbox.
+    pub fn set_up(&self, prep: &Prepared, env: &[(String, String)], commands: &[String]) -> Result<(), EngineError> {
+        let done = prep.card_dir.join(SETUP_DONE);
+        let wanted = commands.join("\n");
+        if commands.is_empty() || std::fs::read_to_string(&done).is_ok_and(|d| d == wanted) {
+            return Ok(());
+        }
+        // Work a crashed run left uncommitted must survive, so only a clean tree is tidied.
+        let clean = self.inside(prep, "git status --porcelain", &[])?.is_empty();
+        let ran = commands.iter().try_for_each(|command| {
+            let args = ["-c".to_string(), command.clone()];
+            let out = self.command(prep, env, "sh", &args)?.stdin(Stdio::null()).output().map_err(sbx_missing)?;
+            succeeded(&out).map(|_| ()).map_err(|e| {
+                EngineError::Agent(format!("Setup step `{command}` failed in the sandbox: {e}"))
+            })
+        });
+        // What setup installed or rewrote is the sandbox's own, not the agent's work. Also after
+        // a failed step, or its leftovers would be committed later.
+        if clean {
+            self.inside(
+                prep,
+                "git reset --quiet --hard && mkdir -p .git/info && git ls-files --others --exclude-standard | sed 's|^|/|' >> .git/info/exclude",
+                &[],
+            )?;
+        }
+        ran?;
+        std::fs::write(done, wanted).map_err(failed("could not record that the sandbox is set up"))
     }
 
     /// `program args` in the sandbox, in the clone, seeing only `env`.
@@ -160,11 +190,11 @@ impl DockerSandbox {
         format!("factory-{hash:08x}-card-{card}")
     }
 
-    fn inside(&self, prep: &Prepared, shell: &str, args: &[&str]) -> Result<(), EngineError> {
+    fn inside(&self, prep: &Prepared, shell: &str, args: &[&str]) -> Result<String, EngineError> {
         let mut all = vec!["-c".to_string(), shell.to_string()];
         all.extend(args.iter().map(|a| a.to_string()));
         let out = self.command(prep, &[], "sh", &all)?.output().map_err(sbx_missing)?;
-        succeeded(&out).map(|_| ())
+        succeeded(&out)
     }
 
     fn sbx_output(&self, args: &[&str]) -> Result<String, EngineError> {
@@ -174,6 +204,8 @@ impl DockerSandbox {
 }
 
 const HOOK_NAME: &str = "factory-gate-hook";
+/// Beside the clone, not in the sandbox's mounts: the setup commands this sandbox has run.
+const SETUP_DONE: &str = "setup-done";
 
 fn succeeded(out: &Output) -> Result<String, EngineError> {
     if out.status.success() {
@@ -325,5 +357,87 @@ esac
         assert!(no_sbx.prepare(7, wt).unwrap_err().to_string().contains("sbx login"));
         let no_hook = DockerSandbox::new(f.dir.join("sbx"), f.dir.join("s3"), f.dir.join("nope"));
         assert!(no_hook.prepare(7, wt).unwrap_err().to_string().contains("cargo build -p factory-board-gate-hook"));
+    }
+
+    #[test]
+    fn setup_runs_in_the_clone_once_and_what_it_makes_is_not_committed() {
+        let f = fixture("setup");
+        std::fs::write(f.worktree.join("lock"), "host\n").unwrap();
+        git(&f.worktree, &["add", "lock"]);
+        git(&f.worktree, &["commit", "-qm", "lock"]);
+        let wt = f.worktree.to_str().unwrap();
+        let commands = vec![
+            "mkdir -p deps && echo \"$FACTORY_CARD\" >> deps/installed".to_string(),
+            "echo rewritten > lock".to_string(),
+        ];
+        let env = vec![("FACTORY_CARD".to_string(), "7".to_string())];
+
+        let prep = f.sandbox.prepare(7, wt).unwrap();
+        f.sandbox.set_up(&prep, &env, &commands).unwrap();
+        f.sandbox.set_up(&prep, &env, &commands).unwrap();
+
+        assert_eq!(std::fs::read_to_string(prep.clone.join("deps/installed")).unwrap(), "7\n", "ran once");
+        f.run_inside(&prep, "echo work > made");
+        f.sandbox.collect(&prep, wt).unwrap();
+        assert!(f.worktree.join("made").exists());
+        assert!(!f.worktree.join("deps").exists(), "what setup installed stays in the sandbox");
+        assert_eq!(std::fs::read_to_string(f.worktree.join("lock")).unwrap(), "host\n", "nor its edits");
+    }
+
+    #[test]
+    fn a_failed_setup_names_the_command_and_is_tried_again() {
+        let f = fixture("setup-fails");
+        let prep = f.sandbox.prepare(7, f.worktree.to_str().unwrap()).unwrap();
+        let commands = vec!["test -e ready || { echo nothing to install from >&2; exit 3; }".to_string()];
+        let why = f.sandbox.set_up(&prep, &[], &commands).unwrap_err().to_string();
+        assert!(why.contains("test -e ready") && why.contains("nothing to install from"), "{why}");
+        std::fs::write(prep.clone.join("ready"), "").unwrap();
+        f.sandbox.set_up(&prep, &[], &commands).unwrap();
+    }
+
+    #[test]
+    fn a_sandbox_made_again_is_set_up_again() {
+        let f = fixture("setup-again");
+        let wt = f.worktree.to_str().unwrap();
+        let commands = vec!["echo x >> ../runs".to_string()];
+        let prep = f.sandbox.prepare(7, wt).unwrap();
+        f.sandbox.set_up(&prep, &[], &commands).unwrap();
+        // Someone removed the sandbox by hand.
+        std::fs::remove_file(f.dir.join("list")).unwrap();
+        let prep = f.sandbox.prepare(7, wt).unwrap();
+        f.sandbox.set_up(&prep, &[], &commands).unwrap();
+        assert_eq!(std::fs::read_to_string(prep.clone.join("../runs")).unwrap(), "x\nx\n");
+    }
+
+    /// By hand: `FB_SBX_DIR=<empty folder> FB_SBX_HOOK=<linux hook> cargo test -p factory-board --lib
+    /// real_sandbox_setup -- --ignored`. Makes a sandbox and removes it again.
+    #[test]
+    #[ignore = "needs sbx and a signed-in Docker account"]
+    fn real_sandbox_setup_installs_packages_that_stay_inside() {
+        let dir = PathBuf::from(std::env::var("FB_SBX_DIR").unwrap());
+        let (repo, worktree) = (dir.join("repo"), dir.join("wt"));
+        std::fs::create_dir_all(repo.join("dep")).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("package.json"), r#"{"name":"t","version":"1.0.0","dependencies":{"dep":"file:dep"}}"#).unwrap();
+        std::fs::write(repo.join("dep/package.json"), r#"{"name":"dep","version":"1.0.0","scripts":{"postinstall":"uname -s > built-on"}}"#).unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "init"]);
+        git(&repo, &["worktree", "add", "-q", "-b", "factory/card-7", worktree.to_str().unwrap()]);
+        let sandbox = DockerSandbox::new("sbx", dir.join("sandboxes"), PathBuf::from(std::env::var("FB_SBX_HOOK").unwrap()));
+        let wt = worktree.to_str().unwrap();
+
+        let checked = (|| -> Result<(), EngineError> {
+            let prep = sandbox.prepare(7, wt)?;
+            sandbox.set_up(&prep, &[], &["npm install --no-audit --no-fund".to_string()])?;
+            let args = ["-c".to_string(), "cat node_modules/dep/built-on && echo agent > made".to_string()];
+            let out = sandbox.command(&prep, &[], "sh", &args)?.output().unwrap();
+            assert_eq!(succeeded(&out)?, "Linux", "installed by and for the sandbox");
+            sandbox.collect(&prep, wt)
+        })();
+        sandbox.release(7);
+        checked.unwrap();
+        assert!(worktree.join("made").exists());
+        let tracked = git(&worktree, &["ls-files"]);
+        assert_eq!(tracked, "dep/package.json\nmade\npackage.json", "nothing setup made was committed");
     }
 }

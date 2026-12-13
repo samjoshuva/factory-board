@@ -73,6 +73,10 @@ pub struct SandboxSection {
     /// Sandbox (ADR 0012).
     #[serde(default)]
     pub agent: Option<AgentSandbox>,
+    /// Setup to run inside the agent's sandbox in place of `[worktree] setup`, for when that
+    /// needs something only this machine has, such as a database. Absent: the same commands.
+    #[serde(default)]
+    pub setup: Option<Vec<String>>,
     /// Hosts they may reach, besides localhost.
     #[serde(default)]
     pub domains: Vec<String>,

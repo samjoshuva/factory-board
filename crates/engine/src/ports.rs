@@ -80,6 +80,9 @@ pub struct RunRequest {
     /// Run the agent in a Docker Sandbox (ADR 0012). The runner works on a copy of `cwd` and
     /// brings the commits back; if it cannot sandbox the run, the run does not start.
     pub sandbox: bool,
+    /// A sandboxed run's copy of the repo has nothing installed: the project's setup commands, to
+    /// run in there once before the agent. Empty for a run on the host.
+    pub setup: Vec<String>,
 }
 
 /// Something the agent did, as it happens.

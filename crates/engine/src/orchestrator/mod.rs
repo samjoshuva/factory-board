@@ -404,6 +404,7 @@ impl Engine {
             gate,
             tools: tools.to_vec(),
             sandbox: false,
+            setup: vec![],
         };
         let mut next = self.state.clone();
         next.orchestrator.working = true;

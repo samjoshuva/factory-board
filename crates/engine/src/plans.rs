@@ -274,6 +274,7 @@ impl Engine {
             gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(card, &config, &gates) },
             tools: vec![],
             sandbox: false,
+            setup: vec![],
         };
 
         let mut next = self.state.clone();

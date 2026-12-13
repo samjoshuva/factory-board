@@ -259,6 +259,13 @@ impl PreparedRun {
             gate,
             tools: self.tools.clone(),
             sandbox: self.config.sandbox.agent.is_some(),
+            setup: match self.config.sandbox.agent {
+                None => vec![],
+                Some(_) => {
+                    let inside = self.config.sandbox.setup.as_ref().unwrap_or(&self.config.worktree.setup);
+                    inside.iter().map(|c| expand(c, card, &self.database)).collect()
+                }
+            },
         };
 
         // The canary: a harmless action that must be denied before every run. If it is not,

@@ -444,6 +444,9 @@ impl AgentRunner for ClaudeRunner {
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError> {
         let sandboxed = self.sandbox_for(request)?;
+        if let Some((sandbox, prep)) = &sandboxed {
+            sandbox.set_up(prep, &sandbox_env(request, &|n| std::env::var(n).ok()), &request.setup)?;
+        }
         // The child's output and its tool calls come in on one channel, so the sink only ever
         // runs on this thread.
         let (tx, rx) = mpsc::channel();
@@ -633,6 +636,7 @@ mod tests {
             gate: Default::default(),
             tools: vec![],
             sandbox: false,
+            setup: vec![],
         }
     }
 
@@ -867,5 +871,13 @@ echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","t
         r.use_api_key = true;
         let key = runner.run(&r, &mut |_| true).unwrap_err().to_string();
         assert!(key.contains("sbx secret set anthropic"), "{key}");
+    }
+
+    #[test]
+    fn a_sandboxed_run_sets_the_clone_up_before_the_agent() {
+        let (runner, mut r, _) = sandboxed("run-setup", "#!/bin/sh\ncat >/dev/null\ncat deps > saw-setup\necho '{\"type\":\"result\",\"subtype\":\"success\"}'\n");
+        r.setup = vec!["echo installed > deps".into()];
+        runner.run(&r, &mut |_| true).unwrap();
+        assert_eq!(std::fs::read_to_string(Path::new(&r.cwd).join("saw-setup")).unwrap(), "installed\n");
     }
 }
