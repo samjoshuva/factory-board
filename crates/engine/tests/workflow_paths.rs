@@ -584,7 +584,7 @@ fn built_before_the_checks() -> (Fakes, Engine) {
 #[test]
 fn moving_a_card_to_a_newer_version_with_checks_holds_its_work_to_them() {
     let (fakes, mut engine) = built_before_the_checks();
-    moved(&mut engine, "Review");
+    assert_eq!(here(&engine), "Review");
     fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     engine.dispatch(Command::UseCurrentWorkflow { card: 7 }).unwrap();

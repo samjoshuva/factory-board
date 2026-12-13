@@ -757,10 +757,17 @@ impl Engine {
             return vec![];
         }
         let declared = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| !p.paths.is_empty());
-        let Some(to) = next.next_dest(&c).filter(|_| declared && c.status == crate::Status::Idle) else { return vec![] };
+        // Work nothing checks goes straight to the person who judges it. This puts it in front of
+        // them and approves nothing: without it the card sits with nothing left to press.
+        let hands_over = stage == Stage::Build
+            && !next.leaves_waiting(&c)
+            && next.flow_of(&c).is_some_and(|f| {
+                f.checks_phase().is_none() && next.next_dest(&c).and_then(|to| f.phase(to.phase.as_str())).is_some_and(|p| p.step == StepType::Approval)
+            });
+        let Some(to) = next.next_dest(&c).filter(|_| (declared || hands_over) && c.status == crate::Status::Idle) else { return vec![] };
         let to_checks = next.flow_of(&c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == StepType::Checks);
         // A build leaves for its checks by running them (`prepare_follow_up`).
-        if (stage == Stage::Build && to_checks) || self.agent_refusal(next, &c, &to).is_some() {
+        if (stage == Stage::Build && to_checks) || (!hands_over && self.agent_refusal(next, &c, &to).is_some()) {
             return vec![];
         }
         if self.stop_at_return_limit(next, &c, &to).is_some() {
@@ -938,7 +945,7 @@ impl Engine {
         for card in &state.cards {
             let kept = state.placements.get(&card.id).map(|p| p.workflow.clone());
             let workflow = match kept {
-                Some(w) if !card.phase.is_inbox() || state.test_cards.contains_key(&card.id) || state.scheduled_cards.contains_key(&card.id) => w,
+                Some(w) if !card.phase.is_inbox() => w,
                 _ => {
                     let labels = state.github.issues.get(&card.id).map(|m| m.labels.as_slice()).unwrap_or_default();
                     file.as_ref()

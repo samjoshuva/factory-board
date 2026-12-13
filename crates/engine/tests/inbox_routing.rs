@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::workflow::{parse, read, DEFAULT_WORKFLOW};
-use factory_board_engine::{CardKind, Command, Engine, Mover, Phase, PhaseChange, PhaseEdit, ProofKind, Status, TimelineKind};
+use factory_board_engine::{CardKind, Command, Engine, Mover, Phase, ProofKind, Status, TimelineKind};
 use serde_json::json;
 
 const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
@@ -262,27 +262,6 @@ fn an_agent_entered_from_the_inbox_still_has_to_pass_the_checks() {
     let why = refused(&text);
     // Reached only through the Inbox's Docs entry: the review is met with the checks not run.
     assert!(why.contains("\"Review\"") && why.contains("without the checks"), "{why}");
-}
-
-#[test]
-fn renaming_a_phase_renames_it_in_the_inbox_destinations() {
-    let (_, engine, _) = board(DEFAULT_WORKFLOW, false);
-    let own = "[workflows.bugs]\nbase = \"software\"\nlabels = [\"bug\"]\ninbox = [{ to = \"Building\" , when = \"Building it\" }, { to = \"Planning\" }]\n";
-    let text = format!("{}\n{own}", with_inbox(CHOICE));
-
-    let out = engine
-        .edit_workflow_text(
-            &text,
-            &PhaseEdit { workflow: "software".into(), phase: 1, change: PhaseChange::Name("Making".into()) },
-        )
-        .unwrap();
-
-    let file = parse(&out).unwrap_or_else(|p| panic!("{p:?}\n{out}"));
-    for name in ["software", "bugs"] {
-        let to: Vec<&str> = file.workflows[name].inbox.iter().map(|p| p.to.as_str()).collect();
-        assert!(to.contains(&"Making") && !to.contains(&"Building"), "{name}: {to:?}");
-    }
-    assert!(out.contains("when = \"Building it\""), "{out}");
 }
 
 #[test]

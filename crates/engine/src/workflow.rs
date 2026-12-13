@@ -24,6 +24,17 @@ pub const DEFAULT_WORKFLOW_NAME: &str = "software";
 const VERSION: u32 = 1;
 const MAX_RETRIES: u32 = 10;
 
+/// A setting the board no longer has. It is still read, so an older file gets a fix in words and a
+/// saved board whose Cards carry it still loads. It is never acted on and never written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retired;
+
+impl<'de> Deserialize<'de> for Retired {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| Retired)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowFile {
@@ -50,8 +61,9 @@ pub struct Workflow {
     /// unless it lists its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inbox: Vec<PhasePath>,
-    /// Creates a Card now and then. Not inherited from a base.
-    pub schedule: Option<crate::schedule::Schedule>,
+    /// Gone: a Workflow no longer creates Cards on a date.
+    #[serde(default, skip_serializing)]
+    pub schedule: Option<Retired>,
     /// Per phase of the base, the settings that differ. Only read from the file; once read, the
     /// phases below already hold the result and this is empty.
     #[serde(default, rename = "override", skip_serializing_if = "BTreeMap::is_empty")]
@@ -67,7 +79,9 @@ pub struct Workflow {
 #[serde(deny_unknown_fields)]
 pub struct PhaseOverride {
     pub step: Option<StepType>,
-    pub skill: Option<String>,
+    /// Gone; see [`WorkflowPhase::skill`].
+    #[serde(default, skip_serializing)]
+    pub skill: Option<Retired>,
     pub skills: Option<Vec<String>>,
     pub prompt: Option<String>,
     pub goal: Option<String>,
@@ -111,10 +125,13 @@ impl PhaseOverride {
         set(&mut phase.tools, &self.tools);
         set(&mut phase.proof, &self.proof);
         set(&mut phase.paths, &self.paths);
-        for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.goal, &self.goal), (&mut phase.done_when, &self.done_when), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
+        for (to, from) in [(&mut phase.prompt, &self.prompt), (&mut phase.goal, &self.goal), (&mut phase.done_when, &self.done_when), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
             if from.is_some() {
                 *to = from.clone();
             }
+        }
+        if self.skill.is_some() {
+            phase.skill = self.skill;
         }
         if self.wait.is_some() {
             phase.wait = self.wait;
@@ -147,7 +164,6 @@ impl WorkflowPhase {
             }
         };
         check("step", self.step != base.step);
-        check("skill", self.skill != base.skill);
         check("skills", self.skills != base.skills);
         check("prompt", self.prompt != base.prompt);
         check("goal", self.goal != base.goal);
@@ -204,9 +220,9 @@ pub enum StepType {
 pub struct WorkflowPhase {
     pub name: String,
     pub step: StepType,
-    /// Agent: the skill or slash command the run starts with. Not a Project skill, so it is neither
-    /// checked nor pinned; moving it over to `skills` is ticket #90.
-    pub skill: Option<String>,
+    /// Gone: one line naming a skill installed on the machine. `skills` names the Project's own.
+    #[serde(default, skip_serializing)]
+    pub skill: Option<Retired>,
     /// Agent: skills of the Project (`.claude/skills/<name>`) whose full text the run is given.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
@@ -473,8 +489,8 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
                 out.push(format!("workflows \"{other}\" and \"{name}\" both claim the label \"{label}\". Fix: give it to one."));
             }
         }
-        if let Some(why) = workflow.schedule.as_ref().and_then(|s| s.problem()) {
-            out.push(format!("workflow \"{name}\", schedule: {why}"));
+        if workflow.schedule.is_some() {
+            out.push(format!("workflow \"{name}\" has a schedule, which the board no longer has. Fix: remove the [workflows.{name}.schedule] table."));
         }
         if workflow.phases.is_empty() {
             out.push(format!("workflow \"{name}\" has no phases."));
@@ -638,6 +654,9 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no(&why);
         }
     }
+    if phase.skill.is_some() {
+        no("skill = \"...\" is no longer a setting. Fix: write or copy the skill in on the Skills page, then name it in skills = [\"...\"].");
+    }
     for skill in &phase.skills {
         if !crate::skills::valid_name(skill) {
             no(&format!("\"{skill}\" is not a usable skill name. Fix: pick one of the Project's skills."));
@@ -661,8 +680,8 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     if texts.into_iter().any(|t| text_holds_secret(t)) {
         no("this text looks like it holds a password or key. Fix: keep credentials out of this file; name a secret in `secrets` on a deliver step, or leave it in the connection's own settings.");
     }
-    if !agent && (phase.goal.is_some() || phase.done_when.is_some() || phase.skill.is_some() || !phase.skills.is_empty() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
-        no("skill, skills, goal, done_when, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
+    if !agent && (phase.goal.is_some() || phase.done_when.is_some() || !phase.skills.is_empty() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
+        no("skills, goal, done_when, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
     }
     if phase.step != StepType::Wait && phase.file.is_some() {
         no("file belongs to a wait step.");

@@ -143,9 +143,9 @@ pub struct AgentSection {
     #[serde(default)]
     pub agent: AgentKind,
     pub model: Option<String>,
-    /// A skill or slash command every new build starts with, for example
-    /// "mattpocock-skills:implement". It must be installed on this machine.
-    pub build_skill: Option<String>,
+    /// Gone: a phase names the Project's skills instead (`skills` in `workflow.toml`).
+    #[serde(default, skip_serializing)]
+    pub build_skill: Option<crate::workflow::Retired>,
     /// Fall back to an API key instead of the local login. The key itself is never in the file.
     #[serde(default)]
     pub api_key_switch: bool,
@@ -465,6 +465,12 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
         out.push(problem(
             locate(text, &["base_branch"]),
             "base_branch is empty. Fix: set it to the branch pull requests merge into, for example \"main\".",
+        ));
+    }
+    if c.agent.build_skill.is_some() {
+        out.push(problem(
+            locate(text, &["build_skill"]),
+            "build_skill is no longer a setting. Fix: remove the line, write or copy the skill in on the Skills page, then name it in `skills` on the phase in workflow.toml.",
         ));
     }
     if c.limits.concurrency == 0 {

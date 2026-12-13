@@ -14,9 +14,8 @@ fn board() -> (Fakes, Engine) {
     fakes.repo.put("factory.toml", FACTORY);
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    let added = engine.add_workflow_from_template("", "software").unwrap();
-    fakes.repo.put("workflow.toml", &added.text);
-    engine.dispatch(Command::AddTemplateSkills { repo: REPO.into(), template: "software".into() }).unwrap();
+    engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: "software".into() }).unwrap();
+    engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number: 1 }).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     (fakes, engine)

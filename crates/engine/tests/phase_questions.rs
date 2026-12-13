@@ -1,8 +1,7 @@
 //! A phase's own question for the founder, through the engine interface.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::workflow::{PhaseQuestion, DEFAULT_WORKFLOW};
-use factory_board_engine::{PhaseChange, PhaseEdit};
+use factory_board_engine::workflow::DEFAULT_WORKFLOW;
 use factory_board_engine::{Card, CardKind, Command, Engine, Event, Mover, Phase, Plan, PlanState, ProofKind, Status};
 use serde_json::json;
 
@@ -389,36 +388,3 @@ fn an_override_changes_a_phases_question_and_the_outline_says_so() {
     assert_eq!(building("bugs").changed, ["question"]);
 }
 
-#[test]
-fn the_editor_writes_a_question_and_keeps_every_other_line() {
-    let engine = Engine::new(Fakes::new().ports(100)).unwrap();
-    let text = with("# Why we ask.\nwait = true");
-    let at = engine.workflow_outline_of(&text).workflows[0].phases.iter().position(|p| p.name == "Building").unwrap();
-    let edit = |text: &str, question| {
-        let change = PhaseChange::Question(question);
-        engine.edit_workflow_text(text, &PhaseEdit { workflow: "software".into(), phase: at, change }).unwrap()
-    };
-    let asked = PhaseQuestion { ask: "Which \"format\", as in #3?".into(), when: Some("none is named".into()) };
-
-    let added = edit(&text, Some(asked.clone()));
-
-    let line = added.lines().find(|l| l.starts_with("question")).unwrap().to_string();
-    assert_eq!(added.replace(&format!("{line}\n"), ""), text);
-    assert_eq!(engine.workflow_outline_of(&added).workflows[0].phases[at].question, Some(asked));
-
-    let changed = edit(&added, Some(PhaseQuestion { ask: "Which format?".into(), when: Some(" ".into()) }));
-    assert!(changed.contains("question = { ask = \"Which format?\" }\n"), "{changed}");
-
-    assert_eq!(edit(&changed, None), text);
-}
-
-#[test]
-fn a_question_written_as_its_own_table_is_left_to_the_text_view() {
-    let engine = Engine::new(Fakes::new().ports(100)).unwrap();
-    let text = with("question.ask = \"Sure?\"");
-    let at = engine.workflow_outline_of(&text).workflows[0].phases.iter().position(|p| p.name == "Building").unwrap();
-
-    let edit = PhaseEdit { workflow: "software".into(), phase: at, change: PhaseChange::Question(None) };
-
-    assert!(engine.edit_workflow_text(&text, &edit).unwrap_err().contains("text view"));
-}

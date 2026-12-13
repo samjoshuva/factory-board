@@ -52,8 +52,8 @@ interface BoardState {
   /** What a card is doing, by its phase's step type. */
   stage: (card: Card) => Stage;
   refresh: (force?: boolean) => Promise<void>;
-  /** Optimistic: the idea shows at once. Resolves false (and restores the caller's text) on failure. */
-  capture: (title: string) => Promise<boolean>;
+  /** Optimistic: the idea shows at once. Resolves with the new card's number, or null when the engine refused it. */
+  capture: (title: string) => Promise<number | null>;
   /** Optimistic move with an Undo toast that moves the card back. */
   move: (id: number, to: Phase) => Promise<boolean>;
   /** Move to a Kanban column by its position, with an Undo toast. A card dropped on the build column from Planning waits there. */
@@ -186,7 +186,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   const capture = useCallback(
     async (title: string) => {
       const text = title.trim();
-      if (!text) return false;
+      if (!text) return null;
       const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 };
       let added: number | undefined;
       const result = await optimistic(
@@ -209,7 +209,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         });
         if (id !== undefined) pointOut(id);
       } else toast.error("Could not capture the idea", { description: `${result.error} Your text is back in the box; try again.` });
-      return result.ok;
+      return result.ok ? (added ?? null) : null;
     },
     [optimistic],
   );

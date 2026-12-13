@@ -555,6 +555,20 @@ impl Worktrees for GitWorktrees {
         Ok(())
     }
 
+    fn main_branch(&self, repo: &str) -> Result<Option<String>, EngineError> {
+        let name = |args: &[&str]| said(repo, args).ok().filter(|s| !s.is_empty());
+        let remote = name(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+        Ok(remote
+            .and_then(|r| r.strip_prefix("origin/").map(String::from))
+            .or_else(|| name(&["symbolic-ref", "--short", "HEAD"])))
+    }
+
+    fn branches(&self, repo: &str) -> Result<Vec<String>, EngineError> {
+        let all = said(repo, &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"])?;
+        let name = |r: &str| r.strip_prefix("refs/heads/").or_else(|| r.strip_prefix("refs/remotes/origin/")).map(String::from);
+        Ok(all.lines().filter_map(name).filter(|b| b != "HEAD").collect())
+    }
+
     fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError> {
         Ok(add_base_checkout(repo, base_branch, "read")?.to_string_lossy().into_owned())
     }

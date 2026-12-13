@@ -167,6 +167,20 @@ pub fn build_args(request: &RunRequest, settings: &Path, mcp_config: Option<&Pat
     if let Some(config) = mcp_config {
         args.extend(["--mcp-config".into(), config.to_string_lossy().into_owned(), "--strict-mcp-config".into()]);
     }
+    // Claude Code no longer offers Glob and Grep unless they are named, and tells the agent to
+    // search through Bash instead, which the guard refuses a run that only reads. The shell stays
+    // for a `gh` lookup, except where the run may read nothing but its own folder.
+    if request.gate.read_only {
+        let mut tools = vec!["Read", "Glob", "Grep", "Skill", "Task"];
+        if request.gate.read_within.is_none() {
+            tools.push("Bash");
+        }
+        // It loads the board's tools, and the guard allows it only to a run that holds some.
+        if !request.gate.board_tools.is_empty() {
+            tools.push("ToolSearch");
+        }
+        args.extend(["--tools".into(), tools.join(",")]);
+    }
     args.extend(["--permission-mode".into(), "default".into()]);
     args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
     if let Some(model) = &request.model {
@@ -259,6 +273,12 @@ pub fn parse_line(line: &str) -> Parsed {
                 match block.get("type").and_then(Value::as_str) {
                     Some("text") => {
                         let full = block.get("text").and_then(Value::as_str).unwrap_or("");
+                        // A setup run ends with its files as plain text: nothing to show as a
+                        // line of progress, and any block inside belongs to a skill it wrote.
+                        if let Some(setup) = factory_board_engine::parse_setup(full) {
+                            out.push(AgentMessage::Setup(setup));
+                            continue;
+                        }
                         // A planning run ends with a fenced factory-plan block.
                         if let Some(plan) = factory_board_engine::parse_plan(full) {
                             out.push(AgentMessage::Plan(plan));
@@ -274,6 +294,10 @@ pub fn parse_line(line: &str) -> Parsed {
                         // The criteria judge ends with a fenced factory-criteria block.
                         if let Some(verdicts) = factory_board_engine::judge::parse_verdicts(full) {
                             out.push(AgentMessage::Verdicts(verdicts));
+                        }
+                        // A done check ends with a fenced factory-done block.
+                        if let Some(answer) = factory_board_engine::done_check::parse_done(full) {
+                            out.push(AgentMessage::Done(answer));
                         }
                         // The reviewer ends with a fenced factory-review block. A broken one is
                         // reported too, so it cannot leave an earlier answer standing.
@@ -815,6 +839,19 @@ mod tests {
         let args = build_args(&request(), Path::new("/g/settings.json"), Some(Path::new("/g/mcp.json"))).join(" ");
         assert!(args.contains("--mcp-config /g/mcp.json --strict-mcp-config --permission-mode"));
         assert!(!build_args(&request(), Path::new("/g/s.json"), None).join(" ").contains("mcp"));
+    }
+
+    #[test]
+    fn a_run_that_only_reads_is_given_the_search_tools_by_name() {
+        let args = |r: &RunRequest| build_args(r, Path::new("/g/settings.json"), None).join(" ");
+        let mut r = request();
+        assert!(!args(&r).contains("--tools"), "a building run keeps Claude Code's own set");
+        r.gate.read_only = true;
+        assert!(args(&r).contains("--tools Read,Glob,Grep,Skill,Task,Bash --permission-mode"));
+        r.gate.read_within = Some("/repo".into());
+        assert!(args(&r).contains("--tools Read,Glob,Grep,Skill,Task --permission-mode"));
+        r.gate.board_tools = vec!["mcp__factory_board__read_board".into()];
+        assert!(args(&r).contains("Task,ToolSearch --permission-mode"));
     }
 
     #[test]

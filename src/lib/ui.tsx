@@ -3,10 +3,10 @@ import { navigate, openCard, useRoute, type View } from "@/lib/route";
 import { usePref } from "@/lib/prefs";
 
 // The capture box registers itself so `c` and the palette can focus it from anywhere.
-let captureEl: HTMLInputElement | null = null;
+let captureEl: HTMLTextAreaElement | null = null;
 let focusCaptureWhenMounted = false;
 
-export function registerCapture(el: HTMLInputElement | null) {
+export function registerCapture(el: HTMLTextAreaElement | null) {
   captureEl = el;
   if (el && focusCaptureWhenMounted) {
     focusCaptureWhenMounted = false;

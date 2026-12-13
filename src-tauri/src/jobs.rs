@@ -1,6 +1,7 @@
 //! Long work in the background. Every job has the engine's three steps: prepare (under the
 //! lock, by the caller), execute (without it), record (under it again).
 
+use factory_board_engine::done_check::PreparedDoneCheck;
 use factory_board_engine::{Engine, EngineError, Event, PreparedProving, PreparedRun, PreparedWork};
 use tauri::{AppHandle, Manager};
 
@@ -36,6 +37,7 @@ pub fn spawn<J: Send + 'static, R: 'static>(
 pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: String) {
     std::thread::spawn(move || {
         if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_some() {
+            check_until_done(&app, card, &repo);
             // A Worker's result is the Orchestrator's to judge: it was woken by the run ending.
             if directed(&app, card) {
                 crate::orchestrator::wake_if_wanted(&app);
@@ -61,6 +63,11 @@ pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
         if let Ok(events) = finished {
             publish_all(&app, &events);
         }
+        // A Worker's finished work is checked like any other.
+        let repo = app.state::<AppEngine>().lock().state().project.as_ref().map(|p| p.folder.clone());
+        if let Some(repo) = repo {
+            check_until_done(&app, prepared.card(), &repo);
+        }
         crate::orchestrator::wake_if_wanted(&app);
     });
 }
@@ -69,8 +76,19 @@ pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
 /// engine does nothing for any other card, and a Worker's is the Orchestrator's.
 pub fn follow_up_after_answer(app: AppHandle, card: u64) {
     let repo = app.state::<AppEngine>().lock().state().project.as_ref().map(|p| p.folder.clone());
-    let Some(repo) = repo.filter(|_| !directed(&app, card)) else { return };
-    std::thread::spawn(move || prove_and_rebuild(&app, card, &repo, None));
+    let Some(repo) = repo else { return };
+    std::thread::spawn(move || {
+        // An answer to the done check sends the agent back to work.
+        let rebuild = app.state::<AppEngine>().lock().prepare_rebuild(card, &repo);
+        if let Ok(Some(build)) = rebuild {
+            if run(&app, &build, PreparedRun::execute, Engine::finish_run).is_some() {
+                check_until_done(&app, card, &repo);
+            }
+        }
+        if !directed(&app, card) {
+            prove_and_rebuild(&app, card, &repo, None);
+        }
+    });
 }
 
 /// Proving in the background; a failure that sends the card back resumes the build.
@@ -80,6 +98,23 @@ pub fn spawn_proving(app: AppHandle, prepared: PreparedProving, card: u64, repo:
 
 /// Prove, rebuild on failure, prove again, until the card passes or the engine stops it (the
 /// retry limit, a Check that fails on the base, or anything that needs the founder).
+/// Check finished work against its done-when and set the agent on what is missing, until it
+/// passes, a person is needed or the engine stops it. Does nothing where no check is due.
+fn check_until_done(app: &AppHandle, card: u64, repo: &str) {
+    loop {
+        let job = app.state::<AppEngine>().lock().prepare_done_check(card, repo);
+        let Ok(Some(job)) = job else { return };
+        if run(app, &job, PreparedDoneCheck::execute, Engine::finish_done_check).is_none() {
+            return;
+        }
+        let rebuild = app.state::<AppEngine>().lock().prepare_rebuild(card, repo);
+        let Ok(Some(build)) = rebuild else { return };
+        if run(app, &build, PreparedRun::execute, Engine::finish_run).is_none() {
+            return;
+        }
+    }
+}
+
 fn prove_and_rebuild(app: &AppHandle, card: u64, repo: &str, mut proving: Option<PreparedProving>) {
     loop {
         // A refusal (no project file, say) leaves the card where "Run proving" says why.

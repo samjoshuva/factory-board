@@ -242,7 +242,7 @@ fn the_body_shows_the_judges_verdict_and_reason_under_each_criterion() {
 #[test]
 fn an_overridden_rejection_shows_the_verdict_and_the_founders_note() {
     let fakes = Fakes::new();
-    let mut engine = two_tickets(&fakes);
+    let engine = two_tickets(&fakes);
     {
         let mut state = fakes.store.saved.lock().unwrap();
         let run = state.proving.get_mut(&7).unwrap().runs.last_mut().unwrap();

@@ -19,6 +19,8 @@ pub enum Asker {
     Orchestrator,
     /// The Workflow: a phase's own `question`, asked by the board in the file's words.
     Phase,
+    /// The done check, which needs something only the founder has.
+    Check,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +151,7 @@ impl Engine {
             Asker::Worker => "The Worker asked the Orchestrator",
             Asker::Orchestrator => "The Orchestrator asked the founder",
             Asker::Phase => "The Workflow asks you",
+            Asker::Check => "The check of the work asks you",
         };
         self.record(next, card, TimelineKind::QuestionAsked { id }, format!("{who}: {text}"));
         id
@@ -171,6 +174,9 @@ impl Engine {
     pub(super) fn ask_founder(&self, next: &mut BoardState, card: Option<CardId>, args: &Value) -> Result<String, String> {
         let card = card.ok_or_else(|| super::tools::no_such_card(args))?;
         let question = defang(&text_arg(args, "question")?);
+        if next.runs.get(&card).is_some_and(|r| r.check_due) {
+            return Err(format!("The board is checking card #{card}'s finished work and asks the founder itself if something is missing. Carry on with other Cards."));
+        }
         let about = match args["about"].as_u64() {
             None => None,
             Some(id) => match next.orchestrator.questions.iter().find(|q| q.id == id && q.card == card && q.open() && q.to == Addressee::Orchestrator) {
@@ -231,6 +237,11 @@ impl Engine {
         }
         self.record(next, card, TimelineKind::QuestionAnswered { id }, format!("The founder answered: {text}"));
         let mut events = vec![Event::QuestionAnswered { card, question: id }];
+        if let Some(q) = next.orchestrator.questions.iter().find(|q| q.id == id && q.from == Asker::Check) {
+            let asked = q.text.clone();
+            self.done_check_answered(next, card, &asked, text);
+            return Ok(events);
+        }
         match phase {
             None => self.wake_for(next, format!("The founder answered your question #{id} on card #{card}: {text}"), true),
             Some((phase, asked)) => {

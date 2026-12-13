@@ -19,6 +19,7 @@ export function OrchestratorPanel() {
   const [text, setText] = useState("");
   const messages = (status?.messages ?? []).slice(-6).reverse();
   const on = status?.enabled ?? false;
+  const quiet = !on && (status?.messages ?? []).length === 0;
   const stopped = status?.status.state === "stopped";
   const reason = on && stopped ? (status?.status.reason ?? null) : null;
   const state = status?.status.state === "working" ? "Working" : stopped ? "Stopped" : status?.last_turn_at ? `Waiting, looked ${agoOf(status.last_turn_at)}` : "Waiting";
@@ -45,14 +46,15 @@ export function OrchestratorPanel() {
             {status.status.daily_limit_usd !== null && ` of ${usd(status.status.daily_limit_usd)}`}
           </span>
         )}
-        <OrchestratorInstructionsDialog>
+        {/* Off and never used, it is one switch: the rest is noise until it is on. */}
+        {!quiet && <OrchestratorInstructionsDialog>
           <Button size="sm" variant="ghost" className="ml-auto" aria-label="Orchestrator instructions">
             <NotebookPen className="h-4 w-4" aria-hidden />
             Instructions
           </Button>
-        </OrchestratorInstructionsDialog>
+        </OrchestratorInstructionsDialog>}
         <OrchestratorSettingsDialog>
-          <Button size="sm" variant="ghost" aria-label="Orchestrator settings">
+          <Button size="sm" variant="ghost" className={cn(quiet && "ml-auto")} aria-label="Orchestrator settings">
             <Settings className="h-4 w-4" aria-hidden />
             Settings
           </Button>
@@ -64,7 +66,7 @@ export function OrchestratorPanel() {
         )}
       </div>
       {reason && <p className="text-sm">{reason}</p>}
-      <form
+      {!quiet && <form
         className="flex flex-col gap-2"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -90,7 +92,7 @@ export function OrchestratorPanel() {
             What is stuck?
           </Button>
         </div>
-      </form>
+      </form>}
       {messages.length > 0 && (
         <ul aria-label="Messages with the Orchestrator" className="flex flex-col gap-2 text-sm">
           {messages.map((m) => (

@@ -182,7 +182,8 @@ pub struct PreparedTurn {
     /// What the founder knows the chosen agent as.
     agent_name: String,
     repo: String,
-    base_branch: String,
+    /// `None` for a folder without Git: the turn reads the folder itself.
+    base_branch: Option<String>,
     agent: Arc<dyn AgentRunner>,
     worktrees: Arc<dyn Worktrees>,
 }
@@ -205,22 +206,30 @@ impl PreparedTurn {
         emit: &mut dyn FnMut(Event),
         call: &mut dyn FnMut(Command) -> Vec<Event>,
     ) -> TurnReport {
-        let path = match self.worktrees.checkout_base(&self.repo, &self.base_branch) {
-            Ok(path) => path,
-            Err(e) => {
-                return TurnReport {
-                    cost_usd: 0.0,
-                    failure: Some(format!(
-                        "The Orchestrator did not start: could not check out {} to read ({e}). Fix: check the repo, then wake it again.",
-                        self.base_branch
-                    )),
+        let checkout = match &self.base_branch {
+            Some(branch) => match self.worktrees.checkout_base(&self.repo, branch) {
+                Ok(path) => Some(path),
+                Err(e) => {
+                    return TurnReport {
+                        cost_usd: 0.0,
+                        failure: Some(format!(
+                            "The Orchestrator did not start: could not check out {branch} to read ({e}). Fix: check the repo, then wake it again."
+                        )),
+                    }
                 }
-            }
+            },
+            None => None,
         };
-        let mut request = RunRequest { cwd: path.clone(), ..self.request.clone() };
-        request.gate.workspace = Some(path.clone());
+        let cwd = checkout.clone().unwrap_or_else(|| self.repo.clone());
+        let mut request = RunRequest { cwd: cwd.clone(), ..self.request.clone() };
+        request.gate.workspace = Some(cwd.clone());
+        if checkout.is_none() {
+            request.gate.read_within = Some(cwd);
+        }
         let (failure, cost_usd) = self.run_agent(&request, emit, call);
-        self.worktrees.remove_checkout(&self.repo, &path);
+        if let Some(path) = checkout {
+            self.worktrees.remove_checkout(&self.repo, &path);
+        }
         TurnReport { failure, cost_usd }
     }
 
@@ -415,7 +424,7 @@ impl Engine {
             request,
             agent_name: info.name,
             repo: repo.to_string(),
-            base_branch: config.repo.base_branch,
+            base_branch: (!self.is_card_folder_project(repo)).then_some(config.repo.base_branch),
             agent: self.ports.agent.clone(),
             worktrees: self.ports.worktrees.clone(),
         })

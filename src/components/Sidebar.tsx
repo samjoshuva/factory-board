@@ -1,5 +1,6 @@
 import {
   CircleHelp,
+  Ellipsis,
   ChartColumnBig,
   Columns3,
   Inbox,
@@ -25,6 +26,7 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RepoCard } from "@/components/RepoCard";
 import { useBoard } from "@/lib/board";
+import { usePref } from "@/lib/prefs";
 import { isDemo } from "@/lib/engine";
 import { navigate, useRoute, type View } from "@/lib/route";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
@@ -38,30 +40,20 @@ interface NavItem {
   shortcut: string;
 }
 
-const GROUPS: { label: string; items: NavItem[] }[] = [
-  { label: "Review", items: [{ view: "review", label: "Morning review", icon: Inbox, shortcut: "g r" }] },
-  {
-    label: "Board",
-    items: [
-      { view: "kanban", label: "Kanban", icon: Columns3, shortcut: "g k" },
-      { view: "specs", label: "Specs", icon: Layers, shortcut: "g s" },
-      { view: "activity", label: "Activity", icon: ChartColumnBig, shortcut: "g a" },
-    ],
-  },
-  {
-    label: "Improve",
-    items: [
-      { view: "retro", label: "Retro", icon: Repeat2, shortcut: "g t" },
-      { view: "skills", label: "Skills", icon: BookOpenText, shortcut: "g l" },
-    ],
-  },
-  {
-    label: "Project",
-    items: [
-      { view: "project", label: "Project settings", icon: FileCog, shortcut: "g p" },
-      { view: "workflows", label: "Workflows", icon: Workflow, shortcut: "g w" },
-    ],
-  },
+/** The three pages a day's work needs. */
+const MAIN: NavItem[] = [
+  { view: "review", label: "Morning review", icon: Inbox, shortcut: "g r" },
+  { view: "kanban", label: "Kanban", icon: Columns3, shortcut: "g k" },
+  { view: "workflows", label: "How you work", icon: Workflow, shortcut: "g w" },
+];
+
+/** Looked at now and then, so they wait behind "More". */
+const MORE: NavItem[] = [
+  { view: "activity", label: "Activity", icon: ChartColumnBig, shortcut: "g a" },
+  { view: "specs", label: "Specs", icon: Layers, shortcut: "g s" },
+  { view: "retro", label: "Retro", icon: Repeat2, shortcut: "g t" },
+  { view: "skills", label: "Skills", icon: BookOpenText, shortcut: "g l" },
+  { view: "project", label: "Project settings", icon: FileCog, shortcut: "g p" },
 ];
 
 function NeedPill({ n, className }: { n: number; className?: string }) {
@@ -83,10 +75,15 @@ const THEME_OPTIONS = [
 ];
 
 export function Sidebar() {
+  // Specs come from parent issues: a project with none has no use for the page.
+  const hasSpecs = (useBoard().specs?.length ?? 0) > 0;
   const { view } = useRoute();
   const { review, specs } = useBoard();
   const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setSheetOpen } = useUi();
   const theme = useTheme();
+  const [more, setMore] = usePref<"open" | "closed">("sidebar.more", "closed", ["open", "closed"]);
+  // The page you are on is never hidden.
+  const showMore = more === "open" || MORE.some((item) => item.view === view);
   const need = review?.needs_you.length ?? 0;
   const counts: Partial<Record<View, number>> = { specs: specs?.length };
 
@@ -125,12 +122,9 @@ export function Sidebar() {
       )}
 
       <div className={cn("flex flex-1 flex-col gap-4", collapsed && "items-center")}>
-        {GROUPS.map((g) => (
-          <div key={g.label} className={cn("flex flex-col gap-1", collapsed && "items-center")}>
-            {!collapsed && (
-              <h2 className="px-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">{g.label}</h2>
-            )}
-            {g.items.map((item) => {
+        {[MAIN, ...(showMore ? [MORE] : [])].map((items, i) => (
+          <div key={i} className={cn("flex flex-col gap-1", collapsed && "items-center")}>
+            {items.filter((item) => item.view !== "specs" || hasSpecs).map((item) => {
               const active = view === item.view;
               const count = item.view === "review" ? need : 0;
               const Icon = item.icon;
@@ -175,6 +169,15 @@ export function Sidebar() {
             })}
           </div>
         ))}
+        {collapsed ? (
+          <IconButton label={showMore ? "Fewer pages" : "More pages"} tooltipSide="right" aria-expanded={showMore} onClick={() => setMore(showMore ? "closed" : "open")}>
+            <Ellipsis />
+          </IconButton>
+        ) : (
+          <Button variant="ghost" size="sm" className="justify-start px-2 text-muted-foreground" aria-expanded={showMore} onClick={() => setMore(showMore ? "closed" : "open")}>
+            <Ellipsis aria-hidden /> {showMore ? "Less" : "More"}
+          </Button>
+        )}
       </div>
 
       <div className={cn("flex flex-col gap-3", collapsed ? "items-center" : "px-1")}>

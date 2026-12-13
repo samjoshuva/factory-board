@@ -20,7 +20,7 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
   if (collapsed) {
     return (
       <div className="flex flex-col items-center gap-0.5 rounded-lg border bg-card p-0.5 shadow-card">
-        <IconButton label={`${folder ? `Connected: ${slug || name}` : "Connect a repo"}. ${signIn}`} tooltipSide="right" onClick={() => setConnectOpen(true)}>
+        <IconButton label={`${folder ? `Connected: ${slug || name}` : "Connect a project"}. ${signIn}`} tooltipSide="right" onClick={() => setConnectOpen(true)}>
           <Plug />
         </IconButton>
         <SyncRow collapsed />
@@ -41,7 +41,7 @@ export function RepoCard({ collapsed }: { collapsed: boolean }) {
                   <span className="block truncate font-medium">{name}</span>
                 </span>
               ) : (
-                <span className="flex-1 font-medium">Connect a repo</span>
+                <span className="flex-1 font-medium">Connect a project</span>
               )}
             </Button>
           </TooltipTrigger>

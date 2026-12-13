@@ -165,9 +165,6 @@ pub struct BoardState {
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
-    /// Project files drafted by the connect wizard and waiting for approval.
-    #[serde(default)]
-    pub pending_configs: Vec<ConfigDraft>,
     /// Agent runs by card: worktree, stored session, spend, progress.
     #[serde(default)]
     pub runs: std::collections::BTreeMap<CardId, RunRecord>,
@@ -243,22 +240,20 @@ pub struct BoardState {
     /// The folder connected as a Project, whether or not it is a Git repository.
     #[serde(default)]
     pub project: Option<ProjectFolder>,
-    /// Test Cards by id: Cards that try a Workflow end to end and deliver nothing. See `test_card.rs`.
-    #[serde(default)]
-    pub test_cards: std::collections::BTreeMap<CardId, crate::test_card::TestCard>,
     /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
     #[serde(default)]
     pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
-    /// Each scheduled Workflow's next date and whether it is paused, by Workflow name.
-    #[serde(default)]
-    pub schedules: std::collections::BTreeMap<String, crate::schedule::ScheduleState>,
-    /// Cards a schedule created, with the Workflow that made them. See `schedule.rs`.
-    #[serde(default)]
-    pub scheduled_cards: std::collections::BTreeMap<CardId, String>,
     /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
     /// here, not in `workflow.toml`, so a file an agent can edit never picks where work goes.
     #[serde(default)]
     pub delivery_folders: std::collections::BTreeMap<String, String>,
+    /// The setup being worked out, if any. Nothing in it is in the Project yet (`setup/`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<crate::SetupDraft>,
+    /// How the person said they work, in their words and in order, by project folder. Kept when a
+    /// setup is accepted and given to the agent that drafts the next change.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub described: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// A folder connected as a Project. Without Git each Card works in a folder of its own.
@@ -658,6 +653,12 @@ pub struct RunRecord {
     /// The Worker's brief; the card's run is a Worker's while this is set.
     #[serde(default)]
     pub brief: Option<String>,
+    /// The finished work still has to be checked against the phase's done-when.
+    #[serde(default)]
+    pub check_due: bool,
+    /// How many times in a row the check found it not done.
+    #[serde(default)]
+    pub checks_failed: u32,
 }
 
 /// A changed file that matches a gate pattern from the project file.
@@ -779,6 +780,8 @@ pub enum TimelineKind {
     CommentsDelivered,
     RunStarted,
     RunProgress,
+    /// The finished work was checked against the phase's done-when.
+    DoneChecked,
     RunEnded,
     RunCapReached,
     /// A run changed the Card's folder; the version before it is kept.
@@ -817,8 +820,6 @@ pub enum TimelineKind {
     PullRequestMerged,
     /// The founder's merge into the local base branch, with no GitHub repo.
     MergedLocally,
-    /// A test Card reached delivery; the board delivered nothing.
-    DeliverySkipped,
     /// A person delivered the Card by saving its files to a folder.
     SavedToFolder,
     /// A save stopped because a file was already there and no one had said yes.
@@ -978,9 +979,6 @@ pub struct CardPage {
     /// What the card waits for in a wait phase.
     #[serde(default)]
     pub waiting_for: Option<WaitingFor>,
-    /// Set on a test Card: the Workflow it was made to try. It delivers nothing.
-    #[serde(default)]
-    pub test_workflow: Option<String>,
     /// A project without Git: the kept versions of the Card's folder, newest first. Empty otherwise.
     #[serde(default)]
     pub versions: Vec<FolderVersion>,
@@ -1168,15 +1166,6 @@ pub enum BodyChoice {
     GitHub,
 }
 
-/// A drafted project file. Nothing is written to the repo until it is approved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfigDraft {
-    pub repo: String,
-    pub text: String,
-    /// Plain-language remarks on what was assumed, added or skipped.
-    pub notes: Vec<String>,
-}
-
 /// The queue on the Morning review screen. Each card is in at most one group; blocked
 /// cards and cards that are idle outside Inbox and Ready are not in the queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1206,7 +1195,7 @@ pub struct ConfigFile {
 }
 
 /// A Project's Workflows as a list of phases, for reading. Built from the file the board runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowOutline {
     /// False when the repo has no `workflow.toml` and these are the built-in Workflow.
     pub on_disk: bool,
@@ -1229,9 +1218,6 @@ pub struct WorkflowSummary {
     /// The Workflow this one is based on, when it has one. `phases` is the combined result.
     #[serde(default)]
     pub base: Option<String>,
-    /// When it creates Cards by itself: how often, and the next date. Absent when it does not.
-    #[serde(default)]
-    pub schedule: Option<crate::schedule::ScheduleSummary>,
     pub phases: Vec<PhaseSummary>,
     /// The phases and the paths between them, to draw.
     #[serde(default)]
@@ -1246,13 +1232,6 @@ pub struct PhaseSummary {
     pub waits: bool,
     /// Where a failure goes; none means it stops and asks.
     pub on_fail: Option<FailRoute>,
-    /// The skill an agent phase starts with.
-    #[serde(default)]
-    pub skill: Option<String>,
-    /// Where that old-style `skill` stands, with a project folder known (`workflow_outline_in`):
-    /// found in the Project, installed here, or nowhere (flagged). Absent when there is none.
-    #[serde(default)]
-    pub legacy_skill: Option<crate::LegacySkill>,
     /// The Project skills an agent phase gives its run.
     #[serde(default)]
     pub skills: Vec<String>,
@@ -1283,9 +1262,23 @@ pub struct PhaseSummary {
     /// Whether a checks phase runs the reviewer after everything else has passed.
     #[serde(default)]
     pub review: bool,
-    /// The settings the editor offers for this phase: only what its Step type uses.
+    /// The shell commands a checks or deliver phase runs itself.
     #[serde(default)]
-    pub editable: Vec<PhaseField>,
+    pub commands: Vec<String>,
+    /// The checklist a checks phase scores the work against.
+    #[serde(default)]
+    pub checklist: Option<String>,
+    /// Whether a checks phase runs the project's own checks.
+    #[serde(default)]
+    pub project_checks: bool,
+    /// Whether a checks phase judges the evidence for each acceptance criterion.
+    #[serde(default)]
+    pub judge_criteria: bool,
+    /// Where a delivery goes: a pull request, or a folder. Neither means its commands deliver.
+    #[serde(default)]
+    pub pull_request: bool,
+    #[serde(default)]
+    pub save_to_folder: bool,
     /// What is wrong with this phase, in plain words.
     #[serde(default)]
     pub problems: Vec<String>,
@@ -1293,85 +1286,6 @@ pub struct PhaseSummary {
     /// the Workflow has no base or the phase is the base's.
     #[serde(default)]
     pub changed: Vec<String>,
-}
-
-/// A setting of a phase the editor can change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PhaseField {
-    Name,
-    Skill,
-    Skills,
-    Prompt,
-    /// What an agent phase is for.
-    Goal,
-    /// How to tell an agent phase is done.
-    DoneWhen,
-    /// The file a wait phase ends on.
-    File,
-    /// Whether a person must say so before the card leaves.
-    Wait,
-    /// The earlier phase a failure goes back to.
-    ReturnTo,
-    Retries,
-    /// The destinations, in order, with their conditions.
-    Paths,
-    /// Where an approval leads when approved.
-    Approved,
-    /// Where an approval leads when changes are requested.
-    Changes,
-    Question,
-    /// Whether a checks phase runs the reviewer.
-    Review,
-}
-
-/// One change to one phase of one Workflow in the file's text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PhaseEdit {
-    pub workflow: String,
-    /// The phase's position in its Workflow.
-    pub phase: usize,
-    pub change: PhaseChange,
-}
-
-/// A change to the shape of one Workflow: which phases it has and in what order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShapeEdit {
-    pub workflow: String,
-    pub change: ShapeChange,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "change", rename_all = "snake_case")]
-pub enum ShapeChange {
-    /// A new phase of this Step type at position `at` (the end, but before a closing delivery, when absent).
-    Add { step: crate::workflow::StepType, at: Option<usize> },
-    Remove { phase: usize },
-    /// Take the phase at `from` and put it at position `to` (counted after it is taken out).
-    Move { from: usize, to: usize },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "field", content = "value", rename_all = "snake_case")]
-pub enum PhaseChange {
-    Name(String),
-    Skill(Option<String>),
-    /// The Project skills an agent phase gives its run; empty removes the setting.
-    Skills(Vec<String>),
-    Prompt(Option<String>),
-    Goal(Option<String>),
-    DoneWhen(Option<String>),
-    File(Option<String>),
-    Wait(bool),
-    ReturnTo(Option<String>),
-    Retries(Option<u32>),
-    /// Every destination, in the order they are tried; empty removes the list.
-    Paths(Vec<crate::workflow::PhasePath>),
-    Approved(Option<String>),
-    Changes(Option<String>),
-    /// The phase's question for the founder; `None`, or a blank `ask`, removes it.
-    Question(Option<crate::workflow::PhaseQuestion>),
-    Review(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1426,14 +1340,13 @@ pub enum Command {
     /// Promote an Idea to a Ticket. Needs at least one acceptance criterion; they are
     /// written into the issue body as a numbered list.
     PromoteToTicket { card: CardId, criteria: Vec<String> },
+    /// "Do this": promote an Idea and send it on from the Inbox without asking for acceptance
+    /// criteria first. Its title and text are the brief. Criteria its issue already lists apply.
+    TakeOn { card: CardId },
     /// Make `child` a sub-issue of `parent`; the parent becomes a Spec.
     AddSubIssue { parent: CardId, child: CardId },
     /// `blocker` must close before `card` can start.
     AddBlockedBy { card: CardId, blocker: CardId },
-    /// Connect wizard: draft a project file for a repo. Writes nothing.
-    ProposeConfig { repo: String },
-    /// Approve the pending draft for a repo: writes the project file into it.
-    ApproveConfig { repo: String },
     /// The founder's own edit of the project file. Refused when the text is not valid, or when
     /// the file on disk no longer reads `previous` (`None`: there was no file).
     SaveConfig { repo: String, text: String, previous: Option<String> },
@@ -1515,6 +1428,18 @@ pub enum Command {
     /// the file no longer lists exactly these, so what is approved is what was shown. Until then
     /// the board runs none of them.
     ApproveCommands { repo: String, workflow: String, phase: String, commands: Vec<String> },
+    /// Draft how the project works from what the person wrote (or a change to the draft, or to the
+    /// project's files when there is none). An agent reads the project; nothing is written to it.
+    /// Blocks until done.
+    DraftSetup { repo: String, words: String },
+    /// Draft it from a Template instead, with no agent. Nothing is written.
+    StandardSetup { repo: String, template: String },
+    /// Write the draft the person read into the project: `number` is the one they were shown.
+    /// Refused, with nothing written, when the draft or a file it replaces changed since. Approves
+    /// the phase commands in it.
+    AcceptSetup { repo: String, number: u32 },
+    /// Throw the draft away. One being drafted is dropped when it ends.
+    DiscardSetup,
     /// A person enters or replaces a secret a Workflow's delivery names. It goes to the keychain
     /// and nowhere else; see `secrets.rs`.
     SetSecret { repo: String, name: String, value: crate::Secret },
@@ -1537,10 +1462,6 @@ pub enum Command {
     /// content (the message never repeats it). The text steers the Orchestrator; it cannot widen
     /// what it may do.
     SaveOrchestratorInstructions { repo: String, workflow: String, text: String, previous: Option<String> },
-    /// Write a Template's skills into the project's `.claude/skills`. A skill the project already
-    /// has under the same name is left exactly as it is and reported. This is the founder adding a
-    /// Template, so it needs no approval. Event `TemplateSkillsAdded`.
-    AddTemplateSkills { repo: String, template: String },
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
@@ -1586,17 +1507,6 @@ pub enum Command {
     RequestChanges { card: CardId, note: String },
     /// Set one card's own cost and turn caps, instead of the project file's.
     SetCardCaps { card: CardId, cost_cents: Option<u64>, max_turns: Option<u32> },
-    /// Try a Workflow end to end: a test Card in the Inbox that follows the named Workflow through
-    /// every phase. Nothing is delivered (no pull request, no merge, no GitHub write), and it stays
-    /// out of Activity. `repo` is the project folder.
-    StartTestCard { repo: String, workflow: String },
-    /// The schedule clock: create a Card for each Workflow whose schedule is due (one, however many
-    /// dates passed while the app was closed). The shell sends it on its own tick. `repo` is the project folder.
-    RunSchedules { repo: String },
-    /// Pause or resume a Workflow's schedule. Resuming does not make up the dates skipped.
-    SetSchedulePaused { repo: String, workflow: String, paused: bool },
-    /// Remove a test Card and what it created (its worktree, its records). Refused for any other Card.
-    RemoveTestCard { card: CardId, repo: String },
     /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
     /// local checkout holding `factory.toml`. Blocks until done.
     RunRetroNow { repo: String },
@@ -1650,9 +1560,15 @@ pub enum Event {
     BodyConflictFlagged { card: CardId },
     /// A sync finished. `error` is set if sending writes stopped early; the rest stay queued.
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
-    ConfigProposed { draft: ConfigDraft },
     ConfigApproved { repo: String, path: String },
     CommandsApproved { workflow: String, phase: String, commands: Vec<String> },
+    /// One live line of what the agent drafting a setup is doing.
+    SetupProgress { text: String },
+    SetupDrafted { repo: String, number: u32 },
+    SetupFailed { repo: String, reason: String },
+    SetupDiscarded,
+    /// A setup was written into the project.
+    SetupAccepted { repo: String, files: Vec<String> },
     /// A secret was stored or replaced. Never carries the value.
     SecretStored { name: String },
     SecretRemoved { name: String },
@@ -1664,8 +1580,6 @@ pub enum Event {
     /// The Orchestrator's instructions for a Workflow were created or edited.
     OrchestratorInstructionsSaved { repo: String, workflow: String },
     SkillDeleted { repo: String, name: String },
-    /// A Template's skills were written; `clashes` are the names the project already had and kept.
-    TemplateSkillsAdded { repo: String, template: String, added: Vec<String>, clashes: Vec<String> },
     /// An installed skill was copied into the project. `skipped` lists files that are not text and were left out.
     SkillCopied { repo: String, name: String, files: Vec<String>, skipped: Vec<String> },
     RunStarted { card: CardId, worktree: String, database: String, resumed: bool },
@@ -1697,16 +1611,6 @@ pub enum Event {
     ProvingEnded { card: CardId, run: u32, passed: bool, explanation: Option<String> },
     /// A draft pull request was opened; `review` is its Review card.
     PullRequestOpened { review: CardId, url: String, tickets: Vec<CardId> },
-    /// A test Card was made to try a Workflow.
-    TestCardStarted { card: Card, workflow: String },
-    /// A schedule created a Card.
-    ScheduledCardCreated { card: Card, workflow: String },
-    /// A schedule was paused or resumed.
-    SchedulePaused { workflow: String, paused: bool },
-    /// A test Card and what it created were removed.
-    TestCardRemoved { card: CardId },
-    /// A test Card reached a delivery and nothing was delivered.
-    DeliverySkipped { card: CardId },
     /// The Card's files were saved to a folder and the Card is Done.
     SavedToFolder { card: CardId, folder: String, files: Vec<String> },
     /// Files already in the folder would be replaced. Nothing was saved; saying yes saves them.
@@ -1766,18 +1670,18 @@ impl Command {
     pub(crate) fn project_folder(&self) -> Option<&str> {
         match self {
             Command::ConnectFolder { folder: repo }
-            | Command::ProposeConfig { repo }
-            | Command::ApproveConfig { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveWorkflow { repo, .. }
             | Command::ApproveCommands { repo, .. }
+            | Command::DraftSetup { repo, .. }
+            | Command::StandardSetup { repo, .. }
+            | Command::AcceptSetup { repo, .. }
             | Command::SetSecret { repo, .. }
             | Command::RemoveSecret { repo, .. }
             | Command::ImportWorkflow { repo, .. }
             | Command::SaveSkill { repo, .. }
             | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }
-            | Command::AddTemplateSkills { repo, .. }
             | Command::CopySkill { repo, .. }
             | Command::StartRun { repo, .. }
             | Command::ResumeRun { repo, .. }
@@ -1791,10 +1695,6 @@ impl Command {
             | Command::MergePullRequest { repo, .. }
             | Command::MergeLocally { repo, .. }
             | Command::SaveToFolder { repo, .. }
-            | Command::StartTestCard { repo, .. }
-            | Command::RunSchedules { repo }
-            | Command::SetSchedulePaused { repo, .. }
-            | Command::RemoveTestCard { repo, .. }
             | Command::RunRetroNow { repo }
             | Command::Tick { repo }
             | Command::ShipApprovedProposals { repo, .. }

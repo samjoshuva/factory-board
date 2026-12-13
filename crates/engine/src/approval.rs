@@ -53,10 +53,6 @@ impl Engine {
         }
         let hold = self.hold_between(state, card, dest);
         let has_pr = crate::pr::pull_request_of(state, card.id).is_some();
-        // A test Card delivers nothing, so there is nothing to protect.
-        if hold == Some(Hold::Delivery) && state.test_cards.contains_key(&card.id) {
-            return None;
-        }
         // Any approval can be the one a card is delivered from, so the delivery itself is held to
         // the checks, not only the way into the approval written last.
         let delivers = state.flow_of(card).is_some_and(|f| f.phases.iter().any(|p| p.step == StepType::Deliver));
@@ -112,12 +108,8 @@ impl Engine {
 
     /// Why the card's work may not go towards delivery: the Workflow has a checks phase and they
     /// have not passed since an agent last worked on it, or a reviewing phase on its way has not
-    /// cleared it since then. A test Card delivers nothing, so there
-    /// is nothing to protect.
+    /// cleared it since then.
     pub(crate) fn not_checked_refusal(&self, state: &BoardState, card: &Card) -> Option<String> {
-        if state.test_cards.contains_key(&card.id) {
-            return None;
-        }
         if state.unchecked.contains(&card.id) {
             let checks = state.flow_of(card)?.checks_phase()?;
             return Some(format!(

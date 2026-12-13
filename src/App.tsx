@@ -3,7 +3,7 @@ import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ConnectRepo } from "@/components/ConnectRepo";
-import { WorkflowsView } from "@/components/WorkflowsView";
+import { HowYouWorkView } from "@/components/HowYouWorkView";
 import { ProjectSettingsView } from "@/components/ProjectSettingsView";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
@@ -67,7 +67,7 @@ function Shell() {
           {view === "retro" && <RetroView />}
           {view === "skills" && <SkillsView />}
           {view === "project" && <ProjectSettingsView />}
-          {view === "workflows" && <WorkflowsView />}
+          {view === "workflows" && <HowYouWorkView />}
         </main>
         {activityOpen && <RunActivity />}
       </div>

@@ -33,7 +33,6 @@ export interface Rec {
   /** Set when the Workflow file changed under a started card. */
   workflowUpdate?: WorkflowUpdate | null;
   /** Set on a test Card: the Workflow it tries. */
-  testWorkflow?: string | null;
   /** Its delivery saves to a folder; `saveFolder` is the one a person chose, if any. */
   savesToFolder?: boolean;
   saveFolder?: string | null;
@@ -775,7 +774,6 @@ export function pageOf(r: Rec): CardPage {
     task: null,
     approval_question: null,
     waiting_for: null,
-    test_workflow: r.testWorkflow ?? null,
     // `?demo=local`: no GitHub repo, so a Ticket in Review is merged here.
     local_merge:
       new URLSearchParams(globalThis.location?.search).get("demo") === "local" &&

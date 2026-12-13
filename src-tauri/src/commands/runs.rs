@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::{Command, Engine, GateDecision, PreparedPlan, PreparedProving, PreparedRetro};
+use factory_board_engine::{Command, Engine, GateDecision, PreparedPlan, PreparedRetro};
 use tauri::{AppHandle, State};
 
 use crate::claude_runner::ClaudeRunner;

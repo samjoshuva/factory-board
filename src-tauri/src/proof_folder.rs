@@ -73,14 +73,6 @@ impl ProofFolder for FsProofFolder {
         Ok(out)
     }
 
-    fn remove(&self, card: CardId) -> Result<(), EngineError> {
-        match std::fs::remove_dir_all(self.root.join(format!("card-{card}"))) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(err(format!("could not remove the proof for card {card}: {e}"))),
-        }
-    }
-
     fn local_path(&self, card: CardId, run: u32, name: &str) -> Option<String> {
         let path = self.file(card, run, name).ok()?;
         path.is_file().then(|| path.to_string_lossy().into_owned())

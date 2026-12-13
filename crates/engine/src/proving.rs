@@ -716,7 +716,7 @@ impl Engine {
 
     /// The request of a read-only Proving agent: a new session, with what is left of the card's
     /// cost cap and no prompt yet.
-    fn read_only_request(&self, card: CardId, config: &ProjectConfig, worktree: &str) -> RunRequest {
+    pub(crate) fn read_only_request(&self, card: CardId, config: &ProjectConfig, worktree: &str) -> RunRequest {
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
         let spent = self.state.runs.get(&card).map(|r| r.cost_usd + r.side_cost_usd).unwrap_or(0.0);
         RunRequest {

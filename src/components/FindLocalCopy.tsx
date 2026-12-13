@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Folder, GitBranch } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { usePickFolder } from "@/components/PickFolder";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { engine, isDemo, repos as reposApi, type CloneProgress, type LocalClone, type RepoChoice } from "@/lib/engine";
+import { engine, repos as reposApi, type CloneProgress, type LocalClone, type RepoChoice } from "@/lib/engine";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -18,38 +18,8 @@ type CloneState =
   | { kind: "running"; stage: string; percent: number | null }
   | { kind: "failed"; text: string };
 
-/** The demo has no native picker: this small dialog lists pretend folders instead. */
-function DemoFolderDialog({ onDone }: { onDone: (path: string | null) => void }) {
-  const folders = reposApi.demoFolders();
-  return (
-    <Dialog open onOpenChange={(open) => !open && onDone(null)}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Choose a folder</DialogTitle>
-          <DialogDescription>The demo has no file system, so these pretend folders stand in for the macOS picker.</DialogDescription>
-        </DialogHeader>
-        <ul className="flex flex-col gap-1">
-          {folders.map((f) => (
-            <li key={f.path}>
-              <Button variant="ghost" className="h-auto w-full flex-col items-start gap-0.5 px-2.5 py-2 text-left" onClick={() => onDone(f.path)}>
-                <span className="w-full truncate font-medium">{f.path}</span>
-                <span className="text-xs font-normal text-muted-foreground">{f.github ? `Origin: ${f.github}` : "Not a git repo"}</span>
-              </Button>
-            </li>
-          ))}
-        </ul>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onDone(null)}>
-            Cancel
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 /**
- * Step 3 of the connect dialog: where the chosen repo lives on this computer. Detected copies are
+ * Where the chosen repo lives on this computer. Detected copies are
  * one-click suggestions; the folder picker takes any other folder and checks it is this repo; Clone
  * makes a fresh copy. There is no typed path. `onConnect` runs the connect for a folder.
  */
@@ -75,7 +45,7 @@ export function FindLocalCopy({
   const [problem, setProblem] = useState<{ text: string; other?: RepoChoice; path?: string } | null>(null);
   const [clone, setClone] = useState<CloneState>({ kind: "idle" });
   const [parent, setParent] = useState("");
-  const [demoPick, setDemoPick] = useState<((path: string | null) => void) | null>(null);
+  const { pick, dialog } = usePickFolder();
   const [checking, setChecking] = useState(false);
   const name = repo.full_name.split("/")[1] ?? repo.full_name;
   const onFolderRef = useRef(onFolder);
@@ -109,12 +79,6 @@ export function FindLocalCopy({
       if (sameRepo(p.full_name, repo.full_name)) setClone({ kind: "running", stage: p.stage, percent: p.percent });
     });
   }, [clone.kind, repo.full_name]);
-
-  const pick = useCallback(
-    (start?: string): Promise<string | null> =>
-      isDemo ? new Promise((resolve) => setDemoPick(() => (path: string | null) => (setDemoPick(null), resolve(path)))) : reposApi.chooseFolder(start),
-    [],
-  );
 
   /** Choose a folder, then check it is a copy of this repo before it can be used. */
   const chooseFolder = async () => {
@@ -180,7 +144,7 @@ export function FindLocalCopy({
   return (
     <section aria-labelledby="local-step" className="flex flex-col gap-3">
       <h3 id="local-step" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-        Step 3 · Find it on this computer
+        Where it is on this computer
       </h3>
 
       {clones === null ? (
@@ -311,7 +275,7 @@ export function FindLocalCopy({
           )}
         </>
       )}
-      {demoPick && <DemoFolderDialog onDone={demoPick} />}
+      {dialog}
     </section>
   );
 }

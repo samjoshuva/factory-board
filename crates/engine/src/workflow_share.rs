@@ -118,8 +118,7 @@ impl Engine {
             EngineError::Invalid(format!("this Project has no workflow \"{name}\". Fix: pick one from the Workflow view."))
         })?;
         let mut skills = BTreeMap::new();
-        for s in w.phases.iter().flat_map(|p| p.skills.iter().chain(p.skill.iter())) {
-            let s = s.trim_start_matches('/');
+        for s in w.phases.iter().flat_map(|p| &p.skills) {
             if skills.contains_key(s) || !crate::skills::valid_name(s) {
                 continue;
             }
@@ -211,7 +210,7 @@ impl Engine {
                 phase: p.name.clone(),
                 step: p.step,
                 commands: p.commands.clone(),
-                skills: p.skills.iter().chain(p.skill.iter()).map(|s| s.trim_start_matches('/').to_string()).collect(),
+                skills: p.skills.clone(),
                 goal: p.goal.clone().or_else(|| p.prompt.clone()),
                 done_when: p.done_when.clone(),
                 question: p.question.clone(),

@@ -89,7 +89,8 @@ impl Engine {
             .map(|c| c.id)
             .collect();
         let turn_lost = next.orchestrator.working;
-        if lost.is_empty() && !turn_lost {
+        let setup_lost = Self::recover_setup(&mut next);
+        if lost.is_empty() && !turn_lost && !setup_lost {
             return Ok(());
         }
         if turn_lost {

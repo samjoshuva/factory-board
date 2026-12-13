@@ -712,15 +712,42 @@ impl Engine {
     /// The founder asks for changes: the new review comments and the note go to the lead
     /// Ticket, which moves back to Building and resumes its session. Comments from people
     /// without write access to the repo are left out, as they would steer the agent.
+    /// Changes asked for at an approval with no pull request (a folder or local delivery): the
+    /// card goes back to the phase that reworks it and the founder's note is what the agent reads.
+    fn send_back(&mut self, next: &mut BoardState, card: CardId, note: &str) -> Result<Vec<Event>, EngineError> {
+        let note = note.trim();
+        if note.is_empty() {
+            return Err(EngineError::Invalid("there is nothing to change. Fix: write what to change.".into()));
+        }
+        Self::require_in_review(next, &[card])?;
+        let found = next.cards.iter().find(|c| c.id == card).cloned().expect("checked above");
+        let Some(rework) = next.rework_dest(&found) else {
+            return Err(EngineError::Invalid("this workflow has no agent phase before the approval to send the card back to.".into()));
+        };
+        let record = next.proving.entry(card).or_default();
+        record.feedback = Some(format!("The founder asked for changes to your work. Make them:\n- {note}"));
+        record.retries_used = 0;
+        record.stopped = None;
+        next.return_counts.remove(&card);
+        next.put_card(card, &rework);
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Idle;
+        }
+        let text = format!("You asked for changes: {note}");
+        self.record(next, card, TimelineKind::ChangesRequested, text.clone());
+        self.wake_for(next, format!("The founder asked for changes on card #{card}: {text}"), true);
+        let (from, to) = (found.phase, rework.phase);
+        self.record(next, card, TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder }, format!("Moved from {from} to {to}"));
+        Ok(vec![Event::CardMoved { card, from, to, by: Mover::Founder }])
+    }
+
     pub(crate) fn request_changes(
         &mut self,
         next: &mut BoardState,
         card: CardId,
         note: &str,
     ) -> Result<Vec<Event>, EngineError> {
-        let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
-            EngineError::Invalid(format!("card #{card} has no pull request to change"))
-        })?;
+        let Some(pr) = pull_request_of(next, card).cloned() else { return self.send_back(next, card, note) };
         if next.cards.iter().any(|c| c.id == pr.number && c.phase.is_done()) {
             return Err(EngineError::Invalid(format!("pull request #{} is already merged", pr.number)));
         }

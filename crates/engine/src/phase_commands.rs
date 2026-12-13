@@ -49,7 +49,7 @@ impl BoardState {
         !workflow.is_empty() && self.command_approvals.iter().any(|a| a.workflow == workflow && a.phase == phase && a.command == command)
     }
 
-    fn unapproved_commands(&self, workflow: &str, phase: &WorkflowPhase) -> Vec<String> {
+    pub(crate) fn unapproved_commands(&self, workflow: &str, phase: &WorkflowPhase) -> Vec<String> {
         phase.commands.iter().filter(|c| !self.command_approved(workflow, &phase.name, c)).cloned().collect()
     }
 }
@@ -66,7 +66,11 @@ impl Engine {
     /// The commands the repo's workflow file asks to run, with what is approved. Empty when the
     /// file cannot be read.
     pub fn command_approvals(&self, repo: &str) -> Vec<PhaseCommands> {
-        let Ok(file) = self.project_workflows(repo) else { return vec![] };
+        self.project_workflows(repo).map(|file| self.phase_commands_of(&file)).unwrap_or_default()
+    }
+
+    /// The same for a file that may not be saved yet.
+    pub(crate) fn phase_commands_of(&self, file: &crate::workflow::WorkflowFile) -> Vec<PhaseCommands> {
         let mut out = vec![];
         for (name, workflow) in &file.workflows {
             for phase in workflow.phases.iter().filter(|p| !p.commands.is_empty()) {

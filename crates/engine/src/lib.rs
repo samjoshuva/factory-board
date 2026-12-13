@@ -21,6 +21,7 @@ mod workflow_bundle;
 mod phase_proof;
 mod phase_questions;
 mod secrets;
+pub mod setup;
 mod skills;
 mod skills_installed;
 mod placement;
@@ -35,19 +36,17 @@ pub mod judge;
 pub mod review;
 mod recovery;
 mod repos;
-pub mod schedule;
 pub mod retro;
 mod runs;
 pub mod sync;
-pub mod test_card;
 pub mod workflow;
 pub mod fakes;
 pub mod gates;
 pub mod ports;
 mod diagram;
+pub mod done_check;
 mod templates;
 mod types;
-mod workflow_edit;
 
 pub use engine::{Engine, Ports};
 pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
@@ -56,7 +55,7 @@ pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSetting
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, PreparedWork, Question, StatusKind, Wake, Work, WorkReport, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
 pub use config_edit::{ConfigChange, ConfigOutline, ConfigValue, OutlineProblem};
-pub use templates::{ShippedSkill, TemplateAdded, TemplateSkillsAdded, TemplateSummary};
+pub use templates::{ShippedSkill, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};
 pub use activity::{
     Activity, CardActivity, DayActivity, LedgerEntry, LedgerKind, PhaseTime, RunningCard, Spend,
@@ -70,20 +69,20 @@ pub use proof_performance::PerformanceProof;
 pub use proving::{PreparedProving, BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner, ProvingReport};
 pub use retro::{parse_retro, PreparedRetro, RetroDraft, RetroRecord, RetroReport};
 pub use runs::{PreparedRun, RunReport};
-pub use test_card::TestCard;
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
+pub use setup::{parse_setup, PreparedSetup, SetupAnswer, SetupDraft, SetupFile, SetupReport, SetupState, SetupView, WayOfWorking, SETUP_RUN};
 pub use secrets::{Secret, SecretStatus};
 pub use orchestrator::instructions::WorkflowInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
-pub use skills_installed::{InstalledSkill, LegacySkill, LegacySkillState};
+pub use skills_installed::{InstalledSkill};
 pub use workflow_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
     FolderVersion,
-    BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigDraft, ConfigFile, Criterion,
+    BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, RunSummary, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseChange, PhaseEdit, ShapeChange, ShapeEdit, PhaseField, PhaseSummary, WorkflowOutline, WorkflowSummary,
+    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };

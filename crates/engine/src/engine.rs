@@ -74,8 +74,10 @@ impl Engine {
             ports.env_client_id.clone(),
             state.github.client_id.clone(),
         ));
+        // Its Workflows are read from the folder, so a restart must know it before any command does.
+        let project_folder = state.project.as_ref().map(|p| p.folder.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder: None, workers: Default::default(), sending_pr: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -174,7 +176,6 @@ impl Engine {
             for p in &mut w.phases {
                 let blockers = self.skill_blockers(repo, &p.skills);
                 p.problems.extend(blockers);
-                p.legacy_skill = p.skill.as_deref().filter(|s| !s.trim().is_empty()).map(|s| self.legacy_skill(repo, s));
             }
         }
         out
@@ -199,7 +200,6 @@ impl Engine {
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
                 base: w.base.clone(),
-                schedule: w.schedule.as_ref().map(|s| self.schedule_summary(name, s)),
                 diagram: crate::diagram::of(w),
                 phases: w
                     .phases
@@ -223,8 +223,6 @@ impl Engine {
                             step: p.step,
                             waits: p.waits(),
                             on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
-                            skill: p.skill.clone(),
-                            legacy_skill: None,
                             skills: p.skills.clone(),
                             prompt: p.prompt.clone(),
                             goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
@@ -235,7 +233,12 @@ impl Engine {
                             changes: p.changes.clone(),
                             question: p.question.clone(),
                             review: p.review,
-                            editable: if w.base.is_some() { vec![] } else { crate::workflow_edit::fields_for(p.step).to_vec() },
+                            commands: p.commands.clone(),
+                            checklist: p.checklist.clone(),
+                            project_checks: p.project_checks,
+                            judge_criteria: p.judge_criteria,
+                            pull_request: p.pull_request,
+                            save_to_folder: p.save_to_folder,
                             changed: w
                                 .base
                                 .as_ref()
@@ -252,20 +255,6 @@ impl Engine {
         WorkflowOutline { on_disk: true, workflows, problems, file_problems: rest }
     }
 
-    /// The text with one change to one phase, everything else in the file kept as it was
-    /// (comments included). An error says why the change cannot be made. The result may still have
-    /// problems (see `workflow_outline_of`); saving it is what refuses them.
-    pub fn edit_workflow_text(&self, text: &str, edit: &crate::PhaseEdit) -> Result<String, String> {
-        crate::workflow_edit::edit(text, edit)
-    }
-
-    /// The text with a phase added, removed or moved. Return phases (`back_to`) are by name, so a
-    /// change that leaves one pointing at a phase that is gone or no longer earlier is not
-    /// repaired: it shows as a problem on that phase (see `workflow_outline_of`) and saving refuses it.
-    pub fn edit_workflow_shape(&self, text: &str, edit: &crate::ShapeEdit) -> Result<String, String> {
-        crate::workflow_edit::reshape(text, edit)
-    }
-
     /// The built-in Templates with their phases, to show before anything is written.
     pub fn workflow_templates(&self) -> Vec<crate::TemplateSummary> {
         crate::templates::ALL
@@ -280,12 +269,6 @@ impl Engine {
                 phases: flow.map(|w| w.phases).unwrap_or_default(),
             })
             .collect()
-    }
-
-    /// The text with a Template added as a new Workflow. What is already in the text is kept as it
-    /// was; the new one gets a free name and no label another Workflow has. Empty text becomes the Template.
-    pub fn add_workflow_from_template(&self, text: &str, template: &str) -> Result<crate::TemplateAdded, String> {
-        crate::templates::add(text, template)
     }
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
@@ -308,7 +291,7 @@ impl Engine {
     pub fn config_file(&self, repo: &str) -> Result<ConfigFile, EngineError> {
         Ok(match self.ports.repo.read(repo, config::CONFIG_FILE)? {
             Some(text) => ConfigFile { text, on_disk: true },
-            None => ConfigFile { text: connect::draft(self.ports.repo.as_ref(), repo)?.text, on_disk: false },
+            None => ConfigFile { text: connect::draft(self.ports.repo.as_ref(), repo, &self.main_branch(repo))?.text, on_disk: false },
         })
     }
 
@@ -485,7 +468,6 @@ impl Engine {
             task: self.person_task(c),
             approval_question: self.approval_question(c),
             waiting_for: self.waiting_for(c),
-            test_workflow: self.state.test_cards.get(&c.id).map(|t| t.workflow.clone()),
             save_delivery: self.save_delivery_of(c),
             local_merge: self.state.merges_locally(c),
             proof_files: self.phase_proof_files(c),
@@ -709,6 +691,7 @@ impl Engine {
             Command::Tick { repo } => {
                 return self.retro_blocking(&repo, true, emit);
             }
+            Command::DraftSetup { repo, words } => return self.setup_blocking(&repo, &words, emit),
             Command::ShipApprovedProposals { retro, repo } => {
                 return self.ship_blocking(retro, &repo, emit);
             }
@@ -798,10 +781,6 @@ impl Engine {
                 // Moving a waiting card to its own phase starts it.
                 let dest = if from == dest.phase { crate::placement::Dest { waiting: false, ..dest } } else { dest };
                 let hold = self.hold_between(next, &c, &dest);
-                // A test Card delivers nothing: no command runs and no secret is read.
-                if by == Mover::Founder && hold == Some(Hold::Delivery) && next.test_cards.contains_key(&card) {
-                    return self.skip_delivery(next, card);
-                }
                 // A person delivering runs the delivery phase's approved commands first, by the board.
                 let delivery = if c.status != Status::Running && by == Mover::Founder && hold == Some(Hold::Delivery) && !has_pr {
                     self.run_delivery_commands(next, card)
@@ -869,23 +848,6 @@ impl Engine {
                 });
                 Ok(vec![Event::CardMoved { card, from, to, by }])
             }
-            Command::ProposeConfig { repo } => {
-                let draft = connect::draft(self.ports.repo.as_ref(), &repo)?;
-                next.pending_configs.retain(|d| d.repo != repo);
-                next.pending_configs.push(draft.clone());
-                Ok(vec![Event::ConfigProposed { draft }])
-            }
-            Command::ApproveConfig { repo } => {
-                let Some(at) = next.pending_configs.iter().position(|d| d.repo == repo) else {
-                    return Err(EngineError::Invalid(
-                        "there is no draft for this repo. Fix: propose one first.".into(),
-                    ));
-                };
-                let draft = next.pending_configs.remove(at);
-                config::parse(&draft.text).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
-                self.ports.repo.write(&repo, config::CONFIG_FILE, &draft.text)?;
-                Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
-            }
             Command::SaveConfig { repo, text, previous } => {
                 if self.ports.repo.read(&repo, config::CONFIG_FILE)? != previous {
                     return Err(EngineError::Invalid(format!(
@@ -895,14 +857,12 @@ impl Engine {
                 }
                 config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
                 self.ports.repo.write(&repo, config::CONFIG_FILE, &text)?;
-                next.pending_configs.retain(|d| d.repo != repo);
                 Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
             Command::SaveOrchestratorInstructions { repo, workflow, text, previous } => {
                 self.save_orchestrator_instructions(&repo, &workflow, &text, previous)
             }
-            Command::AddTemplateSkills { repo, template } => self.add_template_skills(&repo, &template),
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
             Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
@@ -1001,10 +961,14 @@ impl Engine {
             Command::OverrideCriterion { card, run, criterion, note } => self.override_criterion(next, card, run, criterion, &note),
             Command::OverrideReview { card, run, note } => self.override_review(next, card, run, &note),
             Command::ApproveCommands { repo, workflow, phase, commands } => self.approve_commands(next, &repo, &workflow, &phase, &commands),
+            Command::StandardSetup { repo, template } => self.standard_setup(next, &repo, &template),
+            Command::AcceptSetup { repo, number } => self.accept_setup(next, &repo, number),
+            Command::DiscardSetup => Ok(next.setup.take().map(|_| Event::SetupDiscarded).into_iter().collect()),
             Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
             Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),
             Command::StartRun { .. }
             | Command::ResumeRun { .. }
+            | Command::DraftSetup { .. }
             | Command::PlanCard { .. }
             | Command::RunProving { .. }
             | Command::RunRetroNow { .. }
@@ -1027,15 +991,6 @@ impl Engine {
             Command::RejectProposal { retro, number } => self.reject_proposal(next, retro, number),
             Command::ReopenProposal { retro, number } => self.reopen_proposal(next, retro, number),
             Command::SendToReview { card, approve_unproved } => self.send_to_review(next, card, approve_unproved),
-            Command::StartTestCard { repo, workflow } => self.start_test_card(next, &repo, &workflow),
-            Command::RunSchedules { repo } => self.run_schedules(next, &repo),
-            Command::SetSchedulePaused { repo, workflow, paused } => self.set_schedule_paused(next, &repo, &workflow, paused),
-            Command::RemoveTestCard { card, repo } => self.remove_test_card(next, card, &repo),
-            Command::OpenPullRequest { card, .. } | Command::MergePullRequest { card, .. } | Command::MergeLocally { card, .. } | Command::SaveToFolder { card, .. }
-                if next.test_cards.contains_key(&card) =>
-            {
-                self.skip_delivery(next, card)
-            }
             Command::ChooseDestination { phase, folder } => self.choose_destination(next, &phase, &folder),
             Command::SaveToFolder { card, repo, folder, overwrite } => self.save_to_folder(next, card, &repo, folder, overwrite),
             Command::OpenPullRequest { card, repo } => self.open_pull_request(next, card, &repo),
@@ -1243,21 +1198,17 @@ impl Engine {
                             .collect();
                     }
                 }
-                let c = next.cards.iter_mut().find(|c| c.id == card).expect("checked above");
-                c.kind = CardKind::Ticket;
-                let waiting_in_inbox = c.phase.is_inbox();
-                self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
-                // Only an Idea still in the Inbox is routed on. One already being planned stays
-                // where it is, with its plan and any open question.
-                let entered = if waiting_in_inbox {
-                    self.enter_from_inbox(next, card)
-                } else {
-                    !next.plans.contains_key(&card)
-                };
-                if entered {
-                    // A Ticket with no plan is the Orchestrator's to draft one for.
-                    self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
+                self.make_ticket(next, card);
+                Ok(vec![])
+            }
+            Command::TakeOn { card } => {
+                if !next.cards.iter().any(|c| c.id == card && c.kind == CardKind::Idea) {
+                    return Err(EngineError::Invalid("only an idea can be taken on".into()));
                 }
+                if let Some(reason) = self.label_conflict(card) {
+                    return Err(EngineError::Invalid(reason));
+                }
+                self.make_ticket(next, card);
                 Ok(vec![])
             }
             Command::AddSubIssue { parent, child } => {
@@ -1340,10 +1291,26 @@ impl Engine {
         }
     }
 
-    pub(crate) fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
-        if next.test_cards.contains_key(&card) {
-            return Err(EngineError::Invalid("a test Card has no GitHub issue: nothing it does is sent to GitHub".into()));
+    /// An Idea becomes a Ticket and, from the Inbox, goes on along its Workflow.
+    fn make_ticket(&mut self, next: &mut BoardState, card: CardId) {
+        let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { return };
+        c.kind = CardKind::Ticket;
+        let waiting_in_inbox = c.phase.is_inbox();
+        self.record(next, card, TimelineKind::Promoted, "Promoted to a ticket");
+        // Only an Idea still in the Inbox is routed on. One already being planned stays where it
+        // is, with its plan and any open question.
+        let entered = if waiting_in_inbox {
+            self.enter_from_inbox(next, card)
+        } else {
+            !next.plans.contains_key(&card)
+        };
+        if entered {
+            // A Ticket with no plan is the Orchestrator's to draft one for.
+            self.wake_for(next, format!("The founder promoted card #{card} to a Ticket: it has no plan yet."), true);
         }
+    }
+
+    pub(crate) fn mirror_mut(next: &mut BoardState, card: CardId) -> Result<&mut IssueMirror, EngineError> {
         // A local card has no issue behind it: the board keeps its text and links itself.
         if !next.github.issues.contains_key(&card)
             && next.cards.iter().any(|c| c.id == card && crate::sync::is_local(next, c))

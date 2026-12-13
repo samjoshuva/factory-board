@@ -37,9 +37,11 @@ export function useRepoSlug() {
   return useRawPref(SLUG_KEY).trim();
 }
 
-/** The folder an agent action runs in. Demo mode has no real folder, so it borrows a placeholder. */
+/** The folder an agent action runs in. Demo mode has no real folder, so it borrows a placeholder,
+ *  except on a first visit (`?demo=empty`), which has no project yet. */
 export function repoForRun(): string {
-  return readRepoFolder() || (isDemo ? DEMO_REPO : "");
+  const firstVisit = () => new URLSearchParams(location.search).get("demo") === "empty";
+  return readRepoFolder() || (isDemo && !firstVisit() ? DEMO_REPO : "");
 }
 
 export function repoName(folder: string): string {

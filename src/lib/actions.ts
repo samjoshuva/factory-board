@@ -9,7 +9,7 @@ import { useUi } from "@/lib/ui";
 const message = (e: unknown) => {
   const text = e instanceof Error ? e.message : String(e);
   // GitHub's own words for a dead sign-in say nothing about what to do.
-  return /\b401\b|bad credentials/i.test(text) ? "GitHub refused your sign-in. Sign in again from Connect a repo." : text;
+  return /\b401\b|bad credentials/i.test(text) ? "GitHub refused your sign-in. Sign in again from Connect a project." : text;
 };
 
 /** A failure on a card: said now, and kept on the card until dismissed or something works. */
@@ -50,12 +50,52 @@ export function useActions() {
   const needRepo = useCallback((): string | null => {
     const repo = repoForRun();
     if (repo) return repo;
-    toast.error("Connect a repo first", {
-      description: "The agent needs the local folder of the repo to run in.",
-      action: { label: "Connect a repo", onClick: () => setConnectOpen(true) },
+    toast.error("Connect a project first", {
+      description: "The agent needs a folder to work in.",
+      action: { label: "Connect a project", onClick: () => setConnectOpen(true) },
     });
     return null;
   }, [setConnectOpen]);
+
+  /**
+   * Set going whatever can start on a card that has just become a Ticket: a plan is drafted, a
+   * build starts. Neither is the founder's approval of anything. The Orchestrator, when it is on,
+   * starts its own work.
+   */
+  const goOn = useCallback(
+    async (card: number) => {
+      const page = await engine.cardPage(card);
+      const columns = (await engine.kanban(page.diagram?.workflow)).columns;
+      const landed = stageIn(columns, page.card);
+      // With more than one way on, the card waits in the Inbox for one to be picked.
+      if (landed === "inbox") {
+        toast.message(`${cardRef(card)} needs a path`, { description: "Open the card and move it where it should go." });
+        return;
+      }
+      const plan = landed === "planning" && !page.plan;
+      const build = (landed === "waiting" || landed === "building") && !page.run;
+      if ((!plan && !build) || page.card.status === "running" || (await engine.orchestratorEnabled())) return;
+      // Without a project folder the agent has nowhere to run.
+      const repo = repoForRun();
+      if (!repo) {
+        toast.message(`${cardRef(card)} is waiting`, {
+          description: "Connect the project's folder, then start it from the card.",
+          action: { label: "Connect a project", onClick: () => setConnectOpen(true) },
+        });
+        return;
+      }
+      await attempt(
+        card,
+        () => (plan ? engine.planCard(card, repo) : engine.startRun(card, repo, null, false)),
+        plan
+          ? { title: `Drafting a plan for ${cardRef(card)}`, description: "It appears under Needs you when ready." }
+          : { title: `Working on ${cardRef(card)}`, description: "You will see it under Needs you when it is ready." },
+        `Could not start ${cardRef(card)}`,
+        "Open the card and press Start.",
+      );
+    },
+    [attempt, setConnectOpen],
+  );
 
   return useMemo(
     () => ({
@@ -64,23 +104,6 @@ export function useActions() {
         attempt(card, () => engine.approvePlan(card), { title: `Plan approved for ${cardRef(card)}`, description: "The card is Ready to build." }, `Could not approve the plan for ${cardRef(card)}`, "Nothing changed; try again."),
       completeTask: (card: number) =>
         attempt(card, () => engine.completeTask(card), { title: `Task done for ${cardRef(card)}`, description: "The card moved on." }, `Could not mark the task done for ${cardRef(card)}`, "Nothing changed; try again."),
-      startTestCard: (repo: string, workflow: string) =>
-        attempt(null, () => engine.startTestCard(repo, workflow), { title: `Test Card started for ${workflow}`, description: "It is in the Inbox. Nothing it does is delivered." }, "Could not start a test Card", "Nothing changed; try again."),
-      setSchedulePaused: (repo: string, workflow: string, paused: boolean) =>
-        attempt(
-          null,
-          () => engine.setSchedulePaused(repo, workflow, paused),
-          paused
-            ? { title: `Paused the ${workflow} schedule`, description: "It creates no Cards until you resume it." }
-            : { title: `Resumed the ${workflow} schedule`, description: "Dates skipped while paused are not made up." },
-          `Could not change the ${workflow} schedule`,
-          "Nothing changed; try again.",
-        ),
-      removeTestCard: async (card: number) => {
-        const repo = needRepo();
-        if (!repo) return false;
-        return attempt(card, () => engine.removeTestCard(card, repo), { title: `Removed test Card ${cardRef(card)}`, description: "Its worktree and records are gone." }, `Could not remove test Card ${cardRef(card)}`, "Nothing changed; try again.");
-      },
       completeWait: (card: number) =>
         attempt(card, () => engine.completeWait(card), { title: `Wait ended for ${cardRef(card)}`, description: "The card moved on." }, `Could not end the wait for ${cardRef(card)}`, "Nothing changed; try again."),
       useCurrentWorkflow: (card: number) =>
@@ -253,8 +276,17 @@ export function useActions() {
         await refresh(true);
         return failed.length === 0;
       },
-      requestChanges: (card: number, note: string) =>
-        attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested", description: "Resume the build, or let the Orchestrator do it." }, "Could not request changes", "Try again."),
+      /** Send finished work back with a note and set the agent on it again. */
+      requestChanges: async (card: number, note: string) => {
+        const ok = await attempt(card, () => engine.requestChanges(card, note), { title: "Changes requested" }, "Could not request changes", "Try again.");
+        // The Orchestrator, when it is on, picks the card up itself.
+        if (!ok || (await engine.orchestratorEnabled())) return ok;
+        const repo = repoForRun();
+        if (repo) {
+          await attempt(card, () => engine.startRun(card, repo, null, true), { title: `Working on ${cardRef(card)}`, description: "You will see it again when it is ready." }, `Could not start ${cardRef(card)}`, "Open the card and press Run again.");
+        }
+        return ok;
+      },
       setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
         attempt(card, () => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for ${cardRef(card)}` }, `Could not set the cap for ${cardRef(card)}`, "Use numbers above zero."),
       runProving: async (card: number) => {
@@ -262,6 +294,8 @@ export function useActions() {
         if (!repo) return false;
         return attempt(card, () => engine.runProving(card, repo), { title: `Proving started for ${cardRef(card)}` }, `Could not start Proving for ${cardRef(card)}`, "Try again.");
       },
+      setBody: (card: number, body: string) =>
+        attempt(card, () => engine.setBody(card, body), { title: `Text saved for ${cardRef(card)}` }, `Could not save the text of ${cardRef(card)}`, "What you typed is still there."),
       promote: async (card: number, criteria: string[]) => {
         const ok = await attempt(
           card,
@@ -271,28 +305,14 @@ export function useActions() {
           "Your criteria are still in the box; try again.",
         );
         if (!ok) return false;
-        // Promoting does not always lead to planning: with more than one path the card waits in
-        // the Inbox for one to be picked, and a Workflow may go straight to building.
-        const page = await engine.cardPage(card);
-        const columns = (await engine.kanban(page.diagram?.workflow)).columns;
-        const landed = stageIn(columns, page.card);
-        if (landed === "inbox") {
-          toast.message(`${cardRef(card)} needs a path`, { description: "Open the card and move it where it should go." });
-        }
-        // A card that was already being planned keeps its plan; drafting again would replace it.
-        if (landed !== "planning" || page.plan || page.card.status === "running") return true;
-        // Drafting a plan is not a founder gate (approving it is), so start it straight away.
-        // Without a local repo folder the agent has nowhere to run: say so and leave the card in Planning.
-        const repo = repoForRun();
-        if (!repo) {
-          toast.message(`${cardRef(card)} is waiting for a plan`, {
-            description: "Connect the repo's local folder, then press Draft a plan on the card.",
-            action: { label: "Connect a repo", onClick: () => setConnectOpen(true) },
-          });
-          return true;
-        }
-        await attempt(card, () => engine.planCard(card, repo), { title: `Drafting a plan for ${cardRef(card)}`, description: "It appears under Needs you when ready." }, `Could not start the plan for ${cardRef(card)}`, "Open the card and press Draft a plan.");
+        await goOn(card);
         return true;
+      },
+      /** "Do this": no criteria to write, and the agent starts without another click. */
+      start: async (card: number) => {
+        const ok = await attempt(card, () => engine.takeOn(card), { title: `Starting ${cardRef(card)}` }, `Could not start ${cardRef(card)}`, "It is still in the Inbox.");
+        if (ok) await goOn(card);
+        return ok;
       },
       comment: (card: number, text: string) =>
         attempt(card, () => engine.addComment(card, text), { title: "Comment sent", description: "The agent gets it on its next run." }, "Could not send the comment", "Your text is still in the box; try again."),
@@ -315,6 +335,6 @@ export function useActions() {
       shipRetro: (retro: number, project: string) =>
         attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not make the changes", "Try again."),
     }),
-    [attempt, needRepo, refresh, setConnectOpen],
+    [attempt, goOn, needRepo, refresh, setConnectOpen],
   );
 }

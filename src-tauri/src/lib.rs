@@ -4,14 +4,14 @@
 pub mod agent_sandbox;
 pub mod board_mcp;
 mod browser;
-mod claude_runner;
+pub mod claude_runner;
 mod clone;
 mod commands;
 mod file_store;
 pub mod gate_hook;
 mod gh_cli;
-mod card_folders;
-mod git_worktrees;
+pub mod card_folders;
+pub mod git_worktrees;
 mod host;
 mod jobs;
 mod keychain;
@@ -20,8 +20,7 @@ mod oauth_http;
 mod orchestrator;
 mod proof_folder;
 mod installed_skills;
-mod repo_files;
-mod schedules;
+pub mod repo_files;
 mod sync;
 
 use std::sync::Arc;
@@ -124,13 +123,6 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
             });
-            // Schedule clock: once a minute, make the Cards that are due. The behaviour is the
-            // engine's; a schedule missed while the app was closed is caught on the first tick.
-            let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                schedules::tick(&handle);
-                std::thread::sleep(std::time::Duration::from_secs(60));
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -156,15 +148,11 @@ pub fn run() {
             commands::project::check_workflow_text,
             commands::project::workflow_outline,
             commands::project::workflow_outline_of,
-            commands::project::edit_workflow_text,
-            commands::project::edit_workflow_shape,
             commands::project::workflow_templates,
-            commands::project::add_workflow_from_template,
             commands::project::command_approvals,
             commands::project::skills,
             commands::project::orchestrator_instructions,
             commands::project::installed_skills,
-            commands::project::move_skill_over_text,
             commands::project::open_skill_folder,
             commands::project::secrets,
             commands::project::export_workflow,
@@ -185,6 +173,10 @@ pub fn run() {
             commands::github::set_github_client_id,
             commands::browser::browser_status,
             commands::browser::install_browser,
+            commands::setup::setup_view,
+            commands::setup::way_of_working,
+            commands::setup::draft_setup,
+            commands::setup::stop_setup,
             commands::runs::start_run,
             commands::runs::plan_card,
             commands::runs::run_retro,
