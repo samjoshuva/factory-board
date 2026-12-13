@@ -965,7 +965,16 @@ impl Engine {
             // A review that failed or never ran leaves the card unchecked, whatever passed before.
             next.unchecked.insert(card);
         }
+        let mut sent_on = false;
         if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+            // With no GitHub there is no pull request to hold back: reaching Review publishes
+            // nothing, and the merge stays the founder's.
+            if run.passed && next.orchestrator.enabled {
+                if let Some(event) = self.send_proved_local_card(&mut next, card) {
+                    events.push(event);
+                    sent_on = true;
+                }
+            }
             // Where the project file does not let the Orchestrator open the pull request, a pass
             // ends here: the card waits as ready to send to review, and that is the founder's call.
             let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
@@ -974,7 +983,7 @@ impl Engine {
                 })
             });
             // A next phase that is not a gate is the Orchestrator's to move on (take_path).
-            if run.passed && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
+            if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
                 let open = unproved_criteria(&next, card);
                 let text = if open.is_empty() {
                     "Proving passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
@@ -991,7 +1000,7 @@ impl Engine {
             }
             self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
         }
-        if run.passed {
+        if run.passed && !sent_on {
             events.extend(self.leave_finished_phase(&mut next, card));
         }
         // The original record of the run, next to its logs. Best effort: the board state is
@@ -1004,6 +1013,38 @@ impl Engine {
         self.commit(next)?;
         events.extend(self.notices());
         Ok(events)
+    }
+
+    /// Move a local Card with every criterion proved on to its approval phase, when that is the
+    /// only way forward and nothing holds it. Anything else is left to the founder.
+    fn send_proved_local_card(&self, next: &mut BoardState, card: CardId) -> Option<Event> {
+        let found = next.cards.iter().find(|c| c.id == card)?.clone();
+        if next.github.repo.is_some() || !crate::sync::is_local(next, &found) || !unproved_criteria(next, card).is_empty() {
+            return None;
+        }
+        if Self::group_of(next, card).len() > 1 {
+            return None;
+        }
+        let to = next.next_dest(&found)?;
+        let approval = next.flow_of(&found)?.phase(to.phase.as_str())?.step == crate::workflow::StepType::Approval;
+        if !approval || next.has_choice(&found) || self.unchecked_refusal(next, &found, &to).is_some() {
+            return None;
+        }
+        if self.hold_for_question(next, card) {
+            return None;
+        }
+        let from = found.phase.clone();
+        next.put_card(card, &to);
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Idle;
+        }
+        self.record(
+            next,
+            card,
+            TimelineKind::Moved { from: from.clone(), to: to.phase.clone(), by: Mover::Agent },
+            format!("Moved from {from} to {}: every criterion is proved and there is no GitHub repo, so merging it is the next step.", to.phase),
+        );
+        Some(Event::CardMoved { card, from, to: to.phase, by: Mover::Agent })
     }
 
     /// All three steps in one go, for `Command::RunProving`.
