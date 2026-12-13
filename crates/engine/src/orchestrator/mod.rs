@@ -403,6 +403,7 @@ impl Engine {
             env: vec![("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into())],
             gate,
             tools: tools.to_vec(),
+            sandbox: false,
         };
         let mut next = self.state.clone();
         next.orchestrator.working = true;

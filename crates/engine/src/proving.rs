@@ -688,6 +688,7 @@ impl Engine {
             env: agent_env(card),
             gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
             tools: vec![],
+            sandbox: false,
         };
         let checklist = Some(ChecklistJob { items, request, agent: self.ports.agent.clone() });
         Ok(PhaseAsks { project_checks: phase.project_checks, checklist, judges, reviews })
@@ -734,6 +735,7 @@ impl Engine {
                 ..crate::runs::gate_policy(card, config, &gates)
             },
             tools: vec![],
+            sandbox: false,
         }
     }
 

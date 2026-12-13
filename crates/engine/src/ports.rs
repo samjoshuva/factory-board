@@ -29,6 +29,10 @@ pub trait AgentRunner: Send + Sync {
         true
     }
 
+    /// Free what was kept for a card between runs, such as its sandbox. Called when the card is
+    /// torn down.
+    fn release(&self, _card: CardId) {}
+
     /// The agents this runner can start, with the models it suggests for each. Cheap.
     fn agents(&self) -> Vec<AgentInfo>;
 
@@ -73,6 +77,9 @@ pub struct RunRequest {
     pub gate: GatePolicy,
     /// The board tools this run is offered. Empty: none, and the runner starts no server for them.
     pub tools: Vec<crate::Tool>,
+    /// Run the agent in a Docker Sandbox (ADR 0012). The runner works on a copy of `cwd` and
+    /// brings the commits back; if it cannot sandbox the run, the run does not start.
+    pub sandbox: bool,
 }
 
 /// Something the agent did, as it happens.

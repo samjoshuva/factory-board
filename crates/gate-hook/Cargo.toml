@@ -1,0 +1,13 @@
+[package]
+name = "factory-board-gate-hook"
+version.workspace = true
+edition.workspace = true
+description = "The gate hook as its own program, so it can run where the board's binary cannot, such as inside a sandbox."
+
+[[bin]]
+name = "factory-gate-hook"
+path = "src/main.rs"
+
+[dependencies]
+factory-board-engine = { path = "../engine" }
+serde_json = "1"

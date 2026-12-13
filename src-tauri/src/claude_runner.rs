@@ -9,13 +9,14 @@
 //! Unit tests cover parsing of the stream and the environment rules. The real command is only
 //! run in the manual check (see crates/engine/README.md).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
 
-use crate::board_mcp::{self, Bridge};
+use crate::board_mcp::{self, Bridge, HttpBridge};
+use crate::agent_sandbox::{DockerSandbox, Prepared};
 use crate::gate_hook;
 
 use factory_board_engine::ports::{
@@ -38,9 +39,17 @@ pub struct ClaudeRunner {
     /// Process ids of running children, by card, so a run can be stopped.
     running: Mutex<HashMap<CardId, u32>>,
     stopping: Mutex<Vec<CardId>>,
+    /// Where sandboxed runs go (ADR 0012). `None`: a run that asks for a sandbox does not start.
+    sandbox: Option<DockerSandbox>,
+    /// The running cards whose agent is inside its sandbox.
+    sandboxed: Mutex<HashSet<CardId>>,
 }
 
 impl ClaudeRunner {
+    pub fn with_sandbox(sandbox: DockerSandbox) -> Self {
+        ClaudeRunner { sandbox: Some(sandbox), ..Default::default() }
+    }
+
     /// Ask a running card's agent to stop. It ends the turn cleanly (SIGINT); the run then
     /// returns `Stopped` and can be resumed from its stored session.
     pub fn stop(&self, card: CardId) -> bool {
@@ -48,11 +57,64 @@ impl ClaudeRunner {
         match pid {
             Some(pid) => {
                 self.stopping.lock().unwrap().push(card);
-                interrupt(pid);
+                self.halt(card, pid);
                 true
             }
             None => false,
         }
+    }
+
+    /// Interrupt a card's agent. In a sandbox the signal has to be sent inside it too.
+    fn halt(&self, card: CardId, pid: u32) {
+        if let Some(sandbox) = &self.sandbox {
+            if self.sandboxed.lock().unwrap().contains(&card) {
+                sandbox.interrupt(card);
+            }
+        }
+        interrupt(pid);
+    }
+
+    /// The card's sandbox for a run that asks for one. Such a run never falls back to the host.
+    fn sandbox_for(&self, request: &RunRequest) -> Result<Option<(&DockerSandbox, Prepared)>, EngineError> {
+        if !request.sandbox {
+            return Ok(None);
+        }
+        if request.use_api_key {
+            return Err(EngineError::Agent(
+                "api_key_switch does not reach into a sandbox. Fix: run `sbx secret set anthropic`, or turn the switch off.".into(),
+            ));
+        }
+        let sandbox = self.sandbox.as_ref().ok_or_else(|| {
+            EngineError::Agent("this run asks for a sandbox and the board has none. The agent was not started.".into())
+        })?;
+        Ok(Some((sandbox, sandbox.prepare(request.card, &request.cwd)?)))
+    }
+}
+
+/// What a sandboxed agent sees: the project's `allowed_env` and the card's variables. The
+/// sandbox has its own HOME, PATH and login.
+fn sandbox_env(request: &RunRequest, lookup: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let allowed = request.allowed_env.iter().filter(|n| !CREDENTIAL_ENV.contains(&n.as_str()));
+    allowed.filter_map(|n| lookup(n).map(|v| (n.clone(), v))).chain(request.env.iter().cloned()).collect()
+}
+
+/// The guard's policy for a run that works in the sandbox's clone instead of `cwd`.
+fn gate_for(request: &RunRequest, prep: &Prepared) -> factory_board_engine::gates::GatePolicy {
+    let mut gate = request.gate.clone();
+    gate.workspace = Some(prep.clone.to_string_lossy().into_owned());
+    gate
+}
+
+/// The board's tools offered to one sandboxed run. Dropping it closes the port again.
+struct OpenTools<'a> {
+    sandbox: &'a DockerSandbox,
+    prep: Prepared,
+    bridge: HttpBridge,
+}
+
+impl Drop for OpenTools<'_> {
+    fn drop(&mut self) {
+        self.sandbox.close_port(&self.prep, self.bridge.port);
     }
 }
 
@@ -270,6 +332,31 @@ enum Incoming {
     End,
 }
 
+/// Hand a tool call to the run's thread and wait for its answer.
+fn ask_the_run(calls: mpsc::Sender<Incoming>) -> impl Fn(String, String) -> ToolReply + Send + 'static {
+    let calls = Mutex::new(calls);
+    move |tool, input| {
+        let (answer, answered) = mpsc::channel();
+        let _ = calls.lock().unwrap().send(Incoming::Call { tool, input, answer });
+        answered.recv().unwrap_or_else(|_| ToolReply { text: "The run has ended.".into(), is_error: true })
+    }
+}
+
+/// The same tools over HTTP, for a sandbox, and the `--mcp-config` file that points at them.
+fn offer_tools_to_sandbox<'a>(
+    request: &RunRequest,
+    sandbox: &'a DockerSandbox,
+    prep: &Prepared,
+    calls: mpsc::Sender<Incoming>,
+) -> Result<(OpenTools<'a>, std::path::PathBuf), EngineError> {
+    let failed = |e: std::io::Error| EngineError::Agent(format!("could not offer the board's tools: {e}"));
+    let bridge = HttpBridge::start(request.tools.clone(), ask_the_run(calls)).map_err(failed)?;
+    let config = prep.gate.join("mcp.json");
+    std::fs::write(&config, bridge.mcp_config().to_string()).map_err(failed)?;
+    sandbox.open_port(prep, bridge.port)?;
+    Ok((OpenTools { sandbox, prep: prep.clone(), bridge }, config))
+}
+
 /// Open this run's socket and write the `--mcp-config` file that points the agent's server at it.
 fn offer_tools(
     request: &RunRequest,
@@ -277,13 +364,7 @@ fn offer_tools(
     calls: mpsc::Sender<Incoming>,
 ) -> Result<(Bridge, std::path::PathBuf), EngineError> {
     let failed = |e: std::io::Error| EngineError::Agent(format!("could not offer the board's tools: {e}"));
-    let calls = Mutex::new(calls);
-    let bridge = Bridge::start(move |tool, input| {
-        let (answer, answered) = mpsc::channel();
-        let _ = calls.lock().unwrap().send(Incoming::Call { tool, input, answer });
-        answered.recv().unwrap_or_else(|_| ToolReply { text: "The run has ended.".into(), is_error: true })
-    })
-    .map_err(failed)?;
+    let bridge = Bridge::start(ask_the_run(calls)).map_err(failed)?;
     let config = dir.join("mcp.json");
     std::fs::write(&config, board_mcp::mcp_config(&own_exe()?, &bridge.path, &request.tools).to_string())
         .map_err(failed)?;
@@ -336,7 +417,18 @@ impl AgentRunner for ClaudeRunner {
         }
     }
 
+    fn release(&self, card: CardId) {
+        if let Some(sandbox) = &self.sandbox {
+            sandbox.release(card);
+        }
+    }
+
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
+        if let Some((sandbox, prep)) = self.sandbox_for(request)? {
+            let exe = prep.gate.join("factory-gate-hook");
+            gate_hook::write_gate_files(&prep.gate, &gate_for(request, &prep), &exe)?;
+            return gate_hook::canary_in(&sandbox.launch(&prep), &exe, &prep.gate.join("policy.json"));
+        }
         let exe = own_exe()?;
         gate_hook::write_gate_files(&gate_hook::gate_dir(request.card), &request.gate, &exe)?;
         let guarded = gate_hook::canary(&exe, &gate_hook::gate_dir(request.card).join("policy.json"))?;
@@ -351,22 +443,45 @@ impl AgentRunner for ClaudeRunner {
         request: &RunRequest,
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError> {
-        let env = build_env(request, &|n| std::env::var(n).ok())?;
-        let dir = gate_hook::gate_dir(request.card);
-        let settings = gate_hook::write_gate_files(&dir, &request.gate, &own_exe()?)?;
+        let sandboxed = self.sandbox_for(request)?;
         // The child's output and its tool calls come in on one channel, so the sink only ever
         // runs on this thread.
         let (tx, rx) = mpsc::channel();
-        let bridge = match request.tools.is_empty() {
-            true => None,
-            false => Some(offer_tools(request, &dir, tx.clone())?),
+        let (mut bridge, mut open_tools) = (None, None);
+        let mut command = match &sandboxed {
+            None => {
+                let env = build_env(request, &|n| std::env::var(n).ok())?;
+                let dir = gate_hook::gate_dir(request.card);
+                let settings = gate_hook::write_gate_files(&dir, &request.gate, &own_exe()?)?;
+                let mut mcp_config = None;
+                if !request.tools.is_empty() {
+                    let (offered, config) = offer_tools(request, &dir, tx.clone())?;
+                    bridge = Some(offered);
+                    mcp_config = Some(config);
+                }
+                let mut command = Command::new("claude");
+                command
+                    .args(build_args(request, &settings, mcp_config.as_deref()))
+                    .current_dir(&request.cwd)
+                    .env_clear()
+                    .envs(env);
+                command
+            }
+            Some((sandbox, prep)) => {
+                let exe = prep.gate.join("factory-gate-hook");
+                let settings = gate_hook::write_gate_files(&prep.gate, &gate_for(request, prep), &exe)?;
+                let mut mcp_config = None;
+                if !request.tools.is_empty() {
+                    let (offered, config) = offer_tools_to_sandbox(request, sandbox, prep, tx.clone())?;
+                    open_tools = Some(offered);
+                    mcp_config = Some(config);
+                }
+                self.sandboxed.lock().unwrap().insert(request.card);
+                let env = sandbox_env(request, &|n| std::env::var(n).ok());
+                sandbox.command(prep, &env, "claude", &build_args(request, &settings, mcp_config.as_deref()))?
+            }
         };
-        let mcp_config = bridge.as_ref().map(|(_, config)| config.as_path());
-        let mut child = Command::new("claude")
-            .args(build_args(request, &settings, mcp_config))
-            .current_dir(&request.cwd)
-            .env_clear()
-            .envs(env)
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -412,7 +527,7 @@ impl AgentRunner for ClaudeRunner {
                     let reply = ReplySlot::default();
                     if !sink(AgentMessage::ToolCall { tool, input, reply: reply.clone() }) && !stopped_by_sink {
                         stopped_by_sink = true;
-                        interrupt(pid);
+                        self.halt(request.card, pid);
                     }
                     let _ = answer.send(reply.take());
                     continue;
@@ -427,7 +542,7 @@ impl AgentRunner for ClaudeRunner {
                         }
                         if !sink(message) && !stopped_by_sink {
                             stopped_by_sink = true;
-                            interrupt(pid);
+                            self.halt(request.card, pid);
                         }
                     }
                 }
@@ -450,6 +565,7 @@ impl AgentRunner for ClaudeRunner {
         // Drops any call still waiting for an answer, then closes the socket.
         drop(rx);
         drop(bridge);
+        drop(open_tools);
         let status = child.wait().map_err(|e| EngineError::Agent(e.to_string()))?;
         let stderr_tail = tail.join().unwrap_or_default();
         self.running.lock().unwrap().remove(&request.card);
@@ -475,6 +591,25 @@ impl AgentRunner for ClaudeRunner {
                 0,
             ),
         };
+        let outcome = match &sandboxed {
+            None => outcome,
+            Some((sandbox, prep)) => {
+                self.sandboxed.lock().unwrap().remove(&request.card);
+                let outcome = match outcome {
+                    RunOutcome::Failed { reason } if reason.to_lowercase().contains("authenticat") => RunOutcome::Failed {
+                        reason: format!("{reason} Fix: run `sbx run --name {}`, type /login, then start again.", prep.name),
+                    },
+                    other => other,
+                };
+                // Also after a stopped or failed run: what the agent committed is not lost.
+                match sandbox.collect(prep, &request.cwd) {
+                    Ok(()) => outcome,
+                    Err(e) => RunOutcome::Failed {
+                        reason: format!("the agent's work could not be brought back: {e}. It is still in {}", prep.clone.display()),
+                    },
+                }
+            }
+        };
         Ok(RunResult { outcome, session_id, cost_usd, turns })
     }
 }
@@ -497,6 +632,7 @@ mod tests {
             env: vec![],
             gate: Default::default(),
             tools: vec![],
+            sandbox: false,
         }
     }
 
@@ -666,5 +802,70 @@ mod tests {
         let mut r = request();
         r.env = vec![("FACTORY_DB_NAME".into(), "factory_card_7".into())];
         assert!(build_env(&r, &lookup).unwrap().contains(&("FACTORY_DB_NAME".into(), "factory_card_7".into())));
+    }
+
+    use crate::agent_sandbox::tests::{fixture, git, script};
+
+    /// A runner whose sandbox is the stand-in, with `claude` as a script beside it.
+    fn sandboxed(name: &str, claude: &str) -> (ClaudeRunner, RunRequest, std::path::PathBuf) {
+        let f = fixture(name);
+        script(&f.dir.join("claude"), claude);
+        let mut r = request();
+        r.cwd = f.worktree.to_string_lossy().into_owned();
+        r.sandbox = true;
+        r.env = vec![("FACTORY_CARD".into(), "7".into())];
+        (ClaudeRunner::with_sandbox(f.sandbox), r, f.dir)
+    }
+
+    const AGENT: &str = r#"#!/bin/sh
+cat > /dev/null
+echo "$@" > "$(dirname "$0")/args"
+echo "$FACTORY_CARD" > made-by-agent
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","total_cost_usd":0.5,"num_turns":2}'
+"#;
+
+    #[test]
+    fn a_sandboxed_run_brings_its_work_back_and_closes_the_port_it_opened() {
+        let (runner, mut r, dir) = sandboxed("run", AGENT);
+        r.tools = vec![factory_board_engine::Tool::ReportProgress];
+        let result = runner.run(&r, &mut |_| true).unwrap();
+
+        assert_eq!((result.outcome, result.session_id.as_deref(), result.turns), (RunOutcome::Completed, Some("s1"), 2));
+        assert_eq!(std::fs::read_to_string(Path::new(&r.cwd).join("made-by-agent")).unwrap(), "7\n");
+        assert_eq!(git(Path::new(&r.cwd), &["status", "--porcelain"]), "");
+
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains("/gate/settings.json") && args.contains("--strict-mcp-config"), "{args}");
+        assert!(args.contains("--permission-mode default"), "{args}");
+        let policy = std::fs::read_to_string(dir.join("sandboxes/card-7/gate/policy.json")).unwrap();
+        assert!(policy.contains("card-7/repo"), "the guard's workspace is the clone: {policy}");
+
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let port = calls.split("policy allow network").nth(1).and_then(|l| l.split("localhost:").nth(1)).and_then(|l| l.lines().next());
+        let port = port.expect("a port was opened").to_string();
+        assert!(calls.contains("policy rm network") && calls.matches(&format!("localhost:{port}")).count() >= 2, "{calls}");
+    }
+
+    #[test]
+    fn an_expired_login_in_the_sandbox_says_how_to_sign_in() {
+        let (runner, r, _) = sandboxed(
+            "login",
+            "#!/bin/sh\ncat >/dev/null\necho '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Failed to authenticate: OAuth session expired\"}'\n",
+        );
+        let outcome = runner.run(&r, &mut |_| true).unwrap().outcome;
+        let RunOutcome::Failed { reason } = outcome else { panic!("{outcome:?}") };
+        assert!(reason.contains("sbx run --name factory-") && reason.contains("/login"), "{reason}");
+    }
+
+    #[test]
+    fn a_sandboxed_run_is_never_run_on_the_host_instead() {
+        let mut r = request();
+        r.sandbox = true;
+        let none = ClaudeRunner::default().run(&r, &mut |_| true).unwrap_err().to_string();
+        assert!(none.contains("sandbox"), "{none}");
+        let (runner, mut r, _) = sandboxed("key", AGENT);
+        r.use_api_key = true;
+        let key = runner.run(&r, &mut |_| true).unwrap_err().to_string();
+        assert!(key.contains("sbx secret set anthropic"), "{key}");
     }
 }

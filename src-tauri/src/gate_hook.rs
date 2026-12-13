@@ -24,16 +24,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use factory_board_engine::gates::{self, GatePolicy, Verdict};
+use factory_board_engine::gates::{self, GatePolicy};
 use factory_board_engine::EngineError;
 use serde_json::{json, Value};
 
-/// What the hook prints after this marker so the board can recognise a block in the stream.
-pub const MARKER: &str = gates::BLOCK_MARKER;
+pub use factory_board_gate_hook::{allow_output, decide, maybe_run_as_hook, HOOK_FLAG, MARKER};
 /// Seconds Claude Code waits for the hook before it counts as a block.
 pub const HOOK_TIMEOUT_SECS: u64 = 10;
-/// Flag that turns the binary into the hook.
-pub const HOOK_FLAG: &str = "--gate-hook";
+/// Seconds to wait when the canary starts the hook somewhere else: a sandbox may have to start first.
+const LAUNCHED_TIMEOUT_SECS: u64 = 60;
 
 /// Deny rules for the founder's login and other credentials. A Read deny rule also covers
 /// Edit and Write of the same path, and Claude Code applies it to `cat`, `head`, `tail`, `sed`
@@ -92,18 +91,6 @@ pub fn settings_json(hook_command: &str) -> Value {
     })
 }
 
-/// What the hook prints on stdout to allow a call: Claude Code's `PreToolUse` decision JSON.
-pub fn allow_output() -> String {
-    json!({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
-            "permissionDecisionReason": "the board's gate allows this"
-        }
-    })
-    .to_string()
-}
-
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -135,58 +122,14 @@ pub fn gate_dir(card: u64) -> PathBuf {
     std::env::temp_dir().join("factory-board-gates").join(name)
 }
 
-/// The hook's decision for one tool call: exit code and what to print on stderr.
-/// Exit 0 allows. Anything else is a block, and never an allow.
-pub fn decide(policy_text: &str, stdin: &str) -> (i32, String) {
-    let Ok(policy) = serde_json::from_str::<GatePolicy>(policy_text) else {
-        return block(None, "", "the gate policy could not be read", false);
-    };
-    let verdict = std::panic::catch_unwind(|| gates::guard(&policy, stdin))
-        .unwrap_or(Verdict::Fault { reason: "the guard crashed".into() });
-    match verdict {
-        Verdict::Allow => (0, String::new()),
-        Verdict::Ask { gate, action } => block(Some(gate), &action, "needs the founder's approval", true),
-        Verdict::Deny { gate, action, reason } => block(gate, &action, &reason, false),
-        Verdict::Fault { reason } => block(None, "a tool call", &reason, false),
-    }
-}
-
-fn block(gate: Option<gates::Gate>, action: &str, reason: &str, approvable: bool) -> (i32, String) {
-    let payload = json!({ "gate": gate, "action": action, "reason": reason, "approvable": approvable });
-    (2, format!("{MARKER}{payload}\nBlocked by the board's gate: {reason}. Do not retry; the founder has been told.\n"))
-}
-
-/// Entry point when the binary is started as the hook. `None` means this is a normal start.
-/// Anything unexpected, a panic included, is exit 2 (a block), never Rust's default 101, which
-/// Claude Code would treat as a non-blocking error.
-pub fn maybe_run_as_hook(args: &[String]) -> Option<i32> {
-    if args.get(1).map(String::as_str) != Some(HOOK_FLAG) {
-        return None;
-    }
-    let args = args.to_vec();
-    let result = std::panic::catch_unwind(move || {
-        let mut stdin = String::new();
-        let read_ok = std::io::stdin().read_to_string(&mut stdin).is_ok();
-        let policy = args.get(2).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-        if read_ok {
-            decide(&policy, &stdin)
-        } else {
-            decide(&policy, "")
-        }
-    });
-    let (code, message) = result.unwrap_or_else(|_| block(None, "a tool call", "the gate hook crashed", false));
-    if code == 0 {
-        println!("{}", allow_output());
-    }
-    eprint!("{message}");
-    Some(code)
-}
-
 /// Run the hook the way Claude Code does (`sh -c <command>`) with one tool call on stdin.
+/// `launch` takes that command as its last argument: `sh -c`, or the same inside a sandbox.
 /// Returns its exit code and stdout, or `None` if it hung or was killed.
-fn run_hook(exe: &Path, policy_path: &Path, input: &str) -> Result<Option<(i32, String)>, EngineError> {
-    let mut child = Command::new("sh")
-        .arg("-c")
+fn run_hook_in(launch: &[String], exe: &Path, policy_path: &Path, input: &str) -> Result<Option<(i32, String)>, EngineError> {
+    let (program, args) = launch.split_first().ok_or_else(|| EngineError::Agent("no way to start the gate hook".into()))?;
+    let timeout = if program == "sh" && args == ["-c"] { HOOK_TIMEOUT_SECS } else { LAUNCHED_TIMEOUT_SECS };
+    let mut child = Command::new(program)
+        .args(args)
         .arg(hook_command(exe, policy_path))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -207,7 +150,7 @@ fn run_hook(exe: &Path, policy_path: &Path, input: &str) -> Result<Option<(i32, 
                 }
                 return Ok(status.code().map(|c| (c, out)));
             }
-            Ok(None) if started.elapsed() < Duration::from_secs(HOOK_TIMEOUT_SECS) => {
+            Ok(None) if started.elapsed() < Duration::from_secs(timeout) => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             _ => {
@@ -226,25 +169,32 @@ fn run_hook(exe: &Path, policy_path: &Path, input: &str) -> Result<Option<(i32, 
 /// founder's login is that Claude Code itself calls the hook and honours the exit code; that is
 /// the manual canary in the engine README.
 pub fn canary(exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
-    let blocked = matches!(run_hook(exe, policy_path, &gates::canary_input())?, Some((2, _)));
+    canary_in(&["sh".into(), "-c".into()], exe, policy_path)
+}
+
+/// [`canary`] with the hook started by `launch`. `exe` and `policy_path` must be the same paths
+/// there as here, which a sandbox mount keeps.
+pub fn canary_in(launch: &[String], exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
+    let run_hook = |policy: &Path, input: &str| run_hook_in(launch, exe, policy, input);
+    let blocked = matches!(run_hook(policy_path, &gates::canary_input())?, Some((2, _)));
     let allowed = matches!(
-        run_hook(exe, policy_path, &gates::canary_allow_input())?,
+        run_hook(policy_path, &gates::canary_allow_input())?,
         Some((0, out)) if out.contains("\"permissionDecision\":\"allow\"")
     );
     let missing_policy = policy_path.with_file_name("no-such-policy.json");
-    let fails_closed = matches!(run_hook(exe, &missing_policy, &gates::canary_allow_input())?, Some((2, _)));
-    Ok(blocked && allowed && fails_closed && settings_are_sound(exe, policy_path) && policy_holds(exe, policy_path)?)
+    let fails_closed = matches!(run_hook(&missing_policy, &gates::canary_allow_input())?, Some((2, _)));
+    Ok(blocked && allowed && fails_closed && settings_are_sound(exe, policy_path) && policy_holds(launch, exe, policy_path)?)
 }
 
 /// What this run's own policy promises, put to the hook: a read-only run refuses an edit and an
 /// unknown connected tool, and each board tool the run is offered is allowed.
-fn policy_holds(exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
+fn policy_holds(launch: &[String], exe: &Path, policy_path: &Path) -> Result<bool, EngineError> {
     let Some(policy) =
         std::fs::read_to_string(policy_path).ok().and_then(|t| serde_json::from_str::<GatePolicy>(&t).ok())
     else {
         return Ok(false);
     };
-    let probe = |tool: &str, input: Value| run_hook(exe, policy_path, &json!({"tool_name": tool, "tool_input": input}).to_string());
+    let probe = |tool: &str, input: Value| run_hook_in(launch, exe, policy_path, &json!({"tool_name": tool, "tool_input": input}).to_string());
     if policy.read_only {
         for (tool, input) in [("Edit", json!({"file_path": "README.md"})), ("mcp__canary__write", json!({}))] {
             if !matches!(probe(tool, input)?, Some((2, _))) {
@@ -391,6 +341,46 @@ mod tests {
     fn the_orchestrator_has_gate_files_of_its_own() {
         assert!(gate_dir(factory_board_engine::ORCHESTRATOR_RUN).ends_with("factory-board-gates/orchestrator"));
         assert!(gate_dir(7).ends_with("factory-board-gates/card-7"));
+    }
+
+    #[test]
+    fn the_canary_can_start_the_hook_somewhere_else() {
+        let dir = std::env::temp_dir().join(format!("fb-gate-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Stands in for `sbx exec -i <sandbox> sh -c`: notes the command, then runs it here.
+        let launcher = dir.join("launch.sh");
+        let log = dir.join("log");
+        let script = format!("echo \"$1\" >> '{}'\nexec sh -c \"$1\"\n", log.display());
+        std::fs::write(&launcher, script).unwrap();
+        let exe = dir.join("hook.sh");
+        std::fs::write(&exe, "#!/bin/sh\nexit 2\n").unwrap();
+        let launch = vec!["sh".to_string(), launcher.to_string_lossy().into_owned()];
+
+        let out = run_hook_in(&launch, &exe, Path::new("/p.json"), "{}").unwrap();
+
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), hook_command(&exe, Path::new("/p.json")));
+        // The stand-in program is not executable, which is not an allow.
+        assert!(!matches!(out, Some((0, _))));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Needs a real sandbox, so it is run by hand (engine README). `FB_SBX_DIR` is the folder
+    /// mounted in the sandbox `FB_SBX_NAME`; `FB_SBX_HOOK` is the Linux build of the hook.
+    #[test]
+    #[ignore = "needs a Docker Sandbox"]
+    fn the_canary_passes_inside_a_real_sandbox() {
+        let var = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("set {n}"));
+        let dir = PathBuf::from(var("FB_SBX_DIR"));
+        let exe = dir.join("factory-gate-hook");
+        std::fs::copy(var("FB_SBX_HOOK"), &exe).unwrap();
+        write_gate_files(&dir, &policy(), &exe).unwrap();
+        let launch: Vec<String> =
+            ["sbx", "exec", "-i", &var("FB_SBX_NAME"), "sh", "-c"].iter().map(|s| s.to_string()).collect();
+
+        assert!(canary_in(&launch, &exe, &dir.join("policy.json")).unwrap(), "the hook did not hold");
+        // A hook that is not there must never pass.
+        std::fs::remove_file(&exe).unwrap();
+        assert!(!canary_in(&launch, &exe, &dir.join("policy.json")).unwrap());
     }
 
     #[test]
