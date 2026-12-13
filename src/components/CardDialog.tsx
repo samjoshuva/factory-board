@@ -212,7 +212,9 @@ function RunBanner({ page }: { page: Page }) {
   if (!stopped && !failed) return null;
   const last = [...page.timeline].reverse().find((e) => !isNote(e.kind.type));
   const reason = stopped
-    ? "The work and the agent's session are kept."
+    ? run?.resumable
+      ? "The work and the agent's session are kept."
+      : "The work is kept. There is no agent session to resume."
     : ((stage === "building" ? run?.reason : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The activity has what happened.");
   return (
     <section
