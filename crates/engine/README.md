@@ -212,6 +212,8 @@ method, then fast-forwards the local base branch, so a conflict or a diverged ba
 A refusal is a `merge_refused` entry. Local Cards keep their issue text on the board and queue no GitHub writes.
 Tests: `tests/local_delivery.rs`.
 
+The Orchestrator sends a local Card to Review by itself (`send_proved_local_card`, at the end of Proving) when no repo is connected, every criterion is proved, the next phase is the only one and is an approval, and nothing holds the Card. No setting asks for this: nothing is pushed or published, and the merge stays the founder's. Grouped Cards and anything unproved still wait.
+
 ## Projects without Git: a Card's own folder (`CardFolders` port)
 
 `ConnectFolder { folder }` connects any folder as the Project (`BoardState.project`, event `FolderConnected { git }`).

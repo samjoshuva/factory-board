@@ -1,8 +1,10 @@
 //! Delivery with no GitHub repo: the founder's approval merges the card's branch into the local
 //! base branch. Through `dispatch`, with fake worktrees.
 
-use factory_board_engine::fakes::{Fakes, ScriptedRun};
+use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
+use serde_json::json;
 use factory_board_engine::{
+    CriterionPlan, Verdict,
     Card, CardKind, Command, Engine, EngineError, Event, IssueMirror, Mover, Phase, Plan, PlanState, Status,
     ProofKind, TimelineKind, LOCAL_ID_BASE,
 };
@@ -153,4 +155,57 @@ fn promoting_an_idea_that_is_being_planned_leaves_it_there() {
     let card = &engine.state().cards[0];
     assert_eq!((card.phase.clone(), card.kind), (Phase::new("Planning"), CardKind::Ticket));
     assert_eq!(engine.state().plans[&CARD].state, PlanState::Proposed);
+}
+
+/// The Orchestrator builds the local ticket and runs Proving, with `verdict` on its one criterion.
+fn proved_by_the_orchestrator(verdict: Verdict) -> (Fakes, Engine) {
+    let fakes = Fakes::new();
+    board(&fakes, "squash");
+    fakes.repo.put(
+        "factory.toml",
+        &format!("{}\n[proof.behaviour]\ntest = \"cargo test --test greet\"\ntest_paths = [\"tests/**\"]\n", toml("squash")),
+    );
+    fakes.worktrees.script_on_base("cargo test --test greet", false, "FAILED");
+    fakes.worktrees.set_changed_files(&["src/greet.rs", "tests/greet.rs"]);
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        let plan = state.plans.get_mut(&CARD).unwrap();
+        plan.proof_kinds = vec![ProofKind::BehaviourOrData];
+        plan.criteria = vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None }];
+    }
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    {
+        let mut scripted = fakes.agent.scripted.lock().unwrap();
+        scripted.push(ScriptedRun::attempting("orch", vec![Attempt::board("start_worker", json!({"card": CARD, "brief": "Build it."}))]));
+        scripted.push(ScriptedRun::clean("w", &["Built it"], 0.1, 2));
+        scripted.push(ScriptedRun::attempting("orch", vec![Attempt::board("run_proving", json!({"card": CARD}))]));
+        scripted.push(ScriptedRun::judging(&[(1, verdict, "seen")], 0.0));
+    }
+    for _ in 0..4 {
+        engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+        if !engine.orchestrator_wanted() {
+            break;
+        }
+    }
+    (fakes, engine)
+}
+
+#[test]
+fn without_github_a_fully_proved_card_goes_to_review_by_itself() {
+    let (fakes, engine) = proved_by_the_orchestrator(Verdict::Shows);
+
+    let card = &engine.state().cards[0];
+    assert_eq!((card.phase.clone(), card.status), (Phase::new("Review"), Status::Idle));
+    assert!(engine.card_page(CARD).unwrap().local_merge, "the merge is the founder's next step");
+    assert!(fakes.worktrees.base_merges().is_empty());
+    assert!(engine.timeline(CARD).iter().any(|e| matches!(e.kind, TimelineKind::Moved { by: Mover::Agent, ref to, .. } if *to == "Review")));
+}
+
+#[test]
+fn without_github_a_card_with_an_unproved_criterion_still_waits_for_the_founder() {
+    let (_, engine) = proved_by_the_orchestrator(Verdict::CannotTell);
+
+    let card = &engine.state().cards[0];
+    assert_eq!((card.phase.clone(), card.status), (Phase::new("Proving"), Status::NeedsYou));
 }
