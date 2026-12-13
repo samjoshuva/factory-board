@@ -273,6 +273,7 @@ impl Engine {
             env: card_env(card, &database_name(card)),
             gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(card, &config, &gates) },
             tools: vec![],
+            sandbox: false,
         };
 
         let mut next = self.state.clone();

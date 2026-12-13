@@ -58,10 +58,21 @@ pub struct AutopilotSection {
     pub open_pull_request: bool,
 }
 
+/// The sandboxes an agent run can be put in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSandbox {
+    Docker,
+}
+
 /// What the project's commands may reach beyond the sandbox's defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxSection {
+    /// Where the agent's writing runs happen. Absent: on this machine. `"docker"`: in a Docker
+    /// Sandbox (ADR 0012).
+    #[serde(default)]
+    pub agent: Option<AgentSandbox>,
     /// Hosts they may reach, besides localhost.
     #[serde(default)]
     pub domains: Vec<String>,

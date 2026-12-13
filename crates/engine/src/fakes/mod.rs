@@ -140,6 +140,7 @@ impl ScriptedRun {
 pub struct FakeAgentRunner {
     pub scripted: Mutex<Vec<ScriptedRun>>,
     pub requests: Mutex<Vec<RunRequest>>,
+    released: Mutex<Vec<CardId>>,
     canary_broken: Mutex<bool>,
     canaries: Mutex<usize>,
     /// Agents offered beside "claude", and the status of every agent unless set.
@@ -178,6 +179,11 @@ impl FakeAgentRunner {
     pub fn set_agent_status(&self, id: &str, installed: bool, signed_in: bool) {
         self.statuses.lock().unwrap().insert(id.into(), AgentStatus { installed, signed_in });
     }
+    /// Cards whose sandbox was freed, in order.
+    pub fn released(&self) -> Vec<CardId> {
+        self.released.lock().unwrap().clone()
+    }
+
     /// How many times the pre-run canary ran.
     pub fn canaries_run(&self) -> usize {
         *self.canaries.lock().unwrap()
@@ -207,6 +213,10 @@ impl AgentRunner for FakeAgentRunner {
     fn agent_status(&self, agent: &str) -> AgentStatus {
         let default = AgentStatus { installed: true, signed_in: true };
         self.statuses.lock().unwrap().get(agent).copied().unwrap_or(default)
+    }
+
+    fn release(&self, card: CardId) {
+        self.released.lock().unwrap().push(card);
     }
 
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {

@@ -563,11 +563,29 @@ default permission mode, an empty allow list, deny rules (`gh pr merge`, force p
 blocked tool result into `GateBlocked` and interrupts the child. The `decide_gate(card, repo, decision)`
 Tauri command records the decision and resumes the run.
 
-### The hook inside a sandbox (by hand)
+### Agent runs in a Docker Sandbox
+
+```toml
+[sandbox]
+agent = "docker"
+```
+
+Runs that write then happen in a sandbox, one per Card, kept until the Card is torn down
+(`src-tauri/src/agent_sandbox.rs`). The agent works on its own clone; its commits come back to the Card's worktree, where
+Checks, Proof and review run as usual. A run that cannot be sandboxed does not start. It needs:
+
+- `sbx` installed, `sbx login`, a global network policy (`sbx policy init balanced`), and one `/login` to Claude inside
+  a sandbox (`sbx run`). `api_key_switch` does not work there; use `sbx secret set anthropic`.
+- The Linux gate hook, which the app does not ship yet: build it as below and start the app with
+  `FACTORY_BOARD_SANDBOX_HOOK` set to the file.
+- A Git project. Setup still runs on the host, so installed packages with macOS binaries will not run in the sandbox.
+
+### The hook and the board's tools inside a sandbox (by hand)
 
 The hook also builds alone as `factory-gate-hook` (`crates/gate-hook`), for the Linux inside a Docker Sandbox
-([ADR 0012](../../docs/adr/0012-agent-runs-in-docker-sandboxes.md)); real runs do not use it yet. To check it in a
-real sandbox, from the repo root, with `sbx` signed in:
+([ADR 0012](../../docs/adr/0012-agent-runs-in-docker-sandboxes.md)). To check it in a
+real sandbox, from the repo root, with `sbx` signed in. The second test starts a real agent, so it needs a Claude login
+in the sandbox (`sbx run`, then `/login`) and costs a little; it reaches a board tool over HTTP through the gate hook:
 
 ```sh
 rustup target add aarch64-unknown-linux-musl
@@ -575,7 +593,7 @@ cargo build -p factory-board-gate-hook --release --target aarch64-unknown-linux-
 mkdir ~/fb-hook-check && sbx create --name fb-hook-check claude ~/fb-hook-check
 FB_SBX_DIR=~/fb-hook-check FB_SBX_NAME=fb-hook-check \
   FB_SBX_HOOK=$PWD/target/aarch64-unknown-linux-musl/release/factory-gate-hook \
-  cargo test -p factory-board --lib inside_a_real_sandbox -- --ignored
+  cargo test -p factory-board --lib real_sandbox -- --ignored
 sbx rm --force fb-hook-check && rm -rf ~/fb-hook-check
 ```
 

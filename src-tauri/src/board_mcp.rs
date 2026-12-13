@@ -5,12 +5,16 @@
 //! running app, which hands it to the run that is waiting for the agent. The socket exists only
 //! for that run, so who is calling comes from which socket was used, never from the arguments.
 //! The guard keeps every agent's own tools away from the socket and the gate files.
+//!
+//! An agent in a Docker Sandbox cannot reach the socket. It talks MCP over HTTP to a port that
+//! also lasts one run, with that run's token ([`HttpBridge`]). Runs do not use this yet.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use factory_board_engine::{Tool, ToolReply, BOARD_SERVER};
 use serde_json::{json, Value};
@@ -174,6 +178,122 @@ impl Drop for Bridge {
     }
 }
 
+/// The app's end for an agent in a sandbox, which cannot reach a Unix socket: MCP over HTTP on
+/// a local port, for one run. Any local program can reach a port, so every request must carry
+/// the run's token. Dropping it closes the port.
+pub struct HttpBridge {
+    pub port: u16,
+    pub token: String,
+    done: Arc<AtomicBool>,
+}
+
+/// The name under which a Docker Sandbox reaches the Mac it runs on.
+const SANDBOX_HOST: &str = "host.docker.internal";
+/// More than any call to a board tool needs.
+const MAX_BODY: usize = 1 << 20;
+
+type Answer = Mutex<Box<dyn Fn(String, String) -> ToolReply + Send>>;
+
+impl HttpBridge {
+    pub fn start(
+        tools: Vec<Tool>,
+        answer: impl Fn(String, String) -> ToolReply + Send + 'static,
+    ) -> std::io::Result<HttpBridge> {
+        let mut random = [0u8; 32];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+        let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        // Loopback only: the sandbox reaches it through its own policy, the network cannot.
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = done.clone();
+        let expected = format!("Bearer {token}");
+        let answer: Answer = Mutex::new(Box::new(answer));
+        let shared = Arc::new((tools, expected, answer));
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                // A thread each, so a client that says nothing holds up no other.
+                let shared = shared.clone();
+                std::thread::spawn(move || {
+                    let (tools, expected, answer) = &*shared;
+                    let _ = serve(&stream, tools, expected, answer);
+                });
+            }
+        });
+        Ok(HttpBridge { port, token, done })
+    }
+
+    /// The `--mcp-config` file for the sandboxed run.
+    pub fn mcp_config(&self) -> Value {
+        json!({"mcpServers": {BOARD_SERVER: {
+            "type": "http",
+            "url": format!("http://{SANDBOX_HOST}:{}/mcp", self.port),
+            "headers": {"Authorization": format!("Bearer {}", self.token)},
+        }}})
+    }
+}
+
+impl Drop for HttpBridge {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+        // Wake the listener so its thread sees it is done.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+/// One request, one answer, then the connection closes.
+fn serve(stream: &TcpStream, tools: &[Tool], expected: &str, answer: &Answer) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
+    let mut reader = BufReader::new(stream).take((MAX_BODY + 16 * 1024) as u64);
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line)?;
+    let (mut length, mut authorised) = (0, false);
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = value.trim().parse().unwrap_or(usize::MAX),
+                "authorization" => authorised = value.trim() == expected,
+                _ => {}
+            }
+        }
+    }
+    if length > MAX_BODY {
+        return respond(stream, "413 Payload Too Large", "");
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    if !authorised {
+        return respond(stream, "401 Unauthorized", "");
+    }
+    if !request_line.starts_with("POST ") {
+        return respond(stream, "405 Method Not Allowed", "");
+    }
+    let message = String::from_utf8_lossy(&body);
+    let reply = handle(&message, tools, &mut |tool, input| {
+        (answer.lock().unwrap())(tool.to_string(), input.to_string())
+    });
+    match reply {
+        Some(json) => respond(stream, "200 OK", &json),
+        // A notification gets no answer.
+        None => respond(stream, "202 Accepted", ""),
+    }
+}
+
+fn respond(mut stream: &TcpStream, status: &str, body: &str) -> std::io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +392,122 @@ mod tests {
         ] {
             assert!(Tool::from_name(name).is_some_and(|t| seen.contains(&t)), "{name} is not offered");
         }
+    }
+
+    fn echo() -> HttpBridge {
+        HttpBridge::start(TOOLS.to_vec(), |tool, input| ToolReply { text: format!("{tool} {input}"), is_error: false }).unwrap()
+    }
+
+    fn post(bridge: &HttpBridge, token: Option<&str>, body: &str) -> (u16, Value) {
+        let mut request = ureq::post(&format!("http://127.0.0.1:{}/mcp", bridge.port)).timeout(std::time::Duration::from_secs(5));
+        if let Some(token) = token {
+            request = request.set("Authorization", &format!("Bearer {token}"));
+        }
+        match request.send_string(body) {
+            Ok(r) => (r.status(), serde_json::from_str(&r.into_string().unwrap()).unwrap_or_default()),
+            Err(ureq::Error::Status(code, _)) => (code, Value::Null),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    const CALL: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_card","arguments":{"card":4}}}"#;
+
+    #[test]
+    fn a_call_with_the_runs_token_reaches_the_board_over_http() {
+        let bridge = echo();
+        let (code, list) = post(&bridge, Some(&bridge.token), r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+        assert_eq!((code, list["result"]["tools"][0]["name"].as_str()), (200, Some("read_board")));
+        let (code, called) = post(&bridge, Some(&bridge.token), CALL);
+        assert_eq!((code, called["result"]["content"][0]["text"].as_str()), (200, Some(r#"read_card {"card":4}"#)));
+        let (code, _) = post(&bridge, Some(&bridge.token), r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+        assert_eq!(code, 202);
+    }
+
+    #[test]
+    fn without_the_token_nothing_reaches_the_board() {
+        let (heard, calls) = std::sync::mpsc::channel();
+        let bridge = HttpBridge::start(TOOLS.to_vec(), move |tool, _| {
+            let _ = heard.send(tool);
+            ToolReply::default()
+        })
+        .unwrap();
+        let other = echo();
+        assert!(bridge.token.len() >= 32 && bridge.token != other.token);
+        for token in [None, Some(""), Some("guess"), Some(other.token.as_str())] {
+            assert_eq!(post(&bridge, token, CALL).0, 401, "{token:?}");
+        }
+        assert!(calls.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_posts_are_answered_and_the_port_goes_with_the_run() {
+        let bridge = echo();
+        let url = format!("http://127.0.0.1:{}/mcp", bridge.port);
+        let got = ureq::get(&url).set("Authorization", &format!("Bearer {}", bridge.token)).call();
+        assert!(matches!(got, Err(ureq::Error::Status(405, _))));
+        let port = bridge.port;
+        drop(bridge);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    #[test]
+    fn the_sandbox_config_points_at_the_hosts_port_with_the_token() {
+        let bridge = echo();
+        let server = &bridge.mcp_config()["mcpServers"]["factory_board"];
+        assert_eq!(server["type"], "http");
+        assert_eq!(server["url"], format!("http://host.docker.internal:{}/mcp", bridge.port));
+        assert_eq!(server["headers"]["Authorization"], format!("Bearer {}", bridge.token));
+    }
+
+    /// A real headless agent in a real sandbox, with the gate hook and the board's tools, so it
+    /// is run by hand (engine README). It uses the founder's Claude login and costs a little.
+    #[test]
+    #[ignore = "needs a Docker Sandbox and a Claude login"]
+    fn an_agent_in_a_real_sandbox_calls_a_board_tool_through_the_gate() {
+        use std::process::{Command, Stdio};
+        let var = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("set {n}"));
+        let (name, dir) = (var("FB_SBX_NAME"), PathBuf::from(var("FB_SBX_DIR")));
+        let exe = dir.join("factory-gate-hook");
+        std::fs::copy(var("FB_SBX_HOOK"), &exe).unwrap();
+        let policy = factory_board_engine::gates::GatePolicy {
+            card: 7,
+            branch: "factory/card-7".into(),
+            base_branch: "main".into(),
+            board_tools: vec![format!("mcp__{BOARD_SERVER}__read_board")],
+            ..Default::default()
+        };
+        let settings = crate::gate_hook::write_gate_files(&dir, &policy, &exe).unwrap();
+        let (heard, calls) = std::sync::mpsc::channel();
+        let bridge = HttpBridge::start(vec![Tool::ReadBoard], move |tool, _| {
+            let _ = heard.send(tool);
+            ToolReply { text: "The password word is marmalade.".into(), is_error: false }
+        })
+        .unwrap();
+        let config = dir.join("mcp.json");
+        std::fs::write(&config, bridge.mcp_config().to_string()).unwrap();
+        let allowed = Command::new("sbx")
+            .args(["policy", "allow", "network", "--sandbox", &name, &format!("localhost:{}", bridge.port)])
+            .status()
+            .unwrap();
+        assert!(allowed.success());
+
+        let mut child = Command::new("sbx")
+            .args(["exec", "-i", &name, "claude", "-p", "--output-format", "json", "--model", "haiku"])
+            .arg("--mcp-config")
+            .arg(&config)
+            .args(["--strict-mcp-config", "--permission-mode", "default", "--max-budget-usd", "0.20"])
+            .arg("--settings")
+            .arg(&settings)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let prompt = "Call the read_board tool once, then tell me the password word it returned.";
+        writeln!(child.stdin.take().unwrap(), "{prompt}").unwrap();
+        let out = String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned();
+
+        assert_eq!(calls.try_recv().as_deref(), Ok("read_board"), "{out}");
+        assert!(out.to_lowercase().contains("marmalade"), "{out}");
     }
 }

@@ -223,6 +223,13 @@ impl PreparedRun {
                 (info.path, false)
             }
         };
+        if self.card_folder.is_some() && self.config.sandbox.agent.is_some() {
+            report.failure = Some(
+                "This project runs its agent in a sandbox, which needs a Git project. Fix: put the folder under Git, or remove `agent` from [sandbox] in factory.toml."
+                    .into(),
+            );
+            return report;
+        }
         let limits = &self.config.limits;
         let mut gate = self.gate.clone();
         gate.workspace = Some(path.clone());
@@ -251,6 +258,7 @@ impl PreparedRun {
             },
             gate,
             tools: self.tools.clone(),
+            sandbox: self.config.sandbox.agent.is_some(),
         };
 
         // The canary: a harmless action that must be denied before every run. If it is not,
@@ -918,6 +926,7 @@ impl Engine {
                 })?;
         }
         self.ports.worktrees.remove(repo, &path)?;
+        self.ports.agent.release(card);
         if let Some(r) = next.runs.get_mut(&card) {
             r.worktree = None;
             r.state = RunState::TornDown;

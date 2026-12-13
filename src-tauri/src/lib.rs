@@ -1,6 +1,7 @@
 //! Thin Tauri shell. It owns no behaviour: it holds one `Engine`, plugs the real adapters into
 //! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, the Orchestrator's wakes).
 
+pub mod agent_sandbox;
 pub mod board_mcp;
 mod browser;
 mod claude_runner;
@@ -82,7 +83,7 @@ pub fn run() {
             ports.repo = Arc::new(repo_files::FsRepoFiles);
             ports.installed = Arc::new(installed_skills::FsInstalledSkills::new());
             ports.clock = Arc::new(SystemClock);
-            let runner = Arc::new(ClaudeRunner::default());
+            let runner = Arc::new(ClaudeRunner::with_sandbox(agent_sandbox::DockerSandbox::from_env(dir.join("sandboxes"))));
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
             // Downloaded once into the app data folder; Settings shows and installs it.
