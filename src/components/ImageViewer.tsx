@@ -66,7 +66,7 @@ export function ImageViewer({ src, label, className, children }: { src: string; 
       </button>
       <Dialog open={shown !== null} onOpenChange={(open) => !open && setShown(null)}>
         <DialogContent
-          className="flex h-[94vh] w-[96vw] max-w-[1600px] flex-col gap-3 p-4 max-[768px]:max-w-none"
+          className="flex h-[calc(100vh-var(--titlebar)-1.5rem)] w-[96vw] max-w-[1600px] flex-col gap-3 p-4 max-[768px]:max-w-none"
           onKeyDown={(e) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();

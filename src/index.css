@@ -6,6 +6,11 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    /* The height of the window's own title bar (TitleBar.tsx). Dialogs stay below it. */
+    --titlebar: 2.75rem;
+  }
+
   * {
     @apply border-border;
   }
