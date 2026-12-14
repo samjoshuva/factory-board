@@ -200,6 +200,8 @@ pub fn run() {
             orchestrator::orchestrator_agents,
             sync::sync_status,
             sync::sync_now,
+            sync::source_projects,
+            sync::refresh_sync_status,
             sync::repo_labels,
             sync::import_preview,
         ])

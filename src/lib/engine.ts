@@ -27,6 +27,26 @@ export interface CardOrigin {
   url: string | null;
 }
 
+export type SourceChoice =
+  | { kind: "github" }
+  | { kind: "dpaperwork"; address: string; project_id: string; project_name: string }
+  | { kind: "none" };
+
+export interface SourceAccount {
+  workspace: string;
+  you: string;
+  projects: { id: string; name: string }[];
+}
+
+/** Why a card is waiting to be told what happens to it. */
+export type Lapse = { kind: "gone" } | { kind: "unmatched" } | { kind: "same_name"; key: string; label: string };
+export type LapseChoice = "keep" | "make_anyway" | "use_existing";
+
+export interface SentResult {
+  text: string;
+  link: string | null;
+}
+
 export interface Card {
   /** The board's own key. Show `cardRef(id)`, never this. */
   id: number;
@@ -74,7 +94,7 @@ export interface Question {
 
 export type Mover = "founder" | "agent";
 
-type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean };
+type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean; key?: string; label?: string };
 
 /** The engine answers a refused move with an event, not an error: say why in plain words. */
 function refusal(events: EngineEvent[]): void {
@@ -789,6 +809,10 @@ export interface CardPage {
   /** The issue's text; empty when the card has no issue yet. */
   body: string;
   issue_url: string | null;
+  /** Why this card is waiting to be told what happens to it. */
+  lapse?: Lapse | null;
+  /** What was, or is waiting to be, posted on the card's Task. */
+  result?: SentResult | null;
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
@@ -1362,9 +1386,11 @@ export interface SyncStatus {
   /** Cards already on the board that the last pull changed. */
   updated?: number;
   pending_writes: number;
+  /** Matching Tasks another program is already doing. */
+  skipped_automated?: number;
 }
 
-export type ImportMode = "inbox" | "all_open" | { labels: string[] };
+export type ImportMode = "inbox" | "all_open" | "assigned" | { labels: string[] };
 
 export interface ImportFilter {
   mode: ImportMode;
@@ -1378,6 +1404,9 @@ export interface SyncSnapshot {
   /** The connected repo as owner/name, or null (Not connected). */
   repo: string | null;
   filter: ImportFilter;
+  source: SourceChoice;
+  status_writes: boolean;
+  results: boolean;
 }
 
 export interface RepoLabel {
@@ -1407,6 +1436,26 @@ export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   const pending = listen<BrowserInfo>("browser-status", (e) => cb(e.payload));
   return () => void pending.then((off) => off());
 }
+
+/** Where the Project's work comes from. */
+export const source = {
+  projects: (address: string, token: string): Promise<SourceAccount> =>
+    mock ? mock.source.projects(address, token) : invoke<SourceAccount>("source_projects", { address, token }),
+  connect: (address: string, token: string, project: { id: string; name: string }): Promise<unknown> =>
+    mock
+      ? mock.source.connect(address, token, project)
+      : invoke("dispatch", { command: { type: "connect_tasks", address, token, project_id: project.id, project_name: project.name } }),
+  choose: (choice: SourceChoice): Promise<unknown> =>
+    mock ? mock.source.choose(choice) : invoke("dispatch", { command: { type: "set_source", source: choice } }),
+  writes: (status: boolean, results: boolean): Promise<unknown> =>
+    mock ? mock.source.writes(status, results) : invoke("dispatch", { command: { type: "set_source_writes", status, results } }),
+  /** Push the new choice to everything that shows sync. */
+  refresh: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("refresh_sync_status")),
+  answerLapse: (card: number, choice: LapseChoice): Promise<unknown> =>
+    mock ? mock.source.answerLapse(card, choice) : invoke("dispatch", { command: { type: "answer_lapse", card, choice } }),
+  captureAsNew: (title: string): Promise<unknown> =>
+    mock ? mock.source.captureAsNew(title) : invoke("dispatch", { command: { type: "capture_as_new", title } }),
+};
 
 export const repoSync = {
   status: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("sync_status")),

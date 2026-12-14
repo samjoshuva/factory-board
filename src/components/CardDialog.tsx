@@ -2,6 +2,7 @@ import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { StartButton } from "@/components/StartButton";
+import { LapseNotice, ResultSent } from "@/components/SourceNotices";
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import {
@@ -627,6 +628,10 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
       {/* Everything waiting on you. Gone when nothing is. */}
       <div className={cn("flex shrink-0 flex-col gap-3 border-b px-5 py-3 empty:hidden", wide && "max-h-[45%] overflow-y-auto")}>
         <ActionError cardId={card.id} />
+        <LapseNotice page={page} onAnswered={() => {
+          void board.refresh();
+          void reload();
+        }} />
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
         <RunSkills page={page} />
@@ -657,6 +662,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           <TabsContent value="brief" forceMount className={panel}>
             {card.origin.source === "board" ? <CardText key={card.id} cardId={card.id} body={page.body} /> : <IssueText key={card.id} body={page.body} />}
             {card.kind === "idea" && <PromoteIdea page={page} />}
+            <ResultSent page={page} heading={heading} />
             {retro && page.retro && (
               <section aria-label="Retro report" className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">

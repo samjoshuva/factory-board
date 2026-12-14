@@ -53,6 +53,21 @@ Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_att
 
 Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) up, listed in `github.local_cards`; they are never matched with an issue number and never created on GitHub. A board saved before this rule (an Idea with no issue mirror) is moved into that space on the first full pull, remapping its timeline, criteria, plan, gates, runs, proving, carries, ready order and ledger. Tests: `tests/sync_status.rs`; `FakeGitHub::local_issue_numbers(true)` makes the fake behave like the real adapter before connecting.
 
+## Where work comes from (`source.rs`, `writeback.rs`)
+
+The Source is where cards come from and hear back: GitHub issues, one dpaperwork Project's Tasks, or nothing. The code host (branches, pull requests) is chosen apart from it (`docs/adr/0014`). `ConnectTasks` checks the address (https, or a local host), reads the token's Projects and puts the token in `Secrets` under `source:{address}`; choosing another Source removes it. The token is only ever sent to that address.
+
+What a Source can do is in `Capabilities`, and the board asks that, not the Source's name. For one that has them:
+
+- Status is written when a card changes stage (`Workflow`, a phase or a phase override can set `task_status`, or `off`). A person's later change wins and is not written over; a Task moved back to backlog puts its card in Later.
+- The result is posted once when a card is done. Local paths and anything shaped like a key or token are stripped; a criterion approved without proof says so.
+- A thought captured on the board, or a split, is queued as a new Task or subtask and made on the next sync. A same name is asked about, never doubled.
+- A card whose Task is gone, or no longer matches, waits for `AnswerLapse`. Nothing is removed by itself.
+
+Task titles and text reach agents inside a marked block, as information and not instructions.
+
+The real adapter is `src-tauri/src/dpaperwork.rs` (MCP over HTTP, no redirects followed, timeouts, errors without the token); tests use `fakes::FakeSource`.
+
 ## Sign in with GitHub (OAuth Device Flow)
 
 Ports `GitHubAuth` (`request_device_code`, `poll_token`, `refresh_token`, `user_login`) and `TokenStore`

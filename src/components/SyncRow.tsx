@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { ImportFilterPanel } from "@/components/ImportFilterPanel";
+import { SourcePanel } from "@/components/SourcePanel";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,9 +9,12 @@ import { useBoard } from "@/lib/board";
 import { agoOf } from "@/lib/age";
 import { useUi } from "@/lib/ui";
 import {
+  canSync,
   describeSync,
   onSyncSettled,
   setImportPanelOpen,
+  setSourcePanelOpen,
+  sourceNames,
   syncNow,
   useNow,
   useSyncSnapshot,
@@ -44,17 +48,23 @@ function Fact({ label, value }: { label: string; value: string }) {
 /** Empty-board hint: connected but nothing imported. One line and one action; nothing when not connected. */
 export function ImportHint() {
   const snap = useSyncSnapshot();
-  if (!snap?.repo) return null;
+  if (!snap || !canSync(snap)) return null;
   const seen = snap.status.issues_seen;
+  const tasks = snap.source.kind === "dpaperwork";
+  if (snap.source.kind === "none") return null;
   return (
     <div className="flex flex-col items-center gap-2 text-center">
       <p className="text-sm text-muted-foreground">
-        {seen > 0
-          ? `${snap.repo} has ${seen} issues, but none carry the inbox label.`
-          : `${snap.repo} is connected, but no issues have been imported yet.`}
+        {tasks
+          ? seen > 0
+            ? `The Project has ${seen} Tasks, but none match what it takes.`
+            : "dpaperwork is connected, but the Project has no Tasks yet."
+          : seen > 0
+            ? `${snap.repo} has ${seen} issues, but none carry the inbox label.`
+            : `${snap.repo} is connected, but no issues have been imported yet.`}
       </p>
       <Button variant="outline" size="sm" onClick={() => setImportPanelOpen(true)}>
-        Choose which issues to import
+        Choose which {tasks ? "Tasks" : "issues"} to take
       </Button>
     </div>
   );
@@ -70,19 +80,21 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
   useEffect(() => onSyncSettled(() => void refresh()), [refresh]);
 
   const view = describeSync(snap, now);
-  const connected = snap?.repo != null;
+  const connected = canSync(snap);
+  const names = sourceNames(snap);
+  const tasks = snap?.source.kind === "dpaperwork" ? snap.source : null;
   const busy = view.tone === "busy";
   const s = snap?.status;
 
   const details = (
-    <PopoverContent side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} aria-label="GitHub sync details">
+    <PopoverContent side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} aria-label={`${names.name} sync details`}>
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <Mark tone={view.tone} />
           <span className="flex-1 font-medium">{view.label}</span>
-          <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">GitHub</span>
+          <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">{names.name}</span>
         </div>
-        {snap?.repo && <p className="truncate font-mono text-xs text-muted-foreground">{snap.repo}</p>}
+        {(tasks || snap?.repo) && <p className="truncate font-mono text-xs text-muted-foreground">{tasks ? tasks.project_name : snap?.repo}</p>}
         {view.error && (
           <div role="alert" className="rounded-md border border-status-danger-border bg-status-danger-muted px-2.5 py-2 text-xs text-status-danger-fg">
             {view.error}
@@ -92,9 +104,10 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
           <dl className="flex flex-col gap-1.5 text-xs">
             <Fact label="Last worked" value={s.last_success_at ? agoOf(s.last_success_at, now) : "never"} />
             <Fact label="Last tried" value={s.last_attempt_at ? agoOf(s.last_attempt_at, now) : "never"} />
-            <Fact label="Issues seen" value={String(s.issues_seen)} />
+            <Fact label={tasks ? "Tasks seen" : "Issues seen"} value={String(s.issues_seen)} />
             <Fact label="Imported" value={String(s.imported_total)} />
             <Fact label="Waiting to send" value={String(s.pending_writes)} />
+            {!!s.skipped_automated && <Fact label="Skipped, on Automation" value={String(s.skipped_automated)} />}
           </dl>
         )}
         {!connected && <p className="text-xs text-muted-foreground">{view.detail}</p>}
@@ -124,10 +137,21 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
                 setImportPanelOpen(true);
               }}
             >
-              Choose which issues to import
+              Choose which {tasks ? "Tasks" : "issues"} to take
             </Button>
           </div>
         )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="justify-start px-2"
+          onClick={() => {
+            setOpen(false);
+            setSourcePanelOpen(true);
+          }}
+        >
+          Where work comes from
+        </Button>
       </div>
     </PopoverContent>
   );
@@ -168,6 +192,7 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
         {details}
       </Popover>
       <ImportFilterPanel />
+      <SourcePanel />
     </>
   );
 }

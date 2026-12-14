@@ -15,6 +15,11 @@ import type {
   GateDecision,
   GithubAuthStatus,
   ImportFilter,
+  Lapse,
+  LapseChoice,
+  SentResult,
+  SourceAccount,
+  SourceChoice,
   Kanban,
   LoginPoll,
   LoginStart,
@@ -123,6 +128,29 @@ export function createMock() {
   const recs = new Map<number, Rec>(seed.recs.map((r) => [r.card.id, r]));
   let readyOrder = [...seed.readyOrder];
   let nextId = seed.nextId;
+  // `?demo=dpaperwork`: work comes from a pretend Project's Tasks. One card's Task is gone, one
+  // captured thought shares a Task's name, and finished cards show what was posted.
+  const demoTasks = new URLSearchParams(location.search).get("demo") === "dpaperwork";
+  const demoProject = { kind: "dpaperwork" as const, address: "https://tasks.example/api/workspaces/demo/mcp", project_id: "web", project_name: "Acme web" };
+  let sourceChoice: SourceChoice = demoTasks ? demoProject : { kind: "github" };
+  let statusWrites = true;
+  let resultWrites = true;
+  const lapses = new Map<number, Lapse>();
+  const results = new Map<number, SentResult>();
+  const taskOrigin = (id: number) => ({ source: "dpaperwork", key: `task-${id}`, label: `ACME-${id}`, url: `https://tasks.example/tasks/${id}` });
+  if (demoTasks) {
+    for (const r of recs.values()) if (r.card.origin.source === "github") r.card.origin = taskOrigin(r.card.id);
+    const waiting = [...recs.values()].filter((r) => r.card.phase === "Inbox" && r.card.kind !== "spec");
+    if (waiting[0]) lapses.set(waiting[0].card.id, { kind: "gone" });
+    if (waiting[1]) lapses.set(waiting[1].card.id, { kind: "same_name", key: "task-7", label: "ACME-7" });
+    for (const r of recs.values()) {
+      if (r.card.phase !== "Done" || r.card.kind === "retro" || r.card.kind === "review") continue;
+      results.set(r.card.id, {
+        text: `Done: ${r.card.title}. Every acceptance criterion was proved before the pull request merged.`,
+        link: "https://github.com/acme/factory-demo/pull/12",
+      });
+    }
+  }
   const demoConfig =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
   /** Null when the Project has no factory.toml: a first visit (`?demo=empty`). */
@@ -653,7 +681,8 @@ export function createMock() {
   /** A card of the demo's repo, or with `local` one made on the board, numbered `L-{local}`. */
   const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting" | "origin"> & { phase: Place }, over: Partial<Rec> = {}, local?: number): Rec => {
     const id = local === undefined ? nextId++ : LOCAL_ID_BASE + local;
-    const origin = local === undefined ? issueOrigin(id) : { source: "board", key: "", label: `L-${local}`, url: null };
+    const origin =
+      local === undefined ? (sourceChoice.kind === "dpaperwork" ? taskOrigin(id) : issueOrigin(id)) : { source: "board", key: "", label: `L-${local}`, url: null };
     const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec(), origin };
     const r: Rec = {
       card,
@@ -1326,6 +1355,8 @@ export function createMock() {
       const page: CardPage = pageOf(r);
       page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null } : null);
       page.task = taskOf(r.card);
+      page.lapse = lapses.get(card) ?? null;
+      page.result = results.get(card) ?? null;
       page.moves = movesOf(r);
       const flows = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows;
       const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
@@ -1950,6 +1981,9 @@ export function createMock() {
       return delay(undefined);
     },
     captureIdea: async (title) => {
+      // As the engine does: nothing is made while a Task already has this name.
+      const same = [...recs.values()].find((c) => c.card.origin.source === "dpaperwork" && c.card.title.toLowerCase() === title.trim().toLowerCase());
+      if (sourceChoice.kind === "dpaperwork" && same) return delay([{ type: "same_name_found", key: same.card.origin.key, label: same.card.origin.label }], 150);
       // A first visit has no repo, so its cards are local ones, as in the app.
       const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" }, {}, empty ? nextId++ : undefined);
       log(r, { type: "captured" }, `Captured: ${r.card.title}`);
@@ -2065,7 +2099,7 @@ export function createMock() {
   });
   const importedNumbers = new Set<number>();
   let syncRepo: string | null = syncFlag === "notconnected" || empty ? null : "samjoshuva/factory-demo";
-  let syncFilter: ImportFilter = { mode: "inbox", include_closed: false };
+  let syncFilter: ImportFilter = demoTasks ? { mode: { labels: ["factory"] }, include_closed: false } : { mode: "inbox", include_closed: false };
   let filterChanged = false;
   let syncing = false;
   const syncListeners = new Set<(s: SyncSnapshot) => void>();
@@ -2080,15 +2114,15 @@ export function createMock() {
           imported_total: 0,
           pending_writes: 2,
         }
-      : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
-  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter) });
+      : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0, skipped_automated: demoTasks ? 2 : 0 };
+  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter), source: clone(sourceChoice), status_writes: statusWrites, results: resultWrites });
   const pushSync = () => {
     const s = syncSnapshot();
     syncListeners.forEach((l) => l(s));
   };
   const picks = (f: ImportFilter, issue: (typeof remoteIssues)[number]) => {
     if (issue.closed && !f.include_closed) return false;
-    if (f.mode === "inbox") return false;
+    if (f.mode === "inbox" || f.mode === "assigned") return false;
     if (f.mode === "all_open") return true;
     return f.mode.labels.some((l) => issue.labels.includes(l));
   };
@@ -2096,7 +2130,7 @@ export function createMock() {
   const sync = {
     status: async () => delay(syncSnapshot(), 60),
     now: async (): Promise<SyncSnapshot> => {
-      if (!syncRepo || syncing) return syncSnapshot();
+      if ((!syncRepo && sourceChoice.kind !== "dpaperwork") || sourceChoice.kind === "none" || syncing) return syncSnapshot();
       syncing = true;
       pushSync();
       await delay(undefined, syncFlag === "syncing" ? 20000 : 1400);
@@ -2135,6 +2169,40 @@ export function createMock() {
     onStatus: (cb: (s: SyncSnapshot) => void) => {
       syncListeners.add(cb);
       return () => void syncListeners.delete(cb);
+    },
+  };
+  const source = {
+    projects: async (address: string, token: string): Promise<SourceAccount> => {
+      if (!address.startsWith("https://")) throw new Error(`${address.trim()} is not an https address. Fix: copy it from dpaperwork's Settings, MCP page.`);
+      if (token.trim() === "wrong") throw new Error("dpaperwork did not accept the token. Fix: make a new one in dpaperwork's Settings, MCP page, and connect again.");
+      return delay({ workspace: "Acme", you: "Asha", projects: [{ id: "web", name: "Acme web" }, { id: "app", name: "Acme mobile" }] }, 500);
+    },
+    connect: async (address: string, _token: string, project: { id: string; name: string }) => {
+      sourceChoice = { kind: "dpaperwork", address: address.trim(), project_id: project.id, project_name: project.name };
+      syncFilter = { mode: { labels: ["factory"] }, include_closed: false };
+      pushSync();
+      return delay(undefined, 200);
+    },
+    choose: async (choice: SourceChoice) => {
+      sourceChoice = choice;
+      lapses.clear();
+      syncFilter = { mode: "inbox", include_closed: false };
+      pushSync();
+      return delay(undefined, 100);
+    },
+    writes: async (status: boolean, result: boolean) => {
+      statusWrites = status;
+      resultWrites = result;
+      pushSync();
+      return delay(undefined, 60);
+    },
+    answerLapse: async (card: number, _choice: LapseChoice) => {
+      lapses.delete(card);
+      return delay(undefined, 150);
+    },
+    captureAsNew: async (title: string) => {
+      create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" });
+      return delay(undefined, 150);
     },
   };
   const connect = engine.connectRepo;
@@ -2189,6 +2257,7 @@ export function createMock() {
     onSetup: setup.subscribe,
     browser,
     sync,
+    source,
     githubAuth,
     repos,
     orchestrator: {
