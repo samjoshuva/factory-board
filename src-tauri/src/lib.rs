@@ -16,6 +16,7 @@ mod host;
 mod jobs;
 mod keychain;
 mod local_repos;
+mod login_path;
 mod oauth_http;
 mod orchestrator;
 mod proof_folder;
@@ -49,6 +50,9 @@ pub(crate) fn github_slug(url: &str) -> Option<String> {
 }
 
 pub fn run() {
+    // Before any thread: an app opened from Finder cannot find `claude`, `gh` or `bun` without it.
+    #[cfg(unix)]
+    login_path::adopt();
     // In dev, read the repo-root `.env` (see `.env.example`). Missing is fine, and variables
     // already set in the real environment win. An empty value counts as not set.
     if cfg!(debug_assertions) {
