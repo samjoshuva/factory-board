@@ -64,10 +64,18 @@ export function toastResult(s: SyncSnapshot) {
   const r = s.status.last_result;
   if (r && typeof r === "object" && "error" in r) {
     toast.error("Sync failed", { description: r.error });
-  } else if (r && typeof r === "object" && "imported" in r && r.imported > 0) {
-    toast.success(`Imported ${r.imported} ${r.imported === 1 ? "issue" : "issues"}`);
+    return;
+  }
+  const imported = r && typeof r === "object" && "imported" in r ? r.imported : 0;
+  const updated = s.status.updated ?? 0;
+  const said = [
+    imported > 0 && `${imported} new ${imported === 1 ? "issue" : "issues"}`,
+    updated > 0 && `${updated} ${updated === 1 ? "card" : "cards"} updated`,
+  ].filter(Boolean);
+  if (said.length > 0) {
+    toast.success("Synced", { description: `${said.join(", ")}.` });
   } else {
-    toast.success("Synced", { description: "GitHub had nothing new for this filter." });
+    toast.success("Synced", { description: "Read everything from GitHub again. The board already matches it." });
   }
 }
 

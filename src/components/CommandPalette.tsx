@@ -42,7 +42,7 @@ import { focusCapture, useUi } from "@/lib/ui";
 
 const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "review", label: "Morning review", icon: Inbox, keys: "g r" },
-  { view: "kanban", label: "Kanban", icon: Columns3, keys: "g k" },
+  { view: "kanban", label: "Board", icon: Columns3, keys: "g k" },
   { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
   { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },

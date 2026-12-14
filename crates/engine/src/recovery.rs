@@ -37,8 +37,13 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
     if let Some(p) = state.gates.get(&id).and_then(|g| g.pending.as_ref()) {
         return format!("Needs your approval: {}", p.explanation);
     }
-    if let Some(e) = state.timelines.get(&id).and_then(|t| t.last()).filter(|e| e.kind == TimelineKind::Recovered) {
+    if let Some(e) = state.timelines.get(&id).and_then(|t| t.last()).filter(|e| matches!(e.kind, TimelineKind::Recovered | TimelineKind::EnvironmentProblem)) {
         return e.text.clone();
+    }
+    if state.stage_of(card) == Stage::Review {
+        if let Some(pr) = crate::pr::pull_request_of(state, id).filter(|p| p.followed == crate::ports::PullState::Closed) {
+            return format!("Its pull request #{} was closed on GitHub without merging. Reopen it there, or move the card back to a build phase.", pr.number);
+        }
     }
     let run_reason = state.runs.get(&id).and_then(|r| r.reason.clone());
     match (card.status, state.stage_of(card)) {

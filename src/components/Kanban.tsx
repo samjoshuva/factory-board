@@ -145,7 +145,7 @@ export function Kanban() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
-        <h1 className="text-xl font-semibold">Kanban</h1>
+        <h1 className="text-xl font-semibold">Board</h1>
         {kanban && kanban.workflows.length > 1 && (
           <Select value={kanban.workflow} onValueChange={chooseWorkflow}>
             <SelectTrigger aria-label="Workflow" className="h-8 w-36 lg:w-44">

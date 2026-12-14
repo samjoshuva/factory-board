@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::ports::{
     CommandEnv,
-    AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
+    AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
     filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenGrant, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
@@ -280,6 +280,7 @@ impl AgentRunner for FakeAgentRunner {
             session_id: request.resume_session.clone(),
             cost_usd: 0.0,
             turns: 0,
+            said: None,
         };
         for message in script.messages {
             match &message {
@@ -288,8 +289,8 @@ impl AgentRunner for FakeAgentRunner {
                     result.cost_usd = *cost_usd;
                     result.turns = *turns;
                 }
-                AgentMessage::Progress { .. }
-                | AgentMessage::GateBlocked { .. }
+                AgentMessage::Progress { text } => result.said = Some(text.clone()),
+                AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
                 | AgentMessage::Setup(_)
@@ -899,6 +900,8 @@ pub struct FakePr {
     /// How many times the body was replaced.
     pub edits: u32,
     pub merged: bool,
+    /// Closed without merging.
+    pub closed: bool,
     /// `squash`, `merge` or `rebase`, as the board asked for it.
     pub merge_method: Option<String>,
 }
@@ -1014,6 +1017,17 @@ impl FakeGitHub {
         });
         number
     }
+    /// Someone changes a pull request on GitHub's side.
+    pub fn edit_pull(&self, number: u64, f: impl FnOnce(&mut FakePr)) {
+        let mut r = self.inner.lock().unwrap();
+        r.version += 1;
+        f(r.pull_requests.iter_mut().find(|p| p.number == number).expect("no such pull request"));
+    }
+    /// A change GitHub does not report as one, such as a renamed label.
+    pub fn edit_quietly(&self, number: CardId, f: impl FnOnce(&mut RemoteIssue)) {
+        let mut r = self.inner.lock().unwrap();
+        f(r.issues.iter_mut().find(|i| i.number == number).expect("no such issue"));
+    }
     /// Edit an issue on GitHub's side.
     pub fn edit(&self, number: CardId, f: impl FnOnce(&mut RemoteIssue)) {
         let mut r = self.inner.lock().unwrap();
@@ -1111,7 +1125,21 @@ impl GitHub for FakeGitHub {
             return Ok(IssueList::NotModified);
         }
         r.full_fetches += 1;
-        Ok(IssueList::Modified { etag: Some(current), issues: r.issues.clone() })
+        let pulls = r
+            .pull_requests
+            .iter()
+            .map(|p| RemotePull {
+                number: p.number,
+                title: p.title.clone(),
+                draft: p.draft,
+                state: match (p.merged, p.closed) {
+                    (true, _) => PullState::Merged,
+                    (_, true) => PullState::Closed,
+                    _ => PullState::Open,
+                },
+            })
+            .collect();
+        Ok(IssueList::Modified { etag: Some(current), issues: r.issues.clone(), pulls })
     }
     fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
         let l = label.to_string();
@@ -1189,6 +1217,7 @@ impl GitHub for FakeGitHub {
             uploaded: vec![],
             edits: 0,
             merged: false,
+            closed: false,
             merge_method: None,
         });
         let url = r.pull_requests.last().unwrap().url.clone();

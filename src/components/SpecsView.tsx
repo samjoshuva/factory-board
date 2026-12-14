@@ -78,7 +78,7 @@ export function SpecsView() {
         ) : specs.length === 0 ? (
           <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-20 text-center">
             <p className="text-base font-medium">No spec has tickets yet. A spec appears when a card has sub-tickets.</p>
-            <Button onClick={() => navigate("kanban")}>Open the Kanban</Button>
+            <Button onClick={() => navigate("kanban")}>Open the board</Button>
           </div>
         ) : (
           <Card className="mx-auto max-w-[1200px] overflow-hidden">

@@ -335,3 +335,63 @@ fn only_a_review_card_with_an_open_pull_request_can_be_merged() {
     let again = merge(&mut engine, review).unwrap_err();
     assert!(again.to_string().contains("already merged"), "{again}");
 }
+
+fn status(engine: &Engine, card: u64) -> Status {
+    engine.state().cards.iter().find(|c| c.id == card).unwrap().status
+}
+
+#[test]
+fn a_pull_request_merged_on_github_ships_its_cards_on_the_next_sync() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    let tickets = engine.state().pull_requests[&review].tickets.clone();
+    engine.dispatch(Command::Sync).unwrap();
+    assert_ne!(phase(&engine, review), Phase::done());
+
+    fakes.github.edit_pull(review, |p| {
+        p.merged = true;
+        p.draft = false;
+    });
+    engine.dispatch(Command::Sync).unwrap();
+
+    for card in tickets.iter().copied().chain([review]) {
+        assert_eq!(phase(&engine, card), Phase::done(), "#{card}");
+        assert!(engine.timeline(card).iter().any(|e| e.text.starts_with("Merged on GitHub")), "#{card}");
+    }
+    assert!(!engine.state().pull_requests[&review].draft);
+    assert!(engine.sync_status().updated >= 2);
+    let before = engine.timeline(review).len();
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(engine.timeline(review).len(), before, "said once");
+}
+
+#[test]
+fn a_pull_request_closed_without_merging_asks_the_founder_and_a_reopened_one_is_in_review_again() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    let lead = engine.state().pull_requests[&review].lead;
+    let in_review = phase(&engine, review);
+
+    fakes.github.edit_pull(review, |p| p.closed = true);
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(phase(&engine, review), Phase::done());
+    assert_eq!((phase(&engine, lead), status(&engine, lead)), (in_review.clone(), Status::NeedsYou));
+
+    fakes.github.edit_pull(review, |p| p.closed = false);
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(phase(&engine, review), in_review);
+    assert_eq!(status(&engine, lead), Status::Idle);
+}
+
+#[test]
+fn a_merge_made_on_the_board_is_not_followed_twice() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    merge(&mut engine, review).unwrap();
+    fakes.github.edit_pull(review, |_| {});
+    engine.dispatch(Command::Sync).unwrap();
+    assert!(!engine.timeline(review).iter().any(|e| e.text.starts_with("Merged on GitHub")));
+}

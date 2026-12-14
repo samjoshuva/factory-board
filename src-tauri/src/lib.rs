@@ -109,7 +109,7 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(60));
-                run_sync_pass(&handle);
+                run_sync_pass(&handle, false);
             });
             // Every 30 seconds (the first a few seconds after start): announce Cards the engine has
             // newly put in Needs you or Failed (a crash recovery, for one), then wake the

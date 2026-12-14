@@ -75,7 +75,9 @@ impl Engine {
             state.github.client_id.clone(),
         ));
         // Its Workflows are read from the folder, so a restart must know it before any command does.
-        let project_folder = state.project.as_ref().map(|p| p.folder.clone());
+        // The Orchestrator works without anyone opening the Project, so its checkout counts as known:
+        // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
+        let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
             Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
@@ -802,6 +804,7 @@ impl Engine {
                 // else that brings it back is counted, and refused at the limit.
                 if by == Mover::Founder {
                     next.return_counts.remove(&card);
+                    next.orchestrator.sent_back.remove(&card);
                 } else {
                     if let Some(reason) = self.stop_at_return_limit(next, &c, &dest) {
                         return Ok(vec![Event::MoveRefused { card, from, to, reason }]);
@@ -1053,6 +1056,8 @@ impl Engine {
             }
             Command::CheckWaits => {
                 let mut events = vec![];
+                self.check_project_file(next);
+                self.tell_idle(next);
                 let Some(project) = next.project.as_ref().map(|p| p.folder.clone()) else { return Ok(events) };
                 let cards: Vec<Card> = next.cards.clone();
                 for c in cards {

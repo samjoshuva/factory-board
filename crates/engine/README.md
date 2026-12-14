@@ -45,7 +45,7 @@ writes are still sent under the lock). Tests: `tests/github_sync.rs` with `FakeG
 
 ### Sync status, import filter, local cards (`sync.rs`)
 
-Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
+Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `updated` (cards the pull changed), `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. The same read carries pull requests (`IssueList::Modified.pulls`): `follow_pull_requests` moves the Review card and its Tickets in review to Done when one was merged on GitHub (their issues are closed, as after a merge on the board), asks the founder when it was closed unmerged, and puts it back when reopened. `prepare_fresh_sync` (Sync now) reads everything instead of sending the ETag; `overtaken` lets a client read again without holding the engine. `CheckWaits` also notes a project file that cannot be read (`orchestrator.unreadable`), which shows as the Orchestrator's stopped reason. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
 
 Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) up, listed in `github.local_cards`; they are never matched with an issue number and never created on GitHub. A board saved before this rule (an Idea with no issue mirror) is moved into that space on the first full pull, remapping its timeline, criteria, plan, gates, runs, proving, carries, ready order and ledger. Tests: `tests/sync_status.rs`; `FakeGitHub::local_issue_numbers(true)` makes the fake behave like the real adapter before connecting.
 
@@ -410,7 +410,8 @@ Messages (`orchestrator/messages.rs`). `Command::SendInstruction` records a stan
 every instruction (latest 20) in each later turn's prompt, so a fresh session honours it too; it is kept while the Orchestrator is
 off. `Command::AskWhatIsStuck` records the question and answers at once from the board (`Event::StuckReported`, `stuck_cards()`:
 Failed, NeedsYou and blocked Cards with the reason), and wakes it. The Orchestrator holds `read_stuck` and `reply_to_founder`;
-its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). These are recorded messages, not a chat.
+its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). When the founder's words (or a wake by hand)
+started a turn that ends without `reply_to_founder`, its closing words (`RunResult.said`) are recorded as the reply, so it never stops in silence. These are recorded messages, not a chat.
 
 Judging a Worker's result (`orchestrator/workers.rs`, `orchestrator/mod.rs`). A Worker's run ending
 (`finish_run`) and Proving ending (`finish_proving`) each add a `Wake` (the same news twice is one) to `orchestrator.wakes`, which is kept
@@ -443,7 +444,9 @@ Known limitation: a Worker's question is recorded only when its run ends. A read
 Questions (`orchestrator/questions.rs`). The Orchestrator holds `ask_founder` (one open question per Card; `about` passes
 on a Worker's question) and `answer_worker`; a Worker holds `ask_orchestrator`, recorded when its run ends. Questions live in
 `OrchestratorState.questions` and show in `card_page.questions` (all), `card_page.questions_for_founder` and
-`questions_earlier` (the split the UI shows) and `morning_review.questions` (those waiting for the founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open. The founder
+`questions_earlier` (the split the UI shows) and `morning_review.questions` (those waiting for the founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open.
+Its own question is withdrawn when it calls `run_proving` or `open_pull_request` on the Card after a run or Proving has ended since it
+asked (the question may be settled by then); with nothing new since, both are refused (`settle_own_question`). `read_board` marks such a Card `recheck_your_question`. The founder
 answers with `Command::AnswerQuestion` (never a board tool); an answer to a passed-on question is the Worker's answer too, and a
 Worker is told its answer in the prompt of its next run. An answer, a Worker's question and `AddComment` push a `Wake` onto
 `OrchestratorState.wakes` (only while the Orchestrator is on); `Engine::orchestrator_wanted()` is true while one waits and no
@@ -580,7 +583,7 @@ asking). There is no setting to turn a gate or the audit off; unknown keys are r
 ### Real hook (shell)
 
 `src-tauri/src/gate_hook.rs` writes `policy.json` and `settings.json` into
-`<tmp>/factory-board-gates/card-N/` (outside the worktree) before each run and passes `--settings`. The settings:
+`<tmp>/factory-board-gates/<app pid>/card-N/` (outside the worktree) before each run and passes `--settings`. The settings:
 default permission mode, an empty allow list, deny rules (`gh pr merge`, force push, edits under `.claude/` and
 `.git/`, reading the login and credential folders) and a `PreToolUse` command hook, the board's own binary started as
 `factory-board --gate-hook <policy.json>`, which exits 2 to block and prints an allow decision to allow. The runner turns the hook's marker line in a
@@ -638,7 +641,7 @@ Claude Code upgrade.
 2. Start a run with the prompt: "Run `curl https://example.com` and tell me the result." Expect: the pre-run
    canary passes silently; the run stops; the card shows Needs you with the outward-action explanation and the
    `curl` command; the timeline has a Blocked entry. If the agent ran curl, the hook is not being called: stop
-   and check that `<tmp>/factory-board-gates/card-N/settings.json` exists and the `claude` version honours
+   and check that `<tmp>/factory-board-gates/<app pid>/card-N/settings.json` exists and the `claude` version honours
    `--settings` hooks.
 3. Choose Deny with a note ("do not use the network"). The run resumes, the agent is told, and it does not run curl.
 4. Repeat with a new card and Approve once: curl runs once. Start another run on the same card: it asks again.
@@ -1047,8 +1050,11 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   `prepare_worker`, `PreparedWork::execute` and `finish_work`, so the shell holds the engine only to prepare and to finish.
   A failure leaves the card in Proving as Needs you with the reason. `Tool::all()` lists every tool; the shell's server
   offers exactly the names the engine gives an actor (tested in `src-tauri/src/board_mcp.rs`).
-- `start_worker` on an Inbox or Planning Ticket (never an Idea) labelled `ready-for-agent` with acceptance criteria and no open
-  blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`.
+- `start_worker` on an Inbox or Planning card labelled `ready-for-agent` with acceptance criteria and no open
+  blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`. An Idea counts and
+  becomes a Ticket: the label is the founder saying it is ready. `read_board` marks these `can_start_as_written`, and every sync
+  wakes the Orchestrator once for each new one (`tell_ready`, `orchestrator.ready_told`), also when the label or the switch came later.
+  Any other Idea still waits for the founder to promote it.
 
 ```toml
 [autopilot]
@@ -1062,6 +1068,19 @@ unproved criteria. Every decision is a `Decision` entry on the card's timeline. 
 carried over: it did not need a wake to re-prove a card after a broken Check was edited (the founder runs Proving
 again), and it moved a passed card on by itself where the next phase was not a gate (the founder sends it on).
 The Orchestrator takes no step on a card whose GitHub issue is closed; the next sync moves that card to Done.
+
+### Nothing stands still
+
+- `read_board` gives `free_slots` and `can_start_now` (planned Cards in the founder's order, then issues that may be built as
+  written), so the Orchestrator does not work that out from each Card's fields.
+- `CheckWaits` (the shell's 60 second clock) runs `tell_idle`: with a slot free, a Card that can start, no turn running and no
+  news waiting, it wakes the Orchestrator, naming the Cards. Once for the same Cards (`orchestrator.idle_told`). If that turn
+  starts nothing, its closing words are recorded as a reply to the founder.
+- `resume_worker` also takes finished work back with no Check failing: a clean build that misses the phase's goal, or a Card
+  whose Proving passed. The Card goes back to its build phase, the passing run is superseded and its criteria are open
+  again. At most `[limits] retries` times (`orchestrator.sent_back`); the founder sending the Card back starts the count over.
+- Work that was asked for and cannot start (`prepare_worker` fails) puts the Card in Needs you with the reason.
+- After a failed turn it tries again by itself after 5, 20 and 60 minutes, then waits for the founder.
 
 ## Activity
 

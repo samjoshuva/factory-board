@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use factory_board_engine::config::MergeMethod;
 use factory_board_engine::ports::{
-    filter_repos, GitHub, IssueList, PrComment, PrOutcome, PrSpec, RemoteIssue, RepoPermission, RepoSummary, TokenStore, NOT_SIGNED_IN,
+    filter_repos, GitHub, IssueList, PrComment, PrOutcome, PrSpec, PullState, RemoteIssue, RemotePull, RepoPermission, RepoSummary, TokenStore, NOT_SIGNED_IN,
 };
 use factory_board_engine::{CardId, EngineError, IssueState};
 use serde_json::Value;
@@ -144,10 +144,15 @@ impl GitHub for GhCli {
         if !out.status.success() {
             return Err(gh_err(String::from_utf8_lossy(&out.stderr).trim()));
         }
-        let (mut etag, mut issues, mut counts) = (None, vec![], std::collections::HashMap::new());
+        let (mut etag, mut issues, mut pulls, mut counts) = (None, vec![], vec![], std::collections::HashMap::new());
         loop {
-            if let IssueList::Modified { etag: tag, issues: found } = parse_list_response(&text)? {
+            if let IssueList::Modified { etag: tag, issues: found, pulls: found_pulls } = parse_list_response(&text)? {
                 etag = etag.or_else(|| tag.map(|t| format!("{ALL_PAGES}{t}")));
+                for pull in found_pulls {
+                    if !pulls.iter().any(|p: &RemotePull| p.number == pull.number) {
+                        pulls.push(pull);
+                    }
+                }
                 // An issue updated while we page can show up twice.
                 for issue in found {
                     if !issues.iter().any(|i: &RemoteIssue| i.number == issue.number) {
@@ -164,7 +169,7 @@ impl GitHub for GhCli {
             let url = format!("repos/{repo}/issues/{}/dependencies/blocked_by", issue.number);
             issue.blocked_by = parse_numbers(&self.ok(&["api", &url])?);
         }
-        Ok(IssueList::Modified { etag, issues })
+        Ok(IssueList::Modified { etag, issues, pulls })
     }
 
     fn add_sub_issue(&self, parent: CardId, child_id: u64) -> Result<(), EngineError> {
@@ -486,11 +491,28 @@ fn parse_list_response(text: &str) -> Result<IssueList, EngineError> {
             })
         })
         .collect();
-    Ok(IssueList::Modified { etag, issues })
+    let pulls = items.iter().filter_map(parse_pull).collect();
+    Ok(IssueList::Modified { etag, issues, pulls })
 }
 
-/// Marks an issue list ETag saved after all pages were read.
-const ALL_PAGES: &str = "all-pages:";
+/// A pull request in an issue list; `None` for an issue.
+fn parse_pull(i: &Value) -> Option<RemotePull> {
+    let pull = i.get("pull_request")?;
+    Some(RemotePull {
+        number: i["number"].as_u64()?,
+        title: i["title"].as_str()?.to_string(),
+        draft: i["draft"].as_bool().unwrap_or(false),
+        state: match (pull["merged_at"].is_string(), i["state"] == "closed") {
+            (true, _) => PullState::Merged,
+            (_, true) => PullState::Closed,
+            _ => PullState::Open,
+        },
+    })
+}
+
+/// Marks an issue list ETag saved after all pages were read, pull requests included. One saved
+/// before they were is not sent, so the first pull after an update reads everything.
+const ALL_PAGES: &str = "all-pages-and-pulls:";
 
 /// The next page's address from a reply's `Link` header. GitHub pages issues by cursor, so
 /// the address cannot be built from a page number.
@@ -630,11 +652,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_list_reply_with_etag_skipping_pull_requests() {
+    fn parses_a_list_reply_with_etag_and_keeps_pull_requests_apart() {
         let text = "HTTP/2.0 200 OK\nEtag: W/\"abc\"\nContent-Type: application/json\n\n[\
             {\"number\":3,\"title\":\"Idea\",\"body\":null,\"state\":\"closed\",\"labels\":[{\"name\":\"inbox\"}]},\
-            {\"number\":4,\"title\":\"A PR\",\"body\":\"x\",\"state\":\"open\",\"labels\":[],\"pull_request\":{}}]";
-        let IssueList::Modified { etag, issues } = parse_list_response(text).unwrap() else {
+            {\"number\":4,\"title\":\"A PR\",\"body\":\"x\",\"state\":\"open\",\"labels\":[],\"draft\":true,\"pull_request\":{\"merged_at\":null}},\
+            {\"number\":5,\"title\":\"Merged\",\"state\":\"closed\",\"labels\":[],\"pull_request\":{\"merged_at\":\"2026-12-13T09:58:47Z\"}},\
+            {\"number\":6,\"title\":\"Dropped\",\"state\":\"closed\",\"labels\":[],\"pull_request\":{\"merged_at\":null}}]";
+        let IssueList::Modified { etag, issues, pulls } = parse_list_response(text).unwrap() else {
             panic!("expected data")
         };
         assert_eq!(etag.as_deref(), Some("W/\"abc\""));
@@ -642,6 +666,8 @@ mod tests {
         assert_eq!(issues[0].labels, vec!["inbox".to_string()]);
         assert_eq!(issues[0].state, IssueState::Closed);
         assert_eq!(issues[0].body, "");
+        let seen: Vec<_> = pulls.iter().map(|p| (p.number, p.draft, p.state)).collect();
+        assert_eq!(seen, [(4, true, PullState::Open), (5, false, PullState::Merged), (6, false, PullState::Closed)]);
     }
 
     #[test]

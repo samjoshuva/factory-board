@@ -1315,6 +1315,8 @@ export interface SyncStatus {
   last_result: SyncResult | null;
   issues_seen: number;
   imported_total: number;
+  /** Cards already on the board that the last pull changed. */
+  updated?: number;
   pending_writes: number;
 }
 
