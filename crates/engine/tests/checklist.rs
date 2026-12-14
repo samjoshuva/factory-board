@@ -70,7 +70,7 @@ fn scoring_card() -> (Fakes, Engine) {
         "plan",
         PlanDraft {
             summary: "Write".into(),
-            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None }],
+            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
             ..Default::default()
         },
     ));

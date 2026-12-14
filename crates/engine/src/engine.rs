@@ -1194,7 +1194,7 @@ impl Engine {
                     let named: Vec<_> = plan.proof_kinds.iter().copied().filter(|k| *k != crate::ProofKind::None).collect();
                     if let [only] = named[..] {
                         plan.criteria = (1..=effective.len() as u32)
-                            .map(|number| crate::CriterionPlan { number, proof: only, recipe: None })
+                            .map(|number| crate::CriterionPlan { number, proof: only, recipe: None, page: None })
                             .collect();
                     }
                 }

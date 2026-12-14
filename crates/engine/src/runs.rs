@@ -71,7 +71,13 @@ fn money(usd: f64) -> String {
 }
 
 pub(crate) fn expand(command: &str, card: CardId, database: &str) -> String {
-    command.replace("{db}", database).replace("{card}", &card.to_string())
+    command.replace("{db}", database).replace("{card}", &card.to_string()).replace("{port}", &card_port(card).to_string())
+}
+
+/// The port a card's app listens on, so that cards proved at the same time, and the founder's own
+/// dev server, do not answer for each other. Below the range the system hands out by itself.
+pub(crate) fn card_port(card: CardId) -> u64 {
+    42_000 + card % 7_000
 }
 
 /// What the guard enforces for a card's agent, from the project file and the founder's decisions.
@@ -103,6 +109,7 @@ pub(crate) fn card_env(card: CardId, database: &str) -> Vec<(String, String)> {
     vec![
         ("FACTORY_CARD".into(), card.to_string()),
         ("FACTORY_DB_NAME".into(), database.into()),
+        ("FACTORY_PORT".into(), card_port(card).to_string()),
     ]
 }
 
@@ -143,6 +150,12 @@ pub(crate) fn command_env(config: &ProjectConfig, card: CardId, database: &str) 
         unsandboxed: settings.unsandboxed.iter().map(|c| expand(c, card, database)).collect(),
     });
     env
+}
+
+/// What a `[[services]]` command sees: nothing of a Card, because every Card shares the service, and
+/// no sandbox, because it has to reach the machine (a container, a system service).
+pub(crate) fn service_env(config: &ProjectConfig) -> CommandEnv {
+    CommandEnv { vars: vec![("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into())], ..delivery_env(&config.agent.allowed_env, 0, "") }
 }
 
 /// Where logins and the board's own data live; no sandboxed command reads them.
@@ -193,6 +206,11 @@ impl PreparedRun {
             worker_questions: vec![],
         };
 
+        // Setup and the agent's own tests need what the project runs on.
+        if let Err(why) = crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo) {
+            report.failure = Some(format!("The run did not start. {why}"));
+            return report;
+        }
         let (path, resumed) = match &self.resume {
             Some((path, session)) => (path.clone(), session.is_some()),
             None if self.card_folder.is_some() => {
@@ -616,6 +634,10 @@ impl Engine {
                     recipe.test_paths.join(", ")
                 ));
             }
+        }
+
+        if let Some(services) = crate::services::brief(&config) {
+            prompt.push_str(&format!("\n\n{services}\n"));
         }
 
         // The Worker's brief is the prompt it was started with; a resumed run keeps the one it had.
@@ -1059,7 +1081,7 @@ impl Engine {
             return Some((vec![ProofKind::None], vec![]));
         }
         let kind = ProofKind::BehaviourOrData;
-        Some((vec![kind], (1..=total).map(|number| CriterionPlan { number, proof: kind, recipe: None }).collect()))
+        Some((vec![kind], (1..=total).map(|number| CriterionPlan { number, proof: kind, recipe: None, page: None }).collect()))
     }
 
     fn default_prompt(&self, card: CardId, repo: &str, config: &ProjectConfig, brief: Option<&str>) -> String {

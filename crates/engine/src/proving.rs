@@ -43,6 +43,8 @@ pub struct ProofContext<'a> {
     pub database: &'a str,
     /// Files changed on the card's branch since it left the base branch.
     pub changed_files: &'a [String],
+    /// How the approved plan shows each criterion; UI proof opens the pages it names.
+    pub criteria: &'a [CriterionPlan],
     pub worktrees: &'a dyn Worktrees,
     pub browser: &'a dyn crate::ports::Browser,
     /// This run's slice of the proof folder. Write originals here; keep the returned links.
@@ -82,6 +84,8 @@ pub struct PreparedProving {
     phase: String,
     /// `BoardState::work_changes` for the card when the run started.
     changes: u64,
+    /// The Project's own folder, where its services are started.
+    repo: String,
     worktree: String,
     database: String,
     config: ProjectConfig,
@@ -188,13 +192,23 @@ impl PreparedProving {
         let mut fails_on_base = None;
         let mut could_not_start = None;
         let mut environment_proof = false;
+        let mut proof_notes = vec![];
         let unfinished = self.unfinished_work();
+        // Checks and Proof run the project, so what it runs on has to be up first.
+        let service_down = if unfinished.is_none() && (self.project_checks || !self.commands.is_empty()) {
+            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err()
+        } else {
+            None
+        };
         let not_run = if unfinished.is_some() {
             "Not run: the work is not committed."
+        } else if service_down.is_some() {
+            "Not run: a service this project needs is down."
         } else {
             "Not run: an earlier Check failed."
         };
-        why = why.or(unfinished);
+        let no_service = service_down.is_some();
+        why = why.or(unfinished).or(service_down);
 
         let project: Vec<(&str, &str)> = if self.project_checks {
             self.config.checks.iter().map(|c| (c.name.as_str(), c.command.as_str())).collect()
@@ -249,7 +263,8 @@ impl PreparedProving {
         }
 
         if why.is_none() && self.project_checks {
-            let (items, claimed, failure) = self.prove_all(&env);
+            let (items, claimed, failure, notes) = self.prove_all(&env);
+            proof_notes = notes;
             if failure.is_some() && items.iter().any(|i| i.failure == Some(FailureClass::Environment)) {
                 // Only the machine's own failure ends the run as one; a wrong result alongside it still counts.
                 environment_proof = !items.iter().any(|i| i.failure == Some(FailureClass::Wrong));
@@ -258,7 +273,7 @@ impl PreparedProving {
             proved = claimed;
             why = failure;
         }
-        let mut scorer_notes = vec![];
+        let mut scorer_notes = proof_notes;
         let mut spend = vec![];
         let mut judge_note = None;
         let earlier_failed = why.is_some();
@@ -343,7 +358,7 @@ impl PreparedProving {
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
-            run.failure = Some(if could_not_start.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
+            run.failure = Some(if no_service || could_not_start.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
         ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes, spend, judge_note, review_notes }
@@ -419,7 +434,7 @@ impl PreparedProving {
         !out.success && out.output.contains(BASE_SETUP_OK)
     }
 
-    fn prove_all(&self, env: &CommandEnv) -> (Vec<ProofItem>, Vec<(u32, String)>, Option<String>) {
+    fn prove_all(&self, env: &CommandEnv) -> (Vec<ProofItem>, Vec<(u32, String)>, Option<String>, Vec<String>) {
         let changed = self
             .worktrees
             .changed_files(&self.worktree, &self.config.repo.base_branch)
@@ -432,6 +447,7 @@ impl PreparedProving {
             env,
             database: &self.database,
             changed_files: &changed,
+            criteria: &self.criteria,
             worktrees: self.worktrees.as_ref(),
             browser: self.browser.as_ref(),
             folder: &self.folder,
@@ -440,6 +456,7 @@ impl PreparedProving {
         let mut proved = vec![];
         let mut failure = None;
         let mut seen: Vec<ProofKind> = vec![];
+        let mut unseen: Vec<u32> = vec![];
         for kind in self.kinds.iter().copied().filter(|k| *k != ProofKind::None) {
             if seen.contains(&kind) {
                 continue;
@@ -463,12 +480,16 @@ impl PreparedProving {
                         failure.get_or_insert_with(|| format!("{} proof failed: {}", kind_label(kind), f.summary));
                     } else {
                         for c in self.criteria.iter().filter(|c| c.proof == kind) {
-                            let hit = outcome
-                                .evidence
-                                .iter()
-                                .find(|(name, _)| c.recipe.is_none() || *name == c.recipe);
+                            // A screenshot shows only the criterion whose page it is of.
+                            let shot = crate::proof_ui::shot_of(c, &self.config.proof.screenshot);
+                            let hit = match kind {
+                                ProofKind::Ui => outcome.evidence.iter().find(|(name, _)| shot.is_some() && *name == shot),
+                                _ => outcome.evidence.first(),
+                            };
                             if let Some((_, link)) = hit {
                                 proved.push((c.number, link.clone()));
+                            } else if kind == ProofKind::Ui && shot.is_none() {
+                                unseen.push(c.number);
                             }
                         }
                     }
@@ -489,7 +510,14 @@ impl PreparedProving {
                 }
             }
         }
-        (items, proved, failure)
+        let notes = match unseen.is_empty() {
+            true => vec![],
+            false => vec![format!(
+                "The plan names no page for criteria {}, so no screenshot shows them. Judge them yourself, or plan again so each names the page to open.",
+                numbers(&unseen)
+            )],
+        };
+        (items, proved, failure, notes)
     }
 }
 
@@ -621,6 +649,7 @@ impl Engine {
             run: number,
             phase,
             changes: self.state.work_changes.get(&card).copied().unwrap_or(0),
+            repo: repo.to_string(),
             worktree,
             database: database_name(card),
             config,

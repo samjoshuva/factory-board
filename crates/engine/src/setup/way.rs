@@ -97,6 +97,8 @@ fn reach(c: &ProjectConfig) -> Vec<String> {
     list("Commands may write to", &c.sandbox.write);
     list("Commands may connect to", &c.sandbox.unix_sockets);
     list("These commands run outside the sandbox", &c.sandbox.unsandboxed);
+    let services: Vec<String> = c.services.iter().map(|s| format!("{} (`{}`)", s.name, s.start)).collect();
+    list("The board starts these on this machine when they are down, outside the sandbox", &services);
     let env: Vec<String> = c.agent.allowed_env.iter().filter(|n| !matches!(n.as_str(), "PATH" | "HOME")).cloned().collect();
     list("Agents and commands can read these environment variables", &env);
     if c.agent.api_key_switch {

@@ -66,8 +66,8 @@ fn built(engine: &mut Engine, fakes: &Fakes) {
         PlanDraft {
             summary: "Write the exporter".into(),
             criteria: vec![
-                CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None },
-                CriterionPlan { number: 2, proof: ProofKind::None, recipe: None },
+                CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None, page: None },
+                CriterionPlan { number: 2, proof: ProofKind::None, recipe: None, page: None },
             ],
             ..Default::default()
         },

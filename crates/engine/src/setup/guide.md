@@ -45,9 +45,24 @@ allowed_env = ["PATH", "HOME"]   # names of environment variables, never values
 [worktree]
 setup = ["pnpm install"]    # run once in each Card's copy of the repo
 
+[[services]]                # only if the project's commands need something running, such as a database
+name = "postgres"
+ready = "pg_isready -h localhost -p 5432"   # succeeds only when it answers
+start = "docker start app-postgres || docker run -d --name app-postgres -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5432:5432 postgres:17"
+
 [[checks]]                  # what "done" means; run in this order, each must exit 0
 name = "test"
 command = "pnpm run test"
+
+[[proof.screenshot]]        # how to run the app, for work with a screen; the plan names the pages to open
+name = "app"
+url = "http://localhost:{port}/"         # {port} is a port of the Card's own
+serve = "pnpm exec vite --port {port} --strictPort"
+ready_url = "http://localhost:{port}/"
+
+[proof.behaviour]           # a new test must fail without the change and pass with it
+test = "pnpm exec vitest run {files}"    # {files} is the Card's changed test files
+test_paths = ["src/**/*.test.ts"]
 
 [sandbox]                   # commands write only the Card's folder and reach only localhost, plus:
 domains = ["registry.npmjs.org"]
@@ -71,6 +86,8 @@ open_pull_request = false   # open the draft pull request once the checks pass
 [instructions]
 files = ["CLAUDE.md"]       # rules files every agent reads
 ```
+
+The board runs the project to prove each Card, so work out from the repo how it runs: its dev script, the port flag it takes, and what it needs up first (a compose file, CI `services:`, a database address in an example env file). Write `[[services]]` for what must be up, `[[proof.screenshot]]` if it has a web page, and `[proof.behaviour]` if it has tests. The address in `ready` and `start` must be the one the project's commands use. Leave out any you cannot work out, and say so in the summary. A service `start` runs on the person's machine outside the sandbox, so use only what the repo or its docs already use.
 
 # Skills and instructions
 

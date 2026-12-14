@@ -106,7 +106,7 @@ export function PlanPanel({ page }: { page: Page }) {
                 {links.map((l) => (
                   <li key={l.number}>
                     {l.number}. {l.proof === "none" ? "No automatic proof: you judge it" : PROOF_LABEL[l.proof]}
-                    {l.recipe ? ` (${l.recipe})` : ""}
+                    {l.recipe || l.page ? ` (${[l.recipe, l.page].filter(Boolean).join(" ")})` : ""}
                   </li>
                 ))}
               </ul>

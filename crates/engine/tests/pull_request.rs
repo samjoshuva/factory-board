@@ -54,7 +54,7 @@ impl ProofRunner for UiShots {
                 files: vec![before, after.clone()],
                 failure: None,
             }],
-            evidence: vec![(None, after)],
+            evidence: vec![(Some("morning-review".into()), after)],
         })
     }
 }
@@ -66,7 +66,7 @@ fn ticket(id: u64, title: &str, body: &str, group: &[u64]) -> (Card, String, Pla
         Plan {
             summary: format!("Plan for {title}"),
             proof_kinds: vec![ProofKind::Ui],
-            criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: None }],
+            criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("morning-review".into()), page: None }],
             split: Default::default(),
             pr_group: group.to_vec(),
             state: PlanState::Approved,

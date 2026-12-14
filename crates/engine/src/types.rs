@@ -536,6 +536,10 @@ pub struct CriterionPlan {
     /// For UI proof, the screenshot recipe that shows it.
     #[serde(default)]
     pub recipe: Option<String>,
+    /// For UI proof, the page that shows it: a path such as `/clients`, opened with the recipe
+    /// in place of the recipe's own page.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
 /// A smaller Ticket proposed in place of one that is too big for one agent run.

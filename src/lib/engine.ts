@@ -340,6 +340,8 @@ export interface ConfigValues {
   repo: { base_branch: string; merge_method: Record<string, MergeMethod> };
   agent: { model: string | null; api_key_switch: boolean; allowed_env: string[] };
   worktree: { setup: string[]; teardown: string[] };
+  /** What the board starts before a build and before Proving when it is down. */
+  services: { name: string; ready: string; start: string }[];
   checks: ConfigCheck[];
   proof: { screenshot: unknown[]; performance: unknown | null; behaviour: unknown | null };
   gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
@@ -604,6 +606,8 @@ export interface CriterionPlan {
   number: number;
   proof: ProofKind;
   recipe?: string | null;
+  /** For UI proof, the page that shows it, such as `/clients`. */
+  page?: string | null;
 }
 
 /** A smaller Ticket proposed in place of one too big for one agent run. */

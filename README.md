@@ -80,4 +80,13 @@ Setup, checks and proof commands run inside [`sandbox-runtime`](https://github.c
 npm install -g @anthropic-ai/sandbox-runtime@0.0.83
 ```
 
+If the project needs something running, such as a database, say how to start it in its `factory.toml` and the board does so before a build and before proving. `ready` must succeed only when it answers:
+
+```toml
+[[services]]
+name = "postgres"
+ready = "pg_isready -h localhost -p 5432"
+start = "docker start app-postgres || docker run -d --name app-postgres -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5432:5432 postgres:17"
+```
+
 What a project's commands may reach is set in `[sandbox]` in its `factory.toml`; see `crates/engine/README.md`.

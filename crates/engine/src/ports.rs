@@ -262,6 +262,10 @@ pub trait Worktrees: Send + Sync {
         shot: &ScreenshotRequest,
         env: &CommandEnv,
     ) -> Result<Vec<u8>, EngineError>;
+    /// Run `service.ready` in `dir`; when it fails, run `service.start` and wait until `ready`
+    /// succeeds. The service is left running. One that does not come up is
+    /// `EngineError::Environment` with what it printed.
+    fn ensure_service(&self, dir: &str, service: &crate::config::Service, env: &CommandEnv) -> Result<(), EngineError>;
     /// Start `serve` (sandboxed like any project command) in the card's worktree, or in a
     /// throwaway checkout of `base_branch`, wait until `ready_url` answers, call `run` with the
     /// folder it runs in, then stop it, on every path. A server that never answers within

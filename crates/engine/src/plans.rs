@@ -178,7 +178,8 @@ fn checked_plan(state: &BoardState, card: CardId, draft: &PlanDraft) -> Plan {
     for c in &draft.criteria {
         if (1..=total).contains(&c.number) && !criteria.iter().any(|k| k.number == c.number) {
             let recipe = c.recipe.clone().filter(|r| c.proof == ProofKind::Ui && !r.trim().is_empty());
-            criteria.push(CriterionPlan { recipe, ..c.clone() });
+            let page = c.page.as_deref().filter(|_| c.proof == ProofKind::Ui).and_then(crate::proof_ui::page_path);
+            criteria.push(CriterionPlan { recipe, page, ..c.clone() });
         }
     }
     let mut kinds = vec![];
@@ -416,7 +417,10 @@ text the founder approves and the build agent receives.\n"
             config.proof.screenshot.iter().map(|r| format!("{} ({})", r.name, r.url)).collect();
         if !recipes.is_empty() {
             prompt.push_str(&format!(
-                "\nScreenshot recipes a ui criterion can name in \"recipe\": {}.\n",
+                "\nThe board runs this project and takes the screenshots itself. Screenshot recipes: {}. For each ui criterion name the recipe in \
+\"recipe\" and, in \"page\", the one page where the criterion can be seen: a path written the way the recipe's address writes its own, with \
+real values and no placeholders. A ui criterion that names neither is left unproved, and a page opened as it loads is all a screenshot shows: \
+use behaviour_or_data for what needs a click, a failure or a moment in time.\n",
                 recipes.join(", ")
             ));
         }
@@ -470,7 +474,7 @@ text the founder approves and the build agent receives.\n"
             "\nIf this is too big for one agent run, do not plan it: put 2 to 6 smaller tickets in \"split\", each with a title and \
 its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
 {\"summary\": \"the whole plan in plain words, steps included (\\n for new lines, no code fences)\", \"proof_kinds\": [\"ui\"], \
-\"criteria\": [{\"number\": 1, \"proof\": \"ui\", \"recipe\": \"recipe name, or null\"}], \"pr_group\": [ticket numbers sharing the pull request, this one included], \
+\"criteria\": [{\"number\": 1, \"proof\": \"ui\", \"recipe\": \"recipe name, or null\", \"page\": \"/path, or null\"}], \"pr_group\": [ticket numbers sharing the pull request, this one included], \
 \"split\": [{\"title\": \"smaller ticket\", \"criteria\": [\"what must be true\"]}]}\n```\n",
         );
         prompt

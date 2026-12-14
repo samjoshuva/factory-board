@@ -11,7 +11,7 @@ const box = "max-h-48 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text
 function PlanSummary({ cardId, plan }: { cardId: number; plan: Plan }) {
   const split = plan.split ?? [];
   const others = plan.pr_group.filter((id) => id !== cardId);
-  const recipes = (plan.criteria ?? []).filter((c) => c.recipe);
+  const recipes = (plan.criteria ?? []).filter((c) => c.recipe || c.page);
   return (
     <>
       <Markdown text={plan.summary || "No summary was written."} />
@@ -39,7 +39,7 @@ function PlanSummary({ cardId, plan }: { cardId: number; plan: Plan }) {
         <ul className={box}>
           {recipes.map((c) => (
             <li key={c.number} className="break-all">
-              {c.number}. {c.recipe}
+              {c.number}. {[c.recipe, c.page].filter(Boolean).join(" ")}
             </li>
           ))}
         </ul>

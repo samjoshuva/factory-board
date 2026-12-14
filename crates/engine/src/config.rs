@@ -17,6 +17,9 @@ pub struct ProjectConfig {
     pub agent: AgentSection,
     #[serde(default)]
     pub worktree: WorktreeSection,
+    /// What must be running on this machine before the project's commands can work, in order.
+    #[serde(default)]
+    pub services: Vec<Service>,
     #[serde(default)]
     pub checks: Vec<Check>,
     #[serde(default)]
@@ -163,6 +166,27 @@ pub struct WorktreeSection {
     pub teardown: Vec<String>,
 }
 
+/// Something the project's commands need running on this machine, such as a database. Shared by
+/// every Card and left running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub name: String,
+    /// Command that succeeds only when the service answers, for example `pg_isready -h localhost`.
+    pub ready: String,
+    /// Command that starts it, run in the project's folder when `ready` fails. It may return
+    /// (`docker start ...`) or stay in the foreground. It runs outside the sandbox.
+    pub start: String,
+    /// Seconds to wait for `ready` after `start` (default 120).
+    #[serde(default = "default_service_secs")]
+    pub ready_timeout_secs: u64,
+}
+
+/// Long enough for a first start that downloads an image.
+fn default_service_secs() -> u64 {
+    120
+}
+
 /// An ordered, named done-check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -245,6 +269,8 @@ pub struct LoginStep {
 
 /// Whether `url` is an http page on this machine (`localhost` or `127.0.0.1`).
 pub fn is_local_url(url: &str) -> bool {
+    // `{port}` becomes the card's own port before anything is opened.
+    let url = url.replacen(":{port}", ":1", 1);
     let Some(rest) = url.strip_prefix("http://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit_once(':').map_or(host, |(h, port)| if port.chars().all(|c| c.is_ascii_digit()) { h } else { host });
@@ -509,6 +535,15 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
             ));
         }
         seen.push(check.name.clone());
+    }
+    for (i, service) in c.services.iter().enumerate() {
+        let line = locate(text, &[&format!("\"{}\"", service.name)]);
+        if [&service.name, &service.ready, &service.start].iter().any(|v| v.trim().is_empty()) {
+            out.push(problem(line, "a service needs a name, a `ready` command and a `start` command. Fix: fill in all three."));
+        }
+        if c.services[..i].iter().any(|s| s.name == service.name) {
+            out.push(problem(line, format!("two services are named \"{}\". Fix: give each its own name.", service.name)));
+        }
     }
     if c.review.e2e.as_deref().is_some_and(|c| c.trim().is_empty()) {
         out.push(problem(

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use factory_board_engine::ports::{
     BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
 };
-use factory_board_engine::config::MergeMethod;
+use factory_board_engine::config::{MergeMethod, Service};
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -150,15 +150,56 @@ impl<'a> BaseCheckout<'a> {
         self.path.to_string_lossy().into_owned()
     }
 
-    /// Installed dependencies are not in git; borrow the card's so commands can run.
-    fn borrow_modules(&self) {
-        let modules = Path::new(self.worktree).join("node_modules");
-        let to = self.path.join("node_modules");
-        if modules.exists() && !to.exists() {
-            #[cfg(unix)]
-            let _ = std::os::unix::fs::symlink(&modules, to);
+    /// Installed dependencies are not in git, so copy the card's for commands to run. A copy and
+    /// not a link: in a monorepo `node_modules` links to the repo's own packages by relative path,
+    /// and through a link those would be the card's changed ones, not the base branch's.
+    fn copy_modules(&self) {
+        for dir in module_folders(Path::new(self.worktree)) {
+            let to = self.path.join(&dir);
+            if !to.exists() && to.parent().is_some_and(Path::exists) {
+                copy_tree(&Path::new(self.worktree).join(&dir), &to);
+            }
         }
     }
+}
+
+/// Every `node_modules` of a repo, relative to it: its own and its packages'.
+fn module_folders(root: &Path) -> Vec<PathBuf> {
+    fn look(root: &Path, at: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(root.join(at)) else { return };
+        for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            let name = entry.file_name();
+            if name == "node_modules" {
+                out.push(at.join(name));
+            } else if depth > 0 && name != "target" && !name.to_string_lossy().starts_with('.') {
+                look(root, &at.join(name), depth - 1, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    look(root, Path::new(""), 3, &mut out);
+    out
+}
+
+/// Copy a folder as it is, links included. Copy-on-write where the disk can, so it costs little.
+fn copy_tree(from: &Path, to: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+        if let (Ok(from), Ok(to)) = (c(from), c(to)) {
+            // SAFETY: both are valid C strings for the length of the call.
+            if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+                return;
+            }
+        }
+    }
+    let mut cp = Command::new("cp");
+    cp.arg("-R");
+    if cfg!(target_os = "linux") {
+        cp.arg("--reflink=auto");
+    }
+    let _ = cp.arg(from).arg(to).output();
 }
 
 impl Drop for BaseCheckout<'_> {
@@ -276,6 +317,84 @@ impl Drop for ServerGroup {
     }
 }
 
+/// Run a `ready` command and say whether it succeeded. One that hangs counts as not ready.
+fn is_ready(dir: &str, ready: &str, env: &CommandEnv) -> Result<bool, EngineError> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{ready}`: {e}."));
+    let mut process = in_env("sh", dir, env);
+    process.arg("-c").arg(ready).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    let mut child = ServerGroup(process.spawn().map_err(failed)?);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = child.0.try_wait().map_err(failed)? {
+            return match status.code() {
+                Some(127) => Err(EngineError::Environment(format!(
+                    "`{ready}` ended with command not found. Fix: install the program it runs, or write `ready` with one that is installed."
+                ))),
+                _ => Ok(status.success()),
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(false)
+}
+
+/// Start a service that is not up and wait until it is. It outlives this call, and the app.
+fn start_service(dir: &str, service: &Service, env: &CommandEnv) -> Result<(), EngineError> {
+    use std::os::unix::process::CommandExt;
+    // Two cards must not both start it: the second finds it up.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if is_ready(dir, &service.ready, env)? {
+        return Ok(());
+    }
+    let start = &service.start;
+    let log_path = std::env::temp_dir().join(format!("factory-board-service-{}-{}.log", std::process::id(), nanos()));
+    let no_log = |e: std::io::Error| err(format!("could not keep the service's output: {e}"));
+    let log = std::fs::File::create(&log_path).map_err(no_log)?;
+    let log_err = log.try_clone().map_err(no_log)?;
+    let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{start}`: {e}."));
+    let mut process = in_env("sh", dir, env);
+    process.arg("-c").arg(start).stdin(std::process::Stdio::null()).stdout(log).stderr(log_err).process_group(0);
+    let mut child = process.spawn().map_err(failed)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(service.ready_timeout_secs);
+    let why = loop {
+        // Asked before `ready`, so a `start` that has ended still gets one last look.
+        let ended = child.try_wait().map_err(failed)?;
+        if is_ready(dir, &service.ready, env)? {
+            // A service in the foreground keeps running; this only collects it when it ends.
+            std::thread::spawn(move || child.wait());
+            let _ = std::fs::remove_file(&log_path);
+            return Ok(());
+        }
+        if let Some(status) = ended.filter(|s| !s.success()) {
+            break format!("`{start}` failed ({status})");
+        }
+        if std::time::Instant::now() >= deadline {
+            break format!("`{}` did not succeed within {} seconds after `{start}`", service.ready, service.ready_timeout_secs);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    };
+    if matches!(child.try_wait(), Ok(None)) {
+        drop(ServerGroup(child));
+    }
+    let said = last_lines_of(&log_path);
+    let _ = std::fs::remove_file(&log_path);
+    let said = if said.is_empty() { String::new() } else { format!(": {said}") };
+    Err(EngineError::Environment(format!(
+        "{why}{said}. Fix: run that command yourself to see why, then correct `start` or `ready` of \"{}\" in factory.toml.",
+        service.name
+    )))
+}
+
+/// The end of a log, short enough for a card.
+fn last_lines_of(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(3)..].iter().map(|l| l.trim().chars().take(240).collect::<String>()).collect::<Vec<_>>().join(" | ")
+}
+
 /// Start `serve` in `dir` (sandboxed like any command, in its own process group), wait for
 /// `ready_url`, call `run`, and stop the group on every path.
 fn serve_and_run(
@@ -287,6 +406,12 @@ fn serve_and_run(
     run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
     use std::os::unix::process::CommandExt;
+    // Whatever answers now is not this card's app, and its pages would prove nothing.
+    if answers(ready_url) {
+        return Err(EngineError::Environment(format!(
+            "something else already answers at {ready_url}, so the card's own app could not be told from it. Fix: stop it, or use {{port}} in `serve`, `url` and `ready_url` so each card gets its own port."
+        )));
+    }
     let log_path = std::env::temp_dir().join(format!("factory-board-serve-{}-{}.log", std::process::id(), nanos()));
     let log = std::fs::File::create(&log_path).map_err(|e| err(format!("could not keep the server's output: {e}")))?;
     let log_err = log.try_clone().map_err(|e| err(format!("could not keep the server's output: {e}")))?;
@@ -306,11 +431,7 @@ fn serve_and_run(
     };
     process.stdout(log).stderr(log_err).process_group(0);
     let mut child = ServerGroup(process.spawn().map_err(failed)?);
-    let tail = || {
-        let text = std::fs::read_to_string(&log_path).unwrap_or_default();
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        lines[lines.len().saturating_sub(3)..].iter().map(|l| l.trim().chars().take(240).collect::<String>()).collect::<Vec<_>>().join(" | ")
-    };
+    let tail = || last_lines_of(&log_path);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     let result = loop {
         if answers(ready_url) {
@@ -454,7 +575,7 @@ impl Worktrees for GitWorktrees {
             }
             std::fs::copy(Path::new(worktree).join(file), &to).map_err(|e| err(format!("could not copy {file}: {e}")))?;
         }
-        base.borrow_modules();
+        base.copy_modules();
         sh_output(&base.dir(), command, env)
     }
 
@@ -468,7 +589,7 @@ impl Worktrees for GitWorktrees {
         env: &CommandEnv,
     ) -> Result<SeriesOutput, EngineError> {
         let base = BaseCheckout::new(worktree, base_branch, "perf")?;
-        base.borrow_modules();
+        base.copy_modules();
         let dir = base.dir();
         let built = sh_output(&dir, build, env)?;
         let mut runs = vec![];
@@ -639,12 +760,16 @@ impl Worktrees for GitWorktrees {
             None => run(worktree),
             Some(base) => {
                 let base = BaseCheckout::new(worktree, base, "shotbase")?;
-                base.borrow_modules();
+                base.copy_modules();
                 run(&base.dir())
             }
         };
         let _ = std::fs::remove_dir_all(&out_dir);
         result
+    }
+
+    fn ensure_service(&self, dir: &str, service: &Service, env: &CommandEnv) -> Result<(), EngineError> {
+        start_service(dir, service, env)
     }
 
     fn with_served_app(
@@ -661,7 +786,7 @@ impl Worktrees for GitWorktrees {
             None => serve_and_run(worktree, serve, ready_url, timeout_secs, env, run),
             Some(base) => {
                 let base = BaseCheckout::new(worktree, base, "serve")?;
-                base.borrow_modules();
+                base.copy_modules();
                 serve_and_run(&base.dir(), serve, ready_url, timeout_secs, env, run)
             }
         }
@@ -684,6 +809,86 @@ mod tests {
 
     fn test_env() -> CommandEnv {
         CommandEnv { inherit: vec!["PATH".into(), "HOME".into()], ..Default::default() }
+    }
+
+    #[test]
+    fn a_base_checkout_uses_its_own_packages_and_not_the_cards() {
+        let root = std::env::temp_dir().join(format!("fb-mono-{}", nanos()));
+        std::fs::create_dir_all(root.join("packages/tools")).unwrap();
+        let d = root.to_str().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        write(".gitignore", "node_modules\n");
+        write("packages/tools/value", "before");
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["add", "."],
+            vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
+        ] {
+            assert!(git(d, &args).unwrap().status.success(), "{args:?}");
+        }
+        // Installed after the checkout, as a setup command does.
+        std::fs::create_dir_all(root.join("node_modules/left-pad")).unwrap();
+        write("node_modules/left-pad/index", "installed");
+        std::os::unix::fs::symlink("../packages/tools", root.join("node_modules/tools")).unwrap();
+        std::fs::create_dir_all(root.join("packages/tools/node_modules/own")).unwrap();
+        write("packages/tools/value", "after");
+
+        let read = "cat node_modules/tools/value node_modules/left-pad/index; ls packages/tools/node_modules; echo x > node_modules/left-pad/index";
+        let out = GitWorktrees.run_on_base(d, "main", &[], read, &test_env()).unwrap();
+        assert_eq!(out.output, "beforeinstalledown\n");
+        assert_eq!(std::fs::read_to_string(root.join("node_modules/left-pad/index")).unwrap(), "installed", "the card's copy was changed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn service(ready: &str, start: &str, secs: u64) -> Service {
+        Service { name: "db".into(), ready: ready.into(), start: start.into(), ready_timeout_secs: secs }
+    }
+
+    #[test]
+    fn a_service_that_is_down_is_started_once_and_left_running() {
+        let dir = std::env::temp_dir().join(format!("fb-service-{}", nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        // In the foreground, as `redis-server` would be. It ends by itself.
+        let s = service("test -f up", "echo x >> starts; sleep 1; touch up; sleep 3; touch survived", 20);
+        GitWorktrees.ensure_service(d, &s, &test_env()).unwrap();
+        GitWorktrees.ensure_service(d, &s, &test_env()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap(), "x\n");
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert!(dir.join("survived").exists(), "the service was stopped");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_service_that_does_not_come_up_says_why_as_an_environment_problem() {
+        let d = std::env::temp_dir().to_string_lossy().into_owned();
+        let of = |s: Service| match GitWorktrees.ensure_service(&d, &s, &test_env()) {
+            Err(EngineError::Environment(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        let failed = of(service("false", "echo no docker daemon >&2; exit 1", 20));
+        assert!(failed.contains("no docker daemon") && failed.contains("Fix:"), "{failed}");
+        let silent = of(service("false", "true", 1));
+        assert!(silent.contains("within 1 seconds"), "{silent}");
+        let missing = of(service("no-such-program-fb", "true", 1));
+        assert!(missing.contains("command not found"), "{missing}");
+    }
+
+    #[test]
+    fn an_app_already_on_the_port_is_never_taken_for_the_cards() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/", server.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for stream in server.incoming() {
+                let mut s = stream.unwrap();
+                let _ = s.read(&mut [0; 1024]);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let d = std::env::temp_dir().to_string_lossy().into_owned();
+        let e = serve_and_run(&d, "sleep 5", &url, 5, &test_env(), &mut |_| panic!("used another app")).unwrap_err();
+        assert!(matches!(&e, EngineError::Environment(w) if w.contains("already answers")), "{e}");
     }
 
     #[test]

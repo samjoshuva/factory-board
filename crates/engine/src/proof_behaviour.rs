@@ -97,6 +97,19 @@ impl ProofRunner for BehaviourProof {
             "behaviour/test-after.log",
             format!("$ {command}\n{}\n[{}]\n", after.output, if after.success { "passed" } else { "failed" }).as_bytes(),
         )?;
+        // Refused on both sides: the change did not cause it, so a rebuild cannot cure it.
+        if !after.success && crate::services::says_unreachable(&before.output) && crate::services::says_unreachable(&after.output) {
+            return Ok(failed_as(
+                FailureClass::Environment,
+                "failing-first test",
+                format!(
+                    "The test could not reach a service it needs, with or without the change. Last output: {}. {}",
+                    last_line(&after.output),
+                    crate::services::unreachable_fix(ctx.config)
+                ),
+                vec![before_link, after_link],
+            ));
+        }
         if !after.success {
             return Ok(failed(
                 "failing-first test",
