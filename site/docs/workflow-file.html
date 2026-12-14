@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The workflow file | dpaperwork Factory docs</title>
+<meta name="description" content="What goes in workflow.toml, for when you would rather edit the text.">
+<link rel="canonical" href="https://factory.dpaperwork.in/docs/workflow-file">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="dpaperwork Factory">
+<meta property="og:title" content="The workflow file | dpaperwork Factory docs">
+<meta property="og:description" content="What goes in workflow.toml, for when you would rather edit the text.">
+<meta property="og:url" content="https://factory.dpaperwork.in/docs/workflow-file">
+<meta property="og:image" content="https://factory.dpaperwork.in/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<div class="wrap bar">
+<a class="brand" href="/"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect class="mark-tile" width="32" height="32" rx="7"/><g transform="translate(4,4)"><path class="mark-roof" d="M3 21V9l6 4V9l6 4V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1Z"/><rect class="mark-window" x="16" y="15" width="4" height="4" rx=".8"/></g></svg><span>dpaperwork Factory</span><span class="beta">Beta</span></a>
+<nav aria-label="Main"><a href="/#demo">Demo</a><a href="/#how">How it works</a><a href="/#questions">Questions</a>
+<details class="menu"><summary>Getting started<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div><a href="/docs/install">Install Factory</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a><a href="/docs/orchestrator">Let it run by itself</a></div></details>
+<a href="/docs" aria-current="true">Docs</a></nav>
+<details class="menu phone"><summary>Menu<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="Main"><h3>Getting started</h3><a href="/docs/install">Install Factory</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a><a href="/docs/orchestrator">Let it run by itself</a><h3>Factory</h3><a href="/docs" aria-current="true">All docs</a><a href="/#demo">Demo</a><a href="/#how">How it works</a><a href="/#questions">Questions</a><a href="/#download">Download</a></nav></details>
+<a class="button small" href="/#download">Download</a>
+</div>
+</header>
+<div class="wrap docs">
+<nav class="side" aria-label="Docs">
+<section><p class="cat">Getting started</p><a href="/docs">Overview</a><a href="/docs/install">Install</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a></section>
+<section><p class="cat">Daily work</p><a href="/docs/add-work">Add work</a><a href="/docs/plan">Plan</a><a href="/docs/build">Build</a><a href="/docs/prove">Prove</a><a href="/docs/review">Review and deliver</a><a href="/docs/orchestrator">Orchestrator</a></section>
+<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/workflow-file" aria-current="page">Workflow file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a></section>
+<section><p class="cat">Reference</p><a href="/docs/costs-and-privacy">Costs and privacy</a><a href="/docs/shortcuts">Shortcuts</a><a href="/docs/troubleshooting">Troubleshooting</a></section>
+</nav>
+<main id="main" class="doc">
+<details class="all"><summary>All docs<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="All docs">
+<section><p class="cat">Getting started</p><a href="/docs">Overview</a><a href="/docs/install">Install</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a></section>
+<section><p class="cat">Daily work</p><a href="/docs/add-work">Add work</a><a href="/docs/plan">Plan</a><a href="/docs/build">Build</a><a href="/docs/prove">Prove</a><a href="/docs/review">Review and deliver</a><a href="/docs/orchestrator">Orchestrator</a></section>
+<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/workflow-file" aria-current="page">Workflow file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a></section>
+<section><p class="cat">Reference</p><a href="/docs/costs-and-privacy">Costs and privacy</a><a href="/docs/shortcuts">Shortcuts</a><a href="/docs/troubleshooting">Troubleshooting</a></section>
+</nav></details>
+<h1>The workflow file</h1>
+<p class="intro">What goes in workflow.toml, for when you would rather edit the text.</p>
+<div class="body">
+<p><code>workflow.toml</code> sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.</p>
+<h2 id="a-small-example">A small example</h2>
+<pre><code class="language-toml">version = 1
+default = &quot;article&quot;
+
+[workflows.article]
+agent = &quot;claude&quot;
+labels = [&quot;article&quot;]
+
+[[workflows.article.phases]]
+name = &quot;Drafting&quot;
+step = &quot;agent&quot;
+goal = &quot;Turn the brief on the card into a finished article in article.md.&quot;
+done_when = &quot;Every section answers the brief and every claim names a source.&quot;
+
+[[workflows.article.phases]]
+name = &quot;Checking&quot;
+step = &quot;checks&quot;
+project_checks = false
+checklist = &quot;&quot;&quot;
+- The title says what the article is about
+- Every figure names a source
+&quot;&quot;&quot;
+on_fail = { back_to = &quot;Drafting&quot;, retries = 2 }
+
+[[workflows.article.phases]]
+name = &quot;Approval&quot;
+step = &quot;approval&quot;
+
+[[workflows.article.phases]]
+name = &quot;Save&quot;
+step = &quot;deliver&quot;
+save_to_folder = true
+</code></pre>
+<h2 id="kinds-of-step">Kinds of step</h2>
+<table><thead><tr><th><code>step</code></th><th>What happens</th></tr></thead><tbody><tr><td><code>agent</code></td><td>An agent works. Add <code>wait = true</code> to stop for your approval afterwards</td></tr><tr><td><code>checks</code></td><td>Factory checks the work</td></tr><tr><td><code>approval</code></td><td>You decide. <code>prompt</code> can hold the question you want to be asked</td></tr><tr><td><code>task</code></td><td>A person does something. <code>prompt</code> says what</td></tr><tr><td><code>wait</code></td><td>The card waits for something outside. Name a <code>file</code> to carry on when it appears</td></tr><tr><td><code>deliver</code></td><td>The work is delivered. It must be last, and follow an approval</td></tr></tbody></table>
+<p>Name your steps whatever you like, except <code>Inbox</code> and <code>Done</code>, which are always there.</p>
+<h2 id="settings-for-agent-steps">Settings for agent steps</h2>
+<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>goal</code></td><td>What the step is for</td></tr><tr><td><code>done_when</code></td><td>How to tell it is finished</td></tr><tr><td><code>skills</code></td><td>Names of <a href="/docs/skills">skills</a> the agent must follow</td></tr><tr><td><code>question</code></td><td>Something to ask you, with an optional <code>when</code></td></tr><tr><td><code>paths</code></td><td>Where the card can go next, with a <code>when</code> for each</td></tr></tbody></table>
+<h2 id="settings-for-check-steps">Settings for check steps</h2>
+<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>project_checks</code></td><td>Run the checks and proof in <code>factory.toml</code></td></tr><tr><td><code>checklist</code></td><td>A written list that a second agent scores the work against</td></tr><tr><td><code>judge_criteria</code></td><td>Have an agent check the evidence for each criterion</td></tr><tr><td><code>review</code></td><td>Have an agent read the change</td></tr><tr><td><code>commands</code></td><td>Extra commands. You must allow each one first</td></tr><tr><td><code>on_fail</code></td><td>Which step to go back to, and how many times</td></tr></tbody></table>
+<h2 id="ways-to-deliver">Ways to deliver</h2>
+<p>Choose one for the last step.</p>
+<table><thead><tr><th>Setting</th><th>What it does</th></tr></thead><tbody><tr><td><code>pull_request = true</code></td><td>Merges a pull request, or the branch if there is no GitHub</td></tr><tr><td><code>save_to_folder = true</code></td><td>Saves the files where you choose</td></tr><tr><td><code>commands</code></td><td>Runs your own commands when you deliver</td></tr></tbody></table>
+<p>A delivery command may need a password or key. List its name in <code>secrets</code>, and Factory asks for the value and keeps it in your Mac&#x27;s keychain. Never write the value in the file.</p>
+<h2 id="where-cards-start">Where cards start</h2>
+<p><code>inbox</code> sends cards to different first steps. Factory reads each <code>when</code>, and the last line is used if nothing else fits.</p>
+<pre><code class="language-toml">[workflows.software]
+inbox = [
+  { to = &quot;Building&quot;, when = &quot;the change is small and fully spelled out&quot; },
+  { to = &quot;Planning&quot; },
+]
+</code></pre>
+<h2 id="a-variation-on-another">A variation on another</h2>
+<p>Use <code>base</code> to copy another way of working and change a few settings:</p>
+<pre><code class="language-toml">[workflows.bugs]
+agent = &quot;claude&quot;
+base = &quot;software&quot;
+labels = [&quot;bug&quot;]
+
+[workflows.bugs.override.Building]
+goal = &quot;Write a test that shows the bug, then fix it.&quot;
+</code></pre>
+<p>If the file has a mistake, Factory names the line or step and how to fix it. It will not save a file it cannot run.</p>
+</div>
+<nav class="turn" aria-label="Next and previous page">
+<a class="back" href="/docs/how-you-work"><span>Back</span>How you work</a>
+<a class="next" href="/docs/project-settings"><span>Next</span>Project settings</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#a-small-example">A small example</a><a href="#kinds-of-step">Kinds of step</a><a href="#settings-for-agent-steps">Settings for agent steps</a><a href="#settings-for-check-steps">Settings for check steps</a><a href="#ways-to-deliver">Ways to deliver</a><a href="#where-cards-start">Where cards start</a><a href="#a-variation-on-another">A variation on another</a></nav>
+</div>
+<footer>
+<div class="wrap">
+<div class="cols">
+<div><a class="brand" href="/"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect class="mark-tile" width="32" height="32" rx="7"/><g transform="translate(4,4)"><path class="mark-roof" d="M3 21V9l6 4V9l6 4V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1Z"/><rect class="mark-window" x="16" y="15" width="4" height="4" rx=".8"/></g></svg><span>dpaperwork Factory</span></a><p>Agents do the work. You make the call.</p></div>
+<nav aria-label="Factory"><h3>Factory</h3><a href="/#how">How it works</a><a href="/#download">Download</a><a href="/docs/install">Getting started</a><a href="/docs">Docs</a></nav>
+<nav aria-label="dpaperwork"><h3>dpaperwork</h3><a href="https://dpaperwork.in">The AI workspace for teams</a><a href="https://dpaperwork.in/blog">Blog</a><a href="https://dpaperwork.in/changelog">Changelog</a></nav>
+<nav aria-label="Legal"><h3>Legal</h3><a href="https://dpaperwork.in/privacy">Privacy</a><a href="https://dpaperwork.in/terms">Terms</a></nav>
+</div>
+<p class="end">&copy; 2026 dpaperwork</p>
+</div>
+</footer>
+<script src="/menu.js" defer></script>
+<script src="/docs.js" defer></script>
+</body>
+</html>

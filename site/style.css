@@ -332,3 +332,20 @@ details:first-child summary { padding-top: .4rem; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Header menus: Getting started, and one Menu button on phones. */
+.menu { position: relative; border: 0; }
+.menu summary, .menu:first-child summary { gap: .35rem; padding: .6rem 0; color: var(--muted-foreground); font: var(--label); text-transform: uppercase; white-space: nowrap; }
+.menu summary:hover, .menu[open] summary { color: var(--foreground); }
+.menu > :not(summary) { position: absolute; top: calc(100% + .35rem); left: -1rem; min-width: 15rem; padding: .5rem; display: grid; background: var(--popover); border: 1px solid var(--input); border-radius: var(--r); }
+.bar .menu > :not(summary) a { padding: .6rem .5rem; font: 400 .9375rem/1.4 Geist, system-ui, sans-serif; text-transform: none; color: var(--foreground); text-decoration: none; border-radius: 2px; display: block; }
+.bar .menu > :not(summary) a:hover { background: var(--muted); text-decoration: none; }
+.menu h3 { padding: .6rem .5rem .2rem; font: var(--label); text-transform: uppercase; color: var(--muted-foreground); }
+.bar .phone { display: none; }
+@media (max-width: 900px) { .bar nav { gap: 1.1rem; } }
+@media (max-width: 760px) {
+  .bar { grid-template-columns: 1fr auto auto; gap: 1rem; }
+  .bar > nav { display: none; } .bar .phone { display: block; }
+  .menu.phone > nav { left: auto; right: 0; min-width: 16rem; max-height: calc(100dvh - 5rem); overflow-y: auto; gap: 0; }
+}
+@media (max-width: 430px) { .bar { grid-template-columns: 1fr auto; } .bar > .button { display: none; } .menu.phone summary { min-height: 2.75rem; } }

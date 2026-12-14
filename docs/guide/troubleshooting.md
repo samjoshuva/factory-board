@@ -1,0 +1,58 @@
+---
+title: Troubleshooting
+description: What to do when something does not move.
+group: Reference
+---
+If you use the Orchestrator and are not sure why work has stopped, press **What is stuck?** in Morning review. It lists each stopped card and the reason.
+
+## macOS will not open Factory
+
+Open **System Settings**, then **Privacy & Security**, and press **Open Anyway**. The [install page](/docs/install#open-it-the-first-time) has the steps.
+
+## No check will run
+
+The sandbox is probably missing. Install it, then press **Run Proving again**:
+
+```bash
+npm install -g @anthropic-ai/sandbox-runtime@0.0.83
+```
+
+## The card says Environment problem
+
+Something on your Mac is missing or not running. The card says what. If it is a database, add it to [`[[services]]`](/docs/project-settings#things-that-must-be-running) so Factory can start it.
+
+## Proving says the work is not committed
+
+The agent left changes it did not commit. The card goes back to the build with that message, and you do not need to do anything.
+
+## Screenshots are not taken
+
+Install the screenshot browser from the Orchestrator's settings in Morning review. Then check that your project has [a screenshot recipe](/docs/project-settings#proof).
+
+## My GitHub issues do not appear
+
+Only issues labelled `inbox` are imported at first. Press **Choose which issues to import** to change that. The sync row in the sidebar shows when it last worked, and the reason if it failed.
+
+## A card says Blocked
+
+On GitHub, its issue is blocked by another one that is still open. It can start when that one is closed.
+
+## Everything is paused
+
+You have reached your Claude usage limit. Work carries on by itself when it resets. If you have added usage, press **Try now**.
+
+## The Orchestrator has stopped
+
+It says why at the top of Morning review. It may have reached its daily limit, or its last run failed. After a failure it tries again by itself. Press **Wake** to try now.
+
+## GitHub refused the merge
+
+The card shows GitHub's reason. Often a rule on the branch needs a review or a passing check first.
+
+## The workflow file has a problem
+
+The message names the step and the fix. Correct it in **How you work**, or ask for the change in words.
+
+## Factory closed while something was running
+
+Nothing is lost. The card is marked as failed with the reason. Open it and press **Resume**.

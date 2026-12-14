@@ -1,0 +1,35 @@
+---
+title: What Factory is
+description: A Mac app that gets work done your way, and shows you proof before you accept it.
+group: Getting started
+nav: Overview
+---
+dpaperwork Factory is a Mac app for handing work to AI agents without losing track of it. You say what needs doing and how you like it done. An agent does the work, Factory checks the result, and it comes back to you with proof.
+
+![The Factory board, with a column for each step and a card for each piece of work.](/img/board-light.webp)
+
+## How a piece of work moves
+
+Each piece of work is a **card**. A card moves through the steps you chose. For software, the ready-made steps are:
+
+1. **Planning.** An agent reads your project and writes a short plan. You approve it or send it back.
+2. **Building.** An agent makes the change in a separate copy of your project.
+3. **Proving.** Factory runs your tests, takes before and after screenshots or measurements, and has a second agent read the change.
+4. **Review.** You look at the evidence and decide.
+5. **Merge.** The change goes in. Only you can do this.
+
+You can rename, add or remove steps. Writing an article, for example, can be Drafting, Checking, Approval and Save.
+
+## What it does not do
+
+- It never approves a plan, merges a change or delivers work without you.
+- It does not need GitHub, or Git. Any folder works.
+- It has no server of its own. It runs on your computer, with your own accounts.
+
+## What beta means
+
+Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon and uses Claude Code today. Windows and other AI providers are coming soon.
+
+## Where to start
+
+[Install Factory](/docs/install), then [set up your project](/docs/set-up). If you want to look before you install, [try the demo](/#demo).
