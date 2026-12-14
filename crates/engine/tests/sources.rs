@@ -230,8 +230,10 @@ fn pull_requests_go_to_github_while_the_work_comes_from_somewhere_else() {
 
     engine.dispatch(Command::MergePullRequest { card: review, repo: "/repo".into() }).unwrap();
 
+    engine.dispatch(Command::Sync).unwrap();
     assert!(keys.iter().all(|k| fakes.tasks.item(k).done), "merging finishes the Tasks");
-    assert!(fakes.tasks.sent().iter().all(|w| matches!(w, SourceWrite::Close { .. })));
+    let sent = fakes.tasks.sent();
+    assert!(sent.iter().all(|w| matches!(w, SourceWrite::SetStatus { .. } | SourceWrite::PostResult { .. })), "{sent:?}");
 }
 
 #[test]

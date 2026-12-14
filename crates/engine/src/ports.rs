@@ -841,6 +841,46 @@ pub struct SourceItem {
     pub parent: Option<String>,
     /// The keys of the items that must be done first.
     pub blocked_by: Vec<String>,
+    /// Assigned to the connected person.
+    pub mine: bool,
+    /// Another program is already doing it.
+    pub automated: bool,
+    /// Higher goes first; 0 for a Source without priorities.
+    pub priority: u8,
+    /// Position among its siblings, lowest first.
+    pub order: i64,
+    pub status: Option<crate::WorkStatus>,
+    /// Used as criteria when the text has no list of them.
+    pub checklist: Vec<String>,
+}
+
+/// An item to be made at a Source.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewItem {
+    pub title: String,
+    pub text: String,
+    pub label: Option<String>,
+    /// The key of the item this is part of, for a Source that takes it at creation.
+    pub parent: Option<String>,
+    /// Sent twice, it makes one item.
+    pub once: String,
+    /// Make it although an open item of this name exists.
+    pub even_if_same_name: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Created {
+    Made(SourceItem),
+    /// Nothing was made: this open item has the same name.
+    SameName(SourceItem),
+}
+
+/// What a Source did with a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    Done,
+    /// A person changed the status since it was read; this is theirs, and it was left.
+    Kept(crate::WorkStatus),
 }
 
 /// What a Source answered.
@@ -868,6 +908,22 @@ pub enum SourceWrite {
     AddBlocker { key: String, blocker: String, blocker_reference: u64 },
     Close { key: String },
     Reopen { key: String },
+    SetStatus { key: String, status: crate::WorkStatus, expected: Option<crate::WorkStatus> },
+    PostResult { key: String, text: String, link: Option<String>, once: String },
+}
+
+/// Who a Source token belongs to and what it can be pointed at.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceAccount {
+    pub workspace: String,
+    pub you: String,
+    pub projects: Vec<SourceProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceProject {
+    pub id: String,
+    pub name: String,
 }
 
 /// Where work is read from and written back to. Errors are plain sentences and never carry a
@@ -875,12 +931,14 @@ pub enum SourceWrite {
 pub trait Source: Send + Sync {
     fn info(&self) -> crate::SourceInfo;
     fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError>;
-    fn create(&self, title: &str) -> Result<SourceItem, EngineError>;
-    fn send(&self, write: &SourceWrite) -> Result<(), EngineError>;
+    fn create(&self, new: &NewItem) -> Result<Created, EngineError>;
+    fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError>;
 }
 
 /// Opens a Source that is not the code host: one dpaperwork Project, with the token for its
 /// address. Nothing is sent until the Source is used.
 pub trait SourceConnector: Send + Sync {
+    /// What the token opens at this address. Fails with how to fix a token that does not work.
+    fn account(&self, address: &str, token: &str) -> Result<SourceAccount, EngineError>;
     fn open(&self, address: &str, token: &str, project_id: &str) -> std::sync::Arc<dyn Source>;
 }

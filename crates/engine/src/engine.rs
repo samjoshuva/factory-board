@@ -42,11 +42,19 @@ pub struct Ports {
     pub env_client_id: Option<String>,
 }
 
+/// What [`Engine::new_card`] came to.
+pub(crate) enum NewCard {
+    Made(CardId, crate::CardOrigin),
+    SameName(crate::ports::SourceItem),
+}
+
 pub struct Engine {
     pub(crate) ports: Ports,
     pub(crate) state: BoardState,
     /// Proof runners by kind: see `proving.rs`.
     pub(crate) proof_runners: Vec<Arc<dyn crate::ProofRunner>>,
+    /// The Source opened with its token, so saving the board does not read the keychain again.
+    pub(crate) opened: std::sync::Mutex<Option<(crate::SourceChoice, Arc<dyn crate::ports::Source>)>>,
     /// Whether the GitHub adapter has been pointed at the saved repo in this run.
     connected: bool,
     /// Cards already announced as needing the founder (see `recovery.rs`).
@@ -81,7 +89,7 @@ impl Engine {
         // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), opened: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -109,6 +117,12 @@ impl Engine {
     /// in plain words: the board pushes branches and opens pull requests as the founder.
     pub fn list_repos(&self, query: Option<&str>) -> Result<Vec<crate::RepoChoice>, EngineError> {
         crate::repos::repo_choices(self.ports.github.as_ref(), query)
+    }
+
+    /// What opens a Source, shared so a client can list a token's Projects without holding the
+    /// engine. Check the address with [`crate::check_address`] first.
+    pub fn sources(&self) -> Arc<dyn crate::ports::SourceConnector> {
+        self.ports.sources.clone()
     }
 
     /// The GitHub adapter, shared so a client can list repos without holding the engine
@@ -428,6 +442,8 @@ impl Engine {
                 .filter(|q| !(q.to == crate::Addressee::Founder && q.open()) && !q.withdrawn && !(q.from == crate::Asker::Worker && q.passed && q.answer.is_none()))
                 .collect(),
             carries,
+            lapse: self.state.github.lapsed.get(&card).cloned(),
+            result: self.state.github.results.get(&card).cloned(),
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
             // A Review card shows the badge of everything its Tickets touch.
             gated_paths: match crate::pr::pull_request_of(&self.state, card).filter(|p| p.number == card) {
@@ -504,6 +520,7 @@ impl Engine {
         next.drop_stale_holds();
         self.stamp_since(&mut next);
         self.push_issue_states(&mut next);
+        self.write_results(&mut next);
         crate::sync::drop_local_writes(&mut next);
         self.ports.store.save(&next)?;
         self.state = next;
@@ -536,19 +553,79 @@ impl Engine {
     /// The id and origin of a card about to be made: an issue of the connected repo, or a card
     /// of the board's own.
     pub(crate) fn new_card_key(&mut self, next: &mut BoardState, title: &str) -> Result<(CardId, crate::CardOrigin), EngineError> {
-        if let Some(source) = self.source()?.filter(|s| s.info().capabilities.create) {
-            let info = source.info();
-            if info.kind == crate::GITHUB_SOURCE {
-                self.ensure_connected(next)?;
-            }
-            let item = source.create(title)?;
-            let id = next.id_for(info.kind, &item.key)?;
-            next.github.issues.insert(id, IssueMirror { database_id: item.reference, ..Default::default() });
-            return Ok((id, crate::sync::origin_of(info.kind, &item, next.github.repo.as_deref())));
+        match self.new_card(next, title, "", None, true)? {
+            NewCard::Made(id, origin) => Ok((id, origin)),
+            NewCard::SameName(item) => Err(EngineError::Source(format!("{} already exists.", item.label))),
         }
-        let (id, n) = next.next_local();
-        next.github.local_cards.push(id);
-        Ok((id, crate::origin::board_origin(n)))
+    }
+
+    /// The same, saying so when the Source already has an open item of that name.
+    pub(crate) fn new_card(
+        &mut self,
+        next: &mut BoardState,
+        title: &str,
+        text: &str,
+        parent: Option<CardId>,
+        even_if_same_name: bool,
+    ) -> Result<NewCard, EngineError> {
+        let local = |next: &mut BoardState| {
+            let (id, n) = next.next_local();
+            next.github.local_cards.push(id);
+            (id, crate::origin::board_origin(n))
+        };
+        let Some(source) = self.source()?.filter(|s| s.info().capabilities.create) else {
+            let (id, origin) = local(next);
+            return Ok(NewCard::Made(id, origin));
+        };
+        let info = source.info();
+        if info.kind == crate::GITHUB_SOURCE {
+            self.ensure_connected(next)?;
+        }
+        let new = next.new_item(title, text, parent, even_if_same_name);
+        let item = match source.create(&new) {
+            Ok(crate::ports::Created::Made(item)) => item,
+            Ok(crate::ports::Created::SameName(item)) => return Ok(NewCard::SameName(item)),
+            // GitHub numbers the card, so it cannot wait; elsewhere it is kept and sent later.
+            Err(e) if info.kind == crate::GITHUB_SOURCE => return Err(e),
+            Err(_) => {
+                let (id, origin) = local(next);
+                next.github.outbox.push(Write::Create { issue: id, even_if_same_name });
+                return Ok(NewCard::Made(id, origin));
+            }
+        };
+        let id = next.id_for(info.kind, &item.key)?;
+        next.github.issues.insert(id, IssueMirror { database_id: item.reference, ..Default::default() });
+        if info.kind != crate::GITHUB_SOURCE {
+            next.github.made_here.insert(id);
+        }
+        Ok(NewCard::Made(id, crate::sync::origin_of(info.kind, &item, next.github.repo.as_deref())))
+    }
+
+    /// Capture a thought as a card in the Inbox.
+    fn capture(&mut self, next: &mut BoardState, title: &str, even_if_same_name: bool) -> Result<Vec<Event>, EngineError> {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return Err(EngineError::Invalid("an idea needs a title".into()));
+        }
+        let (id, origin) = match self.new_card(next, &title, "", None, even_if_same_name)? {
+            NewCard::Made(id, origin) => (id, origin),
+            NewCard::SameName(item) => {
+                return Ok(vec![Event::SameNameFound { title, key: item.key, label: item.label }]);
+            }
+        };
+        let card = Card {
+            id,
+            title,
+            phase: Phase::inbox(),
+            waiting: false,
+            status: Status::Idle,
+            kind: CardKind::Idea,
+            created_at: self.ports.clock.now_unix(),
+            origin,
+        };
+        next.cards.push(card.clone());
+        self.record(next, id, TimelineKind::Captured, "Captured as an idea");
+        Ok(vec![Event::CardCaptured { card }])
     }
 
     /// A person's task or a wait with a choice of paths is left by moving the card.
@@ -1116,26 +1193,8 @@ impl Engine {
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds, Mover::Founder),
             Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),
-            Command::CaptureIdea { title } => {
-                let title = title.trim().to_string();
-                if title.is_empty() {
-                    return Err(EngineError::Invalid("an idea needs a title".into()));
-                }
-                let (id, origin) = self.new_card_key(next, &title)?;
-                let card = Card {
-                    id,
-                    title,
-                    phase: Phase::inbox(),
-                    waiting: false,
-                    status: Status::Idle,
-                    kind: CardKind::Idea,
-                    created_at: self.ports.clock.now_unix(),
-                    origin,
-                };
-                next.cards.push(card.clone());
-                self.record(next, id, TimelineKind::Captured, "Captured as an idea");
-                Ok(vec![Event::CardCaptured { card }])
-            }
+            Command::CaptureIdea { title } => self.capture(next, &title, false),
+            Command::CaptureAsNew { title } => self.capture(next, &title, true),
             Command::ConnectRepo { repo } => {
                 let repo = repo.trim().to_string();
                 let mut parts = repo.split('/');
@@ -1153,19 +1212,42 @@ impl Engine {
                 Ok(vec![Event::RepoConnected { repo }])
             }
             Command::SetSource { source } => {
-                if source != next.github.source {
-                    // What was queued and read belongs to the Source being left.
-                    next.github.outbox.clear();
-                    next.github.etag = None;
-                    next.github.pulls_etag = None;
-                    next.github.issue_states.clear();
-                    next.github.issue_labels.clear();
-                    next.github.import_filter = crate::sync::ImportFilter::default_for(&source);
-                    next.github.sync_status = Default::default();
-                    next.github.source = source;
+                if let crate::SourceChoice::Dpaperwork { address, .. } = &source {
+                    if self.ports.secrets.get(&crate::source::token_name(address))?.is_none() {
+                        return Err(EngineError::Invalid("dpaperwork is not connected. Fix: paste its token.".into()));
+                    }
+                }
+                self.choose_source(next, source)?;
+                Ok(vec![])
+            }
+            Command::ConnectTasks { address, token, project_id, project_name } => {
+                let address = crate::check_address(&address)?;
+                let token = token.0.trim().to_string();
+                if token.is_empty() {
+                    return Err(EngineError::Invalid("paste the token from dpaperwork's Settings, MCP page.".into()));
+                }
+                let account = self.ports.sources.account(&address, &token)?;
+                if !account.projects.iter().any(|p| p.id == project_id) {
+                    return Err(EngineError::Invalid("that token cannot open this Project. Fix: pick one from the list.".into()));
+                }
+                self.ports.secrets.set(&crate::source::token_name(&address), &token)?;
+                *self.opened.lock().unwrap() = None;
+                let source = crate::SourceChoice::Dpaperwork { address, project_id, project_name };
+                self.choose_source(next, source)?;
+                Ok(vec![])
+            }
+            Command::SetSourceWrites { status, results } => {
+                next.github.status_writes_off = !status;
+                next.github.results_off = !results;
+                if !status {
+                    next.github.outbox.retain(|w| !matches!(w, Write::SetStatus { .. }));
+                }
+                if !results {
+                    next.github.outbox.retain(|w| !matches!(w, Write::PostResult { .. }));
                 }
                 Ok(vec![])
             }
+            Command::AnswerLapse { card, choice } => self.answer_lapse(next, card, choice),
             Command::ConnectFolder { folder } => {
                 let folder = folder.trim().trim_end_matches('/').to_string();
                 if folder.is_empty() {
@@ -1251,6 +1333,7 @@ impl Engine {
                 if parent == child {
                     return Err(EngineError::Invalid("a card cannot be its own parent".into()));
                 }
+                self.links_are_the_boards(next, child)?;
                 Self::mirror_mut(next, parent)?;
                 let m = Self::mirror_mut(next, child)?;
                 if m.parent != Some(parent) {
@@ -1263,6 +1346,7 @@ impl Engine {
                 if card == blocker {
                     return Err(EngineError::Invalid("a card cannot block itself".into()));
                 }
+                self.links_are_the_boards(next, card)?;
                 Self::mirror_mut(next, blocker)?;
                 let m = Self::mirror_mut(next, card)?;
                 if !m.blocked_by.contains(&blocker) {
@@ -1290,6 +1374,32 @@ impl Engine {
             | Command::CancelGithubLogin
             | Command::SignOutGithub => Ok(vec![]),
         }
+    }
+
+    fn choose_source(&mut self, next: &mut BoardState, source: crate::SourceChoice) -> Result<(), EngineError> {
+        if source == next.github.source {
+            return Ok(());
+        }
+        *self.opened.lock().unwrap() = None;
+        // Leaving a dpaperwork address takes its token with it.
+        if let crate::SourceChoice::Dpaperwork { address, .. } = &next.github.source {
+            if !matches!(&source, crate::SourceChoice::Dpaperwork { address: a, .. } if a == address) {
+                self.ports.secrets.remove(&crate::source::token_name(address))?;
+            }
+        }
+        // What was queued and read belongs to the Source being left.
+        next.github.outbox.clear();
+        next.github.etag = None;
+        next.github.pulls_etag = None;
+        next.github.issue_states.clear();
+        next.github.issue_labels.clear();
+        next.github.items.clear();
+        next.github.told.clear();
+        next.github.lapsed.clear();
+        next.github.import_filter = crate::sync::ImportFilter::default_for(&source);
+        next.github.sync_status = Default::default();
+        next.github.source = source;
+        Ok(())
     }
 
     /// GitHub's database id for an issue; unknown until a pull has seen it.
@@ -1328,7 +1438,7 @@ impl Engine {
     }
 
     /// An Idea becomes a Ticket and, from the Inbox, goes on along its Workflow.
-    fn make_ticket(&mut self, next: &mut BoardState, card: CardId) {
+    pub(crate) fn make_ticket(&mut self, next: &mut BoardState, card: CardId) {
         let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { return };
         c.kind = CardKind::Ticket;
         let waiting_in_inbox = c.phase.is_inbox();
@@ -1374,7 +1484,7 @@ impl Engine {
 
 /// The body with its "Acceptance criteria" section set to `list` (replacing the section if the body
 /// already has one, appending it otherwise). Everything outside that section is kept as written.
-fn with_criteria_section(body: &str, list: &[String]) -> String {
+pub(crate) fn with_criteria_section(body: &str, list: &[String]) -> String {
     let section = format!("## Acceptance criteria\n{}", list.join("\n"));
     let mut out: Vec<&str> = vec![];
     let mut replaced = false;

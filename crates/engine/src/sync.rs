@@ -47,6 +47,8 @@ pub enum ImportMode {
     Labels(Vec<String>),
     /// Every open issue. Nothing on GitHub is changed.
     AllOpen,
+    /// Open work assigned to the connected person.
+    Assigned,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -85,6 +87,9 @@ pub struct SyncStatus {
     #[serde(default)]
     pub updated: usize,
     pub pending_writes: usize,
+    /// Items the filter matched but another program is already doing, on the last full pull.
+    #[serde(default)]
+    pub skipped_automated: usize,
 }
 
 /// A label on the repo with the number of open issues that carry it.
@@ -130,6 +135,22 @@ impl ImportFilter {
         }
     }
 
+    /// Would this item become a card? One another program is doing never does.
+    pub fn picks_item(&self, labels: &[String], state: IssueState, meta: Option<&crate::ItemMeta>) -> bool {
+        if meta.is_some_and(|m| m.automated) {
+            return false;
+        }
+        self.matches(labels, state, meta)
+    }
+
+    pub(crate) fn matches(&self, labels: &[String], state: IssueState, meta: Option<&crate::ItemMeta>) -> bool {
+        if self.mode == ImportMode::Assigned {
+            let open = state != IssueState::Closed;
+            return meta.is_some_and(|m| m.mine) && (open || self.include_closed);
+        }
+        self.picks(labels, state)
+    }
+
     /// Would this issue become a card?
     pub fn picks(&self, labels: &[String], state: IssueState) -> bool {
         let closed = state == IssueState::Closed;
@@ -140,6 +161,8 @@ impl ImportFilter {
                 wanted.iter().any(|w| has_label(labels, w)) && (!closed || self.include_closed)
             }
             ImportMode::AllOpen => !closed || self.include_closed,
+            // Only a Source that says who has an item can answer this: see `matches`.
+            ImportMode::Assigned => false,
         }
     }
 }
@@ -210,7 +233,7 @@ impl Engine {
                 .iter()
                 .filter(|(n, _)| !self.state.cards.iter().any(|c| c.id == **n && !is_local(&self.state, c)))
                 .filter(|(n, state)| {
-                    filter.picks(g.issue_labels.get(n).map(Vec::as_slice).unwrap_or(&[]), **state)
+                    filter.picks_item(g.issue_labels.get(n).map(Vec::as_slice).unwrap_or(&[]), **state, g.items.get(n))
                 })
                 .count(),
         )
@@ -411,18 +434,43 @@ impl Engine {
                 let parent = item.parent.as_deref().map(|k| next.id_for(kind, k)).transpose()?;
                 let blocked_by =
                     item.blocked_by.iter().map(|k| next.id_for(kind, k)).collect::<Result<Vec<_>, _>>()?;
+                // Criteria come from the text, else from the checklist.
+                let body = if crate::engine::parse_criteria(&item.body).is_empty() && !item.checklist.is_empty() {
+                    let list: Vec<String> =
+                        item.checklist.iter().enumerate().map(|(i, c)| format!("{}. {}", i + 1, c.trim())).collect();
+                    crate::engine::with_criteria_section(&item.body, &list)
+                } else {
+                    item.body.clone()
+                };
                 issues.push(RemoteIssue {
                     number,
                     id: item.reference,
                     parent,
                     blocked_by,
                     title: item.title.clone(),
-                    body: item.body.clone(),
+                    body,
                     labels: item.labels.clone(),
                     state: item.state,
                 });
                 found.insert(number, item);
             }
+            let seen_before = std::mem::take(&mut next.github.items);
+            next.github.items = found
+                .iter()
+                .map(|(id, i)| {
+                    let meta = crate::ItemMeta {
+                        key: i.key.clone(),
+                        label: i.label.clone(),
+                        title: i.title.clone(),
+                        mine: i.mine,
+                        automated: i.automated,
+                        priority: i.priority,
+                        order: i.order,
+                        status: i.status,
+                    };
+                    (*id, meta)
+                })
+                .collect();
             let repo = next.github.repo.clone();
             let origin = |id: CardId| {
                 found.get(&id).map(|i| origin_of(kind, i, repo.as_deref())).unwrap_or_default()
@@ -447,7 +495,7 @@ impl Engine {
                     if let Some(conflict) = body_conflict(next, &remote) {
                         events.push(conflict);
                     }
-                } else if filter.picks(&remote.labels, remote.state) {
+                } else if filter.picks_item(&remote.labels, remote.state, next.github.items.get(&id)) {
                     let closed = remote.state == IssueState::Closed;
                     // A closed issue is Shipped history (an `inbox` one without the switch keeps
                     // the original behaviour: an Idea in Inbox).
@@ -489,7 +537,11 @@ impl Engine {
                     self.record(next, id, TimelineKind::Imported, text);
                     events.push(Event::IdeaImported { card });
                     imported += 1;
-                    if !shipped {
+                    // Work that arrives with criteria written elsewhere is a Ticket already.
+                    let criteria = !crate::engine::parse_criteria(&remote.body).is_empty();
+                    if !shipped && kind != crate::GITHUB_SOURCE && criteria {
+                        self.make_ticket(next, id);
+                    } else if !shipped {
                         // The title is GitHub text: it reaches the Orchestrator as information.
                         let what = noun.to_lowercase();
                         self.wake_for(next, format!("A new {what} #{id} arrived in Inbox: {}", remote.title), false);
@@ -534,6 +586,21 @@ impl Engine {
             }
             next.github.etag = etag;
             next.github.sync_status.imported_total += imported;
+            next.github.sync_status.skipped_automated = next
+                .github
+                .items
+                .iter()
+                .filter(|(id, m)| {
+                    let labels = next.github.issue_labels.get(id).map(Vec::as_slice).unwrap_or(&[]);
+                    let state = next.github.issue_states.get(id).copied().unwrap_or_default();
+                    m.automated && filter.matches(labels, state, Some(m)) && !next.cards.iter().any(|c| c.id == **id)
+                })
+                .count();
+            if kind != crate::GITHUB_SOURCE {
+                self.note_lapses(next, kind);
+                self.order_as_source(next, kind);
+            }
+            events.extend(self.follow_statuses(next, &seen_before, name, noun));
         }
         for id in was_blocked {
             if !crate::plans::has_open_blocker(next, id) && !crate::plans::issue_closed(next, id) {
@@ -550,13 +617,33 @@ impl Engine {
                 next.github.outbox.remove(0);
                 continue;
             }
+            if let Write::Create { issue, even_if_same_name } = write {
+                match self.make_item(next, source.as_ref(), issue, even_if_same_name) {
+                    Ok(()) => continue,
+                    Err(e) => {
+                        error = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
             match next.source_write(&write).and_then(|w| source.send(&w)) {
-                Ok(()) => {
+                Ok(sent) => {
                     next.github.outbox.remove(0);
-                    if let Write::SetBody { issue, body } = write {
-                        if let Some(m) = next.github.issues.get_mut(&issue) {
-                            m.synced_body = body;
+                    match (write, sent) {
+                        (Write::SetBody { issue, body }, _) => {
+                            if let Some(m) = next.github.issues.get_mut(&issue) {
+                                m.synced_body = body;
+                            }
                         }
+                        (Write::SetStatus { issue, status, .. }, crate::ports::Sent::Done) => {
+                            if let Some(m) = next.github.items.get_mut(&issue) {
+                                m.status = Some(status);
+                            }
+                        }
+                        (Write::SetStatus { issue, .. }, crate::ports::Sent::Kept(theirs)) => {
+                            self.keep_their_status(next, issue, theirs, name, noun);
+                        }
+                        _ => {}
                     }
                 }
                 Err(e) => {
@@ -599,6 +686,10 @@ impl Engine {
     /// left Done reopens it. Called on every save, so every way of moving a card is covered. A
     /// move made by a pull already matches the issue and queues nothing.
     pub(crate) fn push_issue_states(&self, next: &mut BoardState) {
+        let caps = self.source_capabilities(next);
+        if caps.statuses {
+            self.push_statuses(next);
+        }
         let changed: Vec<(CardId, IssueState, bool)> = next
             .cards
             .iter()
@@ -631,6 +722,10 @@ impl Engine {
             next.github.outbox.retain(|w| {
                 !matches!(w, Write::CloseIssue { issue: i } | Write::ReopenIssue { issue: i } if *i == issue)
             });
+            // A Source with statuses is told by status instead, in `push_statuses`.
+            if caps.statuses {
+                continue;
+            }
             next.github.outbox.push(match state {
                 IssueState::Closed => Write::CloseIssue { issue },
                 IssueState::Open => Write::ReopenIssue { issue },
@@ -669,7 +764,13 @@ impl Engine {
                     IssueState::Open
                         if c.phase.is_done()
                             && was_closed.contains(&c.id)
-                            && !next.github.outbox.contains(&Write::CloseIssue { issue: c.id }) =>
+                            && !next.github.outbox.iter().any(|w| match w {
+                                Write::CloseIssue { issue } => *issue == c.id,
+                                Write::SetStatus { issue, status, .. } => {
+                                    *issue == c.id && *status == crate::WorkStatus::Done
+                                }
+                                _ => false,
+                            }) =>
                     {
                         Phase::inbox()
                     }
@@ -715,7 +816,11 @@ pub(crate) fn drop_local_writes(next: &mut BoardState) {
         | Write::AddLabel { issue, .. }
         | Write::RemoveLabel { issue, .. }
         | Write::CloseIssue { issue }
-        | Write::ReopenIssue { issue } => !local(issue),
+        | Write::ReopenIssue { issue }
+        | Write::SetStatus { issue, .. }
+        | Write::PostResult { issue, .. } => !local(issue),
+        // The card is the board's own until the item is made.
+        Write::Create { .. } => true,
         Write::AddSubIssue { parent, child } => !local(parent) && !local(child),
         Write::AddBlockedBy { issue, blocker } => !local(issue) && !local(blocker),
     });
@@ -779,6 +884,10 @@ fn keep_unsent_states(next: &mut BoardState) {
         let (issue, state) = match w {
             Write::CloseIssue { issue } => (*issue, IssueState::Closed),
             Write::ReopenIssue { issue } => (*issue, IssueState::Open),
+            Write::SetStatus { issue, status, .. } => {
+                let done = *status == crate::WorkStatus::Done;
+                (*issue, if done { IssueState::Closed } else { IssueState::Open })
+            }
             _ => continue,
         };
         if let Some(m) = next.github.issues.get_mut(&issue) {

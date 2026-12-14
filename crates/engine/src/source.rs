@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ports::{GitHub, IssueList, Source, SourceItem, SourceList, SourceWrite};
+use crate::ports::{Created, GitHub, IssueList, NewItem, Sent, Source, SourceItem, SourceList, SourceWrite};
 use crate::{BoardState, Card, CardId, Engine, EngineError, Write, GITHUB_SOURCE, TASKS_SOURCE};
 
 /// Cards read from a Source whose keys are not numbers get their board ids from here up.
@@ -26,6 +26,90 @@ pub enum SourceChoice {
     None,
 }
 
+/// An item's own status, for a Source that keeps one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkStatus {
+    Backlog,
+    Todo,
+    InProgress,
+    Review,
+    Done,
+}
+
+impl WorkStatus {
+    pub const ALL: [WorkStatus; 5] = [Self::Backlog, Self::Todo, Self::InProgress, Self::Review, Self::Done];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Backlog => "backlog",
+            Self::Todo => "todo",
+            Self::InProgress => "in_progress",
+            Self::Review => "review",
+            Self::Done => "done",
+        }
+    }
+
+    /// As a person reads it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Backlog => "Backlog",
+            Self::Todo => "To do",
+            Self::InProgress => "In progress",
+            Self::Review => "Review",
+            Self::Done => "Done",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+}
+
+/// What the board keeps about an item beyond what an issue has.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ItemMeta {
+    pub key: String,
+    pub label: String,
+    pub title: String,
+    pub mine: bool,
+    pub automated: bool,
+    pub priority: u8,
+    pub order: i64,
+    pub status: Option<WorkStatus>,
+}
+
+/// Why a card needs the person to say what happens to it now that its item changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Lapse {
+    /// The item is in Trash, or the connected person can no longer see it.
+    Gone,
+    /// The item no longer matches what the Project takes.
+    Unmatched,
+    /// A card captured offline found an open item of its name when it was sent.
+    SameName { key: String, label: String },
+}
+
+/// The answer to a [`Lapse`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LapseChoice {
+    /// The card stays, on the board only.
+    Keep,
+    /// Make a new item although one of the name exists.
+    MakeAnyway,
+    /// The card becomes the card of the item that already exists.
+    UseExisting,
+}
+
+/// A result posted on a finished card's item.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SentResult {
+    pub text: String,
+    pub link: Option<String>,
+}
+
 /// What a Source can do. The board works when any of these is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Capabilities {
@@ -40,6 +124,10 @@ pub struct Capabilities {
     pub text: bool,
     /// New items can be made from the board.
     pub create: bool,
+    /// Parents and blockers can be added to items that exist.
+    pub links: bool,
+    /// An item that is part of another can have parts of its own.
+    pub nested: bool,
 }
 
 /// A Source as the board and its screens name it.
@@ -105,7 +193,16 @@ impl Source for GitHubIssues {
             kind: GITHUB_SOURCE,
             name: "GitHub",
             noun: "Issue",
-            capabilities: Capabilities { parents: true, blockers: true, labels: true, text: true, create: true, ..Default::default() },
+            capabilities: Capabilities {
+                parents: true,
+                blockers: true,
+                labels: true,
+                text: true,
+                create: true,
+                links: true,
+                nested: true,
+                ..Default::default()
+            },
         }
     }
 
@@ -113,12 +210,15 @@ impl Source for GitHubIssues {
         Ok(Self::items(self.0.list_issues(cursor)?, None))
     }
 
-    fn create(&self, title: &str) -> Result<SourceItem, EngineError> {
-        Ok(item_of(self.0.create_issue(title)?, None))
+    /// An issue is made from its title; text, parent and labels follow as writes.
+    fn create(&self, new: &NewItem) -> Result<Created, EngineError> {
+        Ok(Created::Made(item_of(self.0.create_issue(&new.title)?, None)))
     }
 
-    fn send(&self, write: &SourceWrite) -> Result<(), EngineError> {
+    fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError> {
         match write {
+            // GitHub keeps no statuses and takes no results; neither is ever queued for it.
+            SourceWrite::SetStatus { .. } | SourceWrite::PostResult { .. } => Ok(()),
             SourceWrite::AddLabel { key, label } => self.0.add_label(Self::number(key)?, label),
             SourceWrite::RemoveLabel { key, label } => self.0.remove_label(Self::number(key)?, label),
             SourceWrite::SetText { key, text } => self.0.set_body(Self::number(key)?, text),
@@ -131,6 +231,31 @@ impl Source for GitHubIssues {
             SourceWrite::Close { key } => self.0.close_issue(Self::number(key)?),
             SourceWrite::Reopen { key } => self.0.reopen_issue(Self::number(key)?),
         }
+        .map(|()| Sent::Done)
+    }
+}
+
+/// An address a token may be sent to: https, or http on this computer only.
+pub fn check_address(address: &str) -> Result<String, EngineError> {
+    let address = address.trim().trim_end_matches('/');
+    let refuse = |why: &str| {
+        Err(EngineError::Invalid(format!("{why} Fix: copy the address from dpaperwork's Settings, MCP page.")))
+    };
+    let Some((scheme, rest)) = address.split_once("://") else { return refuse("That is not a web address.") };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if host_port.is_empty() || host_port.contains('@') || address.contains(['?', '#']) || address.contains(char::is_whitespace) {
+        return refuse("That address cannot be used.");
+    }
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host_port.split(':').next().unwrap_or_default(),
+    };
+    let local = host == "localhost" || host == "127.0.0.1" || host == "::1" || host.ends_with(".localhost");
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => Ok(address.to_string()),
+        "http" if local => Ok(address.to_string()),
+        "http" => refuse("The token would cross the network unprotected: only https is allowed, except on this computer."),
+        _ => refuse("Only https addresses are used."),
     }
 }
 
@@ -197,6 +322,17 @@ impl BoardState {
             },
             Write::CloseIssue { issue } => SourceWrite::Close { key: self.key_of(*issue) },
             Write::ReopenIssue { issue } => SourceWrite::Reopen { key: self.key_of(*issue) },
+            Write::SetStatus { issue, status, expected } => {
+                SourceWrite::SetStatus { key: self.key_of(*issue), status: *status, expected: *expected }
+            }
+            Write::PostResult { issue, text, link } => SourceWrite::PostResult {
+                key: self.key_of(*issue),
+                text: text.clone(),
+                link: link.clone(),
+                once: format!("card-{issue}"),
+            },
+            // Creating is not a write: see `sync.rs`.
+            Write::Create { .. } => return Err(EngineError::Invalid("an item is made, not written".into())),
         })
     }
 
@@ -210,13 +346,20 @@ impl BoardState {
     }
 }
 
+/// Whether an item with this status counts as done.
+pub(crate) fn state_of(status: WorkStatus) -> crate::IssueState {
+    if status == WorkStatus::Done { crate::IssueState::Closed } else { crate::IssueState::Open }
+}
+
 /// Can a Source with these capabilities take this write?
 pub(crate) fn takes(capabilities: Capabilities, write: &Write) -> bool {
     match write {
         Write::AddLabel { .. } | Write::RemoveLabel { .. } => capabilities.labels,
         Write::SetBody { .. } => capabilities.text,
-        Write::AddSubIssue { .. } => capabilities.parents,
-        Write::AddBlockedBy { .. } => capabilities.blockers,
+        Write::AddSubIssue { .. } | Write::AddBlockedBy { .. } => capabilities.links,
+        Write::SetStatus { .. } => capabilities.statuses,
+        Write::PostResult { .. } => capabilities.results,
+        Write::Create { .. } => capabilities.create,
         Write::CloseIssue { .. } | Write::ReopenIssue { .. } => true,
     }
 }
@@ -232,10 +375,16 @@ impl Engine {
                 .as_ref()
                 .map(|_| Arc::new(GitHubIssues(self.ports.github.clone())) as Arc<dyn Source>),
             SourceChoice::Dpaperwork { address, project_id, .. } => {
+                let mut opened = self.opened.lock().unwrap();
+                if let Some((_, source)) = opened.as_ref().filter(|(c, _)| *c == self.state.github.source) {
+                    return Ok(Some(source.clone()));
+                }
                 let token = self.ports.secrets.get(&token_name(address))?.ok_or_else(|| {
                     EngineError::Source("the dpaperwork token is not on this computer. Fix: connect dpaperwork again.".into())
                 })?;
-                Some(self.ports.sources.open(address, &token, project_id))
+                let source = self.ports.sources.open(address, &token, project_id);
+                *opened = Some((self.state.github.source.clone(), source.clone()));
+                Some(source)
             }
             SourceChoice::None => None,
         })

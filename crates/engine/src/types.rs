@@ -963,6 +963,12 @@ pub struct CardPage {
     pub questions_earlier: Vec<crate::Question>,
     /// For a Review card, the Tickets it carries.
     pub carries: Vec<Card>,
+    /// Why this card is waiting for the person to say what happens to it.
+    #[serde(default)]
+    pub lapse: Option<crate::Lapse>,
+    /// What was, or is waiting to be, posted on the card's item.
+    #[serde(default)]
+    pub result: Option<crate::SentResult>,
     /// The blocked action waiting for the founder, when the card needs an approval.
     pub pending_approval: Option<PendingApproval>,
     /// The gate badge: changed files on gated paths. Empty means no badge.
@@ -1153,6 +1159,12 @@ pub enum Write {
     CloseIssue { issue: CardId },
     /// Reopen an issue (its card left Done on the board).
     ReopenIssue { issue: CardId },
+    /// The status of an item, kept if a person changed it from `expected`.
+    SetStatus { issue: CardId, status: crate::WorkStatus, expected: Option<crate::WorkStatus> },
+    /// A finished card's result.
+    PostResult { issue: CardId, text: String, link: Option<String> },
+    /// Make the item of a card captured while the Source could not be reached.
+    Create { issue: CardId, even_if_same_name: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1195,6 +1207,28 @@ pub struct GithubSync {
     /// ETag of the code host's pull request list, when it is not also the Source.
     #[serde(default)]
     pub pulls_etag: Option<String>,
+    /// What the last pull said about every item, by board id.
+    #[serde(default)]
+    pub items: std::collections::BTreeMap<CardId, crate::ItemMeta>,
+    /// Cards whose item changed under them, waiting for the person to say what happens.
+    #[serde(default)]
+    pub lapsed: std::collections::BTreeMap<CardId, crate::Lapse>,
+    /// Cards whose item was made from the board: taken whatever the filter says.
+    #[serde(default)]
+    pub made_here: std::collections::BTreeSet<CardId>,
+    /// The status the board last decided for each card: a new one is written when it changes, so
+    /// a person's own change stands until the card moves.
+    #[serde(default)]
+    pub told: std::collections::BTreeMap<CardId, crate::WorkStatus>,
+    /// The person turned status writing off.
+    #[serde(default)]
+    pub status_writes_off: bool,
+    /// The person turned result posting off: results stay on the card.
+    #[serde(default)]
+    pub results_off: bool,
+    /// The result of each finished card, written once.
+    #[serde(default)]
+    pub results: std::collections::BTreeMap<CardId, crate::SentResult>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -1368,6 +1402,27 @@ pub enum Command {
     /// Choose where the Project's work comes from. Cards already on the board stay.
     SetSource {
         source: crate::SourceChoice,
+    },
+    /// Make one dpaperwork Project the Source. The token goes to the keychain.
+    ConnectTasks {
+        address: String,
+        token: crate::Secret,
+        project_id: String,
+        project_name: String,
+    },
+    /// Turn writing statuses and posting results back to the Source on or off.
+    SetSourceWrites {
+        status: bool,
+        results: bool,
+    },
+    /// Say what happens to a card whose item changed under it.
+    AnswerLapse {
+        card: CardId,
+        choice: crate::LapseChoice,
+    },
+    /// Capture a thought although an open item of its name exists at the Source.
+    CaptureAsNew {
+        title: String,
     },
     ConnectFolder { folder: String },
     /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
@@ -1600,6 +1655,12 @@ pub enum Event {
     /// false when Claude did not say when it resets and the board only tries again then.
     UsagePaused { until: u64, exact: bool },
     UsageResumed,
+    /// Nothing was captured: the Source has an open item of this name. Take it, or capture anew.
+    SameNameFound {
+        title: String,
+        key: String,
+        label: String,
+    },
     CardCaptured { card: Card },
     RepoConnected { repo: String },
     FolderConnected { folder: String, git: bool },

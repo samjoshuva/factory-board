@@ -272,9 +272,11 @@ impl Engine {
                 })
             })
             .collect();
-        for t in &held {
+        // A Source with statuses is told when the board is saved, so a person's change can win.
+        let by_status = source.as_ref().is_some_and(|s| s.info().capabilities.statuses);
+        for t in held.iter().filter(|_| !by_status) {
             let write = next.source_write(&Write::CloseIssue { issue: *t });
-            let closed = write.and_then(|w| source.as_ref().map_or(Ok(()), |s| s.send(&w)));
+            let closed = write.and_then(|w| source.as_ref().map_or(Ok(()), |s| s.send(&w).map(|_| ())));
             if closed.is_err() && !next.github.outbox.iter().any(|w| matches!(w, Write::CloseIssue { issue } if issue == t)) {
                 next.github.outbox.push(Write::CloseIssue { issue: *t });
             }

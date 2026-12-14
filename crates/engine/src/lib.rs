@@ -58,7 +58,10 @@ pub const GITHUB_SOURCE: &str = "github";
 /// `Card.origin.source` of a card read from dpaperwork.
 pub const TASKS_SOURCE: &str = "dpaperwork";
 mod source;
-pub use source::{Capabilities, SourceChoice, SourceInfo, KEYED_ID_BASE};
+pub use source::{
+    check_address, Capabilities, ItemMeta, Lapse, LapseChoice, SentResult, SourceChoice, SourceInfo, WorkStatus, KEYED_ID_BASE,
+};
+mod writeback;
 pub use usage::{says_usage_limit, HeldKind, HeldWork, ResumedJob, ResumedWork, UsagePause, UsageState, UsageView};
 pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
