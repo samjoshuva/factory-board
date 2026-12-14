@@ -2,7 +2,7 @@
 //! lock, by the caller), execute (without it), record (under it again).
 
 use factory_board_engine::done_check::PreparedDoneCheck;
-use factory_board_engine::{Engine, EngineError, Event, PreparedPlan, PreparedProving, PreparedRetro, PreparedRun, PreparedWork, ResumedJob};
+use factory_board_engine::{Engine, EngineError, Event, PreparedPlan, PreparedProving, PreparedRetro, PreparedRun, PreparedWork, ResumedJob, SpecWork};
 use tauri::{AppHandle, Manager};
 
 use crate::host::{publish, publish_all, AppEngine};
@@ -77,6 +77,24 @@ pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
     });
 }
 
+/// Start what the running Specs are ready for. Called wherever the board may have moved on;
+/// the engine marks each job running as it prepares it, so calling twice starts nothing twice.
+pub fn drive_specs(app: &AppHandle) {
+    let (work, repo) = {
+        let state = app.state::<AppEngine>();
+        let mut engine = state.lock();
+        let Some(repo) = engine.state().project.as_ref().map(|p| p.folder.clone()) else { return };
+        (engine.prepare_spec_work(&repo), repo)
+    };
+    for job in work {
+        match job {
+            SpecWork::Build(card, build) => spawn_build(app.clone(), build, card, repo.clone()),
+            SpecWork::Prove(card, proving) => spawn_proving(app.clone(), proving, card, repo.clone()),
+            SpecWork::Plan(plan) => spawn_then_wake(app.clone(), plan, PreparedPlan::execute, Engine::finish_plan),
+        }
+    }
+}
+
 /// Take up the work Claude's usage limit stopped, once the limit has reset. Run on the shell's
 /// clock: the engine says what is due, and each job then goes on as one a person started.
 pub fn resume_held_work(app: &AppHandle) {
@@ -138,7 +156,10 @@ pub fn follow_up_after_answer(app: AppHandle, card: u64) {
 
 /// Proving in the background; a failure that sends the card back resumes the build.
 pub fn spawn_proving(app: AppHandle, prepared: PreparedProving, card: u64, repo: String) {
-    std::thread::spawn(move || prove_and_rebuild(&app, card, &repo, Some(prepared)));
+    std::thread::spawn(move || {
+        prove_and_rebuild(&app, card, &repo, Some(prepared));
+        drive_specs(&app);
+    });
 }
 
 /// Prove, rebuild on failure, prove again, until the card passes or the engine stops it (the

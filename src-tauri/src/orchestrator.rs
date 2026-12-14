@@ -41,6 +41,8 @@ fn run_turn(app: AppHandle, turn: PreparedTurn) {
 /// Wake the Orchestrator when something it should hear about has happened (the founder answered
 /// or commented, a Worker asked) and no turn is running. Cheap to call; does nothing otherwise.
 pub fn wake_if_wanted(app: &AppHandle) {
+    // Whatever woke this may have freed a Spec's next child.
+    crate::jobs::drive_specs(app);
     let turn = {
         let state = app.state::<AppEngine>();
         let mut engine = state.lock();

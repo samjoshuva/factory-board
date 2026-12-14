@@ -111,6 +111,7 @@ fn item(t: &Value, present: &BTreeMap<String, Value>) -> SourceItem {
             .collect(),
         mine: t["mine"].as_bool().unwrap_or(false),
         automated: t["assignee"].as_str() == Some("automation"),
+        others: t["assignee"].as_str() == Some("person") && !t["mine"].as_bool().unwrap_or(false),
         priority: match t["priority"].as_str() {
             Some("urgent") => 3,
             Some("high") => 2,
