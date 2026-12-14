@@ -50,9 +50,9 @@ fn plan() -> Plan {
         summary: "PLAN SUMMARY add export".into(),
         proof_kinds: vec![ProofKind::Ui],
         criteria: vec![
-            CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()) },
-            CriterionPlan { number: 2, proof: ProofKind::Ui, recipe: Some("b".into()) },
-            CriterionPlan { number: 3, proof: ProofKind::None, recipe: None },
+            CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), page: None },
+            CriterionPlan { number: 2, proof: ProofKind::Ui, recipe: Some("b".into()), page: None },
+            CriterionPlan { number: 3, proof: ProofKind::None, recipe: None, page: None },
         ],
         split: Default::default(),
         pr_group: vec![],

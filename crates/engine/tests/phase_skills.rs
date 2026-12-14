@@ -41,7 +41,7 @@ fn prompts(fakes: &Fakes) -> Vec<String> {
 fn plan(engine: &mut Engine, fakes: &Fakes) {
     let draft = PlanDraft {
         summary: "Write the exporter".into(),
-        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None }],
+        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None, page: None }],
         ..Default::default()
     };
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));

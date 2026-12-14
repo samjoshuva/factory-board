@@ -707,6 +707,14 @@ Needs you without a retry.
   `BoardState.proving[card].runs[n]` (`CheckResult`, `log_tail`), full log in the ProofFolder at `checks/NN-name.log`.
   If all Checks pass, each Proof kind of the approved plan runs (below). Three-step form for the shell:
   `prepare_proving`, `PreparedProving::execute`, `finish_proving` (Tauri command `run_proving`).
+- Services (`services.rs`, `tests/services.rs`; `[[services]]`: `name`, `ready`, `start`, optional
+  `ready_timeout_secs`, default 120): what the project runs on, such as a database. Before a build's setup and before the
+  Checks, `Worktrees::ensure_service` runs `ready` and, when it fails, `start`, then waits for `ready`. `start` may return
+  or stay in the foreground. Both run in the Project's folder, outside the sandbox and with nothing of the Card in the
+  environment; services are shared by every Card and left running. One that will not come up fails the build before an
+  agent starts, or ends Proving as an environment failure with no retry. A Worker is told which services are up, so it
+  does not start its own where Proving will not look. With none declared, a test or capture refused a connection both
+  with and without the change is an environment failure that names `[[services]]`.
 - Committed work: before any Check, `Worktrees::branch_state` must show a clean tree and at least one commit beyond
   the base branch, because only commits are pushed. Otherwise the run fails (Checks `Skipped`) and is retried like
   any failure.
@@ -918,6 +926,15 @@ the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, wh
   and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
   rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
   `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.
+- UI proof opens the pages the plan names: `CriterionPlan.page` is a path (`/clients`) opened with the criterion's recipe
+  (the first when it names none) in place of the recipe's own page, stored as "<recipe> <page>". A criterion is proved only
+  by the screenshot of its own page; one that names neither a page nor a recipe is left unproved, with a timeline note. A
+  plan that names no page anywhere gets every recipe's own page. `page_path` refuses anything that could leave the host.
+- `{port}` (and `$FACTORY_PORT`) is a port of the card's own (`runs::card_port`), for `serve`, `url`, `ready_url` and any
+  project command. The shell refuses to use an app that answered at `ready_url` before `serve` was started: it is not the
+  card's.
+- A base checkout gets a copy of the card's `node_modules` folders (copy-on-write on macOS), never a link: through a link a
+  monorepo's own packages would resolve to the card's changed ones.
 - UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, optional `viewport` (default phone width 390x844),
   `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before image on a throwaway checkout
   of the base branch and an after image in the worktree. Two ways to take it, chosen by the recipe:

@@ -392,7 +392,7 @@ fn pinned_board() -> (Fakes, Engine) {
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     let draft = factory_board_engine::PlanDraft {
         summary: "Write the export module".into(),
-        criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None }],
+        criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None, page: None }],
         ..Default::default()
     };
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("plan", draft));

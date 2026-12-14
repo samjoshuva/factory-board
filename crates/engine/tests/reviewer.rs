@@ -44,7 +44,7 @@ fn plan() -> Plan {
     Plan {
         summary: "PLAN SUMMARY add export".into(),
         proof_kinds: vec![ProofKind::Ui],
-        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()) }],
+        criteria: vec![CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: Some("a".into()), page: None }],
         split: Default::default(),
         pr_group: vec![],
         state: PlanState::Approved,

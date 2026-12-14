@@ -992,6 +992,7 @@ dependencies = [
  "factory-board-engine",
  "factory-board-gate-hook",
  "keyring",
+ "libc",
  "serde",
  "serde_json",
  "tauri",

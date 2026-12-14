@@ -38,6 +38,7 @@ mod recovery;
 mod repos;
 pub mod retro;
 mod runs;
+mod services;
 pub mod sync;
 pub mod workflow;
 pub mod fakes;

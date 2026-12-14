@@ -18,6 +18,7 @@ export function configOutline(text: string): ConfigOutline {
     repo: { base_branch: "", merge_method: {} },
     agent: { model: null, api_key_switch: false, allowed_env: [] },
     worktree: { setup: [], teardown: [] },
+    services: [],
     checks: [],
     proof: { screenshot: [], performance: null, behaviour: null },
     gates: { migration_paths: [], migration_commands: [], auth_paths: [], outward_allow: [] },
@@ -35,6 +36,7 @@ export function configOutline(text: string): ConfigOutline {
     if (header) {
       section = header[1];
       if (section === "checks") values.checks.push({ name: "", command: "" });
+      if (section === "services") values.services.push({ name: "", ready: "", start: "" });
       if (section === "proof.screenshot") values.proof.screenshot.push({});
       continue;
     }

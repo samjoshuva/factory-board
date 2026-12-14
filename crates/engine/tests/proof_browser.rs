@@ -23,7 +23,7 @@ fn engine(fakes: &Fakes, extra: &str) -> Engine {
             factory_board_engine::Plan {
                 summary: "x".into(),
                 proof_kinds: vec![ProofKind::Ui],
-                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: None }],
+                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: None, page: None }],
                 split: Default::default(),
                 pr_group: vec![],
                 state: PlanState::Approved,
@@ -156,4 +156,87 @@ fn the_config_refuses_urls_that_are_not_localhost_and_bad_login_steps() {
     assert!(bad_json.contains("JSON"), "{bad_json}");
     let no_ready = config_error("[repo]\nbase_branch = \"main\"\n[[proof.screenshot]]\nname = \"a\"\nurl = \"http://localhost:1/\"\nserve = \"x\"\n");
     assert!(no_ready.contains("ready_url"), "{no_ready}");
+}
+
+/// A card with three criteria, shown by these pages.
+fn with_pages(fakes: &Fakes, recipe: &str, pages: &[Option<&str>]) -> Engine {
+    drop(engine(fakes, ""));
+    let shown: Vec<_> = (1..=pages.len() as u32).map(|n| (n, factory_board_engine::Verdict::Shows, "ok")).collect();
+    fakes.agent.scripted.lock().unwrap()[0] = ScriptedRun::judging(&shown, 0.0);
+    fakes.repo.put("factory.toml", &format!("[repo]\nbase_branch = \"main\"\n{recipe}"));
+    {
+        let mut state = fakes.store.saved.lock().unwrap();
+        let list: String = (1..=pages.len()).map(|n| format!("{n}. Thing {n}\n")).collect();
+        state.github.issues.entry(7).or_default().body = format!("Body\n\n## Acceptance criteria\n\n{list}");
+        state.plans.get_mut(&7).unwrap().criteria = pages
+            .iter()
+            .enumerate()
+            .map(|(i, p)| factory_board_engine::CriterionPlan { number: i as u32 + 1, proof: ProofKind::Ui, recipe: None, page: p.map(String::from) })
+            .collect();
+    }
+    Engine::new(fakes.ports(100)).unwrap()
+}
+
+const OWN_PORT: &str = r#"
+[[proof.screenshot]]
+name = "app"
+url = "http://localhost:{port}/"
+serve = "pnpm dev --port {port}"
+ready_url = "http://localhost:{port}/"
+"#;
+
+#[test]
+fn each_criterion_is_shown_by_the_page_it_names_from_one_start_of_the_app() {
+    let fakes = Fakes::new();
+    let mut e = with_pages(&fakes, OWN_PORT, &[Some("/skills"), Some("/clients?tab=lead"), Some("/skills")]);
+    let page = prove(&mut e);
+    let run = &page.proving.as_ref().unwrap().runs[0];
+    let names: Vec<&str> = run.proofs.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["app /skills", "app /clients?tab=lead"], "{:?}", run.explanation);
+    assert_eq!(
+        fakes.browser.shots()[..4],
+        [
+            "http://localhost:42007/skills light 390x844",
+            "http://localhost:42007/skills dark 390x844",
+            "http://localhost:42007/clients?tab=lead light 390x844",
+            "http://localhost:42007/clients?tab=lead dark 390x844",
+        ]
+    );
+    let serves: Vec<String> = fakes.worktrees.commands().into_iter().filter(|c| c.contains(" until ")).collect();
+    assert_eq!(serves.len(), 2, "once on the base, once with the change: {serves:?}");
+    assert!(serves[1].contains("pnpm dev --port 42007 until http://localhost:42007/"), "{}", serves[1]);
+    let evidence = |n: u32| e.state().criteria[&7][&n].evidence.clone().unwrap();
+    assert!(evidence(1).ends_with("ui/app-skills-after-light.png") && evidence(3) == evidence(1), "{}", evidence(1));
+    assert!(evidence(2).ends_with("ui/app-clients-tab-lead-after-light.png"), "{}", evidence(2));
+}
+
+#[test]
+fn a_criterion_that_names_no_page_is_not_proved_by_a_screenshot_of_another() {
+    let fakes = Fakes::new();
+    let mut e = with_pages(&fakes, OWN_PORT, &[Some("/skills"), None]);
+    prove(&mut e);
+    let proved = e.state().criteria.get(&7).cloned().unwrap_or_default();
+    assert!(proved.contains_key(&1) && !proved.contains_key(&2), "{proved:?}");
+    assert!(e.timeline(7).iter().any(|t| t.text.contains("names no page for criteria 2")));
+}
+
+#[test]
+fn a_page_cannot_lead_the_browser_off_this_machine() {
+    let fakes = Fakes::new();
+    let mut e = with_pages(&fakes, OWN_PORT, &[Some("//example.com/"), Some("https://example.com/"), Some("@example.com/")]);
+    prove(&mut e);
+    assert!(!fakes.browser.shots().is_empty());
+    assert!(fakes.browser.shots().iter().all(|s| s.starts_with("http://localhost:42007/ ")), "{:?}", fakes.browser.shots());
+}
+
+#[test]
+fn a_capture_command_is_given_the_page_the_criterion_names() {
+    let fakes = Fakes::new();
+    let recipe = "[[proof.screenshot]]\nname = \"today\"\nurl = \"http://localhost/today\"\ncapture = \"node shot.mjs\"\n";
+    let mut e = with_pages(&fakes, recipe, &[Some("/pipeline"), Some("/today")]);
+    let page = prove(&mut e);
+    let names: Vec<String> = page.proving.unwrap().runs[0].proofs.iter().map(|p| p.name.clone()).collect();
+    assert_eq!(names, ["today /pipeline", "today"], "the recipe's own page keeps its name");
+    let urls = fakes.worktrees.capture_urls();
+    assert_eq!((urls[0].as_str(), urls[2].as_str()), ("http://localhost/pipeline", "http://localhost/today"));
 }

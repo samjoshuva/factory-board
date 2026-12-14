@@ -398,9 +398,9 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <ListSetting id="instructions.files" label="Files" help="Paths inside the repo." value={v.instructions.files} placeholder="For example: CLAUDE.md" onCommit={list("instructions", "files")} />
       </Section>
 
-      <Section {...section("proof", "Proof recipes ([proof]) say how to capture screenshots, behaviour and performance. [sandbox] widens what commands may reach. Both are written as text.")}>
+      <Section {...section("proof", "How the board runs this project to prove work. [[services]] are started when they are down, proof recipes ([proof]) say how to capture screenshots, behaviour and performance, and [sandbox] widens what commands may reach. All are written as text.")}>
         <p className="font-mono text-xs tabular-nums text-muted-foreground">
-          {v.proof.screenshot.length} screenshot {v.proof.screenshot.length === 1 ? "recipe" : "recipes"} / behaviour {v.proof.behaviour ? "set" : "not set"} / performance {v.proof.performance ? "set" : "not set"}
+          {v.services.length} {v.services.length === 1 ? "service" : "services"} / {v.proof.screenshot.length} screenshot {v.proof.screenshot.length === 1 ? "recipe" : "recipes"} / behaviour {v.proof.behaviour ? "set" : "not set"} / performance {v.proof.performance ? "set" : "not set"}
         </p>
         <Button variant="outline" size="sm" className="w-fit" onClick={openText}>
           Edit as text

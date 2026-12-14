@@ -104,6 +104,10 @@ _Avoid_: Checkpoint, approval step
 A named command a project declares as part of done. It passes or fails, and its result is stored on the Review card.
 _Avoid_: Test, gate
 
+**Service**:
+Something a Project needs running on this machine before its commands can work, such as a database. The project file says how to tell it is up and how to start it. The board starts what is down before a build and before Proving, shares it between Cards and leaves it running. One that will not start is the machine's problem, never the work's.
+_Avoid_: Dependency, container
+
 **Proof kind**:
 The type of evidence a ticket needs: UI, performance, behaviour or data, or none.
 _Avoid_: Proof type

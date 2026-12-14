@@ -73,7 +73,7 @@ fn plan(engine: &mut Engine, fakes: &Fakes) {
         "plan",
         PlanDraft {
             summary: "Write it".into(),
-            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None }],
+            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
             ..Default::default()
         },
     ));

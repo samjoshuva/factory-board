@@ -375,3 +375,32 @@ fn the_outline_places_each_problem_in_its_section() {
     assert!(broken.values.is_none() && !broken.problems.is_empty());
     assert!(engine.edit_config_text("[repo\n", &change("limits", "retries", Some(ConfigValue::Int(1)))).is_err());
 }
+
+#[test]
+fn a_known_dev_script_is_drafted_as_a_screenshot_recipe_on_the_cards_own_port() {
+    let recipe = |script: &str, lock: &str| {
+        let pkg = format!(r#"{{"scripts":{{"dev":"{script}"}}}}"#);
+        let (_f, mut engine) = engine_with(&[("package.json", &pkg), (lock, "")]);
+        let draft = drafted(&mut engine);
+        engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number: 1 }).unwrap();
+        (engine.project_config(REPO).unwrap().proof.screenshot.first().and_then(|r| r.serve.clone()), draft)
+    };
+    assert_eq!(recipe("vite", "pnpm-lock.yaml").0.as_deref(), Some("pnpm run dev --port {port} --strictPort"));
+    assert_eq!(recipe("next dev --turbo", "package-lock.json").0.as_deref(), Some("npm run dev -- --port {port}"));
+    for unknown in ["turbo run dev", "vite --port 1420", "vite & node api.js"] {
+        let (serve, draft) = recipe(unknown, "bun.lock");
+        assert_eq!(serve, None, "{unknown}");
+        assert!(draft.text.contains("# [[proof.screenshot]]"), "an example is left to fill in");
+    }
+}
+
+#[test]
+fn a_service_needs_its_three_parts_and_a_name_of_its_own() {
+    let with = |services: &str| format!("{VALID}\n{services}");
+    let one = "[[services]]\nname = \"pg\"\nready = \"pg_isready\"\nstart = \"docker start pg\"\n";
+    let (_f, engine) = engine_with(&[("factory.toml", &with(one))]);
+    let service = engine.project_config(REPO).unwrap().services.remove(0);
+    assert_eq!((service.name.as_str(), service.ready_timeout_secs), ("pg", 120));
+    assert!(load_err(&with(&format!("{one}{one}"))).contains("two services are named"));
+    assert!(load_err(&with(&one.replace("docker start pg", ""))).contains("a `start` command"));
+}

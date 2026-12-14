@@ -27,9 +27,9 @@ command = "pnpm build"
 # Proof recipes
 [[proof.screenshot]]
 name = "morning-review"
-serve = "pnpm dev"
-url = "http://localhost:1420"
-ready_url = "http://localhost:1420"
+serve = "pnpm dev --port {port} --strictPort"
+url = "http://localhost:{port}/"
+ready_url = "http://localhost:{port}/"
 
 [gates]
 # This repo has no database; there is nothing to gate yet.

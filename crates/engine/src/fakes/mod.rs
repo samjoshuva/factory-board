@@ -383,6 +383,8 @@ struct FakeWorktreeState {
     capture_error: Option<String>,
     never_ready: bool,
     capture_environment_error: Option<String>,
+    service_down: Option<String>,
+    capture_urls: Vec<String>,
     base_capture_error: Option<String>,
     /// What `branch_state` reports; `None` means clean, one commit ahead.
     branch_state: Option<BranchState>,
@@ -562,7 +564,31 @@ impl FakeWorktrees {
     }
 }
 
+impl FakeWorktrees {
+    /// The whole environment each command was given, with its sandbox.
+    pub fn full_envs(&self) -> Vec<(String, CommandEnv)> {
+        self.inner.lock().unwrap().envs.clone()
+    }
+    /// The address each capture command was given.
+    pub fn capture_urls(&self) -> Vec<String> {
+        self.inner.lock().unwrap().capture_urls.clone()
+    }
+    /// Make the service with this name fail to start.
+    pub fn service_down(&self, name: &str) {
+        self.inner.lock().unwrap().service_down = Some(name.into());
+    }
+}
+
 impl Worktrees for FakeWorktrees {
+    fn ensure_service(&self, dir: &str, service: &crate::config::Service, env: &CommandEnv) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        s.commands.push(format!("{dir}: service {}", service.name));
+        s.envs.push((service.start.clone(), env.clone()));
+        if s.service_down.as_deref() == Some(service.name.as_str()) {
+            return Err(EngineError::Environment("docker is not running. Fix: start it.".into()));
+        }
+        Ok(())
+    }
     fn create(&self, _repo: &str, card: CardId, _base: &str) -> Result<WorktreeInfo, EngineError> {
         let path = format!("/fake/worktrees/card-{card}");
         self.inner.lock().unwrap().worktrees.push(path.clone());
@@ -722,6 +748,7 @@ impl Worktrees for FakeWorktrees {
         let mut s = self.inner.lock().unwrap();
         let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
         s.commands.push(format!("{worktree} capture{place}: {} {} {} {}", shot.scenario, shot.theme, shot.viewport, shot.role));
+        s.capture_urls.push(shot.url.clone());
         if let Some(why) = s.capture_environment_error.clone() {
             return Err(EngineError::Environment(why));
         }
