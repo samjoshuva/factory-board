@@ -51,6 +51,10 @@ pub struct Workflow {
     /// `in_progress`, `review`, `done`), or `off` to write none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_status: Option<String>,
+    /// A Spec under this Workflow has each child reviewed and delivered on its own, not one
+    /// review for the whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review_children: bool,
     #[serde(default)]
     pub agent: WorkflowAgent,
     /// A card carrying one of these labels takes this workflow.

@@ -46,6 +46,22 @@ pub struct Placement {
     pub pinned_instructions: Option<String>,
 }
 
+impl Placement {
+    /// A card in the Inbox that will take `workflow` when it leaves.
+    pub(crate) fn in_inbox(workflow: &str) -> Self {
+        Placement {
+            workflow: workflow.to_string(),
+            phase: Phase::inbox().to_string(),
+            step: None,
+            waiting: false,
+            pinned: None,
+            pinned_skills: Default::default(),
+            skills_read: false,
+            pinned_instructions: None,
+        }
+    }
+}
+
 /// What a card is doing in its phase, by step type. These are the roles the board's behaviour
 /// hangs on; which phase has which role is up to the Workflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

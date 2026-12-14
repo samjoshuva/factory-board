@@ -29,7 +29,10 @@ A parent issue whose child issues are Tickets. Shown as a progress rollup, not a
 _Avoid_: Epic, project
 
 **Spec run**:
-Building a Spec's Tickets as one piece of work, in the order their GitHub blocked-by links give, ending in one pull request.
+Building a Spec's Tickets as one piece of work, in the order their blockers give, each on the ones before it, ending in one review and one pull request. Each Ticket is a Card of its own.
+
+**Landed**:
+A Ticket of a Spec run that finished its working phases and was merged into the Spec's shared branch. It frees the Tickets it blocked; nothing has reached the base branch.
 _Avoid_: Batch, sprint
 
 **Workflow**:

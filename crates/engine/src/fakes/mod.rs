@@ -400,6 +400,8 @@ struct FakeWorktreeState {
     /// What `diff` reports; `None` means a small change to one file.
     diff: Option<String>,
     merge_conflict: Option<String>,
+    /// The base each worktree was made from, as (card name, base branch).
+    bases: Vec<(String, String)>,
     merged: Vec<(String, String)>,
     base_merges: Vec<String>,
     checkouts: Vec<String>,
@@ -539,6 +541,10 @@ impl FakeWorktrees {
     pub fn base_merges(&self) -> Vec<String> {
         self.inner.lock().unwrap().base_merges.clone()
     }
+    /// What each worktree was made from, as (card name, base branch).
+    pub fn bases(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().bases.clone()
+    }
     /// Branches merged into worktrees, as (worktree, branch).
     pub fn merged(&self) -> Vec<(String, String)> {
         self.inner.lock().unwrap().merged.clone()
@@ -598,9 +604,12 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(())
     }
-    fn create(&self, _repo: &str, _card: CardId, card: &str, _base: &str) -> Result<WorktreeInfo, EngineError> {
+    fn create(&self, _repo: &str, _card: CardId, card: &str, base: &str) -> Result<WorktreeInfo, EngineError> {
         let path = format!("/fake/worktrees/card-{card}");
-        self.inner.lock().unwrap().worktrees.push(path.clone());
+        let mut s = self.inner.lock().unwrap();
+        s.bases.push((card.into(), base.into()));
+        s.worktrees.push(path.clone());
+        drop(s);
         Ok(WorktreeInfo { path, branch: format!("factory/card-{card}") })
     }
     fn run_command(&self, worktree: &str, command: &str, _env: &CommandEnv) -> Result<(), EngineError> {
@@ -1812,6 +1821,8 @@ pub struct FakeItem {
     pub gone: bool,
     pub mine: bool,
     pub automated: bool,
+    /// Assigned to a person other than the one connected.
+    pub others: bool,
     pub priority: u8,
     pub order: i64,
     pub status: Option<crate::WorkStatus>,
@@ -1931,6 +1942,7 @@ impl FakeSource {
             blocked_by: i.blocked_by.clone(),
             mine: i.mine,
             automated: i.automated,
+            others: i.others,
             priority: i.priority,
             order: i.order,
             status: i.status,

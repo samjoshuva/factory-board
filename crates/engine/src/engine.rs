@@ -517,6 +517,12 @@ impl Engine {
         self.drop_stale_questions(&mut next);
         next.settle_origins();
         self.place_cards(&mut next);
+        if !next.spec_runs.is_empty() {
+            self.follow_specs(&mut next);
+            self.place_cards(&mut next);
+            // A landed child frees the siblings it blocked.
+            Self::refresh_derived(&mut next);
+        }
         next.drop_stale_holds();
         self.stamp_since(&mut next);
         self.push_issue_states(&mut next);
@@ -697,8 +703,9 @@ impl Engine {
         self.state
             .cards
             .iter()
-            .filter(|c| c.kind == CardKind::Spec)
+            .filter(|c| c.kind == CardKind::Spec || self.state.spec_runs.contains_key(&c.id))
             .map(|spec| {
+                let run = self.state.spec_runs.get(&spec.id);
                 let children: Vec<&Card> = self
                     .state
                     .cards
@@ -718,6 +725,9 @@ impl Engine {
                     shipped,
                     total: children.len(),
                     children: children.into_iter().cloned().collect(),
+                    running: run.is_some(),
+                    landed: run.map(|r| r.landed.clone()).unwrap_or_default(),
+                    held: self.spec_holds(spec.id),
                 }
             })
             .collect()
@@ -786,6 +796,9 @@ impl Engine {
             }
             Command::RunBuilder { repo } => {
                 return self.run_builder(&repo, emit);
+            }
+            Command::RunSpecs { repo } => {
+                return self.run_specs(&repo, emit);
             }
             Command::RunProving { card, repo } => {
                 return self.proving_blocking(card, &repo, emit);
@@ -1082,7 +1095,8 @@ impl Engine {
             | Command::ShipApprovedProposals { .. }
             | Command::Sync
             | Command::WakeOrchestrator { .. }
-            | Command::RunBuilder { .. } => unreachable!("handled in dispatch_with"),
+            | Command::RunBuilder { .. }
+            | Command::RunSpecs { .. } => unreachable!("handled in dispatch_with"),
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
@@ -1248,6 +1262,9 @@ impl Engine {
                 Ok(vec![])
             }
             Command::AnswerLapse { card, choice } => self.answer_lapse(next, card, choice),
+            Command::StartSpec { card, repo } => self.start_spec(next, card, &repo),
+            Command::SendSpecBack { card, children, note } => self.send_spec_back(next, card, &children, &note),
+            Command::LeaveOut { card, out } => self.leave_out(next, card, out),
             Command::ConnectFolder { folder } => {
                 let folder = folder.trim().trim_end_matches('/').to_string();
                 if folder.is_empty() {
@@ -1416,19 +1433,16 @@ impl Engine {
     /// blocker is blocked until the blocker closes.
     pub(crate) fn refresh_derived(next: &mut BoardState) {
         let parents: Vec<CardId> = next.github.issues.values().filter_map(|m| m.parent).collect();
-        let github = &next.github;
-        let blocker_open = |b: &CardId| {
-            let state = github.issue_states.get(b).or_else(|| github.issues.get(b).map(|m| &m.state));
-            state != Some(&IssueState::Closed)
-        };
+        let blocked: Vec<CardId> = next.cards.iter().filter(|c| crate::plans::has_open_blocker(next, c.id)).map(|c| c.id).collect();
         for card in next.cards.iter_mut() {
-            if parents.contains(&card.id) {
+            // A finished Spec's parent is a card of its own while it is checked and approved.
+            if parents.contains(&card.id) && !next.spec_runs.get(&card.id).is_some_and(|r| r.ending) {
                 card.kind = CardKind::Spec;
             }
             if card.kind == CardKind::Spec {
                 continue;
             }
-            let open = github.issues.get(&card.id).is_some_and(|m| m.blocked_by.iter().any(blocker_open));
+            let open = blocked.contains(&card.id);
             match (open, card.status) {
                 (true, Status::Idle) => card.status = Status::Blocked,
                 (false, Status::Blocked) => card.status = Status::Idle,
@@ -1439,6 +1453,16 @@ impl Engine {
 
     /// An Idea becomes a Ticket and, from the Inbox, goes on along its Workflow.
     pub(crate) fn make_ticket(&mut self, next: &mut BoardState, card: CardId) {
+        // A card just arrived has no Workflow yet: its own labels pick it, not the default.
+        if !next.placements.contains_key(&card) {
+            let labels = next.github.issues.get(&card).map(|m| m.labels.clone()).unwrap_or_default();
+            let folder = self.project_folder.clone().unwrap_or_default();
+            if let Ok(file) = self.project_workflows(&folder) {
+                if let Ok((name, _)) = file.for_labels(&labels) {
+                    next.placements.insert(card, crate::placement::Placement::in_inbox(name));
+                }
+            }
+        }
         let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { return };
         c.kind = CardKind::Ticket;
         let waiting_in_inbox = c.phase.is_inbox();

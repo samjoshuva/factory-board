@@ -130,6 +130,15 @@ pub struct SpecProgress {
     /// The Spec's Tickets, in board order.
     #[serde(default)]
     pub children: Vec<Card>,
+    /// It was started and has not been delivered.
+    #[serde(default)]
+    pub running: bool,
+    /// The children merged into the Spec's branch.
+    #[serde(default)]
+    pub landed: Vec<CardId>,
+    /// Why each child that is not moving is not.
+    #[serde(default)]
+    pub held: std::collections::BTreeMap<CardId, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +167,9 @@ pub struct BoardState {
     #[serde(default)]
     pub version: u32,
     pub cards: Vec<Card>,
+    /// The Specs that were started, by the parent's id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub spec_runs: std::collections::BTreeMap<CardId, crate::SpecRun>,
     /// When each card entered its current phase and status, so waiting is not read as card age.
     /// Absent for a card unchanged since before this was kept.
     #[serde(default)]
@@ -854,6 +866,8 @@ pub enum TimelineKind {
     MergeRefused,
     /// The founder sent a pull request back with changes to make.
     ChangesRequested,
+    /// Merged into its Spec's branch.
+    Landed,
     /// The founder changed this card's cost or turn cap.
     CapsChanged,
     /// A worktree could not be torn down after a merge.
@@ -1371,6 +1385,14 @@ pub struct FailRoute {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    /// Start a parent and its children as one piece of work (`repo` is the local checkout).
+    StartSpec { card: CardId, repo: String },
+    /// Do everything the running Specs can do now.
+    RunSpecs { repo: String },
+    /// Send a finished Spec back: the note is for these children, and only they run again.
+    SendSpecBack { card: CardId, children: Vec<CardId>, note: String },
+    /// Whether a child is built in its running Spec (`out`: it is not).
+    LeaveOut { card: CardId, out: bool },
     /// Turn the Orchestrator on or off for the project (`repo` is the local checkout).
     SetOrchestrator { repo: String, enabled: bool },
     /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
@@ -1641,6 +1663,8 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    SpecStarted { spec: CardId, children: Vec<CardId> },
+    SpecSentBack { spec: CardId, children: Vec<CardId> },
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
@@ -1783,6 +1807,8 @@ impl Command {
     pub(crate) fn project_folder(&self) -> Option<&str> {
         match self {
             Command::ConnectFolder { folder: repo }
+            | Command::StartSpec { repo, .. }
+            | Command::RunSpecs { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveWorkflow { repo, .. }
             | Command::ApproveCommands { repo, .. }

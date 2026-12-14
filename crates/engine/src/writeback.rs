@@ -38,6 +38,10 @@ fn clean(text: &str) -> String {
 
 /// The status a card's item should have where the card now stands, if the board writes one.
 fn wanted(state: &BoardState, card: &Card) -> Option<WorkStatus> {
+    // A parent is being worked on from the first of its children.
+    if let Some(run) = state.spec_runs.get(&card.id).filter(|r| !r.ending) {
+        return run.members.iter().any(|m| state.runs.contains_key(m)).then_some(WorkStatus::InProgress);
+    }
     let stage = state.stage_of(card);
     if let Some(flow) = state.flow_of(card) {
         let at = flow.index_of(card.phase.as_str());
@@ -440,6 +444,13 @@ impl Engine {
                     CriterionState::Pending | CriterionState::Unproved => "APPROVED WITHOUT PROOF".into(),
                 };
                 out.push(format!("- {how}: {text}"));
+            }
+        }
+        if let Some(parts) = next.carries.get(&card).filter(|c| !c.is_empty()) {
+            out.push("\nParts:".into());
+            for part in parts {
+                let title = next.cards.iter().find(|c| c.id == *part).map(|c| c.title.as_str()).unwrap_or_default();
+                out.push(format!("- {} {title}", next.ref_of(*part)));
             }
         }
         out.push("\nApproved on the board by the person running it.".into());

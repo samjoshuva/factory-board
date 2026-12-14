@@ -58,6 +58,7 @@ pub const GITHUB_SOURCE: &str = "github";
 /// `Card.origin.source` of a card read from dpaperwork.
 pub const TASKS_SOURCE: &str = "dpaperwork";
 mod source;
+mod spec_run;
 pub use source::{
     check_address, Capabilities, ItemMeta, Lapse, LapseChoice, SentResult, SourceChoice, SourceInfo, WorkStatus, KEYED_ID_BASE,
 };
@@ -100,3 +101,5 @@ pub use types::{
     ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };
+
+pub use spec_run::{SpecRun, SpecWork};

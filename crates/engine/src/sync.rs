@@ -464,6 +464,7 @@ impl Engine {
                         title: i.title.clone(),
                         mine: i.mine,
                         automated: i.automated,
+                        others: i.others,
                         priority: i.priority,
                         order: i.order,
                         status: i.status,
@@ -479,8 +480,16 @@ impl Engine {
             next.github.issue_labels =
                 issues.iter().filter(|i| !i.labels.is_empty()).map(|i| (i.number, i.labels.clone())).collect();
             let remotes = issues.clone();
+            // A parent that is taken brings its children, whether or not they match by themselves.
+            let taken: std::collections::BTreeSet<CardId> = issues
+                .iter()
+                .filter(|r| filter.picks_item(&r.labels, r.state, next.github.items.get(&r.number)))
+                .map(|r| r.number)
+                .chain(next.cards.iter().filter(|c| !c.phase.is_done()).map(|c| c.id))
+                .collect();
             for remote in issues {
                 let id = remote.number;
+                let comes = remote.state != IssueState::Closed && remote.parent.is_some_and(|p| taken.contains(&p));
                 // In Inbox mode the label is removed from GitHub, so the board forgets it too.
                 let labels: Vec<String> = remote
                     .labels
@@ -495,7 +504,7 @@ impl Engine {
                     if let Some(conflict) = body_conflict(next, &remote) {
                         events.push(conflict);
                     }
-                } else if filter.picks_item(&remote.labels, remote.state, next.github.items.get(&id)) {
+                } else if comes || filter.picks_item(&remote.labels, remote.state, next.github.items.get(&id)) {
                     let closed = remote.state == IssueState::Closed;
                     // A closed issue is Shipped history (an `inbox` one without the switch keeps
                     // the original behaviour: an Idea in Inbox).
@@ -957,6 +966,15 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.orchestrator.sent_back, old, new);
     rekey(&mut next.merge_approvals, old, new);
     rekey(&mut next.carries, old, new);
+    rekey(&mut next.spec_runs, old, new);
+    for run in next.spec_runs.values_mut() {
+        run.landed.iter_mut().for_each(swap);
+        for set in [&mut run.members, &mut run.left_out] {
+            if set.remove(&old) {
+                set.insert(new);
+            }
+        }
+    }
     rekey(&mut next.github.issues, old, new);
     next.carries.values_mut().for_each(|v| v.iter_mut().for_each(swap));
     next.waiting_order.iter_mut().for_each(swap);

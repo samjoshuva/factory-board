@@ -1,0 +1,339 @@
+//! A parent and its children run as one piece of work, for both Sources.
+
+use factory_board_engine::fakes::Fakes;
+use factory_board_engine::ports::SourceWrite;
+use factory_board_engine::{CardKind, Command, Engine, Event, Secret, Status, TimelineKind, WorkStatus};
+
+const REPO: &str = "me/app";
+const DIR: &str = "/repo";
+const BODY: &str = "Do it.\n\n## Acceptance criteria\n\n1. It works\n";
+
+/// Children are ready to build as they stand: no plan phase, one check, one approval.
+const WORKFLOW: &str = r#"
+version = 1
+default = "software"
+
+[workflows.software]
+
+[[workflows.software.phases]]
+name = "Building"
+step = "agent"
+
+[[workflows.software.phases]]
+name = "Proving"
+step = "checks"
+project_checks = true
+on_fail = { back_to = "Building", retries = 1 }
+
+[[workflows.software.phases]]
+name = "Review"
+step = "approval"
+
+[[workflows.software.phases]]
+name = "Merge"
+step = "deliver"
+pull_request = true
+
+[workflows.note]
+labels = ["note"]
+
+[[workflows.note.phases]]
+name = "Writing"
+step = "agent"
+
+[[workflows.note.phases]]
+name = "Sign off"
+step = "approval"
+"#;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum From {
+    Issues,
+    Tasks,
+}
+
+struct Board {
+    fakes: Fakes,
+    engine: Engine,
+    parent: u64,
+    children: Vec<u64>,
+}
+
+fn fakes() -> Fakes {
+    let fakes = Fakes::new();
+    fakes.repo.put("workflow.toml", WORKFLOW);
+    fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n");
+    fakes.agent.reviewer_finds_nothing();
+    fakes
+}
+
+/// A parent with `count` children; `blocks` are (child, blocker) by position.
+fn board(from: From, count: usize, blocks: &[(usize, usize)], labels: &[(usize, &str)]) -> Board {
+    let fakes = fakes();
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    let labels_of = |i: usize| labels.iter().filter(|(c, _)| *c == i).map(|(_, l)| *l).collect::<Vec<_>>();
+    let (parent, children) = match from {
+        From::Issues => {
+            engine.dispatch(Command::ConnectRepo { repo: REPO.into() }).unwrap();
+            let parent = fakes.github.file_issue("Export", "The whole export.\n\n## Acceptance criteria\n\n1. All of it\n", &["inbox"]);
+            let children: Vec<u64> = (0..count)
+                .map(|i| {
+                    let mut l = labels_of(i);
+                    l.push("inbox");
+                    let n = fakes.github.file_issue(&format!("Part {}", i + 1), BODY, &l);
+                    fakes.github.link_sub_issue(parent, n);
+                    n
+                })
+                .collect();
+            for (child, blocker) in blocks {
+                fakes.github.block(children[*child], children[*blocker]);
+            }
+            engine.dispatch(Command::Sync).unwrap();
+            (parent, children)
+        }
+        From::Tasks => {
+            engine
+                .dispatch(Command::ConnectTasks {
+                    address: "https://work.example/mcp".into(),
+                    token: Secret("t".into()),
+                    project_id: "p1".into(),
+                    project_name: "Acme".into(),
+                })
+                .unwrap();
+            let parent = fakes.tasks.file("Export", "The whole export.\n\n## Acceptance criteria\n\n1. All of it\n", &["factory"]);
+            let children: Vec<String> = (0..count).map(|i| fakes.tasks.file(&format!("Part {}", i + 1), BODY, &labels_of(i))).collect();
+            for c in &children {
+                fakes.tasks.edit(c, |i| i.parent = Some(parent.clone()));
+            }
+            for (child, blocker) in blocks {
+                {
+                let blocker = children[*blocker].clone();
+                fakes.tasks.edit(&children[*child], |i| i.blocked_by.push(blocker));
+            }
+            }
+            engine.dispatch(Command::Sync).unwrap();
+            let id = |key: &str| engine.state().cards.iter().find(|c| c.origin.key == key).expect("a card").id;
+            (id(&parent), children.iter().map(|c| id(c)).collect())
+        }
+    };
+    Board { fakes, engine, parent, children }
+}
+
+impl Board {
+    fn start(&mut self) {
+        self.engine.dispatch(Command::StartSpec { card: self.parent, repo: DIR.into() }).unwrap();
+    }
+    fn run(&mut self) -> Vec<Event> {
+        self.engine.dispatch(Command::RunSpecs { repo: DIR.into() }).unwrap()
+    }
+    fn card(&self, id: u64) -> &factory_board_engine::Card {
+        self.engine.state().cards.iter().find(|c| c.id == id).expect("card")
+    }
+    fn landed(&self) -> Vec<u64> {
+        self.engine.state().spec_runs.get(&self.parent).map(|r| r.landed.clone()).unwrap_or_default()
+    }
+    fn held(&self) -> std::collections::BTreeMap<u64, String> {
+        self.engine.specs().into_iter().find(|s| s.id == self.parent).unwrap().held
+    }
+}
+
+const BOTH: [From; 2] = [From::Issues, From::Tasks];
+
+#[test]
+fn one_start_runs_the_children_in_blocker_order_each_on_the_ones_before() {
+    for from in BOTH {
+        let mut b = board(from, 3, &[(0, 1)], &[]);
+        b.start();
+        b.run();
+
+        let landed = b.landed();
+        let at = |c: u64| landed.iter().position(|x| *x == c).unwrap_or_else(|| panic!("{from:?}: {c} did not land"));
+        assert!(at(b.children[1]) < at(b.children[0]), "{from:?}: {landed:?}");
+        assert_eq!(landed.len(), 3, "{from:?}");
+        let spec_branch = b.engine.state().runs[&b.parent].branch.clone().unwrap();
+        let bases = b.fakes.worktrees.bases();
+        assert_eq!(bases[0].1, "main", "{from:?}: the Spec's branch is off the base");
+        assert!(bases[1..].iter().all(|(_, base)| *base == spec_branch), "{from:?}: {bases:?}");
+        assert!(b.fakes.worktrees.base_merges().is_empty() && b.fakes.github.pull_requests().is_empty(), "nothing reached the base");
+    }
+}
+
+#[test]
+fn the_whole_gets_one_review_carrying_every_child_and_merging_finishes_them() {
+    for from in BOTH {
+        let mut b = board(from, 2, &[], &[]);
+        b.start();
+        b.run();
+
+        let parent = b.card(b.parent).clone();
+        assert_eq!((parent.kind, parent.phase.to_string().as_str()), (CardKind::Ticket, "Review"), "{from:?}");
+        let alone = b.engine.dispatch(Command::OpenPullRequest { card: b.children[0], repo: DIR.into() });
+        assert!(alone.is_err(), "{from:?}: a child cannot ship alone");
+        assert!(b.engine.dispatch(Command::RequestChanges { card: b.parent, note: "x".into() }).unwrap_err().to_string().contains("which"), "{from:?}");
+
+        if from == From::Tasks {
+            let github = Command::ConnectRepo { repo: REPO.into() };
+            b.engine.dispatch(github).unwrap();
+        }
+        b.engine.dispatch(Command::OpenPullRequest { card: b.parent, repo: DIR.into() }).unwrap();
+        let review = b.engine.state().cards.iter().find(|c| c.kind == CardKind::Review).expect("a review card").id;
+        b.engine.dispatch(Command::MergePullRequest { card: review, repo: DIR.into() }).unwrap();
+
+        for id in b.children.iter().chain([&b.parent]) {
+            assert!(b.card(*id).phase.is_done(), "{from:?}: {id} is {}", b.card(*id).phase);
+        }
+        assert!(b.engine.state().spec_runs.is_empty(), "{from:?}");
+    }
+}
+
+#[test]
+fn a_failed_child_stops_only_what_depends_on_it_and_the_end_waits() {
+    for from in BOTH {
+        let mut b = board(from, 3, &[(1, 0)], &[]);
+        b.fakes.worktrees.script_check("cargo test", false, "boom");
+        b.fakes.worktrees.set_changed_files(&["src/a.rs"]);
+        b.start();
+        b.run();
+
+        assert!(b.landed().is_empty(), "{from:?}");
+        let held = b.held();
+        assert!(held[&b.children[1]].starts_with("Waits for"), "{from:?}: {held:?}");
+        assert_ne!(b.card(b.parent).phase.to_string(), "Review", "{from:?}");
+        assert_eq!(b.engine.waits_on(b.children[0]), [b.children[1]], "{from:?}: shown before leaving it out");
+    }
+}
+
+#[test]
+fn a_child_left_out_is_not_built_and_keeps_the_parent_open() {
+    for from in BOTH {
+        let mut b = board(from, 2, &[], &[]);
+        b.start();
+        b.engine.dispatch(Command::LeaveOut { card: b.children[1], out: true }).unwrap();
+        b.run();
+
+        assert_eq!(b.landed(), [b.children[0]], "{from:?}");
+        assert!(b.held()[&b.children[1]].contains("you left it out"), "{from:?}");
+        assert_eq!(b.card(b.parent).phase.to_string(), "Review", "{from:?}: the end is reached without it");
+
+        if from == From::Tasks {
+            b.engine.dispatch(Command::ConnectRepo { repo: REPO.into() }).unwrap();
+        }
+        b.engine.dispatch(Command::OpenPullRequest { card: b.parent, repo: DIR.into() }).unwrap();
+        let review = b.engine.state().cards.iter().find(|c| c.kind == CardKind::Review).unwrap().id;
+        b.engine.dispatch(Command::MergePullRequest { card: review, repo: DIR.into() }).unwrap();
+
+        assert!(b.card(b.children[0]).phase.is_done(), "{from:?}");
+        assert_eq!(b.card(b.parent).kind, CardKind::Spec, "{from:?}");
+        assert!(!b.card(b.parent).phase.is_done(), "{from:?}: the parent stays open");
+        let why = b.engine.timeline(b.parent).iter().any(|e| e.kind == TimelineKind::Decision && e.text.contains("stays open"));
+        assert!(why, "{from:?}: it says why");
+    }
+}
+
+#[test]
+fn sending_it_back_runs_only_the_children_named() {
+    for from in BOTH {
+        let mut b = board(from, 2, &[], &[]);
+        b.start();
+        b.run();
+        let before = b.engine.timeline(b.children[0]).len();
+
+        b.engine.dispatch(Command::SendSpecBack { card: b.parent, children: vec![b.children[1]], note: "Say more".into() }).unwrap();
+
+        assert_eq!(b.landed(), [b.children[0]], "{from:?}");
+        assert_eq!(b.card(b.parent).kind, CardKind::Spec, "{from:?}");
+        b.run();
+        assert_eq!(b.landed(), [b.children[0], b.children[1]], "{from:?}");
+        assert_eq!(b.engine.timeline(b.children[0]).len(), before, "{from:?}: the other did not run again");
+        assert_eq!(b.card(b.parent).phase.to_string(), "Review", "{from:?}");
+    }
+}
+
+#[test]
+fn a_conflict_when_landing_goes_back_to_that_child() {
+    let mut b = board(From::Issues, 2, &[], &[]);
+    b.fakes.worktrees.conflict_on(&format!("factory/card-{}", b.children[1]));
+    b.start();
+    b.run();
+
+    assert_eq!(b.landed(), [b.children[0]]);
+    assert!(b.engine.timeline(b.children[1]).iter().any(|e| e.text.contains("conflict")));
+}
+
+#[test]
+fn a_childs_own_label_picks_its_workflow_and_one_without_checks_lands() {
+    for from in BOTH {
+        let mut b = board(from, 2, &[], &[(1, "note")]);
+        b.start();
+        b.run();
+
+        assert_eq!(b.landed().len(), 2, "{from:?}: {:?}", b.held());
+        assert!(b.engine.state().proving.get(&b.children[1]).is_none(), "{from:?}: no checks for a note");
+    }
+}
+
+#[test]
+fn a_circle_of_blockers_is_refused_naming_the_children() {
+    for from in BOTH {
+        let mut b = board(from, 2, &[(0, 1), (1, 0)], &[]);
+
+        let refused = b.engine.dispatch(Command::StartSpec { card: b.parent, repo: DIR.into() }).unwrap_err().to_string();
+
+        assert!(refused.contains("circle"), "{refused}");
+        assert!(refused.contains(&b.card(b.children[0]).origin.label), "{from:?}: {refused}");
+    }
+}
+
+#[test]
+fn a_run_half_way_survives_a_restart() {
+    let mut b = board(From::Issues, 2, &[(1, 0)], &[]);
+    b.start();
+    let Board { fakes, engine, parent, children } = b;
+    drop(engine);
+
+    let engine = Engine::new(fakes.ports(100)).unwrap();
+    let mut b = Board { fakes, engine, parent, children };
+    b.run();
+
+    assert_eq!(b.landed(), b.children);
+}
+
+#[test]
+fn a_child_added_at_the_source_joins() {
+    let mut b = board(From::Issues, 1, &[], &[]);
+    b.start();
+    let late = b.fakes.github.file_issue("Late", BODY, &["inbox"]);
+    b.fakes.github.link_sub_issue(b.parent, late);
+    b.engine.dispatch(Command::Sync).unwrap();
+    b.run();
+
+    assert_eq!(b.landed(), [b.children[0], late]);
+}
+
+#[test]
+fn tasks_show_review_when_landed_done_when_approved_and_the_parent_lists_them() {
+    let mut b = board(From::Tasks, 2, &[], &[]);
+    b.start();
+    b.run();
+    b.engine.dispatch(Command::Sync).unwrap();
+
+    let status = |b: &Board, id: u64| {
+        let key = b.card(id).origin.key.clone();
+        b.fakes.tasks.sent().into_iter().rev().find_map(|w| match w {
+            SourceWrite::SetStatus { key: k, status, .. } if k == key => Some(status),
+            _ => None,
+        })
+    };
+    assert_eq!(status(&b, b.children[0]), Some(WorkStatus::Review));
+    b.engine.dispatch(Command::ConnectRepo { repo: REPO.into() }).unwrap();
+    b.engine.dispatch(Command::OpenPullRequest { card: b.parent, repo: DIR.into() }).unwrap();
+    let review = b.engine.state().cards.iter().find(|c| c.kind == CardKind::Review).unwrap().id;
+    b.engine.dispatch(Command::MergePullRequest { card: review, repo: DIR.into() }).unwrap();
+    b.engine.dispatch(Command::Sync).unwrap();
+
+    assert_eq!(status(&b, b.children[1]), Some(WorkStatus::Done));
+    assert_eq!(status(&b, b.parent), Some(WorkStatus::Done));
+    let result = b.engine.card_page(b.parent).unwrap().result.unwrap().text;
+    assert!(result.contains("Parts:") && result.contains("Part 1") && result.contains("Part 2"), "{result}");
+    assert_eq!(b.card(b.parent).status, Status::Idle);
+    }

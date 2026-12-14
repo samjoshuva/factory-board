@@ -74,6 +74,9 @@ pub struct ItemMeta {
     pub title: String,
     pub mine: bool,
     pub automated: bool,
+    /// Assigned to a person other than the one connected.
+    #[serde(default)]
+    pub others: bool,
     pub priority: u8,
     pub order: i64,
     pub status: Option<WorkStatus>,

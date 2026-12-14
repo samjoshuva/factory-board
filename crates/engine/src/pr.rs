@@ -469,6 +469,10 @@ impl Engine {
 
     /// The Tickets that ship in the PR opened for `card`: its plan's group, or the card alone.
     pub(crate) fn group_of(state: &BoardState, card: CardId) -> Vec<CardId> {
+        // A Spec's children come first and its parent last, the order they are written and closed in.
+        if let Some(run) = state.spec_runs.get(&card).filter(|r| r.ending) {
+            return run.landed.iter().copied().chain([card]).collect();
+        }
         let mut group: Vec<CardId> = vec![card];
         if let Some(plan) = state.plans.get(&card).filter(|p| p.state == PlanState::Approved) {
             for t in &plan.pr_group {
@@ -478,6 +482,18 @@ impl Engine {
             }
         }
         group
+    }
+
+    /// Nothing of a running Spec reaches the base branch before the whole does.
+    pub(crate) fn ships_on_its_own(state: &BoardState, card: CardId) -> Result<(), EngineError> {
+        let alone = state.cards.iter().find(|c| c.id == card).and_then(|c| state.flow_of(c)).is_some_and(|f| f.review_children);
+        match state.spec_of(card) {
+            Some((spec, _)) if !alone => Err(EngineError::Invalid(format!(
+                "this ships with its Spec, {}. Fix: review and deliver from there.",
+                state.ref_of(spec)
+            ))),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn require_in_review(state: &BoardState, tickets: &[CardId]) -> Result<(), EngineError> {
@@ -561,6 +577,7 @@ impl Engine {
                 pr.number
             )));
         }
+        Self::ships_on_its_own(next, card)?;
         let tickets = Self::group_of(next, card);
         Self::require_in_review(next, &tickets)?;
         for t in &tickets {
@@ -757,6 +774,9 @@ impl Engine {
         card: CardId,
         note: &str,
     ) -> Result<Vec<Event>, EngineError> {
+        if next.spec_runs.get(&card).is_some_and(|r| r.ending) && !next.pull_requests.values().any(|p| p.lead == card) {
+            return Err(EngineError::Invalid("this is a whole Spec. Fix: choose which of its children the note is for.".into()));
+        }
         let Some(pr) = pull_request_of(next, card).cloned() else { return self.send_back(next, card, note) };
         if next.cards.iter().any(|c| c.id == pr.number && c.phase.is_done()) {
             return Err(EngineError::Invalid(format!("pull request #{} is already merged", pr.number)));

@@ -845,6 +845,8 @@ pub struct SourceItem {
     pub mine: bool,
     /// Another program is already doing it.
     pub automated: bool,
+    /// Assigned to a person other than the one connected.
+    pub others: bool,
     /// Higher goes first; 0 for a Source without priorities.
     pub priority: u8,
     /// Position among its siblings, lowest first.

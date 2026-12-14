@@ -230,13 +230,7 @@ pub(crate) fn issue_closed(state: &BoardState, card: CardId) -> bool {
 }
 
 pub(crate) fn has_open_blocker(state: &BoardState, card: CardId) -> bool {
-    let github = &state.github;
-    github.issues.get(&card).is_some_and(|m| {
-        m.blocked_by.iter().any(|b| {
-            let s = github.issue_states.get(b).or_else(|| github.issues.get(b).map(|m| &m.state));
-            s != Some(&IssueState::Closed)
-        })
-    })
+    state.github.issues.get(&card).is_some_and(|m| m.blocked_by.iter().any(|b| !state.blocker_met(card, *b)))
 }
 
 /// Cards waiting to start, in the founder's order: those in `waiting_order` first, then the rest

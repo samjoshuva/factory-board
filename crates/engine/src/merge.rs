@@ -76,6 +76,7 @@ impl Engine {
                 "this card is not waiting to be merged here. Fix: build it, send it to review, and merge with no GitHub repo connected (with one, merge its pull request).".into(),
             ));
         }
+        Self::ships_on_its_own(next, card)?;
         let tickets = Self::group_of(next, card);
         Self::require_in_review(next, &tickets)?;
         if let Some(reason) = self.not_checked_any(next, &tickets) {
@@ -85,7 +86,9 @@ impl Engine {
         if !unapproved.is_empty() {
             return Err(EngineError::Invalid(gated_delivery_refusal(&unapproved)));
         }
-        let branches = tickets
+        // A Spec's branch already holds its children.
+        let carriers: Vec<CardId> = if next.spec_runs.contains_key(&card) { vec![card] } else { tickets.clone() };
+        let branches = carriers
             .iter()
             .map(|t| {
                 let branch = next.runs.get(t).and_then(|r| r.branch.clone()).ok_or_else(|| {
@@ -264,6 +267,7 @@ impl Engine {
             .tickets
             .iter()
             .copied()
+            .filter(|t| !next.stays_open(*t))
             .filter(|t| {
                 next.cards.iter().any(|c| {
                     c.id == *t

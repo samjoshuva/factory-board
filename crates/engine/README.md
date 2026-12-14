@@ -123,6 +123,19 @@ is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.spe
 its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
 Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
 
+### Spec runs (`spec_run.rs`, `docs/adr/0015`)
+
+`StartSpec` refuses a circle of blockers, makes the Spec's branch off the base and takes the children in (a child's own
+label picks its Workflow, else the parent's). `card_config` gives a child the Spec's branch as its base, so it starts
+from and is compared with what has landed. Every save runs `follow_specs`: new children join, removed ones leave, a
+child that finished its working phases is merged in (**landed**, which meets sibling blockers), and a conflict puts it
+back to work. With every child landed or left out, the parent becomes a card of its own, goes through the checks and one
+approval, and carries the children (`group_of`), so merging finishes them and then it. A failed check there returns the
+last child landed; `SendSpecBack` returns the ones named. A parent with a child never built stays open, saying which.
+`prepare_spec_work` gives the shell what is ready (`RunSpecs` runs it in tests); with the Orchestrator on, it directs the
+children itself. `review_children = true` in a Workflow keeps each child's own review and delivery. Without Git the
+children share the Spec's folder, one at a time. Tests: `tests/spec_run.rs`.
+
 ## Workflow file
 
 `workflow.rs` reads and checks `workflow.toml`: named workflows, picked by label, whose phases use step
