@@ -57,6 +57,15 @@
 <li><strong>Resume</strong> carries on from where it stopped.</li>
 <li><strong>Restart the build</strong> throws away that copy and starts again. Commits already made are kept on the branch.</li>
 </ul>
+<h2 id="build-a-whole-piece-of-work">Build a whole piece of work</h2>
+<p>A card with smaller tickets under it can be started once. Open it and press <strong>Start the Spec</strong>.</p>
+<ul>
+<li>The tickets run in the order their <strong>blocked by</strong> links give. Each one starts with the work of those finished before it.</li>
+<li>A finished ticket shows <strong>Landed</strong>. Its work is on the parent&#x27;s own branch, and nothing has reached your main branch.</li>
+<li>If one fails or waits for you, only the tickets that depend on it wait. The rest carry on.</li>
+<li><strong>Leave out</strong> drops a ticket from this round. The parent then stays open after delivery.</li>
+</ul>
+<p>When every ticket has landed, the whole is checked once and comes to you as one review.</p>
 <h2 id="permission">Permission</h2>
 <p>Factory checks each command before the agent runs it. Some things stop and wait for you, such as changing a database that is not the card&#x27;s own, publishing a release, or reaching a site you have not allowed.</p>
 <table><thead><tr><th>Press</th><th>What it allows</th></tr></thead><tbody><tr><td><strong>Approve once</strong></td><td>This one action, for the next run</td></tr><tr><td><strong>For this card</strong></td><td>The same kind of action, for this card only</td></tr><tr><td><strong>Deny with a note</strong></td><td>Nothing. The agent reads your note and finds another way</td></tr></tbody></table>
@@ -74,7 +83,7 @@
 <a class="next" href="/docs/prove"><span>Next</span>Prove</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#start-and-stop">Start and stop</a><a href="#permission">Permission</a><a href="#questions">Questions</a><a href="#limits">Limits</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#start-and-stop">Start and stop</a><a href="#build-a-whole-piece-of-work">Build a whole piece of work</a><a href="#permission">Permission</a><a href="#questions">Questions</a><a href="#limits">Limits</a></nav>
 </div>
 <footer>
 <div class="wrap">
