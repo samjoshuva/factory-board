@@ -1082,6 +1082,27 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 - Work that was asked for and cannot start (`prepare_worker` fails) puts the Card in Needs you with the reason.
 - After a failed turn it tries again by itself after 5, 20 and 60 minutes, then waits for the founder.
 
+## Usage limit
+
+`usage.rs`; tests in `tests/usage_limit.rs`. Every agent run spends from one Claude account, so whichever meets the account's
+usage limit first pauses the whole board. It is not a failure: no retry, restart or failed turn is counted and nobody is asked.
+
+- The runner reports `RunOutcome::UsageLimit { resets_at }`. The Claude Code adapter reads the `rate_limit_event` line of the
+  stream (`status: "rejected"` and not on extra usage, with `resetsAt`), or else the closing words (`says_usage_limit`). Spend
+  caps, login problems and an overloaded server are other failures and stay so.
+- `BoardState.usage.pause` holds `until` and `exact`. With no reset time (`exact: false`) the board tries again after 15, 30,
+  then every 60 minutes. It is saved and goes by the clock, so it holds over a restart or a sleeping computer.
+- `BoardState.usage.held` is the work to go on with, by card (`HeldKind`): a build keeps its worktree and session and gets its
+  task again; a plan, a done check, a Retro or a whole Proving run is run again. Proving records no run and spends no retry. A
+  build, plan or Proving run asked for during the pause is refused with the reason and held the same way. Proving that uses no
+  agent still runs.
+- Moving a held card, putting it in Later or starting it by hand drops what was held: that person's decision wins.
+- The Orchestrator is `paused`, its batch goes back to its wakes, and it looks again after the reset. It leaves held cards alone.
+- `resume_held_work` (the shell's 30 second clock) prepares what is held, oldest first, up to `[limits] concurrency`.
+  `EndUsagePause` ends the pause early, for someone who added usage or changed account.
+- A setup draft fails with the reason and keeps the words; it is not run again by itself, because a person is waiting on it.
+- `Engine::new` also takes up cards and a turn that an older version recorded as failed at the limit.
+
 ## Activity
 
 `activity.rs`; tests in `tests/activity.rs` (scripted runs, fixed clock). `engine.activity()` (Tauri `activity`):
@@ -1104,7 +1125,8 @@ card found Running (a build, a planning run or a Proving run) as cut off by a cr
 record Failed with the reason, and the timeline gets a `Recovered` entry "The app closed while this ran; resume or retry."
 (`ResumeRun` works from the stored session; planning and Proving are simply run again). A run stopped at a gate
 (`NeedsApproval`) with its pending approval stored is waiting for the founder, not lost, and is left alone; only one with
-no pending approval is recovered. Recovery is saved at once, so it happens once.
+no pending approval is recovered. Recovery is saved at once, so it happens once. An Orchestrator turn cut off that way counts as
+a failed turn, so it tries again by itself after 5, 20 and 60 minutes.
 
 ### Needs-you notices
 

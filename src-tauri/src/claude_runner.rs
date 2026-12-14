@@ -20,9 +20,9 @@ use crate::agent_sandbox::{DockerSandbox, Prepared};
 use crate::gate_hook;
 
 use factory_board_engine::ports::{
-    AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult,
+    AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult, UsageLimit,
 };
-use factory_board_engine::{CardId, EngineError, ReplySlot, ToolReply};
+use factory_board_engine::{says_usage_limit, CardId, EngineError, ReplySlot, ToolReply};
 use serde_json::Value;
 
 /// Variables the child always gets so `claude` can find its own login and tools.
@@ -231,6 +231,8 @@ pub enum Parsed {
     Messages(Vec<AgentMessage>),
     /// The final `result` line.
     Result { outcome: RunOutcome, session_id: Option<String>, cost_usd: f64, turns: u32, said: Option<String> },
+    /// Where the account stands with its usage limit. Claude says so as the run goes.
+    RateLimit { refused: bool, resets_at: Option<u64> },
     Ignored,
 }
 
@@ -319,6 +321,12 @@ pub fn parse_line(line: &str) -> Parsed {
             }
             if out.is_empty() { Parsed::Ignored } else { Parsed::Messages(out) }
         }
+        Some("rate_limit_event") => {
+            let info = &v["rate_limit_info"];
+            // Past the plan's limit a run still goes on where the account pays for extra usage.
+            let refused = info["status"].as_str() == Some("rejected") && info["isUsingOverage"].as_bool() != Some(true);
+            Parsed::RateLimit { refused, resets_at: info["resetsAt"].as_u64() }
+        }
         Some("user") => {
             // A tool result the gate hook blocked carries the hook's marker line. A blocked call
             // is an error result: the same text in a successful one is only something it read.
@@ -369,6 +377,17 @@ pub fn parse_line(line: &str) -> Parsed {
             }
         }
         _ => Parsed::Ignored,
+    }
+}
+
+/// A run that failed because the account's usage limit is reached. `refused` is the last thing
+/// Claude said about the limit in this run; its closing words say the same when it said nothing.
+fn at_usage_limit(outcome: RunOutcome, refused: Option<Option<u64>>) -> RunOutcome {
+    match outcome {
+        RunOutcome::Failed { reason } if refused.is_some() || says_usage_limit(&reason) => {
+            RunOutcome::UsageLimit(UsageLimit { resets_at: refused.flatten() })
+        }
+        other => other,
     }
 }
 
@@ -603,6 +622,7 @@ impl AgentRunner for ClaudeRunner {
         let mut closing = None;
         let mut final_result: Option<(RunOutcome, f64, u32)> = None;
         let mut stopped_by_sink = false;
+        let mut refused: Option<Option<u64>> = None;
         let stdout = child.stdout.take().expect("piped stdout");
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -652,6 +672,7 @@ impl AgentRunner for ClaudeRunner {
                     }
                     final_result = Some((outcome, cost_usd, turns));
                 }
+                Parsed::RateLimit { refused: yes, resets_at } => refused = yes.then_some(resets_at),
                 Parsed::Ignored => {}
             }
         }
@@ -684,6 +705,7 @@ impl AgentRunner for ClaudeRunner {
                 0,
             ),
         };
+        let outcome = at_usage_limit(outcome, refused);
         let outcome = match &sandboxed {
             None => outcome,
             Some((sandbox, prep)) => {
@@ -728,6 +750,30 @@ mod tests {
             sandbox: false,
             setup: vec![],
         }
+    }
+
+    #[test]
+    fn the_usage_limit_is_told_from_other_failures_with_its_reset_time() {
+        // The three lines that matter of a real run at the limit.
+        let event = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797253800,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false}}"#;
+        assert_eq!(parse_line(event), Parsed::RateLimit { refused: true, resets_at: Some(1797253800) });
+        let end = r#"{"type":"result","subtype":"success","is_error":true,"num_turns":1,"total_cost_usd":0,"session_id":"s","result":"You've hit your 5-hour limit \u00b7 resets 6:40pm (Asia/Calcutta)"}"#;
+        let Parsed::Result { outcome, .. } = parse_line(end) else { panic!("not a result") };
+        let limit = |resets_at| RunOutcome::UsageLimit(UsageLimit { resets_at });
+        assert_eq!(at_usage_limit(outcome.clone(), Some(Some(1797253800))), limit(Some(1797253800)));
+        // Without the event the words are enough, and the board tries again later.
+        assert_eq!(at_usage_limit(outcome, None), limit(None));
+
+        // Near the limit, or paying for extra usage: the run goes on, and its failure is its own.
+        for going_on in [r#""status":"allowed_warning""#, r#""status":"rejected","isUsingOverage":true"#] {
+            let line = format!(r#"{{"type":"rate_limit_event","rate_limit_info":{{{going_on},"resetsAt":5}}}}"#);
+            assert_eq!(parse_line(&line), Parsed::RateLimit { refused: false, resets_at: Some(5) });
+        }
+        for reason in ["the command ended with error_during_execution", "API Error: 529 Overloaded", "Invalid API key", "Request rejected (429)"] {
+            let failed = RunOutcome::Failed { reason: reason.into() };
+            assert_eq!(at_usage_limit(failed.clone(), None), failed);
+        }
+        assert_eq!(at_usage_limit(RunOutcome::Completed, Some(Some(5))), RunOutcome::Completed);
     }
 
     #[test]

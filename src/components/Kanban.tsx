@@ -41,8 +41,11 @@ const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string;
   terminal: { label: "Terminal", icon: CheckCheck, column: "border-status-success-border bg-status-success-muted", head: "text-status-success-fg" },
 };
 
-/** `waitingAt` is the 1-based place in the start order of a card waiting for its turn. */
-function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: number; compact: boolean; waitingAt?: number }) {
+/**
+ * `waitingAt` is the 1-based place in the start order of a card waiting for its turn. `held` is a card
+ * Claude's usage limit stopped: it carries on by itself.
+ */
+function KanbanCard({ card, since, compact, waitingAt, held }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -77,7 +80,7 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
           <>
             <CardNumber id={card.id} />
             <span className="min-w-0 flex-1 truncate">{card.title}</span>
-            {waitingAt ? <Hourglass className="!size-3.5 shrink-0 text-muted-foreground" aria-label={`Waiting, number ${waitingAt} to start`} /> : null}
+            {held ? <Hourglass className="!size-3.5 shrink-0 text-status-info-fg" aria-label="Paused, carries on by itself" /> : waitingAt ? <Hourglass className="!size-3.5 shrink-0 text-muted-foreground" aria-label={`Waiting, number ${waitingAt} to start`} /> : null}
             <Icon className={cn("!size-3.5 shrink-0", s.text)} aria-label={s.label} />
           </>
         ) : (
@@ -92,7 +95,12 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
             <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
               {attention || card.status === "failed" ? <Icon className="!size-3" aria-hidden /> : null}
               {attention || card.status === "failed" ? s.label : <StatusDot status={card.status} />}
-              {waitingAt ? (
+              {held ? (
+                <span className="ml-auto flex items-center gap-1 font-mono text-status-info-fg" title="Claude's usage limit stopped this. It carries on by itself.">
+                  <Hourglass className="!size-3" aria-hidden />
+                  Paused
+                </span>
+              ) : waitingAt ? (
                 <span className="ml-auto flex items-center gap-1 font-mono text-muted-foreground">
                   <Hourglass className="!size-3" aria-hidden />
                   Waiting, {waitingAt === 1 ? "next" : `number ${waitingAt}`}
@@ -340,7 +348,7 @@ export function Kanban() {
                     ) : (
                       <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
                         {col.cards.map((c) => (
-                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} />
+                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} />
                         ))}
                       </ul>
                     )}

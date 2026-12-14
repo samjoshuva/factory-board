@@ -95,12 +95,19 @@ impl Engine {
             .collect();
         let turn_lost = next.orchestrator.working;
         let setup_lost = Self::recover_setup(&mut next);
-        if lost.is_empty() && !turn_lost && !setup_lost {
+        let limited = self.recover_limited(&mut next);
+        if lost.is_empty() && !turn_lost && !setup_lost && !limited {
             return Ok(());
         }
         if turn_lost {
             next.orchestrator.return_batch();
             next.orchestrator.working = false;
+            // Counted like a failed turn, so it tries again by itself but not for ever.
+            next.orchestrator.failures += 1;
+            next.orchestrator.last_turn_at = Some(self.ports.clock.now_unix());
+            if next.orchestrator.wakes.is_empty() {
+                self.wake_for(&mut next, "The app closed during your last turn. Look at the board and carry on.".into(), false);
+            }
             next.orchestrator.failure = Some("The app closed while the Orchestrator was working. Fix: wake it again.".into());
         }
         for card in lost {

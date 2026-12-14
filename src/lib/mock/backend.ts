@@ -7,6 +7,7 @@ import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-arti
 import type {
   Activity,
   Question,
+  UsageView,
   Card,
   CardPage,
   CriterionState,
@@ -124,6 +125,17 @@ export function createMock() {
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
   /** Null when the Project has no factory.toml: a first visit (`?demo=empty`). */
   let projectFile: string | null = empty ? null : demoConfig;
+
+  // `?demo=usagelimit`: Claude's usage limit stopped the agents for another two hours.
+  let usage: UsageView = { pause: null, held: [] };
+  if (new URLSearchParams(location.search).get("demo") === "usagelimit") {
+    const stopped = [...recs.values()].filter((r) => (r.card.phase === "Building" && !readyOrder.includes(r.card.id)) || r.card.phase === "Proving").slice(0, 2);
+    for (const r of stopped) {
+      r.card.status = "idle";
+      r.timeline.push({ delivered: false, at: nowSec() - 900, kind: { type: "usage_limit" }, text: "Paused: Claude's usage limit was reached. It carries on by itself when the limit resets." });
+    }
+    usage = { pause: { since: nowSec() - 900, until: nowSec() + 7200, exact: true }, held: stopped.map((r) => r.card.id) };
+  }
 
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
@@ -1815,6 +1827,7 @@ export function createMock() {
             })),
             need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
             conflicts,
+            usage,
           } satisfies Kanban),
           120,
         );
@@ -1839,6 +1852,7 @@ export function createMock() {
         }),
         need_you: all.filter((c) => c.status === "needs_you").length,
         conflicts,
+        usage,
       };
       return delay(clone(k), 120);
     },
@@ -1951,6 +1965,10 @@ export function createMock() {
       return delay({ github, has_config: folder.includes("billing"), config_error: null });
     },
     sync: async () => delay(undefined),
+    endUsagePause: async () => {
+      usage = { pause: null, held: [] };
+      return delay(undefined);
+    },
   };
   // `?demo=error` makes every read fail, to see the error states.
   const broken = new URLSearchParams(location.search).get("demo") === "error";
@@ -2139,7 +2157,7 @@ export function createMock() {
       .map((r) => {
         const last = [...r.timeline].reverse()[0]?.text ?? "See its timeline.";
         return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
-      }));
+      }), () => usage.pause !== null);
 
   // The browser the demo "downloads": two seconds, then installed.
   let browserInfo = { installed: false, version: null as string | null, path: null as string | null, installing: false, error: null as string | null };

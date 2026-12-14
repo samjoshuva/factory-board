@@ -48,8 +48,10 @@ mod diagram;
 pub mod done_check;
 mod templates;
 mod types;
+mod usage;
 
 pub use engine::{Engine, Ports};
+pub use usage::{says_usage_limit, HeldKind, HeldWork, ResumedJob, ResumedWork, UsagePause, UsageState, UsageView};
 pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};

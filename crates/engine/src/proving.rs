@@ -131,6 +131,8 @@ pub struct ProvingReport {
     judge_note: Option<String>,
     /// The diff the reviewer was given could not be stored next to the run.
     review_notes: Vec<String>,
+    /// The usage limit stopped one of its agents, so the run says nothing about the work.
+    limited: Option<crate::ports::UsageLimit>,
 }
 
 const LOG_TAIL_CHARS: usize = 4000;
@@ -275,6 +277,7 @@ impl PreparedProving {
         }
         let mut scorer_notes = proof_notes;
         let mut spend = vec![];
+        let mut limited = None;
         let mut judge_note = None;
         let earlier_failed = why.is_some();
         let mut judge_could_not_run = false;
@@ -285,6 +288,7 @@ impl PreparedProving {
                 judge_note = Some("Criteria judge skipped: no criterion has evidence from this run.".to_string());
             } else {
                 let mut judged = job.run(&proved);
+                limited = limited.or(judged.limited);
                 scorer_notes.extend(judged.notes);
                 spend.push((crate::LedgerKind::Judge, judged.cost_usd, judged.turns));
                 if let Some(failure) = judged.failure {
@@ -307,6 +311,7 @@ impl PreparedProving {
                 run.checklist = crate::checklist::skipped(&job.items, "Not scored: an earlier step failed.");
             } else {
                 let mut scored = job.run();
+                limited = limited.or(scored.limited);
                 scorer_notes.extend(self.kept.on_checklist(&mut scored.results));
                 scorer_notes.extend(scored.notes);
                 spend.push((crate::LedgerKind::Checklist, scored.cost_usd, scored.turns));
@@ -341,6 +346,7 @@ impl PreparedProving {
                 let links = run.checks.iter().map(|c| &c.log).chain(run.proofs.iter().flat_map(|p| &p.files));
                 let evidence: Vec<&str> = links.filter_map(|l| l.strip_prefix(&own)).collect();
                 let done = job.run(before, suite, &evidence);
+                limited = limited.or(done.limited);
                 scorer_notes.extend(done.guard_notes);
                 review_notes.extend(done.store_note);
                 if let Some((cost, turns)) = done.spent {
@@ -361,7 +367,7 @@ impl PreparedProving {
             run.failure = Some(if no_service || could_not_start.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes, spend, judge_note, review_notes }
+        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes, spend, judge_note, review_notes, limited }
     }
 
     /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
@@ -615,6 +621,10 @@ impl Engine {
         // Without a reviewer an override passes its run at once, so a later run judges afresh.
         let kept = if reviewer.is_some() { Kept::of(&self.state, card) } else { Kept::default() };
         let commands = self.approved_phase_commands(card, repo)?;
+        // Checks and Proof spend nothing at Claude, so only a phase that uses an agent waits.
+        if judge.is_some() || checklist.is_some() || reviewer.is_some() {
+            self.hold_if_paused(card, repo, crate::HeldKind::Proving)?;
+        }
         let plan = self.state.plans.get(&card).filter(|p| p.state == crate::PlanState::Approved);
         let kinds = plan.map(|p| p.proof_kinds.clone()).unwrap_or_default();
         let criteria = plan.map(|p| p.criteria.clone()).unwrap_or_default();
@@ -788,6 +798,34 @@ impl Engine {
         }
     }
 
+    /// The usage limit stopped one of the run's agents. Nothing was found wrong, so there is no
+    /// result to record and no retry to spend: the whole run goes again after the reset.
+    fn proving_interrupted(
+        &mut self,
+        prepared: &PreparedProving,
+        report: ProvingReport,
+        limit: crate::ports::UsageLimit,
+    ) -> Result<Vec<Event>, EngineError> {
+        let card = prepared.card;
+        let mut next = self.state.clone();
+        for (kind, cost, turns) in &report.spend {
+            self.ledger_push(&mut next, card, *kind, *cost, *turns);
+            next.runs.entry(card).or_default().side_cost_usd += cost.max(0.0);
+        }
+        for note in report.scorer_notes.iter().chain(&report.review_notes) {
+            self.record(&mut next, card, TimelineKind::ProofRecorded, note.clone());
+        }
+        let paused = self.pause_for_usage(&mut next, limit);
+        self.hold_work(&mut next, card, &prepared.repo, crate::HeldKind::Proving);
+        let text = format!(
+            "Claude's usage limit stopped Proving run {} before its reviewing agents finished. No retry was spent. It runs again by itself when the limit resets.",
+            report.run.number
+        );
+        self.record(&mut next, card, TimelineKind::UsageLimit, text);
+        self.commit(next)?;
+        Ok(paused.into_iter().collect())
+    }
+
     /// Record a Proving run. A pass leaves the card in Proving for the founder; a failure sends
     /// it back to Building until the retry limit is used up, then stops it as Needs you.
     pub fn finish_proving(
@@ -796,6 +834,9 @@ impl Engine {
         report: ProvingReport,
     ) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
+        if let Some(limit) = report.limited {
+            return self.proving_interrupted(prepared, report, limit);
+        }
         let now = self.ports.clock.now_unix();
         let mut run = report.run;
         run.at = now;

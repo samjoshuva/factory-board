@@ -371,7 +371,7 @@ impl Engine {
             .collect();
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
         let since = all().map(|c| (c.id, self.since_of(c))).collect();
-        Kanban { since, workflow: name, workflows, columns, need_you, conflicts }
+        Kanban { since, workflow: name, workflows, columns, need_you, conflicts, usage: self.usage_view() }
     }
 
     /// A card's timeline, oldest first.
@@ -498,6 +498,7 @@ impl Engine {
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
         self.drop_stale_questions(&mut next);
         self.place_cards(&mut next);
+        next.drop_stale_holds();
         self.stamp_since(&mut next);
         self.push_issue_states(&mut next);
         crate::sync::drop_local_writes(&mut next);
@@ -1054,6 +1055,7 @@ impl Engine {
                 };
                 self.end_wait(next, &c, None)
             }
+            Command::EndUsagePause => Ok(self.end_usage_pause(next)),
             Command::CheckWaits => {
                 let mut events = vec![];
                 self.check_project_file(next);

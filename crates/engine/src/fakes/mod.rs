@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
+    UsageLimit,
     CommandEnv,
     AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
     filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenGrant, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
@@ -53,6 +54,12 @@ impl ScriptedRun {
         messages.extend(lines.iter().map(|t| AgentMessage::Progress { text: (*t).into() }));
         messages.push(AgentMessage::Usage { cost_usd, turns });
         Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
+    }
+
+    /// A run the account's usage limit ends, with the reset time Claude gave, if any.
+    pub fn at_usage_limit(session: &str, resets_at: Option<u64>) -> Self {
+        let outcome = RunOutcome::UsageLimit(UsageLimit { resets_at });
+        Self { messages: vec![AgentMessage::Session { id: session.into() }], outcome, attempts: vec![] }
     }
 
     /// A planning run: a session, a line of progress, then the drafted plan.

@@ -2,7 +2,7 @@
 //! lock, by the caller), execute (without it), record (under it again).
 
 use factory_board_engine::done_check::PreparedDoneCheck;
-use factory_board_engine::{Engine, EngineError, Event, PreparedProving, PreparedRun, PreparedWork};
+use factory_board_engine::{Engine, EngineError, Event, PreparedPlan, PreparedProving, PreparedRetro, PreparedRun, PreparedWork, ResumedJob};
 use tauri::{AppHandle, Manager};
 
 use crate::host::{publish, publish_all, AppEngine};
@@ -38,16 +38,21 @@ pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: Strin
     std::thread::spawn(move || {
         if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_some() {
             check_until_done(&app, card, &repo);
-            // A Worker's result is the Orchestrator's to judge: it was woken by the run ending.
-            if directed(&app, card) {
-                crate::orchestrator::wake_if_wanted(&app);
-            } else {
-                prove_and_rebuild(&app, card, &repo, None);
-            }
+            after_build(&app, card, &repo);
         }
         // A Worker may have asked the Orchestrator something.
         crate::orchestrator::wake_if_wanted(&app);
     });
+}
+
+/// A Worker's result is the Orchestrator's to judge: it was woken by the run ending. Any other
+/// finished build goes on to Proving.
+fn after_build(app: &AppHandle, card: u64, repo: &str) {
+    if directed(app, card) {
+        crate::orchestrator::wake_if_wanted(app);
+    } else {
+        prove_and_rebuild(app, card, repo, None);
+    }
 }
 
 /// The card's run is a Worker's and the Orchestrator is on (the engine decides).
@@ -68,6 +73,46 @@ pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
         if let Some(repo) = repo {
             check_until_done(&app, prepared.card(), &repo);
         }
+        crate::orchestrator::wake_if_wanted(&app);
+    });
+}
+
+/// Take up the work Claude's usage limit stopped, once the limit has reset. Run on the shell's
+/// clock: the engine says what is due, and each job then goes on as one a person started.
+pub fn resume_held_work(app: &AppHandle) {
+    let (resumed, events) = app.state::<AppEngine>().lock().resume_held_work();
+    publish_all(app, &events);
+    for work in resumed {
+        let (app, card, repo) = (app.clone(), work.card, work.repo);
+        match work.job {
+            ResumedJob::Build(build) => spawn_build(app, build, card, repo),
+            ResumedJob::Plan(plan) => spawn_then_wake(app, plan, PreparedPlan::execute, Engine::finish_plan),
+            ResumedJob::Retro(retro) => spawn(app, retro, PreparedRetro::execute, Engine::finish_retro),
+            // A Worker's result is the Orchestrator's to judge; a build a person started goes back
+            // to the agent by itself when it fails.
+            ResumedJob::Proving(proving) if directed(&app, card) => {
+                spawn_then_wake(app, proving, PreparedProving::execute, Engine::finish_proving)
+            }
+            ResumedJob::Proving(proving) => spawn_proving(app, proving, card, repo),
+            ResumedJob::DoneCheck => {
+                std::thread::spawn(move || {
+                    check_until_done(&app, card, &repo);
+                    after_build(&app, card, &repo);
+                });
+            }
+        }
+    }
+}
+
+/// [`spawn`], and the Orchestrator hears of the result at once.
+fn spawn_then_wake<J: Send + 'static, R: 'static>(
+    app: AppHandle,
+    job: J,
+    execute: fn(&J, &mut dyn FnMut(Event)) -> R,
+    finish: fn(&mut Engine, &J, R) -> Result<Vec<Event>, EngineError>,
+) {
+    std::thread::spawn(move || {
+        run(&app, &job, execute, finish);
         crate::orchestrator::wake_if_wanted(&app);
     });
 }
