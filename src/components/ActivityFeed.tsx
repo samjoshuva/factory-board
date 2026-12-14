@@ -48,13 +48,13 @@ const YOU: Type[] = [
   "caps_changed",
   "saved_to_folder",
 ];
-const AGENT: Type[] = ["decision", "worker_started", "worker_report", "question_asked", "tool_refused", "gate_blocked", "plan_drafted", "run_started", "run_progress", "run_ended", "run_cap_reached", "autopilot"];
+const AGENT: Type[] = ["decision", "worker_started", "worker_report", "question_asked", "tool_refused", "gate_blocked", "plan_drafted", "run_started", "run_progress", "run_ended", "run_cap_reached", "usage_limit", "autopilot"];
 const PROVING: Type[] = ["proving_started", "check_finished", "proof_recorded", "proving_passed", "proving_failed"];
 const PROBLEMS: Type[] = ["proving_failed", "environment_problem", "run_cap_reached", "move_refused", "tool_refused", "gate_blocked", "recovered", "merge_refused", "pull_request_warning", "teardown_failed", "save_held", "plan_denied"];
 
 /** Entries a run takes in while it is open. Anything else stands on its own. */
-const IN_BUILD: Type[] = ["run_progress", "worker_started", "worker_report", "version_kept", "comments_delivered", "run_ended", "run_cap_reached", "recovered"];
-const IN_PROVING: Type[] = ["check_finished", "proof_recorded", "proving_passed", "proving_failed"];
+const IN_BUILD: Type[] = ["run_progress", "worker_started", "worker_report", "version_kept", "comments_delivered", "run_ended", "run_cap_reached", "usage_limit", "recovered"];
+const IN_PROVING: Type[] = ["check_finished", "proof_recorded", "proving_passed", "proving_failed", "usage_limit"];
 
 function whoOf(e: TimelineEntry, retro: boolean): Who {
   const t = e.kind.type;
@@ -83,7 +83,7 @@ function group(timeline: TimelineEntry[]): Item[] {
       items.push(proving);
     } else if (build && IN_BUILD.includes(t)) {
       build.entries.push(e);
-      if (t === "run_ended" || t === "run_cap_reached" || t === "recovered") {
+      if (t === "run_ended" || t === "run_cap_reached" || t === "usage_limit" || t === "recovered") {
         build.end = t;
         build = null;
       }

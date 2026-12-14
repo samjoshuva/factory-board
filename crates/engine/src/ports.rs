@@ -136,6 +136,24 @@ pub enum RunOutcome {
     /// The command itself hit the turn or budget limit it was given.
     HitTurnCap,
     HitCostCap,
+    /// The account's usage limit stopped it. Nothing is wrong with the work: it goes on once the
+    /// limit resets.
+    UsageLimit(UsageLimit),
+}
+
+impl RunOutcome {
+    pub(crate) fn usage_limit(&self) -> Option<UsageLimit> {
+        match self {
+            Self::UsageLimit(limit) => Some(*limit),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UsageLimit {
+    /// When it resets (Unix seconds), if the agent said.
+    pub resets_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

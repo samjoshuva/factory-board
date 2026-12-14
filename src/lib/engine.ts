@@ -107,6 +107,15 @@ export interface Kanban {
   need_you: number;
   /** Cards the board cannot place; they show in every Workflow's Inbox. */
   conflicts: LabelConflict[];
+  usage: UsageView;
+}
+
+/** The pause at Claude's usage limit. */
+export interface UsageView {
+  /** Null when agents may start. `exact` is false when Claude did not say when it resets. */
+  pause: { since: number; until: number; exact: boolean } | null;
+  /** Cards that carry on by themselves, now or after the pause. */
+  held: number[];
 }
 
 /** A Workflow as a state diagram, as the engine follows it. */
@@ -455,6 +464,7 @@ export type TimelineKind =
   | { type: "proving_passed" }
   | { type: "proving_failed" }
   | { type: "environment_problem" }
+  | { type: "usage_limit" }
   | { type: "sent_back" }
   | { type: "unproved_approved" }
   | { type: "pull_request_opened" }
@@ -1069,6 +1079,8 @@ const tauriEngine = {
   /** Read-only look at a local folder: its GitHub remote and whether it has a valid project file. */
   inspectRepo: (folder: string) => invoke<RepoInspection>("inspect_repo", { folder }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),
+  /** You added usage or changed account: end the pause at Claude's usage limit now. */
+  endUsagePause: () => invoke("dispatch", { command: { type: "end_usage_pause" } }),
 };
 
 export type Engine = typeof tauriEngine;
@@ -1131,8 +1143,8 @@ export interface AgentChoice {
 
 /** Working, waiting for something to wake it, or stopped. */
 export interface OrchestratorStatus {
-  state: "working" | "waiting" | "stopped";
-  /** Why it is stopped and what to do. */
+  state: "working" | "waiting" | "paused" | "stopped";
+  /** Why it is stopped or paused, and what to do. */
   reason: string | null;
   /** Whether a wake would start a turn now (a failed turn still allows it). */
   can_wake: boolean;

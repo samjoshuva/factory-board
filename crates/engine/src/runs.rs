@@ -42,6 +42,8 @@ pub struct PreparedRun {
     gate: GatePolicy,
     /// The board tools this run is offered: a Worker's, or none.
     tools: Vec<crate::Tool>,
+    /// What was asked for, to ask again if the usage limit stops it before it has a session.
+    asked: crate::HeldKind,
 }
 
 /// What happened during [`PreparedRun::execute`], to be recorded by [`Engine::finish_run`].
@@ -533,6 +535,8 @@ impl Engine {
             }
         }
 
+        let asked = crate::HeldKind::Build { prompt: prompt.clone(), resume, brief: brief.map(String::from), by_orchestrator };
+        self.hold_if_paused(card, repo, asked.clone())?;
         let config = self.card_config(card, repo)?;
         let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
             Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),
@@ -706,6 +710,7 @@ impl Engine {
             spent_turns,
             gate: policy,
             tools,
+            asked,
         })
     }
 
@@ -716,6 +721,7 @@ impl Engine {
         report: RunReport,
     ) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
+        let limited = report.result.as_ref().and_then(|r| r.outcome.usage_limit()).filter(|_| report.blocked.is_none() && report.cap_reason.is_none());
         let (state, status, reason) = if let Some(failure) = report.failure.clone() {
             (RunState::Failed, Status::Failed, Some(failure))
         } else if let Some(b) = &report.blocked {
@@ -727,6 +733,7 @@ impl Engine {
                 Some(RunOutcome::Failed { reason }) => {
                     (RunState::Failed, Status::Failed, Some(format!("The agent failed: {reason}")))
                 }
+                Some(RunOutcome::UsageLimit(_)) => (RunState::Stopped, Status::Idle, Some(crate::usage::HELD_TEXT.into())),
                 Some(RunOutcome::Stopped) => {
                     let had_session = report.result.as_ref().is_some_and(|r| r.session_id.is_some());
                     let next = if had_session {
@@ -773,8 +780,9 @@ impl Engine {
             self.record(&mut next, card, TimelineKind::RunProgress, line.clone());
         }
         self.ledger_push(&mut next, card, crate::LedgerKind::Build, spent, turns);
-        // A Worker that finished (or failed) is news for the Orchestrator.
-        if next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+        // A Worker that finished (or failed) is news for the Orchestrator. One the usage limit
+        // stopped is neither: it goes on by itself.
+        if limited.is_none() && next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
             self.wake_for(&mut next, format!("Card #{card}: its Worker finished a run."), false);
         }
         let now = self.ports.clock.now_unix();
@@ -789,7 +797,9 @@ impl Engine {
         }
         // "Approve once" covers one run. Approvals for the whole card stay.
         let gates = next.gates.entry(card).or_default();
-        gates.grants.retain(|g| g.action.is_none());
+        if limited.is_none() {
+            gates.grants.retain(|g| g.action.is_none());
+        }
         gates.pending = report.blocked.clone().map(|mut b| {
             b.at = now;
             b
@@ -827,7 +837,16 @@ impl Engine {
             Some(r) => format!("Run ended ({state:?}): {r}"),
             None => format!("Run ended ({state:?})"),
         };
-        self.record(&mut next, card, TimelineKind::RunEnded, ended);
+        let mut paused = None;
+        if let Some(limit) = limited {
+            paused = self.pause_for_usage(&mut next, limit);
+            let session = next.runs.get(&card).is_some_and(|r| r.session_id.is_some());
+            let go_on = Self::interrupted_build(&prepared.prompt, session, &prepared.asked);
+            self.hold_work(&mut next, card, &prepared.repo, go_on);
+            self.record(&mut next, card, TimelineKind::UsageLimit, crate::usage::HELD_TEXT);
+        } else {
+            self.record(&mut next, card, TimelineKind::RunEnded, ended);
+        }
         let building = next.cards.iter().any(|c| c.id == card && next.stage_of(c) == crate::placement::Stage::Build);
         // Work nothing else proves is checked before the card goes anywhere.
         let check = state == RunState::Completed && building && next.cards.iter().any(|c| c.id == card && next.unproven_done_when(c).is_some());
@@ -838,6 +857,7 @@ impl Engine {
         self.commit(next)?;
         // The notice comes first so the run's own closing event stays last.
         let mut events = self.notices();
+        events.extend(paused);
         events.extend(moved);
         events.push(Event::RunEnded { card, state, reason });
         Ok(events)

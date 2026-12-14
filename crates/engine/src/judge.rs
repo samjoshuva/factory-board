@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use crate::placement::Stage;
-use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest};
+use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest, UsageLimit};
 use crate::{
     BoardState, CardId, ChecklistOverride, ChecklistResult, CriterionJudgement, CriterionProgress, CriterionState, Engine, EngineError, Event,
     ProvingRun, ResultStatus, ReviewStatus, Status, TimelineKind, Verdict,
@@ -53,6 +53,8 @@ pub(crate) struct Judged {
     pub notes: Vec<String>,
     pub cost_usd: f64,
     pub turns: u32,
+    /// Set when the account's usage limit ended it: run again after the reset.
+    pub limited: Option<UsageLimit>,
 }
 
 impl JudgeJob {
@@ -131,6 +133,7 @@ what you saw.\n\n{list}End with one fenced block exactly like this, one entry pe
             }
             true
         });
+        let limited = outcome.as_ref().ok().and_then(|r| r.outcome.usage_limit());
         let (mut cost_usd, mut turns) = (0.0, 0);
         let failure = match outcome {
             Err(e) => Some(format!("The criteria judge could not run: {e}.")),
@@ -157,7 +160,7 @@ what you saw.\n\n{list}End with one fenced block exactly like this, one entry pe
                 CriterionJudgement { number: *number, criterion, verdict, reason, evidence: Some(link.clone()), overridden: None }
             })
             .collect();
-        Judged { verdicts, failure, notes, cost_usd, turns }
+        Judged { verdicts, failure, notes, cost_usd, turns, limited }
     }
 }
 

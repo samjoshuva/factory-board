@@ -4,7 +4,7 @@ import type { AgentChoice, OrchestratorMessage, OrchestratorState, OrchestratorS
  * The demo Orchestrator: a turn takes a moment, then records what it would do next on one card.
  * `decide` does the recording and says whether there was a card to record it on.
  */
-export function createOrchestrator(decide: () => void, stuck: () => string[]) {
+export function createOrchestrator(decide: () => void, stuck: () => string[], paused: () => boolean) {
   // What the demo's adapter reports; the real one asks each agent's command.
   const choices: AgentChoice[] = [{ id: "claude", name: "Claude", models: ["opus", "sonnet", "haiku"], installed: true, signed_in: true }];
   const state: Omit<OrchestratorState, "status"> = {
@@ -31,14 +31,16 @@ export function createOrchestrator(decide: () => void, stuck: () => string[]) {
     let reason: string | null = null;
     if (!state.enabled) [kind, reason] = ["stopped", "It is switched off."];
     else if (state.working) kind = "working";
+    else if (paused()) [kind, reason] = ["paused", "Claude's usage limit is reached. It carries on by itself when the limit resets."];
     else if (limitReached()) [kind, reason] = ["stopped", `It reached its daily limit of $${(limit() as number).toFixed(2)} and stops until tomorrow. Fix: raise the limit in Settings to carry on today.`];
     else if (state.failure) [kind, reason] = ["stopped", state.failure];
-    const can_wake = state.enabled && !state.working && !limitReached();
+    const can_wake = state.enabled && !state.working && !paused() && !limitReached();
     return { state: kind, reason, can_wake, spend_today_usd: spentToday, spend_total_usd: spentTotal, daily_limit_usd: limit() };
   };
   const copy = async (): Promise<OrchestratorState> => ({ ...state, messages: [...state.messages], status: status() });
 
   const turn = () => {
+    if (paused()) return;
     state.working = true;
     timer = setTimeout(() => {
       decide();

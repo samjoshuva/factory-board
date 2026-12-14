@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest, Worktrees};
+use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest, UsageLimit, Worktrees};
 use crate::runs::gate_policy;
 use crate::{BoardState, CardGates, CardId, Command, Engine, EngineError, Event};
 use tools::{Actor, ToolReply};
@@ -155,6 +155,8 @@ impl OrchestratorState {
 pub enum StatusKind {
     Working,
     Waiting,
+    /// Claude's usage limit is reached; it carries on by itself.
+    Paused,
     Stopped,
 }
 
@@ -162,7 +164,7 @@ pub enum StatusKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrchestratorStatus {
     pub state: StatusKind,
-    /// Why it is stopped, with what to do. `None` otherwise.
+    /// Why it is stopped or paused, with what to do. `None` otherwise.
     pub reason: Option<String>,
     /// Whether a wake would start a turn now: on, not working and under the daily limit. A failed turn
     /// still allows it, since waking by hand is the fix it names.
@@ -226,6 +228,8 @@ pub struct PreparedTurn {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnReport {
     failure: Option<String>,
+    /// Set when the account's usage limit ended it: it goes on after the reset.
+    limited: Option<UsageLimit>,
     /// What the turn cost, as the agent reported it.
     cost_usd: f64,
     /// Its closing words.
@@ -248,6 +252,7 @@ impl PreparedTurn {
                 Err(e) => {
                     return TurnReport {
                         cost_usd: 0.0,
+                        limited: None,
                         said: None,
                         failure: Some(format!(
                             "The Orchestrator did not start: could not check out {branch} to read ({e}). Fix: check the repo, then wake it again."
@@ -263,12 +268,12 @@ impl PreparedTurn {
         if checkout.is_none() {
             request.gate.read_within = Some(cwd);
         }
-        let (mut cost_usd, mut said) = (0.0, None);
-        let failure = self.run_agent(&request, emit, call, &mut cost_usd, &mut said);
+        let mut report = TurnReport { failure: None, limited: None, cost_usd: 0.0, said: None };
+        report.failure = self.run_agent(&request, emit, call, &mut report);
         if let Some(path) = checkout {
             self.worktrees.remove_checkout(&self.repo, &path);
         }
-        TurnReport { failure, cost_usd, said }
+        report
     }
 
     fn run_agent(
@@ -276,8 +281,7 @@ impl PreparedTurn {
         request: &RunRequest,
         emit: &mut dyn FnMut(Event),
         call: &mut dyn FnMut(Command) -> Vec<Event>,
-        cost: &mut f64,
-        said: &mut Option<String>,
+        report: &mut TurnReport,
     ) -> Option<String> {
         match self.agent.gate_canary(request) {
             Ok(true) => {}
@@ -324,13 +328,14 @@ impl PreparedTurn {
             ));
         }
         if let Ok(r) = &result {
-            *cost = r.cost_usd;
-            *said = r.said.clone();
+            report.cost_usd = r.cost_usd;
+            report.said = r.said.clone();
+            report.limited = r.outcome.usage_limit();
         }
         match result {
             Err(e) => Some(format!("The Orchestrator could not run: {e}")),
             Ok(r) => match r.outcome {
-                RunOutcome::Completed | RunOutcome::Stopped => None,
+                RunOutcome::Completed | RunOutcome::Stopped | RunOutcome::UsageLimit(_) => None,
                 RunOutcome::Failed { reason } => Some(format!("The Orchestrator failed: {reason}. {RETRY}")),
                 RunOutcome::HitTurnCap | RunOutcome::HitCostCap => Some(
                     "The Orchestrator reached its turn or cost limit before finishing. Fix: raise [limits] in factory.toml, then wake it again.".into(),
@@ -379,6 +384,8 @@ impl Engine {
             (StatusKind::Stopped, Some("It is switched off.".to_string()))
         } else if o.working {
             (StatusKind::Working, None)
+        } else if self.usage_paused() {
+            (StatusKind::Paused, Some("Claude's usage limit is reached. It carries on by itself when the limit resets.".to_string()))
         } else if let Some(why) = o.limit_reached(day) {
             (StatusKind::Stopped, Some(why))
         } else if let Some(why) = &o.unreadable {
@@ -390,7 +397,7 @@ impl Engine {
         } else {
             (StatusKind::Waiting, None)
         };
-        let can_wake = o.enabled && !o.working && o.limit_reached(day).is_none();
+        let can_wake = o.enabled && !o.working && !self.usage_paused() && o.limit_reached(day).is_none();
         OrchestratorStatus {
             state,
             reason,
@@ -414,6 +421,12 @@ impl Engine {
         }
         if self.state.orchestrator.working {
             return Err(invalid("the Orchestrator is already working. Fix: wait for it to finish."));
+        }
+        if self.usage_paused() {
+            let mut next = self.state.clone();
+            self.wake_for(&mut next, "The founder woke you during Claude's usage limit, so look at the board now.".into(), false);
+            self.commit(next)?;
+            self.refuse_if_paused("The Orchestrator carries on by itself then.")?;
         }
         let config = self.project_config(repo)?;
         let day = self.ports.clock.now_unix() / SECONDS_PER_DAY;
@@ -479,6 +492,9 @@ impl Engine {
     }
 
     pub fn finish_turn(&mut self, report: TurnReport) -> Result<Vec<Event>, EngineError> {
+        if let Some(limit) = report.limited {
+            return self.turn_interrupted(limit, report.cost_usd);
+        }
         let mut next = self.state.clone();
         let state = &mut next.orchestrator;
         // Switched off while it ran: however it ended is no longer the founder's problem.
@@ -516,6 +532,25 @@ impl Engine {
         let mut events = vec![Event::OrchestratorTurnEnded { failure }];
         events.extend(limit_hit.map(|message| Event::OrchestratorLimitReached { message }));
         Ok(events)
+    }
+
+    /// The usage limit stopped the turn. It is not a failed one: what it was handling goes back, and
+    /// the next turn comes by itself after the reset.
+    fn turn_interrupted(&mut self, limit: UsageLimit, cost_usd: f64) -> Result<Vec<Event>, EngineError> {
+        let mut next = self.state.clone();
+        let paused = self.pause_for_usage(&mut next, limit);
+        let now = self.ports.clock.now_unix();
+        let day = now / SECONDS_PER_DAY;
+        let state = &mut next.orchestrator;
+        state.working = false;
+        state.return_batch();
+        state.last_turn_at = Some(now);
+        state.spend_today_usd = state.spent_on(day) + cost_usd;
+        state.spend_day = day;
+        state.spend_total_usd += cost_usd;
+        self.wake_for(&mut next, crate::usage::TURN_STOPPED.into(), false);
+        self.commit(next)?;
+        Ok(paused.into_iter().chain([Event::OrchestratorTurnEnded { failure: None }]).collect())
     }
 
     /// All three steps in one go, for `Command::WakeOrchestrator`: a turn, then the work it asked

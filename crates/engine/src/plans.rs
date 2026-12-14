@@ -44,6 +44,8 @@ pub struct PlanReport {
     /// Why no plan came back, in plain words.
     failure: Option<String>,
     cost_usd: f64,
+    /// Set when the account's usage limit ended it: it goes on after the reset.
+    limited: Option<crate::ports::UsageLimit>,
 }
 
 impl PreparedPlan {
@@ -57,7 +59,7 @@ impl PreparedPlan {
                     let why = format!(
                         "The planning run did not start: could not check out {branch} to read ({e}). Fix: check the repo, then plan again."
                     );
-                    return PlanReport { plan: None, failure: Some(why), cost_usd: 0.0 };
+                    return PlanReport { plan: None, failure: Some(why), cost_usd: 0.0, limited: None };
                 }
             },
             None => None,
@@ -76,7 +78,7 @@ impl PreparedPlan {
 
     fn run_agent(&self, request: &RunRequest, emit: &mut dyn FnMut(Event)) -> PlanReport {
         let card = self.card;
-        let mut report = PlanReport { plan: None, failure: None, cost_usd: 0.0 };
+        let mut report = PlanReport { plan: None, failure: None, cost_usd: 0.0, limited: None };
         match self.agent.gate_canary(request) {
             Ok(true) => {}
             other => {
@@ -117,6 +119,7 @@ impl PreparedPlan {
             }
         });
         report.cost_usd = cost;
+        report.limited = result.as_ref().ok().and_then(|r| r.outcome.usage_limit());
         report.failure = match (&result, &blocked) {
             (Err(e), _) => Some(format!("The planning agent could not run: {e}")),
             (_, Some(action)) => Some(format!(
@@ -267,6 +270,7 @@ impl Engine {
         if found.status == Status::Running {
             return Err(invalid(format!("card #{card} is already running")));
         }
+        self.hold_if_paused(card, repo, crate::HeldKind::Plan)?;
         let config = self.card_config(card, repo)?;
         let prompt = self.with_planning_step(card, repo, self.plan_prompt(card, &config))?;
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
@@ -309,6 +313,14 @@ impl Engine {
         let card = prepared.card;
         let mut next = self.state.clone();
         let mut events = vec![];
+        if let Some(limit) = report.limited {
+            let paused = self.pause_for_usage(&mut next, limit);
+            self.hold_work(&mut next, card, &prepared.repo, crate::HeldKind::Plan);
+            self.record(&mut next, card, TimelineKind::UsageLimit, "Claude's usage limit stopped the planning. It is planned again by itself when the limit resets.");
+            self.ledger_push(&mut next, card, crate::LedgerKind::Plan, report.cost_usd, 0);
+            self.commit(next)?;
+            return Ok(paused.into_iter().collect());
+        }
         let failure = match (&report.failure, &report.plan) {
             (Some(f), _) => Some(f.clone()),
             (None, None) => Some("The agent finished without a plan. Fix: plan again.".to_string()),
@@ -717,6 +729,9 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
     /// The cards the builder would start now, top of Ready first: idle, with every blocker
     /// closed, no more than the project's concurrency limit minus the runs already going.
     pub fn build_candidates(&self, repo: &str) -> Result<Vec<CardId>, EngineError> {
+        if self.usage_paused() {
+            return Ok(vec![]);
+        }
         let config = self.project_config(repo)?;
         let running = self
             .state
@@ -727,7 +742,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         let slots = (config.limits.concurrency as usize).saturating_sub(running);
         Ok(ordered_waiting(&self.state)
             .into_iter()
-            .filter(|c| c.status == Status::Idle && !has_open_blocker(&self.state, c.id) && !issue_closed(&self.state, c.id))
+            .filter(|c| c.status == Status::Idle && !self.state.usage.held.contains_key(&c.id) && !has_open_blocker(&self.state, c.id) && !issue_closed(&self.state, c.id))
             .map(|c| c.id)
             .take(slots)
             .collect())

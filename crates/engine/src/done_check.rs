@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::orchestrator::questions::{Addressee, Asker};
 use crate::placement::Stage;
-use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest};
-use crate::{BoardState, Card, CardId, Engine, EngineError, Event, LedgerKind, RunState, Status, TimelineKind};
+use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest, UsageLimit};
+use crate::{BoardState, Card, CardId, Engine, EngineError, Event, HeldKind, LedgerKind, RunState, Status, TimelineKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +38,7 @@ pub fn parse_done(text: &str) -> Option<DoneAnswer> {
 
 pub struct PreparedDoneCheck {
     pub card: CardId,
+    repo: String,
     request: RunRequest,
     agent: Arc<dyn AgentRunner>,
 }
@@ -47,6 +48,8 @@ pub struct DoneReport {
     failure: Option<String>,
     cost_usd: f64,
     turns: u32,
+    /// Set when the account's usage limit ended it: run again after the reset.
+    limited: Option<UsageLimit>,
 }
 
 impl PreparedDoneCheck {
@@ -62,6 +65,7 @@ impl PreparedDoneCheck {
             }
             true
         });
+        let limited = outcome.as_ref().ok().and_then(|r| r.outcome.usage_limit());
         let (mut cost_usd, mut turns) = (0.0, 0);
         let failure = match outcome {
             Err(e) => Some(format!("the check could not run: {e}")),
@@ -75,7 +79,7 @@ impl PreparedDoneCheck {
                 }
             }
         };
-        DoneReport { answer, failure, cost_usd, turns }
+        DoneReport { answer, failure, cost_usd, turns, limited }
     }
 }
 
@@ -109,6 +113,9 @@ impl Engine {
             .filter(|q| q.to == Addressee::Founder)
             .filter_map(|q| q.answer.as_ref().map(|a| format!("Asked: {}\nThe founder answered: {a}", q.text)))
             .collect();
+        if self.hold_if_paused(card, repo, HeldKind::DoneCheck).is_err() {
+            return Ok(None);
+        }
         let mut request = self.read_only_request(card, &config, &worktree);
         request.gate.read_within = None;
         request.prompt = format!(
@@ -132,7 +139,7 @@ needs_you: something only the person can supply is missing (a text, a fact, a de
         }
         self.record(&mut next, card, TimelineKind::DoneChecked, "Checking the work against its done-when");
         self.commit(next)?;
-        Ok(Some(PreparedDoneCheck { card, request, agent: self.ports.agent.clone() }))
+        Ok(Some(PreparedDoneCheck { card, repo: repo.to_string(), request, agent: self.ports.agent.clone() }))
     }
 
     pub fn finish_done_check(&mut self, prepared: &PreparedDoneCheck, report: DoneReport) -> Result<Vec<Event>, EngineError> {
@@ -149,6 +156,17 @@ needs_you: something only the person can supply is missing (a text, a fact, a de
         });
         let tried = tried.unwrap_or(0);
         self.ledger_push(&mut next, card, LedgerKind::Build, report.cost_usd, report.turns);
+        if let Some(limit) = report.limited {
+            // Still due: the same check runs again after the reset.
+            if let Some(r) = next.runs.get_mut(&card) {
+                r.check_due = true;
+            }
+            let paused = self.pause_for_usage(&mut next, limit);
+            self.hold_work(&mut next, card, &prepared.repo, HeldKind::DoneCheck);
+            self.record(&mut next, card, TimelineKind::UsageLimit, "Claude's usage limit stopped the check of this work. It is checked again by itself when the limit resets.");
+            self.commit(next)?;
+            return Ok(paused.into_iter().collect());
+        }
         let mut moved = vec![];
         // One question per card: the check's replaces what the Worker or Orchestrator asked about it.
         let ask = |engine: &Engine, next: &mut BoardState, text: &str| {

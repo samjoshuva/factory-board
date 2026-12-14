@@ -254,6 +254,9 @@ pub struct BoardState {
     /// setup is accepted and given to the agent that drafts the next change.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub described: std::collections::BTreeMap<String, Vec<String>>,
+    /// The pause at Claude's usage limit, and the work that goes on after it (`usage.rs`).
+    #[serde(default)]
+    pub usage: crate::UsageState,
 }
 
 /// A folder connected as a Project. Without Git each Card works in a folder of its own.
@@ -808,6 +811,8 @@ pub enum TimelineKind {
     ProvingFailed,
     /// A Proving run stopped by the machine or the project file, not the work: no retry was spent.
     EnvironmentProblem,
+    /// Claude's usage limit stopped or delayed the card's work; it goes on by itself.
+    UsageLimit,
     /// A failed run sent the card back to Building for another try.
     SentBack,
     /// The founder sent the card to review with unproved criteria, on purpose.
@@ -904,6 +909,9 @@ pub struct Kanban {
     /// Inbox cards the board cannot place; they show in every Workflow's Inbox.
     #[serde(default)]
     pub conflicts: Vec<LabelConflict>,
+    /// The pause at Claude's usage limit, and the cards that go on by themselves.
+    #[serde(default)]
+    pub usage: crate::UsageView,
 }
 
 /// An Inbox card whose labels match more than one Workflow.
@@ -1390,6 +1398,8 @@ pub enum Command {
     /// Look in each waiting card's folder for the file its wait names; a card whose file is there
     /// moves on. Dispatched by the shell's clock; reads folders, starts no run.
     CheckWaits,
+    /// The founder says the usage limit no longer applies: end the pause now.
+    EndUsagePause,
     /// Run the planning agent on a card in Planning (in the repo checkout, no worktree). It
     /// drafts a plan with proposed Proof kinds and PR grouping, stored on the card. A
     /// denied plan is re-planned with the founder's notes.
@@ -1555,6 +1565,10 @@ pub enum Event {
     OrchestratorTurnEnded { failure: Option<String> },
     /// Its spend today reached the daily limit; it runs again tomorrow.
     OrchestratorLimitReached { message: String },
+    /// Claude's usage limit was reached: no agent starts before `until` (Unix seconds). `exact` is
+    /// false when Claude did not say when it resets and the board only tries again then.
+    UsagePaused { until: u64, exact: bool },
+    UsageResumed,
     CardCaptured { card: Card },
     RepoConnected { repo: String },
     FolderConnected { folder: String, git: bool },
