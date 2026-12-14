@@ -18,7 +18,7 @@ import {
 import { CardNumber, StatusDot } from "@/components/card-bits";
 import { phaseLabel, useBoard } from "@/lib/board";
 import { cardRef, specRuns } from "@/lib/engine";
-import { useRepoFolder } from "@/lib/repoFolder";
+import { repoForRun } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -29,7 +29,6 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  */
 export function SpecTickets({ spec, heading, onOpenCard }: { spec: number; heading: string; onOpenCard: (id: number) => void }) {
   const board = useBoard();
-  const folder = useRepoFolder();
   const progress = board.specs?.find((s) => s.id === spec);
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState<{ card: number; waits: number[] } | null>(null);
@@ -66,7 +65,7 @@ export function SpecTickets({ spec, heading, onOpenCard }: { spec: number; headi
             : `Tickets (${progress.shipped} of ${progress.total} done)`}
         </h3>
         {!progress.running && progress.total > 0 && progress.shipped < progress.total && (
-          <Button size="sm" disabled={busy || !folder} onClick={() => void act(() => specRuns.start(spec, folder), "The Spec did not start")}>
+          <Button size="sm" disabled={busy} onClick={() => void act(() => specRuns.start(spec, repoForRun()), "The Spec did not start")}>
             <Play aria-hidden /> Start the Spec
           </Button>
         )}
@@ -95,7 +94,7 @@ export function SpecTickets({ spec, heading, onOpenCard }: { spec: number; headi
                       onCheckedChange={(on) => setPicked((p) => (on ? [...(p ?? []), c.id] : (p ?? []).filter((x) => x !== c.id)))}
                     />
                   )}
-                  <CardNumber id={c.id} className="w-9" />
+                  <CardNumber id={c.id} className="min-w-9" />
                   <Button variant="link" onClick={() => onOpenCard(c.id)} className="h-auto min-h-6 min-w-0 flex-1 justify-start p-0 text-left font-normal text-foreground">
                     <span className="truncate">{c.title}</span>
                   </Button>
