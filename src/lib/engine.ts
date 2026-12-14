@@ -15,6 +15,13 @@ export interface SpecProgress {
   total: number;
   /** The Spec's Tickets, in board order. */
   children: Card[];
+  /** The parent's own card, checked and approved once every Ticket has landed. */
+  parent: Card;
+  /** It was started and has not been delivered. */
+  running: boolean;
+  landed: number[];
+  /** Why each Ticket that is not moving is not, by card id. */
+  held: Record<number, string>;
 }
 
 /** Where a card came from, and how that place names it. */
@@ -509,6 +516,7 @@ export type TimelineKind =
   | { type: "save_held" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
+  | { type: "landed" }
   | { type: "caps_changed" }
   | { type: "teardown_failed" }
   | { type: "autopilot" }
@@ -1455,6 +1463,18 @@ export const source = {
     mock ? mock.source.answerLapse(card, choice) : invoke("dispatch", { command: { type: "answer_lapse", card, choice } }),
   captureAsNew: (title: string): Promise<unknown> =>
     mock ? mock.source.captureAsNew(title) : invoke("dispatch", { command: { type: "capture_as_new", title } }),
+};
+
+/** One start and one review for a parent and its children. */
+export const specRuns = {
+  start: (card: number, repo: string): Promise<unknown> =>
+    mock ? mock.specRuns.start(card) : invoke("dispatch", { command: { type: "start_spec", card, repo } }),
+  leaveOut: (card: number, out: boolean): Promise<unknown> =>
+    mock ? mock.specRuns.leaveOut(card, out) : invoke("dispatch", { command: { type: "leave_out", card, out } }),
+  sendBack: (card: number, children: number[], note: string): Promise<unknown> =>
+    mock ? mock.specRuns.sendBack(card, children) : invoke("dispatch", { command: { type: "send_spec_back", card, children, note } }),
+  /** The Tickets that would wait if this one were left out. */
+  waitsOn: (card: number): Promise<number[]> => (mock ? mock.specRuns.waitsOn(card) : invoke<number[]>("waits_on", { card })),
 };
 
 export const repoSync = {

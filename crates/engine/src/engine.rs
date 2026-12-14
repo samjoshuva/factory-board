@@ -725,6 +725,7 @@ impl Engine {
                     shipped,
                     total: children.len(),
                     children: children.into_iter().cloned().collect(),
+                    parent: spec.clone(),
                     running: run.is_some(),
                     landed: run.map(|r| r.landed.clone()).unwrap_or_default(),
                     held: self.spec_holds(spec.id),

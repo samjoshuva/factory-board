@@ -183,6 +183,8 @@ fn the_whole_gets_one_review_carrying_every_child_and_merging_finishes_them() {
             assert!(b.card(*id).phase.is_done(), "{from:?}: {id} is {}", b.card(*id).phase);
         }
         assert!(b.engine.state().spec_runs.is_empty(), "{from:?}");
+        let kept: Vec<_> = b.engine.state().runs.values().filter(|r| r.worktree.is_some()).collect();
+        assert!(kept.is_empty(), "{from:?}: every worktree is torn down: {kept:?}");
     }
 }
 
@@ -337,3 +339,17 @@ fn tasks_show_review_when_landed_done_when_approved_and_the_parent_lists_them() 
     assert!(result.contains("Parts:") && result.contains("Part 1") && result.contains("Part 2"), "{result}");
     assert_eq!(b.card(b.parent).status, Status::Idle);
     }
+
+#[test]
+fn the_whole_is_set_up_before_its_checks() {
+    let mut b = board(From::Issues, 1, &[], &[]);
+    b.fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n[worktree]\nsetup = [\"install\"]\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n");
+    b.start();
+    b.run();
+
+    let spec = b.engine.state().runs[&b.parent].worktree.clone().unwrap();
+    let here = format!("{spec}: ");
+    let ran: Vec<String> = b.fakes.worktrees.commands().iter().filter_map(|c| c.strip_prefix(&here).map(str::to_string)).collect();
+    let at = |c: &str| ran.iter().position(|x| x == c).unwrap_or_else(|| panic!("{c}: {ran:?}"));
+    assert!(at("install") < at("cargo test"), "{ran:?}");
+}

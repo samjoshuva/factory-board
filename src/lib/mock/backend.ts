@@ -136,6 +136,7 @@ export function createMock() {
   let statusWrites = true;
   let resultWrites = true;
   const lapses = new Map<number, Lapse>();
+  const specsRunning = new Map<number, { landed: Set<number>; out: Set<number> }>();
   const results = new Map<number, SentResult>();
   const taskOrigin = (id: number) => ({ source: "dpaperwork", key: `task-${id}`, label: `ACME-${id}`, url: `https://tasks.example/tasks/${id}` });
   if (demoTasks) {
@@ -1942,12 +1943,19 @@ export function createMock() {
         .filter((r) => r.card.kind === "spec")
         .map((spec) => {
           const kids = [...recs.values()].filter((r) => r.parent === spec.card.id).map((r) => r.card);
+          const run = specsRunning.get(spec.card.id);
+          const held: Record<number, string> = {};
+          if (run) for (const k of kids) if (run.out.has(k.id)) held[k.id] = "Not built: you left it out";
           return {
             id: spec.card.id,
             title: spec.card.title,
             shipped: kids.filter((c) => ph(c) === "shipped").length,
             total: kids.length,
             children: kids,
+            parent: spec.card,
+            running: !!run,
+            landed: run ? kids.filter((c) => !run.out.has(c.id) && run.landed.has(c.id)).map((c) => c.id) : [],
+            held,
           };
         });
       return delay(clone(out), 100);
@@ -2205,6 +2213,29 @@ export function createMock() {
       return delay(undefined, 150);
     },
   };
+  const specRuns = {
+    start: async (card: number) => {
+      const kids = [...recs.values()].filter((r) => r.parent === card).map((r) => r.card);
+      // The demo shows a run half way: the first Ticket has landed.
+      specsRunning.set(card, { landed: new Set(kids.slice(0, 1).map((c) => c.id)), out: new Set() });
+      return delay(undefined, 200);
+    },
+    leaveOut: async (card: number, out: boolean) => {
+      const spec = recs.get(card)?.parent;
+      const run = spec === undefined || spec === null ? undefined : specsRunning.get(spec);
+      if (out) run?.out.add(card);
+      else run?.out.delete(card);
+      return delay(undefined, 100);
+    },
+    sendBack: async (card: number, children: number[]) => {
+      for (const c of children) specsRunning.get(card)?.landed.delete(c);
+      return delay(undefined, 100);
+    },
+    waitsOn: async (card: number) => {
+      const spec = recs.get(card)?.parent;
+      return delay([...recs.values()].filter((r) => r.parent === spec && r.card.id > card && r.card.status === "blocked").map((r) => r.card.id), 60);
+    },
+  };
   const connect = engine.connectRepo;
   engine.connectRepo = async (repo: string) => {
     await connect(repo);
@@ -2258,6 +2289,7 @@ export function createMock() {
     browser,
     sync,
     source,
+    specRuns,
     githubAuth,
     repos,
     orchestrator: {

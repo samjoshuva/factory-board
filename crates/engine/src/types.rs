@@ -130,6 +130,8 @@ pub struct SpecProgress {
     /// The Spec's Tickets, in board order.
     #[serde(default)]
     pub children: Vec<Card>,
+    /// The parent's own card, which is checked and approved once every child has landed.
+    pub parent: Card,
     /// It was started and has not been delivered.
     #[serde(default)]
     pub running: bool,

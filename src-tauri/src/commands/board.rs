@@ -80,3 +80,9 @@ pub fn proof_text(engine: State<AppEngine>, card: u64, run: u32, name: String) -
 pub fn proof_bytes(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<Vec<u8>>, String> {
     engine.lock().proof_file(card, run, &name).map_err(|e| e.to_string())
 }
+
+/// The Spec children that would wait if `card` were left out.
+#[tauri::command(async)]
+pub fn waits_on(engine: State<AppEngine>, card: u64) -> Vec<u64> {
+    engine.lock().waits_on(card)
+}

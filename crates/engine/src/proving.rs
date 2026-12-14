@@ -89,6 +89,8 @@ pub struct PreparedProving {
     worktree: String,
     database: String,
     config: ProjectConfig,
+    /// The setup commands, for a worktree no run has set up: the one a whole Spec is checked in.
+    setup: Vec<String>,
     kinds: Vec<ProofKind>,
     criteria: Vec<CriterionPlan>,
     runners: Vec<Arc<dyn ProofRunner>>,
@@ -198,7 +200,13 @@ impl PreparedProving {
         let unfinished = self.unfinished_work();
         // Checks and Proof run the project, so what it runs on has to be up first.
         let service_down = if unfinished.is_none() && (self.project_checks || !self.commands.is_empty()) {
-            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err()
+            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err().or_else(|| {
+                self.setup.iter().find_map(|command| {
+                    let command = crate::runs::expand(command, self.card, &self.database);
+                    let failed = self.worktrees.run_command(&self.worktree, &command, &env).err()?;
+                    Some(format!("Setup step `{command}` failed: {failed}."))
+                })
+            })
         } else {
             None
         };
@@ -654,7 +662,10 @@ impl Engine {
         self.record(&mut next, card, TimelineKind::ProvingStarted, format!("Proving run {number} started"));
         self.commit(next)?;
 
+        let spec = self.state.spec_runs.contains_key(&card) && !self.is_card_folder_project(repo);
+        let setup = if spec { config.worktree.setup.clone() } else { vec![] };
         Ok(PreparedProving {
+            setup,
             card,
             run: number,
             phase,
