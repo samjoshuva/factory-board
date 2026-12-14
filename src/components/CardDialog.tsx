@@ -734,7 +734,7 @@ export function CardDialog() {
   return (
     <Dialog open={id !== null} onOpenChange={(open) => !open && closeCard()}>
       <DialogContent
-        className="flex h-[min(60rem,94vh)] max-h-[94vh] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:max-h-[94dvh]"
+        className="flex h-[min(60rem,calc(100vh-var(--titlebar)-1.5rem))] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:max-h-[94dvh]"
         aria-describedby={undefined}
         // Not the first button: its tooltip would open and swallow the first Esc.
         onOpenAutoFocus={(e) => {

@@ -11,6 +11,7 @@ import { RetroView } from "@/components/RetroView";
 import { RunActivity } from "@/components/RunActivity";
 import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
+import { TitleBar } from "@/components/TitleBar";
 import { SyncBanner } from "@/components/SyncBanner";
 import { UsageBanner } from "@/components/UsageBanner";
 import { SpecsView } from "@/components/SpecsView";
@@ -47,31 +48,34 @@ function Shell() {
   useRetroClock();
   // Pages swap at once: no transition wrapper around the view.
   return (
-    <div className="flex h-screen bg-canvas text-foreground">
+    <div className="flex h-screen flex-col bg-canvas text-foreground">
       {/* A button, not an anchor: the address holds the route. */}
       <Button
         variant="outline"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-24 focus:top-1 focus:z-50"
         onClick={() => document.getElementById("main")?.focus()}
       >
         Skip to content
       </Button>
-      <Sidebar />
-      <div className="flex min-w-0 flex-1 gap-2 py-2 pr-2">
-        <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
-          <SyncBanner />
-          <UsageBanner />
-          <WorkflowProblem />
-          {view === "review" && <MorningReview />}
-          {view === "kanban" && <Kanban />}
-          {view === "specs" && <SpecsView />}
-          {view === "activity" && <ActivityView />}
-          {view === "retro" && <RetroView />}
-          {view === "skills" && <SkillsView />}
-          {view === "project" && <ProjectSettingsView />}
-          {view === "workflows" && <HowYouWorkView />}
-        </main>
-        {activityOpen && <RunActivity />}
+      <TitleBar />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar />
+        <div className="flex min-w-0 flex-1 gap-2 pb-2 pr-2">
+          <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
+            <SyncBanner />
+            <UsageBanner />
+            <WorkflowProblem />
+            {view === "review" && <MorningReview />}
+            {view === "kanban" && <Kanban />}
+            {view === "specs" && <SpecsView />}
+            {view === "activity" && <ActivityView />}
+            {view === "retro" && <RetroView />}
+            {view === "skills" && <SkillsView />}
+            {view === "project" && <ProjectSettingsView />}
+            {view === "workflows" && <HowYouWorkView />}
+          </main>
+          {activityOpen && <RunActivity />}
+        </div>
       </div>
       <CardDialog />
       <CommandPalette />
