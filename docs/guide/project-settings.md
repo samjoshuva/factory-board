@@ -1,0 +1,145 @@
+---
+title: Project settings
+description: Your tests, limits, proof and permissions, kept in factory.toml.
+group: Make it yours
+---
+Open **Project settings** to fill in a form, or edit the text. Both change the same file, `factory.toml`, in your project.
+
+> [!IMPORTANT]
+> Never put passwords, keys or the address of a live database in this file.
+
+## Checks
+
+Commands that must pass before work reaches you. They run in order.
+
+```toml
+[[checks]]
+name = "Tests"
+command = "npm test"
+```
+
+## Setting up each copy
+
+Each card works in a fresh copy of your project. `setup` prepares it and `teardown` cleans up.
+
+```toml
+[worktree]
+setup = ["npm install", "createdb {db}"]
+teardown = ["dropdb --if-exists {db}"]
+```
+
+`{db}` becomes a database name that belongs to that card alone. `{port}` gives the card a port of its own.
+
+## Things that must be running
+
+Name a database or other service your project needs. Factory tests whether it is up, and starts it if not.
+
+```toml
+[[services]]
+name = "Postgres"
+ready = "pg_isready -h localhost"
+start = "brew services start postgresql"
+```
+
+## Limits
+
+```toml
+[limits]
+concurrency = 2
+retries = 2
+cost_usd_per_card = 5
+max_turns_per_card = 200
+```
+
+| Setting | In the form | If you leave it out |
+| --- | --- | --- |
+| `concurrency` | Cards at once | 1 |
+| `retries` | Retries | 2 |
+| `cost_usd_per_card` | Cost per card | No limit |
+| `max_turns_per_card` | Agent turns per card | 200 |
+
+## Branch and merging
+
+```toml
+[repo]
+base_branch = "main"
+
+[repo.merge_method]
+main = "squash"
+```
+
+The merge method can be `squash`, `merge` or `rebase`.
+
+## Proof
+
+For screenshots, say how to start your app and which page to open:
+
+```toml
+[[proof.screenshot]]
+name = "Home"
+serve = "npm run dev -- --port {port}"
+ready_url = "http://localhost:{port}/"
+url = "http://localhost:{port}/"
+```
+
+The picture is phone sized unless you set `viewport`, such as `"1440x900"`.
+
+For behaviour, say how to run one test and where your tests live:
+
+```toml
+[proof.behaviour]
+test = "npm test -- {files}"
+test_paths = ["**/*.test.ts"]
+```
+
+For performance, `run` must print one number as its last line:
+
+```toml
+[proof.performance]
+build = "npm run build"
+run = "node scripts/measure.mjs"
+warmup = 1
+runs = 5
+```
+
+## Files that need approval
+
+```toml
+[gates]
+migration_paths = ["db/migrations/**"]
+auth_paths = ["src/auth/**"]
+outward_allow = ["registry.npmjs.org"]
+```
+
+A change to the first two must be approved by you before it is merged. `outward_allow` lists sites an agent may reach without asking.
+
+## The sandbox
+
+Your checks can write only to the card's own folder and reach only this computer. Allow more when they need it:
+
+```toml
+[sandbox]
+domains = ["registry.npmjs.org"]
+write = ["~/.npm"]
+```
+
+`unsandboxed` lists commands that cannot work in the sandbox, such as ones that use Docker.
+
+## Rules files
+
+Files every agent should read first.
+
+```toml
+[instructions]
+files = ["CLAUDE.md"]
+```
+
+## The Orchestrator
+
+These are off unless you turn them on. See [Let it go further](/docs/orchestrator#let-it-go-further).
+
+```toml
+[autopilot]
+build_ready_issues = true
+open_pull_request = true
+```

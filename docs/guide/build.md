@@ -1,0 +1,39 @@
+---
+title: Build
+description: What happens while an agent works, and when it stops for you.
+group: Daily work
+---
+Each card is built in its own copy of your project, so cards do not get in each other's way and your own files stay as they are.
+
+## Start and stop
+
+Press **Start** on a card, or **Run builder** in Morning review to work through the cards that are ready. The card shows what the agent is doing, how many turns it has taken and what it has cost.
+
+- **Stop** ends the run and keeps the work so far.
+- **Resume** carries on from where it stopped.
+- **Restart the build** throws away that copy and starts again. Commits already made are kept on the branch.
+
+## Permission
+
+Factory checks each command before the agent runs it. Some things stop and wait for you, such as changing a database that is not the card's own, publishing a release, or reaching a site you have not allowed.
+
+| Press | What it allows |
+| --- | --- |
+| **Approve once** | This one action, for the next run |
+| **For this card** | The same kind of action, for this card only |
+| **Deny with a note** | Nothing. The agent reads your note and finds another way |
+
+You cannot approve something for good. An agent can never merge, read your saved logins, or change the rules it works under.
+
+> [!NOTE]
+> This check is a fence and not a guarantee. A script that an agent writes and then runs could get past it. Keep real passwords and live customer data out of the projects you hand over.
+
+## Questions
+
+When an agent needs to know something, the question appears on the card and in Morning review. Write an answer and press **Send answer**. Other cards carry on while one waits.
+
+## Limits
+
+A card stops when it reaches its limit for cost or agent turns. Open it and press **Raise and resume**, or change the limit in [Project settings](/docs/project-settings#limits).
+
+If you reach your Claude usage limit, all work pauses and carries on by itself when the limit resets. If you have added usage, press **Try now**.

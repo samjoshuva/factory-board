@@ -25,7 +25,10 @@
 <header class="top">
 <div class="wrap bar">
 <a class="brand" href="/"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect class="mark-tile" width="32" height="32" rx="7"/><g transform="translate(4,4)"><path class="mark-roof" d="M3 21V9l6 4V9l6 4V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1Z"/><rect class="mark-window" x="16" y="15" width="4" height="4" rx=".8"/></g></svg><span>dpaperwork Factory</span><span class="beta">Beta</span></a>
-<nav aria-label="Main"><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#questions">Questions</a><a href="https://dpaperwork.in/docs/factory">Docs</a></nav>
+<nav aria-label="Main"><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#questions">Questions</a>
+<details class="menu"><summary>Getting started<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div><a href="/docs/install">Install Factory</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a><a href="/docs/orchestrator">Let it run by itself</a></div></details>
+<a href="/docs">Docs</a><a href="https://github.com/samjoshuva/factory-board">GitHub</a></nav>
+<details class="menu phone"><summary>Menu<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="Main"><h3>Getting started</h3><a href="/docs/install">Install Factory</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a><a href="/docs/orchestrator">Let it run by itself</a><h3>Factory</h3><a href="/docs">All docs</a><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#questions">Questions</a><a href="https://github.com/samjoshuva/factory-board">GitHub</a><a href="#download">Download</a></nav></details>
 <a class="button small" href="#download">Download</a>
 </div>
 </header>
@@ -160,7 +163,7 @@
 <details><summary>Where does my code go?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Factory runs on your computer and has no server of its own. Claude Code sends what it reads to Anthropic, as it does today. Pull requests go to your GitHub.</p></details>
 <details><summary>Can an agent do damage?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Each card works in its own copy of your project. Factory checks commands before they run, and stops for you before a migration on a real database, a release, or sending anything to a site you have not allowed. That is a fence and not a guarantee, so treat agents with the care you do now.</p></details>
 <details><summary>Does it only do code?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>No. It works on any folder, without Git or GitHub. Ask for an article, and it can check the draft against your list and save it where you choose.</p></details>
-<details><summary>Is it open source?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>It will be, under Apache 2.0. The code is not public yet.</p></details>
+<details><summary>Is it open source?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Yes, under Apache 2.0. <a href="https://github.com/samjoshuva/factory-board">The code is on GitHub</a>.</p></details>
 <details><summary>Do I need dpaperwork?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>No. Factory works without it. dpaperwork is where a small company keeps its clients, decisions and tasks. Taking tasks straight from it is planned.</p></details>
 </div>
 </section>
@@ -191,7 +194,7 @@
 <div class="wrap">
 <div class="cols">
 <div><a class="brand" href="/"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect class="mark-tile" width="32" height="32" rx="7"/><g transform="translate(4,4)"><path class="mark-roof" d="M3 21V9l6 4V9l6 4V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1Z"/><rect class="mark-window" x="16" y="15" width="4" height="4" rx=".8"/></g></svg><span>dpaperwork Factory</span></a><p>Agents do the work. You make the call.</p></div>
-<nav aria-label="Factory"><h3>Factory</h3><a href="#how">How it works</a><a href="#download">Download</a><a href="https://dpaperwork.in/docs/factory">Docs</a></nav>
+<nav aria-label="Factory"><h3>Factory</h3><a href="#how">How it works</a><a href="#download">Download</a><a href="/docs/install">Getting started</a><a href="/docs">Docs</a><a href="https://github.com/samjoshuva/factory-board">GitHub</a></nav>
 <nav aria-label="dpaperwork"><h3>dpaperwork</h3><a href="https://dpaperwork.in">The AI workspace for teams</a><a href="https://dpaperwork.in/blog">Blog</a><a href="https://dpaperwork.in/changelog">Changelog</a></nav>
 <nav aria-label="Legal"><h3>Legal</h3><a href="https://dpaperwork.in/privacy">Privacy</a><a href="https://dpaperwork.in/terms">Terms</a></nav>
 </div>
@@ -199,6 +202,7 @@
 </div>
 </footer>
 <svg hidden><defs><symbol id="spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="no" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="back" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="pause-icon" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol><symbol id="play-icon" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol></defs></svg>
+<script src="/menu.js" defer></script>
 <script src="/stage.js" defer></script>
 <script src="/page.js" defer></script>
 </body>

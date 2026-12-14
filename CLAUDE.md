@@ -7,6 +7,7 @@ Desktop board (Tauri v2 + React + Tailwind + shadcn, Rust engine). Words are fix
 - `pnpm install` then `pnpm tauri dev`: start the app (one command, starts Vite and the shell).
 - `.env` (copy `.env.example`, git-ignored): `FACTORY_BOARD_GITHUB_CLIENT_ID=` enables Sign in with GitHub in `pnpm tauri dev`; a real env var wins, empty means not set. Setup steps are in `README.md`.
 - `pnpm build`: type-check and build the frontend.
+- `node scripts/build-docs.mjs`: rebuild the website's docs (`docs/guide/*.md` into `site/docs/`) after changing a page, or the header or footer of `site/index.html`. Update the guide when a change alters what people see or press.
 - `cargo test`: engine scenarios (Rust needs `$HOME/.cargo/bin` on PATH).
 
 ## Architecture
