@@ -55,6 +55,10 @@ pub use engine::{Engine, Ports};
 /// The `source` of a card made on the board, and of one that is a GitHub issue.
 pub const BOARD_SOURCE: &str = "board";
 pub const GITHUB_SOURCE: &str = "github";
+/// `Card.origin.source` of a card read from dpaperwork.
+pub const TASKS_SOURCE: &str = "dpaperwork";
+mod source;
+pub use source::{Capabilities, SourceChoice, SourceInfo, KEYED_ID_BASE};
 pub use usage::{says_usage_limit, HeldKind, HeldWork, ResumedJob, ResumedWork, UsagePause, UsageState, UsageView};
 pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};

@@ -821,3 +821,66 @@ pub trait SecretStore: Send + Sync {
     fn set(&self, name: &str, value: &str) -> Result<(), EngineError>;
     fn remove(&self, name: &str) -> Result<(), EngineError>;
 }
+
+/// One piece of work as a Source holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SourceItem {
+    /// The Source's own id for it, stable across renames.
+    pub key: String,
+    /// The number people see: `#12`, `ACME-12`.
+    pub label: String,
+    /// Its page at the Source.
+    pub url: Option<String>,
+    /// A second handle some Sources need for writes (GitHub's database id); 0 when there is none.
+    pub reference: u64,
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub state: crate::IssueState,
+    /// The key of the item this is part of.
+    pub parent: Option<String>,
+    /// The keys of the items that must be done first.
+    pub blocked_by: Vec<String>,
+}
+
+/// What a Source answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceList {
+    /// Nothing changed since the cursor that was sent.
+    Unchanged,
+    Modified {
+        /// Sent back next time.
+        cursor: Option<String>,
+        /// Every item there is, not only the changed ones.
+        items: Vec<SourceItem>,
+        /// Pull requests read in the same call, when the Source is also the code host.
+        pulls: Vec<RemotePull>,
+    },
+}
+
+/// One change to send to a Source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceWrite {
+    AddLabel { key: String, label: String },
+    RemoveLabel { key: String, label: String },
+    SetText { key: String, text: String },
+    AddChild { parent: String, child: String, child_reference: u64 },
+    AddBlocker { key: String, blocker: String, blocker_reference: u64 },
+    Close { key: String },
+    Reopen { key: String },
+}
+
+/// Where work is read from and written back to. Errors are plain sentences and never carry a
+/// token.
+pub trait Source: Send + Sync {
+    fn info(&self) -> crate::SourceInfo;
+    fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError>;
+    fn create(&self, title: &str) -> Result<SourceItem, EngineError>;
+    fn send(&self, write: &SourceWrite) -> Result<(), EngineError>;
+}
+
+/// Opens a Source that is not the code host: one dpaperwork Project, with the token for its
+/// address. Nothing is sent until the Source is used.
+pub trait SourceConnector: Send + Sync {
+    fn open(&self, address: &str, token: &str, project_id: &str) -> std::sync::Arc<dyn Source>;
+}

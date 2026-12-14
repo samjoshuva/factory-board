@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest};
 use crate::runs::{card_env, database_name, gate_policy};
 use crate::{
-    BoardState, Card, CardGates, CardId, CardKind, Engine, EngineError, Event, IssueMirror, Mover, Phase, Plan,
+    BoardState, Card, CardGates, CardId, CardKind, Engine, EngineError, Event, Mover, Phase, Plan,
     PlanState, ProofKind, Status, TimelineEntry, TimelineKind, Write,
 };
 
@@ -1119,7 +1119,7 @@ impl Engine {
             next.join_waiting(id);
         }
         next.cards.push(change);
-        next.github.issues.insert(id, IssueMirror { body: body.clone(), ..Default::default() });
+        next.github.issues.entry(id).or_default().body = body.clone();
         next.github.outbox.push(Write::SetBody { issue: id, body });
         next.plans.insert(
             id,

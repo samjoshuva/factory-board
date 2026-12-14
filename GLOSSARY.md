@@ -69,7 +69,7 @@ _Avoid_: Prompt, plugin, slash command
 One text file that shares a Workflow whole: the Workflow file, the skills its phases name with their supporting files, and its Orchestrator instructions. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Project is never replaced. A Workflow file shared on its own still imports.
 
 **Source**:
-A system Cards come from and report back to, such as GitHub or dpaperwork.
+A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Project can have either without the other.
 _Avoid_: Integration, tracker
 
 **Deliver**:

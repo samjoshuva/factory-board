@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
+    Source, SourceConnector, SourceItem, SourceList, SourceWrite,
     UsageLimit,
     CommandEnv,
     AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
@@ -1600,6 +1601,8 @@ pub struct Fakes {
     pub auth: Arc<FakeGitHubAuth>,
     pub tokens: Arc<InMemoryTokenStore>,
     pub secrets: Arc<InMemorySecretStore>,
+    /// The Source that is not GitHub: what `SourceChoice::Dpaperwork` opens.
+    pub tasks: Arc<FakeSource>,
 }
 
 impl Fakes {
@@ -1617,6 +1620,7 @@ impl Fakes {
             auth: Arc::default(),
             tokens: Arc::default(),
             secrets: Arc::default(),
+            tasks: Arc::default(),
         }
     }
 
@@ -1635,6 +1639,7 @@ impl Fakes {
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),
             secrets: self.secrets.clone(),
+            sources: Arc::new(FakeSourceConnector(self.tasks.clone())),
             env_client_id: None,
         }
     }
@@ -1791,5 +1796,156 @@ impl crate::ports::SecretStore for InMemorySecretStore {
     fn remove(&self, name: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().remove(name);
         Ok(())
+    }
+}
+
+/// One Task of the fake second Source.
+#[derive(Debug, Clone, Default)]
+pub struct FakeItem {
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub done: bool,
+    pub parent: Option<String>,
+    pub blocked_by: Vec<String>,
+    /// Gone from the list: trashed, or no longer visible to the connected person.
+    pub gone: bool,
+}
+
+#[derive(Debug, Default)]
+struct FakeSourceState {
+    items: std::collections::BTreeMap<String, FakeItem>,
+    sent: Vec<SourceWrite>,
+    created: usize,
+    refuse: Option<String>,
+    opened_with: Vec<(String, String, String)>,
+}
+
+/// A second Source with keys that are not numbers, as dpaperwork's are.
+#[derive(Debug)]
+pub struct FakeSource {
+    state: Mutex<FakeSourceState>,
+    pub capabilities: Mutex<crate::Capabilities>,
+}
+
+impl Default for FakeSource {
+    fn default() -> Self {
+        Self {
+            state: Default::default(),
+            capabilities: Mutex::new(crate::Capabilities {
+                parents: true,
+                blockers: true,
+                labels: true,
+                statuses: true,
+                results: true,
+                text: true,
+                create: true,
+            }),
+        }
+    }
+}
+
+impl FakeSource {
+    fn key(n: usize) -> String {
+        format!("task-{n}")
+    }
+
+    /// Add a Task and answer its key; its number is `T-n`.
+    pub fn file(&self, title: &str, body: &str, labels: &[&str]) -> String {
+        let mut s = self.state.lock().unwrap();
+        s.created += 1;
+        let key = Self::key(s.created);
+        let labels = labels.iter().map(|l| l.to_string()).collect();
+        s.items.insert(key.clone(), FakeItem { title: title.into(), body: body.into(), labels, ..Default::default() });
+        key
+    }
+
+    pub fn edit(&self, key: &str, change: impl FnOnce(&mut FakeItem)) {
+        change(self.state.lock().unwrap().items.get_mut(key).expect("a filed Task"));
+    }
+
+    pub fn item(&self, key: &str) -> FakeItem {
+        self.state.lock().unwrap().items[key].clone()
+    }
+
+    /// Every write sent to it, in order.
+    pub fn sent(&self) -> Vec<SourceWrite> {
+        self.state.lock().unwrap().sent.clone()
+    }
+
+    /// Answer every call with this sentence, until `None`.
+    pub fn refuse(&self, why: Option<&str>) {
+        self.state.lock().unwrap().refuse = why.map(str::to_string);
+    }
+
+    /// The address, token and project it was opened with.
+    pub fn opened_with(&self) -> Vec<(String, String, String)> {
+        self.state.lock().unwrap().opened_with.clone()
+    }
+
+    fn check(s: &FakeSourceState) -> Result<(), EngineError> {
+        s.refuse.clone().map_or(Ok(()), |why| Err(EngineError::Source(why)))
+    }
+
+    fn as_item(key: &str, i: &FakeItem) -> SourceItem {
+        let n = key.trim_start_matches("task-");
+        SourceItem {
+            key: key.to_string(),
+            label: format!("T-{n}"),
+            url: Some(format!("https://tasks.example/t/{n}")),
+            title: i.title.clone(),
+            body: i.body.clone(),
+            labels: i.labels.clone(),
+            state: if i.done { crate::IssueState::Closed } else { crate::IssueState::Open },
+            parent: i.parent.clone(),
+            blocked_by: i.blocked_by.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+impl Source for FakeSource {
+    fn info(&self) -> crate::SourceInfo {
+        crate::SourceInfo {
+            kind: crate::TASKS_SOURCE,
+            name: "dpaperwork",
+            noun: "Task",
+            capabilities: *self.capabilities.lock().unwrap(),
+        }
+    }
+
+    fn list(&self, _cursor: Option<&str>) -> Result<SourceList, EngineError> {
+        let s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        let items = s.items.iter().filter(|(_, i)| !i.gone).map(|(k, i)| Self::as_item(k, i)).collect();
+        Ok(SourceList::Modified { cursor: None, items, pulls: vec![] })
+    }
+
+    fn create(&self, title: &str) -> Result<SourceItem, EngineError> {
+        Self::check(&self.state.lock().unwrap())?;
+        let key = self.file(title, "", &[]);
+        Ok(Self::as_item(&key, &self.item(&key)))
+    }
+
+    fn send(&self, write: &SourceWrite) -> Result<(), EngineError> {
+        let mut s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        s.sent.push(write.clone());
+        match write {
+            SourceWrite::Close { key } => s.items.get_mut(key).into_iter().for_each(|i| i.done = true),
+            SourceWrite::Reopen { key } => s.items.get_mut(key).into_iter().for_each(|i| i.done = false),
+            SourceWrite::SetText { key, text } => s.items.get_mut(key).into_iter().for_each(|i| i.body = text.clone()),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+struct FakeSourceConnector(Arc<FakeSource>);
+
+impl SourceConnector for FakeSourceConnector {
+    fn open(&self, address: &str, token: &str, project_id: &str) -> Arc<dyn Source> {
+        self.0.state.lock().unwrap().opened_with.push((address.into(), token.into(), project_id.into()));
+        self.0.clone()
     }
 }

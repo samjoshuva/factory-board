@@ -76,10 +76,10 @@ fn pull(app: &AppHandle, fresh: bool) -> SyncSnapshot {
     for read in 1..=READS {
         let prepared = {
             let mut engine = engine.lock();
-            match engine.state().github.repo {
-                Some(_) if fresh => engine.prepare_fresh_sync().ok(),
-                Some(_) => engine.prepare_sync().ok(),
-                None => None,
+            match engine.can_sync() {
+                true if fresh => engine.prepare_fresh_sync().ok(),
+                true => engine.prepare_sync().ok(),
+                false => None,
             }
         };
         let Some(prepared) = prepared else { break };

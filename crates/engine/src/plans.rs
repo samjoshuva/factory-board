@@ -18,7 +18,7 @@ use crate::config::ProjectConfig;
 use crate::ports::{AgentMessage, AgentRunner, RunRequest, Worktrees};
 use crate::runs::{card_env, database_name, gate_policy};
 use crate::{
-    BoardState, Card, CardId, CardKind, CriterionPlan, Direction, Engine, EngineError, Event, IssueMirror,
+    BoardState, Card, CardId, CardKind, CriterionPlan, Direction, Engine, EngineError, Event,
     IssueState, Mover, Phase, Plan, PlanDraft, PlanState, ProofKind, Status, TimelineKind, Write,
 };
 
@@ -617,24 +617,17 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
 
     /// Make the Tickets an approved split proposes, as sub-issues of the card.
     fn split_ticket(&mut self, next: &mut BoardState, card: CardId) -> Result<Vec<Event>, EngineError> {
-        if next.github.repo.is_none() {
-            return Err(EngineError::Invalid(
-                "splitting a ticket creates GitHub issues. Fix: connect a repo first.".into(),
-            ));
-        }
-        self.ensure_connected(next)?;
         let children = next.plans.get(&card).map(|p| p.split.clone()).unwrap_or_default();
         let at = self.ports.clock.now_unix();
         let mut made = vec![];
         for child in children {
-            let id = self.ports.github.create_issue(child.title.trim())?;
+            let (id, origin) = self.new_card_key(next, child.title.trim())?;
             let list: Vec<String> =
                 child.criteria.iter().enumerate().map(|(i, c)| format!("{}. {}", i + 1, c.trim())).collect();
-            let body = format!("Split from #{card}.\n\n## Acceptance criteria\n{}", list.join("\n"));
-            next.github.issues.insert(
-                id,
-                IssueMirror { body: body.clone(), parent: Some(card), ..Default::default() },
-            );
+            let body = format!("Split from {}.\n\n## Acceptance criteria\n{}", next.ref_of(card), list.join("\n"));
+            let mirror = next.github.issues.entry(id).or_default();
+            mirror.body = body.clone();
+            mirror.parent = Some(card);
             next.github.outbox.push(Write::SetBody { issue: id, body });
             next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
             let made_card = Card {
@@ -645,7 +638,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: at,
-                origin: crate::origin::issue_origin(id, next.github.repo.as_deref()),
+                origin,
             };
             // The Workflow of the card that was split; the first phase is where a ticket starts.
             if let Some(parent) = next.placements.get(&card).cloned() {

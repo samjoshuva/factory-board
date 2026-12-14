@@ -36,6 +36,8 @@ pub struct Ports {
     pub tokens: Arc<dyn crate::ports::TokenStore>,
     /// Where the secrets delivery commands need are kept (the OS keychain).
     pub secrets: Arc<dyn crate::ports::SecretStore>,
+    /// Opens a Source other than the code host's issues (dpaperwork).
+    pub sources: Arc<dyn crate::ports::SourceConnector>,
     /// The OAuth App client id from `FACTORY_BOARD_GITHUB_CLIENT_ID`, read by the shell.
     pub env_client_id: Option<String>,
 }
@@ -534,15 +536,19 @@ impl Engine {
     /// The id and origin of a card about to be made: an issue of the connected repo, or a card
     /// of the board's own.
     pub(crate) fn new_card_key(&mut self, next: &mut BoardState, title: &str) -> Result<(CardId, crate::CardOrigin), EngineError> {
-        if next.github.repo.is_none() {
-            let (id, n) = next.next_local();
-            next.github.local_cards.push(id);
-            return Ok((id, crate::origin::board_origin(n)));
+        if let Some(source) = self.source()?.filter(|s| s.info().capabilities.create) {
+            let info = source.info();
+            if info.kind == crate::GITHUB_SOURCE {
+                self.ensure_connected(next)?;
+            }
+            let item = source.create(title)?;
+            let id = next.id_for(info.kind, &item.key)?;
+            next.github.issues.insert(id, IssueMirror { database_id: item.reference, ..Default::default() });
+            return Ok((id, crate::sync::origin_of(info.kind, &item, next.github.repo.as_deref())));
         }
-        self.ensure_connected(next)?;
-        let id = self.ports.github.create_issue(title)?;
-        next.github.issues.insert(id, IssueMirror::default());
-        Ok((id, crate::origin::issue_origin(id, next.github.repo.as_deref())))
+        let (id, n) = next.next_local();
+        next.github.local_cards.push(id);
+        Ok((id, crate::origin::board_origin(n)))
     }
 
     /// A person's task or a wait with a choice of paths is left by moving the card.
@@ -1145,6 +1151,20 @@ impl Engine {
                 next.github.repo = Some(repo.clone());
                 next.github.etag = None;
                 Ok(vec![Event::RepoConnected { repo }])
+            }
+            Command::SetSource { source } => {
+                if source != next.github.source {
+                    // What was queued and read belongs to the Source being left.
+                    next.github.outbox.clear();
+                    next.github.etag = None;
+                    next.github.pulls_etag = None;
+                    next.github.issue_states.clear();
+                    next.github.issue_labels.clear();
+                    next.github.import_filter = crate::sync::ImportFilter::default_for(&source);
+                    next.github.sync_status = Default::default();
+                    next.github.source = source;
+                }
+                Ok(vec![])
             }
             Command::ConnectFolder { folder } => {
                 let folder = folder.trim().trim_end_matches('/').to_string();

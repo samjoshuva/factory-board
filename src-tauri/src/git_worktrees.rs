@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn worktrees_live_beside_the_repo_not_inside_it() {
-        let p = worktree_path("/home/me/code/app", 12).unwrap();
+        let p = worktree_path("/home/me/code/app", "12").unwrap();
         assert_eq!(p, PathBuf::from("/home/me/code/app-worktrees/card-12"));
     }
 

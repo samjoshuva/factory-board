@@ -113,7 +113,7 @@ impl BoardState {
     /// The next `L-n` and the id that goes with it, for a card made on the board.
     pub(crate) fn next_local(&self) -> (CardId, u64) {
         let used = self.cards.iter().filter_map(|c| c.origin.label.strip_prefix("L-")?.parse::<u64>().ok());
-        let ids = self.cards.iter().map(|c| c.id).chain(self.github.local_cards.iter().copied());
+        let ids = self.cards.iter().map(|c| c.id).chain(self.github.local_cards.iter().copied()).filter(|id| *id < crate::KEYED_ID_BASE);
         let n = used.chain(ids.filter_map(|id| id.checked_sub(LOCAL_ID_BASE))).max().unwrap_or(0) + 1;
         (LOCAL_ID_BASE + n, n)
     }

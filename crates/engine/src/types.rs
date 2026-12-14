@@ -1185,6 +1185,16 @@ pub struct GithubSync {
     /// space and can never equal an issue number.
     #[serde(default)]
     pub local_cards: Vec<CardId>,
+    /// Where the Project's work comes from. `etag`, `issues` and `outbox` above are that
+    /// Source's, whichever it is; `repo` is the code host.
+    #[serde(default)]
+    pub source: crate::SourceChoice,
+    /// The board id given to each key of a Source whose keys are not numbers.
+    #[serde(default)]
+    pub keys: std::collections::BTreeMap<String, CardId>,
+    /// ETag of the code host's pull request list, when it is not also the Source.
+    #[serde(default)]
+    pub pulls_etag: Option<String>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -1355,6 +1365,10 @@ pub enum Command {
     ConnectRepo { repo: String },
     /// Connect a folder on this computer as the Project, Git repository or not. Cards of a folder
     /// that is not a Git repository run in a folder of their own, with no GitHub, branch or pull request.
+    /// Choose where the Project's work comes from. Cards already on the board stay.
+    SetSource {
+        source: crate::SourceChoice,
+    },
     ConnectFolder { folder: String },
     /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
     Sync,
@@ -1689,6 +1703,9 @@ pub enum EngineError {
     Invalid(String),
     #[error("github: {0}")]
     GitHub(String),
+    /// The Source refused or could not be reached; the text says why and what to do.
+    #[error("{0}")]
+    Source(String),
     #[error("store: {0}")]
     Store(String),
     #[error("agent: {0}")]

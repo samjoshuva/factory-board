@@ -257,8 +257,24 @@ impl Engine {
             });
             events.push(Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder });
         }
-        for t in pr.tickets.iter().filter(|t| **t < crate::LOCAL_ID_BASE) {
-            let closed = self.ports.github.close_issue(*t);
+        // Cards are finished at their Source; a card made on the board, or of a Source the
+        // Project has left, has nowhere to finish.
+        let source = self.source().ok().flatten();
+        let held: Vec<CardId> = pr
+            .tickets
+            .iter()
+            .copied()
+            .filter(|t| {
+                next.cards.iter().any(|c| {
+                    c.id == *t
+                        && !crate::sync::is_local(&next, c)
+                        && source.as_ref().is_some_and(|s| crate::source::held_by(c, s.info().kind))
+                })
+            })
+            .collect();
+        for t in &held {
+            let write = next.source_write(&Write::CloseIssue { issue: *t });
+            let closed = write.and_then(|w| source.as_ref().map_or(Ok(()), |s| s.send(&w)));
             if closed.is_err() && !next.github.outbox.iter().any(|w| matches!(w, Write::CloseIssue { issue } if issue == t)) {
                 next.github.outbox.push(Write::CloseIssue { issue: *t });
             }

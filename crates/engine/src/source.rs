@@ -1,0 +1,243 @@
+//! Where work comes from. The board reads Cards from one Source and writes back to it; branches,
+//! pull requests and merges stay with the code host (the [`GitHub`] port). A Project can have
+//! either without the other. No rule here names a particular Source: rules ask what it supports.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ports::{GitHub, IssueList, Source, SourceItem, SourceList, SourceWrite};
+use crate::{BoardState, Card, CardId, Engine, EngineError, Write, GITHUB_SOURCE, TASKS_SOURCE};
+
+/// Cards read from a Source whose keys are not numbers get their board ids from here up.
+/// An id in this range means nothing else: `Card.origin` says where the card came from.
+pub const KEYED_ID_BASE: CardId = 2_000_000_000_000;
+
+/// Where a Project's work comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SourceChoice {
+    /// Issues of the connected repo. Nothing until one is connected.
+    #[default]
+    Github,
+    /// Tasks of one dpaperwork Project. The token is in the keychain, never here.
+    Dpaperwork { address: String, project_id: String, project_name: String },
+    /// No Source: Cards are made on the board.
+    None,
+}
+
+/// What a Source can do. The board works when any of these is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Capabilities {
+    pub parents: bool,
+    pub blockers: bool,
+    pub labels: bool,
+    /// Items have a status of their own that can be written.
+    pub statuses: bool,
+    /// A finished Card's result can be posted on its item.
+    pub results: bool,
+    /// The item's text can be written from the board.
+    pub text: bool,
+    /// New items can be made from the board.
+    pub create: bool,
+}
+
+/// A Source as the board and its screens name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceInfo {
+    /// The value of [`crate::CardOrigin::source`] for its Cards.
+    pub kind: &'static str,
+    /// "GitHub", "dpaperwork".
+    pub name: &'static str,
+    /// "Issue", "Task".
+    pub noun: &'static str,
+    pub capabilities: Capabilities,
+}
+
+/// GitHub issues, read and written through the code host's own port.
+pub(crate) struct GitHubIssues(pub Arc<dyn GitHub>);
+
+impl GitHubIssues {
+    fn number(key: &str) -> Result<CardId, EngineError> {
+        key.parse().map_err(|_| EngineError::Invalid(format!("{key} is not an issue number")))
+    }
+}
+
+/// An issue as an item, linking to its page in `repo`.
+fn item_of(number: CardId, repo: Option<&str>) -> SourceItem {
+    SourceItem {
+        key: number.to_string(),
+        label: format!("#{number}"),
+        url: repo.map(|r| format!("https://github.com/{r}/issues/{number}")),
+        ..Default::default()
+    }
+}
+
+impl GitHubIssues {
+    /// The issue list as items, with the pull requests read in the same call.
+    pub(crate) fn items(list: IssueList, repo: Option<&str>) -> SourceList {
+        match list {
+            IssueList::NotModified => SourceList::Unchanged,
+            IssueList::Modified { etag, issues, pulls } => SourceList::Modified {
+                cursor: etag,
+                items: issues
+                    .into_iter()
+                    .map(|i| SourceItem {
+                        reference: i.id,
+                        parent: i.parent.map(|p| p.to_string()),
+                        blocked_by: i.blocked_by.iter().map(ToString::to_string).collect(),
+                        title: i.title,
+                        body: i.body,
+                        labels: i.labels,
+                        state: i.state,
+                        ..item_of(i.number, repo)
+                    })
+                    .collect(),
+                pulls,
+            },
+        }
+    }
+}
+
+impl Source for GitHubIssues {
+    fn info(&self) -> SourceInfo {
+        SourceInfo {
+            kind: GITHUB_SOURCE,
+            name: "GitHub",
+            noun: "Issue",
+            capabilities: Capabilities { parents: true, blockers: true, labels: true, text: true, create: true, ..Default::default() },
+        }
+    }
+
+    fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError> {
+        Ok(Self::items(self.0.list_issues(cursor)?, None))
+    }
+
+    fn create(&self, title: &str) -> Result<SourceItem, EngineError> {
+        Ok(item_of(self.0.create_issue(title)?, None))
+    }
+
+    fn send(&self, write: &SourceWrite) -> Result<(), EngineError> {
+        match write {
+            SourceWrite::AddLabel { key, label } => self.0.add_label(Self::number(key)?, label),
+            SourceWrite::RemoveLabel { key, label } => self.0.remove_label(Self::number(key)?, label),
+            SourceWrite::SetText { key, text } => self.0.set_body(Self::number(key)?, text),
+            SourceWrite::AddChild { parent, child_reference, .. } => {
+                self.0.add_sub_issue(Self::number(parent)?, *child_reference)
+            }
+            SourceWrite::AddBlocker { key, blocker_reference, .. } => {
+                self.0.add_blocked_by(Self::number(key)?, *blocker_reference)
+            }
+            SourceWrite::Close { key } => self.0.close_issue(Self::number(key)?),
+            SourceWrite::Reopen { key } => self.0.reopen_issue(Self::number(key)?),
+        }
+    }
+}
+
+/// The secret that holds a Source's token, one per address so it is only ever sent there.
+pub(crate) fn token_name(address: &str) -> String {
+    format!("source:{address}")
+}
+
+/// Is this card one the named Source holds?
+pub(crate) fn held_by(card: &Card, kind: &str) -> bool {
+    // A card saved with no origin and nothing to tell it by was read from GitHub.
+    card.origin.source == kind || (card.origin.source.is_empty() && kind == GITHUB_SOURCE)
+}
+
+impl BoardState {
+    /// The kind of Source the Project reads now, if any.
+    pub fn source_kind(&self) -> Option<&'static str> {
+        match &self.github.source {
+            SourceChoice::Github => self.github.repo.as_ref().map(|_| GITHUB_SOURCE),
+            SourceChoice::Dpaperwork { .. } => Some(TASKS_SOURCE),
+            SourceChoice::None => None,
+        }
+    }
+
+    /// The board's id for a Source's key, giving out a new one the first time.
+    pub(crate) fn id_for(&mut self, kind: &str, key: &str) -> Result<CardId, EngineError> {
+        if kind == GITHUB_SOURCE {
+            return GitHubIssues::number(key);
+        }
+        let full = format!("{kind}:{key}");
+        if let Some(id) = self.github.keys.get(&full) {
+            return Ok(*id);
+        }
+        let id = self.github.keys.values().max().map_or(KEYED_ID_BASE, |m| *m) + 1;
+        self.github.keys.insert(full, id);
+        Ok(id)
+    }
+
+    /// The Source's key for a card of its own.
+    pub(crate) fn key_of(&self, id: CardId) -> String {
+        self.cards
+            .iter()
+            .find(|c| c.id == id && !c.origin.key.is_empty())
+            .map(|c| c.origin.key.clone())
+            .or_else(|| self.github.keys.iter().find(|(_, v)| **v == id).and_then(|(k, _)| Some(k.split_once(':')?.1.to_string())))
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    /// A queued write in the Source's own terms.
+    pub(crate) fn source_write(&self, write: &Write) -> Result<SourceWrite, EngineError> {
+        Ok(match write {
+            Write::AddLabel { issue, label } => SourceWrite::AddLabel { key: self.key_of(*issue), label: label.clone() },
+            Write::RemoveLabel { issue, label } => SourceWrite::RemoveLabel { key: self.key_of(*issue), label: label.clone() },
+            Write::SetBody { issue, body } => SourceWrite::SetText { key: self.key_of(*issue), text: body.clone() },
+            Write::AddSubIssue { parent, child } => SourceWrite::AddChild {
+                parent: self.key_of(*parent),
+                child: self.key_of(*child),
+                child_reference: self.reference_of(*child)?,
+            },
+            Write::AddBlockedBy { issue, blocker } => SourceWrite::AddBlocker {
+                key: self.key_of(*issue),
+                blocker: self.key_of(*blocker),
+                blocker_reference: self.reference_of(*blocker)?,
+            },
+            Write::CloseIssue { issue } => SourceWrite::Close { key: self.key_of(*issue) },
+            Write::ReopenIssue { issue } => SourceWrite::Reopen { key: self.key_of(*issue) },
+        })
+    }
+
+    /// GitHub's database id for an issue; unknown until a pull has seen it. A Source that links by
+    /// key alone has none, and needs none.
+    fn reference_of(&self, id: CardId) -> Result<u64, EngineError> {
+        if self.source_kind() != Some(GITHUB_SOURCE) {
+            return Ok(0);
+        }
+        Engine::database_id(self, id)
+    }
+}
+
+/// Can a Source with these capabilities take this write?
+pub(crate) fn takes(capabilities: Capabilities, write: &Write) -> bool {
+    match write {
+        Write::AddLabel { .. } | Write::RemoveLabel { .. } => capabilities.labels,
+        Write::SetBody { .. } => capabilities.text,
+        Write::AddSubIssue { .. } => capabilities.parents,
+        Write::AddBlockedBy { .. } => capabilities.blockers,
+        Write::CloseIssue { .. } | Write::ReopenIssue { .. } => true,
+    }
+}
+
+impl Engine {
+    /// The Project's Source, ready to read. `None` when it has none.
+    pub(crate) fn source(&self) -> Result<Option<Arc<dyn Source>>, EngineError> {
+        Ok(match &self.state.github.source {
+            SourceChoice::Github => self
+                .state
+                .github
+                .repo
+                .as_ref()
+                .map(|_| Arc::new(GitHubIssues(self.ports.github.clone())) as Arc<dyn Source>),
+            SourceChoice::Dpaperwork { address, project_id, .. } => {
+                let token = self.ports.secrets.get(&token_name(address))?.ok_or_else(|| {
+                    EngineError::Source("the dpaperwork token is not on this computer. Fix: connect dpaperwork again.".into())
+                })?;
+                Some(self.ports.sources.open(address, &token, project_id))
+            }
+            SourceChoice::None => None,
+        })
+    }
+}
