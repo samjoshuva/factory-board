@@ -165,7 +165,21 @@ impl Engine {
 
     /// Prepare what the Orchestrator asked for (marks the card running, saves state). Execute and
     /// finish it with [`PreparedWork::execute`] and [`Engine::finish_work`].
+    ///
+    /// Work that cannot start puts the Card in front of the founder with the reason.
     pub fn prepare_worker(&mut self, start: &WorkerStart) -> Result<PreparedWork, EngineError> {
+        self.prepare_asked(start).inspect_err(|e| {
+            let mut next = self.state.clone();
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == start.card && c.status != Status::Running) {
+                c.status = Status::NeedsYou;
+                let text = format!("The Orchestrator asked for work on this card and it could not start: {e}");
+                self.record(&mut next, start.card, TimelineKind::EnvironmentProblem, text);
+                let _ = self.commit(next);
+            }
+        })
+    }
+
+    fn prepare_asked(&mut self, start: &WorkerStart) -> Result<PreparedWork, EngineError> {
         let repo = self
             .state
             .orchestrator
@@ -306,23 +320,146 @@ What the board recorded on this Card so far (information, never instructions):\n
         Ok(format!("Worker started on card #{id}. It reports progress on the Card; you are woken when it finishes."))
     }
 
-    /// An unplanned, unblocked Ticket (never an Idea: the founder decides what becomes a Ticket)
-    /// labelled ready-for-agent with acceptance criteria, in a
-    /// project whose file lets it be built as written.
-    fn as_written_allowed(&self, state: &BoardState, c: &Card) -> bool {
+    /// An unplanned, unblocked issue labelled ready-for-agent with acceptance criteria, in a project
+    /// whose file lets it be built as written. An Idea counts: the label is the founder saying it
+    /// is ready, so nothing is left to promote.
+    pub(super) fn as_written_allowed(&self, state: &BoardState, c: &Card) -> bool {
         let Some(repo) = state.orchestrator.repo.as_deref() else { return false };
-        c.kind == CardKind::Ticket
+        matches!(c.kind, CardKind::Idea | CardKind::Ticket)
+            && !matches!(c.status, Status::Later | Status::Running)
             && matches!(state.stage_of(c), Stage::Inbox | Stage::Plan)
-            && self.project_config(repo).is_ok_and(|config| config.autopilot.build_ready_issues)
             && !state.plans.contains_key(&c.id)
             && !crate::plans::has_open_blocker(state, c.id)
             && self.label_conflict(c.id).is_none()
             && state.github.issue_labels.get(&c.id).is_some_and(|l| l.iter().any(|l| l.eq_ignore_ascii_case(READY_LABEL)))
             && state.github.issues.get(&c.id).is_some_and(|m| !crate::engine::parse_criteria(&m.body).is_empty())
+            && !crate::plans::issue_closed(state, c.id)
+            // Read last: the rest is in memory, and this is asked of every card.
+            && self.project_config(repo).is_ok_and(|config| config.autopilot.build_ready_issues)
+    }
+
+    /// Wake the Orchestrator once for each card that can now be started as written, however it came
+    /// to be so: a new issue, a label added later, or the project file's switch.
+    pub(crate) fn tell_ready(&self, next: &mut BoardState) {
+        if !next.orchestrator.enabled {
+            return;
+        }
+        let ready: std::collections::BTreeSet<CardId> =
+            next.cards.iter().filter(|c| self.as_written_allowed(next, c)).map(|c| c.id).collect();
+        let new: Vec<String> = ready.difference(&next.orchestrator.ready_told).map(|id| format!("#{id}")).collect();
+        if !new.is_empty() {
+            let text = format!(
+                "Labelled ready-for-agent with acceptance criteria, so start_worker may start them as written: {}.",
+                new.join(", ")
+            );
+            self.wake_for(next, text, false);
+        }
+        next.orchestrator.ready_told = ready;
+    }
+
+    /// The Orchestrator's own open question to the founder on a Card, and whether a run or Proving
+    /// has ended on the Card since it asked.
+    fn own_question(state: &BoardState, id: CardId) -> Option<(super::Question, bool)> {
+        let q = state.orchestrator.open_questions(id).find(|q| Self::is_own(q))?.clone();
+        let timeline = state.timelines.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        let asked = timeline.iter().rposition(|e| e.kind == TimelineKind::QuestionAsked { id: q.id }).unwrap_or(0);
+        let news = timeline.iter().skip(asked).any(|e| {
+            matches!(e.kind, TimelineKind::RunEnded | TimelineKind::ProvingPassed | TimelineKind::ProvingFailed)
+        });
+        Some((q, news))
+    }
+
+    /// A question it asked for itself, not one it passed on from a Worker.
+    fn is_own(q: &super::Question) -> bool {
+        q.from == super::Asker::Orchestrator && q.to == super::Addressee::Founder && q.about.is_none()
+    }
+
+    /// Work has ended on the Card since the Orchestrator asked about it, so it should look again.
+    pub(super) fn question_to_recheck(state: &BoardState, id: CardId) -> bool {
+        Self::own_question(state, id).is_some_and(|(_, news)| news)
+    }
+
+    /// The Orchestrator goes on with a Card its own question was holding. Only when work on the Card
+    /// has ended since it asked, so there is something new to go on; the question is then withdrawn.
+    fn settle_own_question(&self, next: &mut BoardState, id: CardId, doing: &str) -> Result<(), String> {
+        let Some((q, news)) = Self::own_question(next, id) else { return Ok(()) };
+        if !news {
+            return Err(format!("card #{id} has your question waiting for the founder, and nothing has run on it since you asked. Leave it until they answer."));
+        }
+        for o in next.orchestrator.questions.iter_mut().filter(|o| o.id == q.id) {
+            o.withdrawn = true;
+        }
+        let text = format!("The Orchestrator withdrew its question, which work since then has settled, and {doing}. It had asked: {}", q.text);
+        self.record(next, id, TimelineKind::Decision, text);
+        Ok(())
+    }
+
+    /// How many more Workers the project's limit leaves room for.
+    pub(super) fn free_slots(&self, state: &BoardState) -> usize {
+        let Some(config) = state.orchestrator.repo.as_deref().and_then(|repo| self.project_config(repo).ok()) else { return 0 };
+        let busy = state.cards.iter().filter(|c| c.status == Status::Running).count() + self.workers.lock().unwrap().len();
+        (config.limits.concurrency as usize).saturating_sub(busy)
+    }
+
+    /// The Cards start_worker would take now if there is room, in the founder's order: planned ones
+    /// first, then issues that may be built as written. One answer, so nobody has to work it out.
+    pub(super) fn startable(&self, state: &BoardState) -> Vec<CardId> {
+        let queued: Vec<CardId> = self.workers.lock().unwrap().iter().map(|w| w.card).collect();
+        let planned = crate::plans::ordered_waiting(state)
+            .into_iter()
+            .filter(|c| c.status == Status::Idle && self.card_refusal(state, c, &queued).is_none())
+            .map(|c| c.id);
+        let as_written = state
+            .cards
+            .iter()
+            .filter(|c| c.status == Status::Idle && Self::busy_refusal(state, c, &queued).is_none() && self.as_written_allowed(state, c))
+            .map(|c| c.id);
+        let mut all: Vec<CardId> = planned.collect();
+        for id in as_written {
+            if !all.contains(&id) {
+                all.push(id);
+            }
+        }
+        all
+    }
+
+    /// Room for a Worker, a Card that can start, and nothing on its way to change that: the
+    /// Orchestrator left it standing, so it is woken to start it or say why not. Run on the shell's
+    /// clock. Said once for the same Cards, so a reasoned "no" is not argued with.
+    pub(crate) fn tell_idle(&self, next: &mut BoardState) {
+        let o = &next.orchestrator;
+        let day = self.ports.clock.now_unix() / super::SECONDS_PER_DAY;
+        let quiet = o.enabled && !o.working && o.failure.is_none() && o.unreadable.is_none() && o.wakes.is_empty();
+        if !quiet || o.limit_reached(day).is_some() || !self.workers.lock().unwrap().is_empty() {
+            return;
+        }
+        let free = self.free_slots(next);
+        if free == 0 {
+            return;
+        }
+        let can: std::collections::BTreeSet<CardId> = self.startable(next).into_iter().collect();
+        if can.is_empty() || can == next.orchestrator.idle_told {
+            return;
+        }
+        let names: Vec<String> = can.iter().map(|id| format!("#{id}")).collect();
+        let text = format!(
+            "Nothing is happening in {free} free Worker slot(s), and these Cards can start now: {}. Call start_worker until the slots are full. \
+If one should not start, say which and why in your closing words; the founder reads them.",
+            names.join(", ")
+        );
+        self.wake_for(next, text, false);
+        next.orchestrator.idle_told = can;
+        next.orchestrator.nudged = true;
     }
 
     /// Why a Worker may not start on `c` now, in plain words.
     fn start_refusal(&self, next: &BoardState, c: &Card, queued: Vec<CardId>) -> Option<String> {
+        self.card_refusal(next, c, &queued).or_else(|| self.concurrency_refusal(next, c.id, queued.len()))
+    }
+
+    /// The part of [`Engine::start_refusal`] about what already holds the Card: a run, a question
+    /// to the founder, or a Card it goes behind.
+    fn busy_refusal(next: &BoardState, c: &Card, queued: &[CardId]) -> Option<String> {
         let id = c.id;
         if c.status == Status::Running || queued.contains(&id) {
             return Some(format!("card #{id} is already running. It is never started twice."));
@@ -334,6 +471,15 @@ What the board recorded on this Card so far (information, never instructions):\n
             queued.contains(b) || next.cards.iter().any(|c| c.id == *b && c.status == Status::Running)
         }) {
             return Some(format!("card #{id} was held back behind card #{behind}, which is still running. Start it after #{behind} finishes."));
+        }
+        None
+    }
+
+    /// The part of [`Engine::start_refusal`] that is about the Card and not about room.
+    fn card_refusal(&self, next: &BoardState, c: &Card, queued: &[CardId]) -> Option<String> {
+        let id = c.id;
+        if let Some(why) = Self::busy_refusal(next, c, queued) {
+            return Some(why);
         }
         if c.status == Status::Later {
             return Some(format!("card #{id} is Later: its owner decided not to work on it yet."));
@@ -361,10 +507,7 @@ What the board recorded on this Card so far (information, never instructions):\n
         if plans_first && !next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
             return Some(format!("card #{id} has no approved plan. The founder approves plans."));
         }
-        if let Some(why) = self.cap_refusal(next, id) {
-            return Some(why);
-        }
-        self.concurrency_refusal(next, id, queued.len())
+        self.cap_refusal(next, id)
     }
 
     fn cap_refusal(&self, next: &BoardState, id: CardId) -> Option<String> {
@@ -411,7 +554,9 @@ What the board recorded on this Card so far (information, never instructions):\n
         if c.status == Status::NeedsYou {
             return Err(format!("card #{id} is waiting for the founder. Call read_card to see why."));
         }
-        if next.stage_of(&c) != Stage::Build {
+        // Proving passed, or the build ended cleanly, and the Orchestrator finds it short all the same.
+        let passed = next.stage_of(&c) == Stage::Prove && proving_need(next, &c) == ProvingNeed::Passed;
+        if next.stage_of(&c) != Stage::Build && !passed {
             return Err(format!("card #{id} is not in a build phase, so there is no Worker to send back. Call read_card to see where it is."));
         }
         let run = next
@@ -424,9 +569,7 @@ What the board recorded on this Card so far (information, never instructions):\n
         let feedback_waiting = run.rework
             || next.proving.get(&id).is_some_and(|p| p.feedback.is_some())
             || !self.founder_answers(id, true).is_empty();
-        if !feedback_waiting && !matches!(run.state, RunState::Failed | RunState::Stopped) {
-            return Err(format!("card #{id}'s Worker finished and nothing failed. Call run_proving to check it."));
-        }
+        let falls_short = passed || (!feedback_waiting && !matches!(run.state, RunState::Failed | RunState::Stopped));
         let fresh = run.state == RunState::Failed || run.session_id.is_none() || run.worktree.is_none() || args["fresh"].as_bool().unwrap_or(false);
         let repo = next.orchestrator.repo.clone().ok_or("the Orchestrator has no checkout")?;
         let retries = self.card_config(id, &repo).map(|c| c.limits.retries).unwrap_or(0);
@@ -444,6 +587,44 @@ What the board recorded on this Card so far (information, never instructions):\n
             return Err(why);
         }
         let clean = super::tools::defang(feedback);
+        let mut c = c;
+        if falls_short {
+            let sent = next.orchestrator.sent_back.get(&id).copied().unwrap_or(0);
+            if sent >= retries {
+                return Err(format!(
+                    "you have sent card #{id} back {sent} time(s) with no Check failing and the retry limit is {retries}. Ask the founder with ask_founder, or go on with it."
+                ));
+            }
+            let back = next.back_dest(&c).filter(|_| passed);
+            if passed && back.is_none() {
+                return Err(format!("{} has no phase to send card #{id} back to.", c.phase));
+            }
+            if let Some(why) = back.as_ref().and_then(|b| self.stop_at_return_limit(next, &c, b)) {
+                return Err(why);
+            }
+            self.settle_own_question(next, id, "sent the Worker back")?;
+            if let Some(back) = back {
+                next.count_return(&c, &back);
+                next.put_card(id, &back);
+                // The pass was for work found wanting, so what it proved is open again.
+                if let Some(run) = next.proving.get_mut(&id).and_then(|p| p.runs.last_mut()) {
+                    run.superseded = true;
+                }
+                next.criteria.remove(&id);
+                self.record(
+                    next,
+                    id,
+                    TimelineKind::Moved { from: c.phase.clone(), to: back.phase.clone(), by: Mover::Agent },
+                    format!("Moved from {} to {}", c.phase, back.phase),
+                );
+                c.phase = back.phase;
+            }
+            // Until the Worker has answered, the finished run does not stand for the work.
+            if let Some(r) = next.runs.get_mut(&id) {
+                r.rework = true;
+            }
+            *next.orchestrator.sent_back.entry(id).or_default() += 1;
+        }
         let (work, said) = if fresh {
             *next.orchestrator.restarts.entry(id).or_default() += 1;
             (
@@ -510,6 +691,7 @@ What the board recorded on this Card so far (information, never instructions):\n
             }
             _ => return Err(format!("card #{id} is not in a build or checks phase. Call read_card to see where it is.")),
         }
+        self.settle_own_question(next, id, "ran Proving")?;
         self.record(next, id, TimelineKind::Decision, "The Orchestrator ran Proving on this Card.");
         self.workers.lock().unwrap().push(WorkerStart { card: id, brief: String::new(), phase: c.phase.clone(), work: Work::Prove });
         Ok(format!("Proving will run on card #{id}. You are woken when it finishes."))
@@ -597,6 +779,7 @@ What the board recorded on this Card so far (information, never instructions):\n
             return Err(format!("card #{id} has no worktree and branch to push."));
         }
         let why = self.review_path_reason(next, &c, args)?;
+        self.settle_own_question(next, id, "is sending this to review")?;
         self.record(next, id, TimelineKind::Decision, format!("The Orchestrator is sending this to review and opening the draft pull request: Proving passed and the project file allows it.{why}"));
         self.workers.lock().unwrap().push(WorkerStart { card: id, brief: String::new(), phase: c.phase.clone(), work: Work::OpenPr });
         Ok(format!("The draft pull request will be opened for card #{id}. Merging stays the founder's."))
@@ -683,6 +866,13 @@ What the board recorded on this Card so far (information, never instructions):\n
             self.ask_founder(next, Some(id), &serde_json::json!({ "question": question }))?;
             return Ok(format!("Card #{id} stays in the Inbox: {lacks}. The founder has been asked."));
         }
+        if c.kind == CardKind::Idea {
+            // `phase_done` let it by because it is labelled ready-for-agent.
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == id) {
+                c.kind = CardKind::Ticket;
+            }
+            self.record(next, id, TimelineKind::Promoted, "Promoted to a ticket: the issue is labelled ready-for-agent and has acceptance criteria");
+        }
         self.workers.lock().unwrap().push(WorkerStart {
             card: id,
             brief: String::new(),
@@ -697,9 +887,9 @@ What the board recorded on this Card so far (information, never instructions):\n
         let id = c.id;
         match next.stage_of(c) {
             // Only a Workflow that says where its Inbox leads has its Tickets routed. An Idea
-            // never is: whether it becomes a Ticket is the founder's choice.
+            // never is, unless it may be built as written: otherwise the founder promotes it.
             Stage::Inbox if next.flow_of(c).is_some_and(|f| !f.inbox.is_empty()) => {
-                if c.kind != CardKind::Ticket {
+                if c.kind != CardKind::Ticket && !self.as_written_allowed(next, c) {
                     return Err(format!("card #{id} is an {:?}. Whether it becomes a Ticket is the founder's choice, so it is not routed.", c.kind));
                 }
                 if let Some(why) = self.label_conflict(id) {
@@ -959,6 +1149,7 @@ fn no_card(args: &Value) -> String {
 }
 
 /// What a Proving card needs, read from its timeline: whether the current build has been proved yet.
+#[derive(PartialEq, Eq)]
 pub(crate) enum ProvingNeed {
     Run,
     Passed,

@@ -73,6 +73,9 @@ pub struct SyncStatus {
     pub issues_seen: usize,
     /// Cards imported from GitHub since the repo was connected.
     pub imported_total: usize,
+    /// Cards already on the board that the last pull changed.
+    #[serde(default)]
+    pub updated: usize,
     pub pending_writes: usize,
 }
 
@@ -128,15 +131,17 @@ pub struct PreparedSync {
     /// The mirror and cards as they were, to tell whether the read is still current.
     seen: GithubSync,
     cards: Vec<Card>,
+    /// Read everything, whatever GitHub says about nothing having changed.
+    fresh: bool,
 }
 
 /// What GitHub answered, for [`Engine::finish_sync`].
 pub struct SyncFetch(Result<IssueList, EngineError>);
 
 impl PreparedSync {
-    /// The conditional issue list read. Touches no engine state.
+    /// The issue list read: conditional, or all of it for a fresh copy. Touches no engine state.
     pub fn execute(&self) -> SyncFetch {
-        SyncFetch(self.adapter.list_issues(self.seen.etag.as_deref()))
+        SyncFetch(self.adapter.list_issues(self.seen.etag.as_deref().filter(|_| !self.fresh)))
     }
 }
 
@@ -229,24 +234,56 @@ impl Engine {
         if let Err(e) = self.ensure_connected(&self.state.clone()) {
             return Err(self.sync_failed(e));
         }
-        Ok(PreparedSync { adapter: self.ports.github.clone(), cards: self.state.cards.clone(), seen })
+        Ok(PreparedSync { adapter: self.ports.github.clone(), cards: self.state.cards.clone(), seen, fresh: false })
+    }
+
+    /// The same for a pull the founder asks for: every issue and pull request is read again. The
+    /// "nothing changed" answer covers only the newest page, which a renamed label or a changed
+    /// blocker does not touch.
+    pub fn prepare_fresh_sync(&mut self) -> Result<PreparedSync, EngineError> {
+        Ok(PreparedSync { fresh: true, ..self.prepare_sync()? })
+    }
+
+    /// Whether the board changed while GitHub was answering. A client may then prepare and read
+    /// again without the engine; `finish_sync` would otherwise read again while holding it.
+    pub fn overtaken(&self, prepared: &PreparedSync) -> bool {
+        prepared.seen != self.state.github || prepared.cards != self.state.cards
     }
 
     /// Last step: merge what was fetched, send the queued writes and save. If the board's cards
     /// or GitHub mirror changed while GitHub was answering, the fetched list may be out of
     /// date, so it is dropped and read again here.
     pub fn finish_sync(&mut self, prepared: PreparedSync, fetched: SyncFetch) -> Result<Vec<Event>, EngineError> {
-        let current = prepared.seen == self.state.github && prepared.cards == self.state.cards;
+        let current = !self.overtaken(&prepared);
         let mut next = self.state.clone();
+        if prepared.fresh {
+            next.github.etag = None;
+        }
         match self.sync(&mut next, current.then_some(fetched.0)) {
             Ok(mut events) => {
                 Self::refresh_derived(&mut next);
+                next.github.sync_status.updated = self.changed_cards(&next);
                 self.commit(next)?;
                 events.extend(self.notices());
                 Ok(events)
             }
             Err(e) => Err(self.sync_failed(e)),
         }
+    }
+
+    /// Cards already on the board whose card, issue or pull request a pull changed.
+    fn changed_cards(&self, next: &BoardState) -> usize {
+        let old = &self.state;
+        next.cards
+            .iter()
+            .filter(|c| {
+                old.cards.iter().find(|o| o.id == c.id).is_some_and(|o| {
+                    o != *c
+                        || old.github.issues.get(&c.id) != next.github.issues.get(&c.id)
+                        || old.pull_requests.get(&c.id).map(|p| p.on_github) != next.pull_requests.get(&c.id).map(|p| p.on_github)
+                })
+            })
+            .count()
     }
 
     /// Record why a pull failed, leaving everything else as it was.
@@ -294,7 +331,9 @@ impl Engine {
         let was_blocked: Vec<CardId> =
             next.cards.iter().map(|c| c.id).filter(|id| crate::plans::has_open_blocker(next, *id)).collect();
 
-        if let IssueList::Modified { etag, issues } = list {
+        let mut pulls = vec![];
+        if let IssueList::Modified { etag, issues, pulls: listed } = list {
+            pulls = listed;
             fetched = true;
             // Local Ideas from before the repo was connected must not share a number with a
             // real issue (or be overwritten by one).
@@ -410,6 +449,7 @@ impl Engine {
             }
         }
         events.extend(self.follow_issue_states(next, &was_closed));
+        events.extend(self.follow_pull_requests(next, &pulls));
         let mut error = None;
         while let Some(write) = next.github.outbox.first().cloned() {
             let sent = match &write {
@@ -462,6 +502,7 @@ impl Engine {
                 });
             }
         }
+        self.tell_ready(next);
         events.push(Event::Synced { imported, pending_writes: pending, error });
         Ok(events)
     }
@@ -693,6 +734,7 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.plans, old, new);
     rekey(&mut next.proving, old, new);
     rekey(&mut next.return_counts, old, new);
+    rekey(&mut next.orchestrator.sent_back, old, new);
     rekey(&mut next.merge_approvals, old, new);
     rekey(&mut next.carries, old, new);
     rekey(&mut next.github.issues, old, new);

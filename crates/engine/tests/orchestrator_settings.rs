@@ -312,3 +312,22 @@ fn a_bad_limit_is_refused_and_no_agent_can_set_it() {
     let events = engine.dispatch(call).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::ToolAnswered { is_error: true, .. })));
 }
+
+#[test]
+fn a_project_file_it_cannot_read_is_said_on_the_board_until_it_can() {
+    let fakes = Fakes::new();
+    let good = "[repo]\nbase_branch = \"main\"\n";
+    fakes.repo.put("factory.toml", good);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+
+    fakes.repo.put("factory.toml", "not a project file");
+    engine.dispatch(Command::CheckWaits).unwrap();
+    let status = engine.orchestrator_status();
+    assert_eq!(status.state, factory_board_engine::StatusKind::Stopped);
+    assert!(status.reason.unwrap().contains("cannot read the project file"));
+
+    fakes.repo.put("factory.toml", good);
+    engine.dispatch(Command::CheckWaits).unwrap();
+    assert_eq!(engine.orchestrator_status().reason, None);
+}

@@ -400,3 +400,30 @@ fn a_failed_read_in_steps_is_recorded() {
     assert!(engine.finish_sync(prepared, fetched).is_err());
     assert!(matches!(engine.sync_status().last_result, Some(SyncResult::Error(_))));
 }
+
+#[test]
+fn a_fresh_pull_reads_everything_even_when_github_says_nothing_changed() {
+    let (fakes, mut engine) = connected();
+    let a = fakes.github.file_issue("A", "", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+    engine.dispatch(Command::Sync).unwrap();
+    fakes.github.edit_quietly(a, |i| i.title = "A, renamed".into());
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(titles(&engine), vec!["A"], "the conditional pull cannot see it");
+
+    let prepared = engine.prepare_fresh_sync().unwrap();
+    let fetched = prepared.execute();
+    engine.finish_sync(prepared, fetched).unwrap();
+
+    assert_eq!(titles(&engine), vec!["A, renamed"]);
+    assert_eq!(engine.sync_status().updated, 1);
+}
+
+#[test]
+fn a_client_can_tell_a_read_was_overtaken() {
+    let (_fakes, mut engine) = connected();
+    let prepared = engine.prepare_sync().unwrap();
+    assert!(!engine.overtaken(&prepared));
+    engine.dispatch(Command::CaptureIdea { title: "local".into() }).unwrap();
+    assert!(engine.overtaken(&prepared));
+}

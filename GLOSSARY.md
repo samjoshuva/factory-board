@@ -9,7 +9,7 @@ One piece of work on the board, from a Source or captured on the board. Where a 
 _Avoid_: Task, item
 
 **Idea**:
-A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, or when the founder says Start.
+A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue is labelled `ready-for-agent` and the project file allows that.
 _Avoid_: Inbox item
 
 **Done check**:
@@ -148,7 +148,7 @@ _Avoid_: Suggestion, recommendation
 A file per Workflow in the Project (`.claude/orchestrator/<workflow>.md`) saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
-A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, routes a Ticket from the Inbox and moves a Card on along one of its declared Paths, never through a gate, with its reason on the Card, judges whether the condition on a phase's Question holds, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea or completes a person's task or a wait. The Project's switch for it is off by default.
+A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, routes a Ticket from the Inbox and moves a Card on along one of its declared Paths, never through a gate, with its reason on the Card, judges whether the condition on a phase's Question holds, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea, except one labelled `ready-for-agent` with acceptance criteria where the project file lets it build those as written, and never completes a person's task or a wait. The Project's switch for it is off by default.
 _Avoid_: Manager, lead agent, supervisor
 
 **Worker**:

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use std::sync::Arc;
 
-use crate::ports::{GitHub, PrAttachment, PrComment, PrOutcome, PrSpec, Worktrees};
+use crate::ports::{GitHub, PrAttachment, PrComment, PrOutcome, PrSpec, PullState, Worktrees};
 use crate::placement::Stage;
 use crate::{
     BoardState, Card, CardId, CardKind, CriterionState, Engine, EngineError, Event, Mover, Phase, PlanState,
@@ -67,6 +67,12 @@ pub struct PullRequest {
     /// Ids of the review comments already handed to the agent.
     #[serde(default)]
     pub delivered_comments: Vec<String>,
+    /// How GitHub last showed it.
+    #[serde(default)]
+    pub on_github: PullState,
+    /// The state on GitHub the board's cards have been moved for.
+    #[serde(default)]
+    pub followed: PullState,
 }
 
 /// A pull request that has been checked and written, ready to push and send to GitHub without
@@ -674,6 +680,8 @@ impl Engine {
                 updates: 0,
                 shown_run: Some(latest_passed_run(next, card)),
                 delivered_comments: vec![],
+                on_github: PullState::Open,
+                followed: PullState::Open,
             },
         );
         let text = format!("Draft pull request opened: {}", outcome.url);
@@ -729,6 +737,7 @@ impl Engine {
         record.retries_used = 0;
         record.stopped = None;
         next.return_counts.remove(&card);
+        next.orchestrator.sent_back.remove(&card);
         next.put_card(card, &rework);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
             c.status = Status::Idle;
@@ -797,6 +806,7 @@ impl Engine {
         record.retries_used = 0;
         record.stopped = None;
         next.return_counts.remove(&pr.lead);
+        next.orchestrator.sent_back.remove(&pr.lead);
         next.put_card(pr.lead, &rework);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == pr.lead) {
             c.status = Status::Idle;

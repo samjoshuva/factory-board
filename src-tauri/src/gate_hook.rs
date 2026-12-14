@@ -114,12 +114,14 @@ pub fn write_gate_files(dir: &Path, policy: &GatePolicy, exe: &Path) -> Result<P
 }
 
 /// Where a card's gate files go; the Orchestrator, which is no card, has its own folder.
+/// Each running app has its own too: two at once (a development build beside the installed one)
+/// would otherwise hand each other's agents their guard settings and their board.
 pub fn gate_dir(card: u64) -> PathBuf {
     let name = match card {
         factory_board_engine::ORCHESTRATOR_RUN => "orchestrator".to_string(),
         card => format!("card-{card}"),
     };
-    std::env::temp_dir().join("factory-board-gates").join(name)
+    std::env::temp_dir().join("factory-board-gates").join(std::process::id().to_string()).join(name)
 }
 
 /// Run the hook the way Claude Code does (`sh -c <command>`) with one tool call on stdin.
@@ -339,8 +341,9 @@ mod tests {
 
     #[test]
     fn the_orchestrator_has_gate_files_of_its_own() {
-        assert!(gate_dir(factory_board_engine::ORCHESTRATOR_RUN).ends_with("factory-board-gates/orchestrator"));
-        assert!(gate_dir(7).ends_with("factory-board-gates/card-7"));
+        let mine = format!("factory-board-gates/{}", std::process::id());
+        assert!(gate_dir(factory_board_engine::ORCHESTRATOR_RUN).ends_with(format!("{mine}/orchestrator")));
+        assert!(gate_dir(7).ends_with(format!("{mine}/card-7")));
     }
 
     #[test]

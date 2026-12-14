@@ -230,7 +230,7 @@ pub fn build_env(
 pub enum Parsed {
     Messages(Vec<AgentMessage>),
     /// The final `result` line.
-    Result { outcome: RunOutcome, session_id: Option<String>, cost_usd: f64, turns: u32 },
+    Result { outcome: RunOutcome, session_id: Option<String>, cost_usd: f64, turns: u32, said: Option<String> },
     Ignored,
 }
 
@@ -365,6 +365,7 @@ pub fn parse_line(line: &str) -> Parsed {
                 session_id: v.get("session_id").and_then(Value::as_str).map(String::from),
                 cost_usd: v.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
                 turns: v.get("num_turns").and_then(Value::as_u64).unwrap_or(0) as u32,
+                said: v.get("result").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from),
             }
         }
         _ => Parsed::Ignored,
@@ -509,7 +510,7 @@ impl AgentRunner for ClaudeRunner {
     ) -> Result<RunResult, EngineError> {
         // Stopped before the agent started: nothing to bring back, and a stored session is kept.
         let not_started = || {
-            Ok(RunResult { outcome: RunOutcome::Stopped, session_id: request.resume_session.clone(), cost_usd: 0.0, turns: 0 })
+            Ok(RunResult { outcome: RunOutcome::Stopped, session_id: request.resume_session.clone(), cost_usd: 0.0, turns: 0, said: None })
         };
         let card = request.card;
         if self.stop_asked(card) {
@@ -599,6 +600,7 @@ impl AgentRunner for ClaudeRunner {
         });
 
         let mut session_id = request.resume_session.clone();
+        let mut closing = None;
         let mut final_result: Option<(RunOutcome, f64, u32)> = None;
         let mut stopped_by_sink = false;
         let stdout = child.stdout.take().expect("piped stdout");
@@ -636,7 +638,8 @@ impl AgentRunner for ClaudeRunner {
                         }
                     }
                 }
-                Parsed::Result { outcome, session_id: s, cost_usd, turns } => {
+                Parsed::Result { outcome, session_id: s, cost_usd, turns, said } => {
+                    closing = said;
                     if s.is_some() {
                         session_id = s;
                     }
@@ -700,7 +703,7 @@ impl AgentRunner for ClaudeRunner {
                 }
             }
         };
-        Ok(RunResult { outcome, session_id, cost_usd, turns })
+        Ok(RunResult { outcome, session_id, cost_usd, turns, said: closing })
     }
 }
 
@@ -789,10 +792,10 @@ mod tests {
 
     #[test]
     fn result_lines_map_to_outcomes() {
-        let ok = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","total_cost_usd":1.5,"num_turns":4}"#;
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"All done.","session_id":"s","total_cost_usd":1.5,"num_turns":4}"#;
         assert_eq!(
             parse_line(ok),
-            Parsed::Result { outcome: RunOutcome::Completed, session_id: Some("s".into()), cost_usd: 1.5, turns: 4 }
+            Parsed::Result { outcome: RunOutcome::Completed, session_id: Some("s".into()), cost_usd: 1.5, turns: 4, said: Some("All done.".into()) }
         );
         let turns = r#"{"type":"result","subtype":"error_max_turns","session_id":"s","total_cost_usd":1.0,"num_turns":30}"#;
         assert!(matches!(parse_line(turns), Parsed::Result { outcome: RunOutcome::HitTurnCap, .. }));

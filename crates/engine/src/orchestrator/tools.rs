@@ -146,7 +146,7 @@ impl Tool {
             Tool::TakePath => "Move a Card whose work in its phase is done along one of the paths the phase declares (read_card lists them with their conditions): take the first whose condition fits and give the reason, which is kept on the Card's timeline. When none fits, ask_founder instead. It also says where a Ticket in the Inbox enters, never an Idea; a Ticket that lacks what the phase needs stays and the founder is asked. Refused, with the reason, for a destination the phase does not declare, a phase that is not finished, Proving that has not passed, a Card that is blocked, Later or running, or a move past a gate, which is the founder's.",
             Tool::QuestionApplies => "Say whether the condition on a phase's question holds for a Card whose work in that phase is done (read_card shows question_to_judge). If it holds the founder is asked, in the Workflow's own words, and the Card waits for the answer; if not, the Card carries on. Give the reason. When in doubt, say it holds.",
             Tool::RunProving => "Run Proving (the project's Checks) on a Card whose Worker finished its build cleanly. Refused, with the reason, for a Card that is not built, already passed, or that Proving stopped for the founder.",
-            Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed and what to change. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
+            Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed or falls short and what to change. Also for a finished build, or after Proving passed, when the work does not meet the request: the Card goes back to its build phase and is proved again. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
             Tool::AskFounder => "Ask the founder one clear question on a Card when you cannot decide. It shows on the Card and in the Morning review; their answer wakes you. Other Cards carry on meanwhile. Pass `about` to hand on a Worker's question.",
             Tool::AnswerWorker => "Answer a Worker's open question on a Card, when the board already knows the answer. The Worker gets it the next time it runs.",
@@ -313,7 +313,7 @@ impl Engine {
             )),
             Some(_) if directing && !next.orchestrator.enabled => Err("The founder turned the Orchestrator off. Stop now.".into()),
             Some(_) if directing && !next.orchestrator.working => Err("No Orchestrator turn is running.".into()),
-            Some(Tool::ReadBoard) => Ok(read_board(next)),
+            Some(Tool::ReadBoard) => Ok(self.read_board(next)),
             Some(Tool::ReadCard) => match card {
                 Some(id) => self.read_card(next, id).map_err(|e| e.to_string()),
                 None => Err(no_such_card(&args)),
@@ -360,6 +360,39 @@ impl Engine {
         if actor == Actor::Orchestrator {
             next.orchestrator.keep_refusal(self.ports.clock.now_unix(), tool, reason.to_string());
         }
+    }
+
+    fn card_line(&self, state: &BoardState, c: &crate::Card) -> Value {
+        let as_written = self.as_written_allowed(state, c);
+        json!({
+            "number": c.id,
+            "title": c.title,
+            "kind": c.kind,
+            "phase": c.phase,
+            "waiting_to_start": c.waiting || as_written,
+            "can_start_as_written": as_written,
+            "status": c.status,
+            "has_open_blocker": crate::plans::has_open_blocker(state, c.id),
+            "issue_closed": crate::plans::issue_closed(state, c.id),
+            "open_questions": open_questions(state, c.id).len(),
+            "recheck_your_question": Self::question_to_recheck(state, c.id),
+        })
+    }
+
+    fn read_board(&self, state: &BoardState) -> String {
+        let cards: Vec<Value> = state
+            .cards
+            .iter()
+            .filter(|c| c.kind != CardKind::Spec && !c.phase.is_done())
+            .map(|c| self.card_line(state, c))
+            .collect();
+        json!({
+            "free_slots": self.free_slots(state),
+            "can_start_now": self.startable(state),
+            "cards": cards,
+            "waiting_order": state.waiting_order,
+        })
+        .to_string()
     }
 
     fn read_card(&self, state: &BoardState, id: u64) -> Result<String, EngineError> {
@@ -412,7 +445,7 @@ impl Engine {
             .and_then(|_| state.phase_question(card))
             .map(|q| json!({"ask": q.ask, "when": q.when}));
         Ok(json!({
-            "card": card_line(state, card),
+            "card": self.card_line(state, card),
             "question_to_judge": to_judge,
             "founder_answers": self.founder_answers(id, false),
             "phase": phase,
@@ -463,28 +496,4 @@ fn open_questions(state: &BoardState, card: u64) -> Vec<Value> {
         .open_questions(card)
         .map(|q| json!({"number": q.id, "from": q.from, "to": q.to, "question": q.text}))
         .collect()
-}
-
-fn card_line(state: &BoardState, c: &crate::Card) -> Value {
-    json!({
-        "number": c.id,
-        "title": c.title,
-        "kind": c.kind,
-        "phase": c.phase,
-        "waiting_to_start": c.waiting,
-        "status": c.status,
-        "has_open_blocker": crate::plans::has_open_blocker(state, c.id),
-        "issue_closed": crate::plans::issue_closed(state, c.id),
-        "open_questions": open_questions(state, c.id).len(),
-    })
-}
-
-fn read_board(state: &BoardState) -> String {
-    let cards: Vec<Value> = state
-        .cards
-        .iter()
-        .filter(|c| c.kind != CardKind::Spec && !c.phase.is_done())
-        .map(|c| card_line(state, c))
-        .collect();
-    json!({"cards": cards, "waiting_order": state.waiting_order}).to_string()
 }

@@ -9,7 +9,8 @@
 //! After a merge the carried Tickets are Shipped, their issues closed (a close that cannot be
 //! sent is queued for the next sync), their worktrees torn down, and the Review card is Shipped.
 
-use crate::placement::Stage;
+use crate::placement::{Dest, Stage};
+use crate::ports::{PullState, RemotePull};
 use crate::workflow::StepType;
 use crate::{
     BoardState, Card, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
@@ -234,6 +235,8 @@ impl Engine {
         // GitHub merged. From here nothing may fail the command, or the board would disagree.
         if let Some(p) = next.pull_requests.get_mut(&review) {
             p.draft = false;
+            p.on_github = PullState::Merged;
+            p.followed = PullState::Merged;
         }
         let text = format!("Merged by the founder ({}): {}", method.as_str(), pr.url);
         let mut events = vec![Event::PullRequestMerged { review, method: method.as_str().to_string(), tickets: pr.tickets.clone() }];
@@ -275,5 +278,81 @@ impl Engine {
             }
         }
         Ok(events)
+    }
+
+    /// Bring the cards in line with what happened to their pull requests on GitHub: merged or
+    /// closed there, or reopened. A pull request with a running card waits for a later pull.
+    pub(crate) fn follow_pull_requests(&mut self, next: &mut BoardState, pulls: &[RemotePull]) -> Vec<Event> {
+        for remote in pulls {
+            let Some(pr) = next.pull_requests.get_mut(&remote.number) else { continue };
+            pr.on_github = remote.state;
+            pr.draft = remote.draft;
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == remote.number) {
+                c.title = remote.title.clone();
+            }
+        }
+        let running = |id: &CardId| next.cards.iter().any(|c| c.id == *id && c.status == Status::Running);
+        let due: Vec<crate::pr::PullRequest> = next
+            .pull_requests
+            .values()
+            .filter(|p| p.on_github != p.followed && !running(&p.number) && !p.tickets.iter().any(running))
+            .cloned()
+            .collect();
+        let mut events = vec![];
+        for pr in due {
+            if let Some(p) = next.pull_requests.get_mut(&pr.number) {
+                p.followed = pr.on_github;
+            }
+            let in_review = |next: &BoardState, id: CardId| next.cards.iter().any(|c| c.id == id && next.stage_of(c) == Stage::Review);
+            let tickets: Vec<CardId> = pr.tickets.iter().copied().filter(|t| in_review(next, *t)).collect();
+            match pr.on_github {
+                PullState::Merged => {
+                    let text = format!("Merged on GitHub: {}", pr.url);
+                    for card in std::iter::once(pr.number).chain(tickets) {
+                        events.extend(self.move_for_pull(next, card, Phase::done(), TimelineKind::PullRequestMerged, &text));
+                    }
+                }
+                PullState::Closed => {
+                    let text = format!(
+                        "Closed on GitHub without merging: {}. Reopen it there, or move the card back to a build phase to change the work.",
+                        pr.url
+                    );
+                    events.extend(self.move_for_pull(next, pr.number, Phase::done(), TimelineKind::PullRequestWarning, &text));
+                    for t in tickets {
+                        self.record(next, t, TimelineKind::PullRequestWarning, text.clone());
+                        if let Some(c) = next.cards.iter_mut().find(|c| c.id == t) {
+                            c.status = Status::NeedsYou;
+                        }
+                    }
+                }
+                PullState::Open => {
+                    let Some(review) = next.cards.iter().find(|c| tickets.contains(&c.id)).map(|c| c.phase.clone()) else { continue };
+                    let text = format!("Reopened on GitHub: {}", pr.url);
+                    events.extend(self.move_for_pull(next, pr.number, review, TimelineKind::PullRequestUpdated, &text));
+                    for t in tickets {
+                        self.record(next, t, TimelineKind::PullRequestUpdated, text.clone());
+                        if let Some(c) = next.cards.iter_mut().find(|c| c.id == t && c.status == Status::NeedsYou) {
+                            c.status = Status::Idle;
+                        }
+                    }
+                }
+            }
+        }
+        events
+    }
+
+    /// Put a card where its pull request's state on GitHub says, with why. Nothing when it is there.
+    fn move_for_pull(&self, next: &mut BoardState, card: CardId, to: Phase, kind: TimelineKind, text: &str) -> Option<Event> {
+        let from = next.cards.iter().find(|c| c.id == card)?.phase.clone();
+        if from == to {
+            return None;
+        }
+        next.put_card(card, &Dest { phase: to.clone(), waiting: false });
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Idle;
+        }
+        self.record(next, card, kind, text);
+        self.record(next, card, TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder }, format!("Moved from {from} to {to}"));
+        Some(Event::CardMoved { card, from, to, by: Mover::Founder })
     }
 }

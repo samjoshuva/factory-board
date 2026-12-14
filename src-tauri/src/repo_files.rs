@@ -16,6 +16,13 @@ fn resolve(repo: &str, path: &str) -> Result<PathBuf, EngineError> {
 }
 
 fn io(e: std::io::Error) -> EngineError {
+    if cfg!(target_os = "macos") && e.kind() == std::io::ErrorKind::PermissionDenied {
+        return EngineError::Invalid(
+            "macOS is not letting Factory into the project folder. Fix: open System Settings, Privacy & Security, Files & Folders, \
+turn on the folder for Factory, then reopen Factory."
+                .into(),
+        );
+    }
     EngineError::Invalid(format!("could not read or write the repo folder: {e}. Check the path and try again."))
 }
 

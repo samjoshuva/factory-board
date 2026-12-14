@@ -49,7 +49,7 @@ fn announce_sync(app: &AppHandle, snapshot: SyncSnapshot) {
 /// One pull through the same path as the `Sync` command (failures are recorded in the board by
 /// the engine), then tell the UI. The background loop and `sync_now` both come here. A pass
 /// already running is not doubled; its snapshot comes back instead.
-pub fn run_sync_pass(app: &AppHandle) -> SyncSnapshot {
+pub fn run_sync_pass(app: &AppHandle, fresh: bool) -> SyncSnapshot {
     let shared = app.state::<SyncShared>();
     if SYNC_BUSY.swap(true, Ordering::SeqCst) {
         let current = shared.0.lock().unwrap().clone();
@@ -60,29 +60,40 @@ pub fn run_sync_pass(app: &AppHandle) -> SyncSnapshot {
         s.syncing = true;
         announce_sync(app, s);
     }
-    let snapshot = pull(app);
+    let snapshot = pull(app, fresh);
     SYNC_BUSY.store(false, Ordering::SeqCst);
     announce_sync(app, snapshot.clone());
     snapshot
 }
 
+/// How often a read the board overtook is done again before it is finished as it is.
+const READS: u32 = 3;
+
 /// Prepare under the lock, read GitHub without it, record under it again. A failure is
-/// recorded in the board by the engine.
-fn pull(app: &AppHandle) -> SyncSnapshot {
+/// recorded in the board by the engine. `fresh` reads everything, not only what changed.
+fn pull(app: &AppHandle, fresh: bool) -> SyncSnapshot {
     let engine = app.state::<AppEngine>();
-    let prepared = {
-        let mut engine = engine.lock();
-        match engine.state().github.repo {
-            Some(_) => engine.prepare_sync().ok(),
-            None => None,
-        }
-    };
-    if let Some(prepared) = prepared {
+    for read in 1..=READS {
+        let prepared = {
+            let mut engine = engine.lock();
+            match engine.state().github.repo {
+                Some(_) if fresh => engine.prepare_fresh_sync().ok(),
+                Some(_) => engine.prepare_sync().ok(),
+                None => None,
+            }
+        };
+        let Some(prepared) = prepared else { break };
         let fetched = prepared.execute();
-        let finished = engine.lock().finish_sync(prepared, fetched);
+        let mut held = engine.lock();
+        if read < READS && held.overtaken(&prepared) {
+            continue;
+        }
+        let finished = held.finish_sync(prepared, fetched);
+        drop(held);
         if let Ok(events) = finished {
             publish_all(app, &events);
         }
+        break;
     }
     let mut engine = engine.lock();
     // Cards waiting for a file move on once it is in their folder: a quick look, no network.
@@ -100,10 +111,17 @@ pub fn sync_status(engine: State<AppEngine>, shared: State<SyncShared>) -> SyncS
     snapshot_of(&engine.lock(), false)
 }
 
-/// Run one pull now, off the UI thread, and return how it went.
+/// Run one pull now, off the UI thread, and return how it went. It reads everything from GitHub
+/// again. A pass already running may not, so it is waited for first.
 #[tauri::command]
 pub async fn sync_now(app: AppHandle) -> Result<SyncSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || run_sync_pass(&app)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        while SYNC_BUSY.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        run_sync_pass(&app, true)
+    })
+    .await.map_err(|e| e.to_string())
 }
 
 /// Labels of the repo with open issue counts, from the last full pull (no network).

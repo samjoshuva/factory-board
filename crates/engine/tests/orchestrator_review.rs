@@ -1,5 +1,5 @@
 //! Review fixes for the Orchestrator, through the engine interface: failed turns keep what the
-//! founder said, sync wakes it, held-back Cards wait, Ideas are never started as written, and a
+//! founder said, sync wakes it, held-back Cards wait, and a
 //! Later Card is only refused to the Orchestrator.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};

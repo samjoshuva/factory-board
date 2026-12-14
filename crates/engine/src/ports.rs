@@ -144,6 +144,8 @@ pub struct RunResult {
     pub session_id: Option<String>,
     pub cost_usd: f64,
     pub turns: u32,
+    /// The agent's closing words, in full, when it ended with any.
+    pub said: Option<String>,
 }
 
 /// The environment of one project command. The adapter starts from an empty environment, copies
@@ -478,7 +480,27 @@ pub fn filter_repos(repos: Vec<RepoSummary>, query: Option<&str>) -> Vec<RepoSum
 pub enum IssueList {
     /// The ETag still matches; nothing changed.
     NotModified,
-    Modified { etag: Option<String>, issues: Vec<RemoteIssue> },
+    Modified { etag: Option<String>, issues: Vec<RemoteIssue>, pulls: Vec<RemotePull> },
+}
+
+/// How a pull request stands on GitHub.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PullState {
+    #[default]
+    Open,
+    Merged,
+    /// Closed without merging.
+    Closed,
+}
+
+/// A pull request as the issue list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePull {
+    pub number: u64,
+    pub title: String,
+    pub draft: bool,
+    pub state: PullState,
 }
 
 /// The GitHub client. Issues are the source of truth for cards. It acts as the founder: with

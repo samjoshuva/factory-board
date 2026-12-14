@@ -11,7 +11,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 | Page | Question |
 |---|---|
 | Morning review | What needs me now? |
-| Kanban | Where is everything? |
+| Board | Where is everything? |
 | Specs | How far along is each Spec? |
 | Activity | What ran, and what did it cost? |
 | Retro | What should change? |
@@ -38,7 +38,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 ## Shell
 
-- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, search, the project and its sync state, and theme. Density is picked in the Kanban header (and the command palette); it also tightens Morning review rows.
+- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, search, the project and its sync state, and theme. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
 - **Content:** one rounded panel. Pages swap at once, with no transition.
 - **Run activity:** a second panel beside the content from 1200px; below that it lies over the page.
 - **Card:** a large dialog over the page, linkable with `?card=`. Esc closes it.
@@ -52,7 +52,7 @@ Sections in this order: Needs you, Failed, Inbox ideas, Ready, In review, Runnin
 
 A row shows the number, kind, title, one line saying why it is here, how long it has waited, and its actions. Rows that ask for a decision show the evidence beneath. Row actions are `outline`, with the alternative as `ghost`: a list of filled buttons has no priority.
 
-### Kanban
+### Board
 
 Columns are the Workflow's phases between Inbox and Done. They share the width (144px to 256px), so a usual Workflow fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
 
@@ -103,7 +103,7 @@ shadcn components in `src/components/ui`; add new ones in the same style (Radix,
 
 - The box that asks what needs doing: Enter makes the card and starts it, Shift+Enter is a new line, a long or many-lined text becomes the card's text, and the clock button keeps it for later. A card nothing has started on shows one Start button, on its row and at the top of its page. Criteria are optional.
 - The Orchestrator is one switch until it is turned on or has messages.
-- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Kanban and How you work, with the other pages under More; Project settings shows Checks and Limits, with the rest under More settings (a search or a problem shows the section anyway); How you work shows the summary, with the diagram, file and sharing under one button.
+- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Board and How you work, with the other pages under More; Project settings shows Checks and Limits, with the rest under More settings (a search or a problem shows the section anyway); How you work shows the summary, with the diagram, file and sharing under one button.
 - `g` then `r`, `k`, `s`, `a`, `t` to move between pages; `Cmd+K` to search; `c` to capture; `a` for Run activity; `?` for the list.
 - `j` and `k` move the selection and focus together; Enter opens; `y` approves, `d` denies, `p` promotes the selected row. Decision keys act only on a selected row and ignore key repeat. Nothing merges from a single key.
 - Text contrast at least 4.5:1 in both themes. Targets at least 24px. Every control shows a focus ring.
@@ -115,5 +115,5 @@ A desktop app: design at 1440px and keep it usable at 900px. Rows wrap their act
 
 ## Known gaps
 
-- Dragging a card on the Kanban moves it without the skip confirmation; the engine's gates still apply.
+- Dragging a card on the Board moves it without the skip confirmation; the engine's gates still apply.
 - Stopped cards appear in no Morning review section.

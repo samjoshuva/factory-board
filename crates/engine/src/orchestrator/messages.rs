@@ -102,9 +102,15 @@ impl Engine {
         serde_json::to_string(&stuck(next)).unwrap_or_default()
     }
 
+    /// Its own words to the founder, kept on the board.
+    pub(super) fn reply(&self, next: &mut BoardState, text: &str) {
+        self.say(next, MessageFrom::Orchestrator, MessageKind::Reply, defang(text.trim()));
+    }
+
     pub(super) fn reply_to_founder(&self, next: &mut BoardState, args: &Value) -> Result<String, String> {
         let text = args["text"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("reply_to_founder needs a text.")?;
-        self.say(next, MessageFrom::Orchestrator, MessageKind::Reply, defang(text));
+        self.reply(next, text);
+        next.orchestrator.replied = true;
         Ok("Recorded. The founder sees it on the board.".into())
     }
 }

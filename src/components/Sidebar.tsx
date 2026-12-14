@@ -43,7 +43,7 @@ interface NavItem {
 /** The three pages a day's work needs. */
 const MAIN: NavItem[] = [
   { view: "review", label: "Morning review", icon: Inbox, shortcut: "g r" },
-  { view: "kanban", label: "Kanban", icon: Columns3, shortcut: "g k" },
+  { view: "kanban", label: "Board", icon: Columns3, shortcut: "g k" },
   { view: "workflows", label: "How you work", icon: Workflow, shortcut: "g w" },
 ];
 

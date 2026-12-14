@@ -115,11 +115,13 @@ impl Engine {
         self.state.orchestrator.questions.iter().filter(|q| q.card == card).cloned().collect()
     }
 
-    /// True when something has happened the Orchestrator should hear about, no turn is running and
-    /// the last one did not fail (a failing agent is woken by the founder, not in a loop).
+    /// True when something has happened the Orchestrator should hear about and no turn is running.
+    /// After a failed turn it waits longer each time, and after a few it waits for the founder.
     pub fn orchestrator_wanted(&self) -> bool {
         let o = &self.state.orchestrator;
-        o.enabled && !o.working && o.failure.is_none() && !o.wakes.is_empty()
+        // A failure is often the agent's service being away for a while: it tries again later.
+        let may = o.failure.is_none() || o.tries_again_at().is_some_and(|at| self.ports.clock.now_unix() >= at);
+        o.enabled && !o.working && may && !o.wakes.is_empty()
     }
 
     pub(crate) fn wake_for(&self, next: &mut BoardState, text: String, founder: bool) {
