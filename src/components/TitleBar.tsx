@@ -1,5 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { LogoMark } from "@/components/LogoMark";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
@@ -55,7 +56,7 @@ export function TitleBar() {
     <>
       <header
         data-tauri-drag-region="deep"
-        className={cn("grid h-[var(--titlebar)] shrink-0 select-none grid-cols-[1fr_minmax(0,24rem)_1fr] items-center gap-3 pr-3", buttons ? "pl-[5.5rem]" : "pl-3")}
+        className={cn("grid h-[var(--titlebar)] shrink-0 select-none grid-cols-[1fr_13rem_1fr] min-[1100px]:grid-cols-[1fr_24rem_1fr] items-center gap-3 pr-3", buttons ? "pl-[5.5rem]" : "pl-3")}
       >
         <div className="flex min-w-0 items-center gap-1">
           <IconButton dense label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar}>
@@ -65,6 +66,9 @@ export function TitleBar() {
             <LogoMark className="size-4" />
             Factory
           </span>
+          <Badge variant="outline" className="ml-1 shrink-0 px-2 font-medium text-muted-foreground">
+            Beta
+          </Badge>
           <span aria-hidden className="pl-1 text-muted-foreground/50">
             /
           </span>
