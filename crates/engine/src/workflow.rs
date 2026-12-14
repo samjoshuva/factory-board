@@ -516,6 +516,15 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
             }
         }
         path_problems(name, workflow, &mut out);
+        let phases = workflow.phases.iter().map(|p| (format!(", phase \"{}\"", p.name), &p.task_status));
+        for (at, status) in std::iter::once((String::new(), &workflow.task_status)).chain(phases) {
+            if let Some(status) = status {
+                if status != "off" && crate::source::WorkStatus::parse(status).is_none() {
+                    let known = crate::source::WorkStatus::ALL.map(|s| s.key()).join(", ");
+                    out.push(format!("workflow \"{name}\"{at}: task_status \"{status}\" is not a status. Fix: use one of {known}, or off."));
+                }
+            }
+        }
     }
     out
 }
