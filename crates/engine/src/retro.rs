@@ -716,9 +716,8 @@ impl Engine {
         let now = self.ports.clock.now_unix();
         let since = self.state.last_retro_at;
         let mut next = self.state.clone();
-        self.ensure_connected(&next)?;
         let title = format!("Retro {}", iso_date(now));
-        let id = self.ports.github.create_issue(&title)?;
+        let (id, origin) = self.new_card_key(&mut next, &title)?;
         let digest = digest(&next, since, now);
         let text = digest.text.clone();
         let mut retro_card = Card {
@@ -729,12 +728,10 @@ impl Engine {
             status: Status::Running,
             kind: CardKind::Retro,
             created_at: now,
+            origin,
         };
         next.put_in_review(&mut retro_card);
         next.cards.push(retro_card);
-        if next.github.repo.is_some() {
-            next.github.issues.insert(id, IssueMirror::default());
-        }
         next.last_retro_at = Some(now);
         next.retros.insert(
             id,
@@ -777,7 +774,7 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(id, &database_name(id)),
-            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, config, &CardGates::default()) },
+            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, format!("factory/card-{id}"), config, &CardGates::default()) },
             tools: vec![],
             sandbox: false,
             setup: vec![],
@@ -973,11 +970,7 @@ impl Engine {
         let mut events = vec![Event::ProposalDecided { retro, number, approved: true }];
         let mut text = format!("You approved proposal {number}");
         if let ProposalTarget::FollowUpIdea { title } = target {
-            self.ensure_connected(next)?;
-            let id = self.ports.github.create_issue(title.trim())?;
-            if next.github.repo.is_some() {
-                next.github.issues.insert(id, IssueMirror::default());
-            }
+            let (id, origin) = self.new_card_key(next, title.trim())?;
             let card = Card {
                 id,
                 title: title.trim().to_string(),
@@ -986,6 +979,7 @@ impl Engine {
                 status: Status::Idle,
                 kind: CardKind::Idea,
                 created_at: now,
+                origin,
             };
             next.cards.push(card.clone());
             self.record(next, id, TimelineKind::Captured, format!("Captured from Retro #{retro}, proposal {number}"));
@@ -1100,7 +1094,7 @@ impl Engine {
         let mut next = self.state.clone();
         self.ensure_connected(&next)?;
         let title = format!("Retro #{retro}: apply {} approved change(s)", pending.len());
-        let id = self.ports.github.create_issue(&title)?;
+        let (id, origin) = self.new_card_key(&mut next, &title)?;
         let criteria: Vec<String> = pending
             .iter()
             .enumerate()
@@ -1116,6 +1110,7 @@ impl Engine {
             status: Status::Idle,
             kind: CardKind::Ticket,
             created_at: now,
+            origin,
         };
         let queued = next.after_plan_dest(&change);
         change.phase = queued.phase.clone();

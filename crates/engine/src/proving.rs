@@ -725,7 +725,7 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: agent_allowed_env(config),
             env: agent_env(card),
-            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, self.state.branch_of(card), config, &gates) },
             tools: vec![],
             sandbox: false,
             setup: vec![],
@@ -772,7 +772,7 @@ impl Engine {
             gate: crate::gates::GatePolicy {
                 read_only: true,
                 read_within: Some(worktree.to_string()),
-                ..crate::runs::gate_policy(card, config, &gates)
+                ..crate::runs::gate_policy(card, self.state.branch_of(card), config, &gates)
             },
             tools: vec![],
             sandbox: false,

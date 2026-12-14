@@ -56,7 +56,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
                 phase: Phase::new("Building"), waiting: true,
                 status: Status::Idle,
                 kind: CardKind::Ticket,
-                created_at: 0,
+                created_at: 0, origin: Default::default(),
             });
             state.plans.insert(
                 id,

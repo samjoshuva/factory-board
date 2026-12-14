@@ -285,7 +285,7 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(card, &database_name(card)),
-            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(card, &config, &gates) },
+            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(card, self.state.branch_of(card), &config, &gates) },
             tools: vec![],
             sandbox: false,
             setup: vec![],
@@ -645,6 +645,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: at,
+                origin: crate::origin::issue_origin(id, next.github.repo.as_deref()),
             };
             // The Workflow of the card that was split; the first phase is where a ticket starts.
             if let Some(parent) = next.placements.get(&card).cloned() {

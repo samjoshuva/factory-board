@@ -371,6 +371,7 @@ impl Engine {
                         status: Status::Idle,
                         kind: CardKind::Idea,
                         created_at: now,
+                        origin: crate::origin::issue_origin(id, next.github.repo.as_deref()),
                     };
                     next.cards.push(card.clone());
                     next.github.issues.insert(
@@ -421,6 +422,7 @@ impl Engine {
                         status: Status::Idle,
                         kind: CardKind::Spec,
                         created_at: now,
+                        origin: crate::origin::issue_origin(p, next.github.repo.as_deref()),
                     });
                     next.github.issues.insert(
                         p,
@@ -604,7 +606,7 @@ impl Engine {
 /// Nothing about a local card is ever sent: there is no issue to send it to.
 pub(crate) fn drop_local_writes(next: &mut BoardState) {
     let crate::GithubSync { outbox, local_cards, .. } = &mut next.github;
-    let local = |id: &CardId| *id >= LOCAL_ID_BASE || local_cards.contains(id);
+    let local = |id: &CardId| local_cards.contains(id);
     let queued = outbox.len();
     outbox.retain(|w| match w {
         Write::SetBody { issue, .. }
@@ -622,11 +624,10 @@ pub(crate) fn drop_local_writes(next: &mut BoardState) {
 
 /// Is this card one that exists only on this board (no GitHub issue behind it)?
 pub(crate) fn is_local(state: &BoardState, card: &Card) -> bool {
-    card.id >= LOCAL_ID_BASE
-        || state.github.local_cards.contains(&card.id)
-        // Boards saved before the reserved space: an Idea with no mirror was captured before
-        // a repo was connected (connected captures and imports always have one).
-        || (card.kind == CardKind::Idea && !state.github.issues.contains_key(&card.id))
+    if card.origin.source.is_empty() {
+        return crate::origin::legacy_origin(state, card).is_some_and(|o| o.source == crate::BOARD_SOURCE);
+    }
+    card.origin.source == crate::BOARD_SOURCE
 }
 
 /// Merge a remote issue into the card it belongs to.
@@ -726,7 +727,10 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
             *id = new;
         }
     };
-    next.cards.iter_mut().filter(|c| c.id == old).for_each(|c| c.id = new);
+    next.cards.iter_mut().filter(|c| c.id == old).for_each(|c| {
+        c.id = new;
+        c.origin = crate::origin::board_origin(old);
+    });
     rekey(&mut next.timelines, old, new);
     rekey(&mut next.runs, old, new);
     rekey(&mut next.gates, old, new);

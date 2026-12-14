@@ -83,6 +83,7 @@ impl Engine {
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
+        migrated.settle_origins();
         engine.migrate(&mut migrated);
         engine.place_cards(&mut migrated);
         engine.state = migrated;
@@ -409,11 +410,10 @@ impl Engine {
             moves: self.move_options(c),
             since: self.since_of(c),
             body: body.to_string(),
-            issue_url: match &self.state.github.repo {
-                Some(repo) if card < crate::LOCAL_ID_BASE && self.state.github.issues.contains_key(&card) => {
-                    Some(format!("https://github.com/{repo}/issues/{card}"))
-                }
-                _ => None,
+            // A Review card's address is its pull request's, which the page shows on its own.
+            issue_url: match self.state.pull_requests.contains_key(&card) {
+                true => None,
+                false => c.origin.url.clone(),
             },
             criteria,
             timeline: self.state.timelines.get(&card).cloned().unwrap_or_default(),
@@ -497,6 +497,7 @@ impl Engine {
     /// Save `next`, then make it the board. A failed save leaves the board as it was.
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
         self.drop_stale_questions(&mut next);
+        next.settle_origins();
         self.place_cards(&mut next);
         next.drop_stale_holds();
         self.stamp_since(&mut next);
@@ -526,7 +527,22 @@ impl Engine {
 
     pub(crate) fn record(&self, next: &mut BoardState, card: CardId, kind: TimelineKind, text: impl Into<String>) {
         let at = self.ports.clock.now_unix();
-        next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text: text.into(), delivered: false });
+        let text = next.name_cards(&text.into());
+        next.timelines.entry(card).or_default().push(TimelineEntry { at, kind, text, delivered: false });
+    }
+
+    /// The id and origin of a card about to be made: an issue of the connected repo, or a card
+    /// of the board's own.
+    pub(crate) fn new_card_key(&mut self, next: &mut BoardState, title: &str) -> Result<(CardId, crate::CardOrigin), EngineError> {
+        if next.github.repo.is_none() {
+            let (id, n) = next.next_local();
+            next.github.local_cards.push(id);
+            return Ok((id, crate::origin::board_origin(n)));
+        }
+        self.ensure_connected(next)?;
+        let id = self.ports.github.create_issue(title)?;
+        next.github.issues.insert(id, IssueMirror::default());
+        Ok((id, crate::origin::issue_origin(id, next.github.repo.as_deref())))
     }
 
     /// A person's task or a wait with a choice of paths is left by moving the card.
@@ -644,7 +660,10 @@ impl Engine {
                 self.state.workflows = file.workflows;
             }
         }
-        let mut events = self.dispatch_inner(command, emit)?;
+        let mut events = self.dispatch_inner(command, emit).map_err(|e| match e {
+            EngineError::Invalid(text) => EngineError::Invalid(self.state.name_cards(&text)),
+            other => other,
+        })?;
         for e in self.notices() {
             emit(&e);
             events.push(e);
@@ -1096,18 +1115,7 @@ impl Engine {
                 if title.is_empty() {
                     return Err(EngineError::Invalid("an idea needs a title".into()));
                 }
-                self.ensure_connected(next)?;
-                let id = self.ports.github.create_issue(&title)?;
-                // Before a repo is connected the number is the local counter's, which would
-                // collide with real issue numbers later: it goes in the reserved local space.
-                let id = if next.github.repo.is_some() {
-                    next.github.issues.insert(id, IssueMirror::default());
-                    id
-                } else {
-                    let id = crate::sync::LOCAL_ID_BASE + id;
-                    next.github.local_cards.push(id);
-                    id
-                };
+                let (id, origin) = self.new_card_key(next, &title)?;
                 let card = Card {
                     id,
                     title,
@@ -1116,6 +1124,7 @@ impl Engine {
                     status: Status::Idle,
                     kind: CardKind::Idea,
                     created_at: self.ports.clock.now_unix(),
+                    origin,
                 };
                 next.cards.push(card.clone());
                 self.record(next, id, TimelineKind::Captured, "Captured as an idea");

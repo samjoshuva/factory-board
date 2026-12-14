@@ -199,7 +199,8 @@ pub struct Sandbox {
 /// implementation shells out to `git` and `sh`; the fake simulates both.
 pub trait Worktrees: Send + Sync {
     /// Create a worktree on a new branch off `base_branch` for the card.
-    fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
+    /// `name` is the card's number as people see it (`12`, `L-3`): the branch is `factory/card-{name}`.
+    fn create(&self, repo: &str, card: CardId, name: &str, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
     /// Run a shell command inside the worktree. Fails with a plain message naming the output.
     fn run_command(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<(), EngineError>;
     /// Remove the worktree folder (not the branch).

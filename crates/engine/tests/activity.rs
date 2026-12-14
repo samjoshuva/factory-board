@@ -20,6 +20,7 @@ fn ready(fakes: &Fakes, id: u64) {
         status: Status::Idle,
         kind: CardKind::Ticket,
         created_at: 0,
+        origin: Default::default(),
     });
     state.plans.insert(
         id,
@@ -184,7 +185,7 @@ fn a_cards_wall_time_in_each_phase_is_listed_with_its_spend() {
             phase: Phase::inbox(),
             status: Status::Idle,
             kind: CardKind::Idea,
-            created_at: 1_000, ..Default::default()
+            created_at: 1_000, origin: Default::default(), ..Default::default()
         });
     }
     let step = |now: u64, command: Command| {
@@ -225,7 +226,7 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
             phase: Phase::new("Planning"),
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0, ..Default::default()
+            created_at: 0, origin: Default::default(), ..Default::default()
         });
     }
     let draft = PlanDraft { summary: "s".into(), proof_kinds: vec![ProofKind::None], pr_group: vec![], ..Default::default() };

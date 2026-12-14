@@ -15,7 +15,7 @@ fn waiting_card(fakes: &Fakes, id: u64) {
         waiting: true,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
 }
 

@@ -24,6 +24,8 @@ const PROGRESS_KEPT: usize = 200;
 /// A run that has been checked and marked running, ready to execute.
 pub struct PreparedRun {
     card: CardId,
+    /// The card's number as people see it, for the worktree and branch.
+    name: String,
     repo: String,
     prompt: String,
     config: ProjectConfig,
@@ -83,11 +85,11 @@ pub(crate) fn card_port(card: CardId) -> u64 {
 }
 
 /// What the guard enforces for a card's agent, from the project file and the founder's decisions.
-pub(crate) fn gate_policy(card: CardId, config: &ProjectConfig, gates: &crate::CardGates) -> GatePolicy {
+pub(crate) fn gate_policy(card: CardId, branch: String, config: &ProjectConfig, gates: &crate::CardGates) -> GatePolicy {
     GatePolicy {
         read_only: false,
         card,
-        branch: format!("factory/card-{card}"),
+        branch,
         base_branch: config.repo.base_branch.clone(),
         database: database_name(card),
         migration_commands: config.gates.migration_commands.clone(),
@@ -227,7 +229,7 @@ impl PreparedRun {
             }
             None => {
                 let base = &self.config.repo.base_branch;
-                let info = match self.worktrees.create(&self.repo, card, base) {
+                let info = match self.worktrees.create(&self.repo, card, &self.name, base) {
                     Ok(i) => i,
                     Err(e) => {
                         report.failure = Some(format!(
@@ -559,7 +561,7 @@ impl Engine {
             }
         }
         let gates = self.state.gates.get(&card).cloned().unwrap_or_default();
-        let mut policy = gate_policy(card, &config, &gates);
+        let mut policy = gate_policy(card, self.state.branch_of(card), &config, &gates);
         // A Project without Git: one folder per Card, and the guard keeps each Card in its own.
         let card_folder = self.is_card_folder_project(repo).then(|| crate::ports::card_folder(repo, card));
         if card_folder.is_some() {
@@ -696,6 +698,7 @@ impl Engine {
 
         Ok(PreparedRun {
             card,
+            name: self.state.short_ref(card),
             repo: repo.to_string(),
             prompt,
             config,

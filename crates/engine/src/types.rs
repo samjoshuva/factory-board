@@ -2,8 +2,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::{DeniedAction, Gate, Grant};
 
-/// A card is the board's view of one GitHub issue; its id is the issue number.
+/// The board's own key for a card. It says nothing about where the card came from: see [`CardOrigin`].
 pub type CardId = u64;
+
+/// Where a card came from, and how that place names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardOrigin {
+    /// The Source's kind (`github`, `dpaperwork`), or `board` for a card made here.
+    pub source: String,
+    /// The Source's own key for it; empty for a board card.
+    #[serde(default)]
+    pub key: String,
+    /// The number people see: `#12`, `ACME-12`, `L-3`.
+    pub label: String,
+    /// Its page at the Source.
+    #[serde(default)]
+    pub url: Option<String>,
+}
 
 /// A card's phase: the name of one of its Workflow's phases, or the two the board keeps for every
 /// Workflow, `Inbox` before the first phase and `Done` after the last. A workflow's own phases can
@@ -131,6 +146,8 @@ pub struct Card {
     pub kind: CardKind,
     /// Unix seconds, from the injected clock.
     pub created_at: u64,
+    #[serde(default)]
+    pub origin: CardOrigin,
 }
 
 /// The whole board as the UI sees it. Serialisable so the shell can pass it through unchanged.

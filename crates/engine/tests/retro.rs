@@ -50,7 +50,7 @@ fn seeded(fakes: &Fakes) {
             phase: Phase::new("Building"),
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0, ..Default::default()
+            created_at: 0, origin: Default::default(), ..Default::default()
         });
     }
     let t = &mut state.timelines;
@@ -449,7 +449,7 @@ fn approved_proposals_ship_as_one_ordinary_review_card_per_project() {
     let review_page = engine.card_page(review).unwrap();
     assert_eq!(review_page.card.kind, CardKind::Review);
     assert_eq!(review_page.carries.iter().map(|c| c.id).collect::<Vec<_>>(), [ticket]);
-    assert_eq!(fakes.github.pull_request(review).head.as_str(), format!("factory/card-{ticket}"));
+    assert_eq!(fakes.github.pull_request(review).head.as_str(), format!("factory/card-{}", engine.state().ref_of(ticket).trim_start_matches('#')));
 
     // The agent cannot take it past the merge gate; the founder merges.
     let refused = engine.dispatch(Command::MoveCard { card: review, to: Phase::done(), by: Mover::Agent }).unwrap();

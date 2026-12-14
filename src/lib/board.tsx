@@ -187,7 +187,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     async (title: string) => {
       const text = title.trim();
       if (!text) return null;
-      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 };
+      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 , origin: { source: "board", key: "", label: "", url: null }};
       let added: number | undefined;
       const result = await optimistic(
         () => {

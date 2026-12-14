@@ -41,14 +41,13 @@ import type {
   RunSummary,
 } from "../engine";
 import { diagramOf, inboxIn, routeOf } from "./diagram";
-import { LOCAL_ID_BASE } from "@/lib/engine";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createSetup } from "./setup";
 import { writePref } from "@/lib/prefs";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
 import { createRepos, demoFolderSlug } from "./repos";
-import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
+import { issueOrigin, pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
 /** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
 async function demoShot(name: string): Promise<number[] | null> {
@@ -108,6 +107,9 @@ const BUILD_TICKS = 3;
  */
 /** A skill a Template ships: name, SKILL.md and the other files in its folder. */
 type TemplateSkill = [string, string, string[]];
+
+/** Where the demo numbers its board cards from, clear of its issue numbers. */
+const LOCAL_ID_BASE = 1_000_000_000_000;
 
 export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
@@ -648,9 +650,11 @@ export function createMock() {
       return [{ phase: place === "shipped" ? "Done" : nm(place), skips }];
     });
   };
-  const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting"> & { phase: Place }, over: Partial<Rec> = {}, fixedId?: number): Rec => {
-    const id = fixedId ?? nextId++;
-    const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec() };
+  /** A card of the demo's repo, or with `local` one made on the board, numbered `L-{local}`. */
+  const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting" | "origin"> & { phase: Place }, over: Partial<Rec> = {}, local?: number): Rec => {
+    const id = local === undefined ? nextId++ : LOCAL_ID_BASE + local;
+    const origin = local === undefined ? issueOrigin(id) : { source: "board", key: "", label: `L-${local}`, url: null };
+    const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec(), origin };
     const r: Rec = {
       card,
       criteria: [],
@@ -1947,7 +1951,7 @@ export function createMock() {
     },
     captureIdea: async (title) => {
       // A first visit has no repo, so its cards are local ones, as in the app.
-      const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" }, {}, empty ? LOCAL_ID_BASE + nextId++ : undefined);
+      const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" }, {}, empty ? nextId++ : undefined);
       log(r, { type: "captured" }, `Captured: ${r.card.title}`);
       return delay([{ type: "card_captured", card: { id: r.card.id } }], 150);
     },

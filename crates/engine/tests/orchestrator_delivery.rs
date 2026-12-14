@@ -25,7 +25,7 @@ fn card(id: u64, phase: Phase, kind: CardKind, body: &str, fakes: &Fakes) {
     let waiting = phase == "Ready";
     let phase = if waiting { Phase::new("Building") } else { phase };
     let mut state = fakes.store.saved.lock().unwrap();
-    state.cards.push(Card { id, title: format!("card {id}"), phase, waiting, status: Status::Idle, kind, created_at: 0 });
+    state.cards.push(Card { id, title: format!("card {id}"), phase, waiting, status: Status::Idle, kind, created_at: 0, origin: Default::default() });
     state.github.issues.entry(id).or_default().body = body.into();
 }
 

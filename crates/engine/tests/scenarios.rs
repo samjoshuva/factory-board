@@ -9,7 +9,7 @@ fn card(id: u64, title: &str, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
     let phase = if waiting { Phase::new("Building") } else { phase };
-    Card { id, title: title.into(), phase, waiting, status, created_at: 0, kind: Default::default() }
+    Card { id, title: title.into(), phase, waiting, status, created_at: 0, origin: Default::default(), kind: Default::default() }
 }
 
 fn titles(cards: &[Card]) -> Vec<&str> {

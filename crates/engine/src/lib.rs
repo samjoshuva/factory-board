@@ -24,6 +24,7 @@ mod secrets;
 pub mod setup;
 mod skills;
 mod skills_installed;
+mod origin;
 mod placement;
 mod plans;
 pub mod pr;
@@ -51,6 +52,9 @@ mod types;
 mod usage;
 
 pub use engine::{Engine, Ports};
+/// The `source` of a card made on the board, and of one that is a GitHub issue.
+pub const BOARD_SOURCE: &str = "board";
+pub const GITHUB_SOURCE: &str = "github";
 pub use usage::{says_usage_limit, HeldKind, HeldWork, ResumedJob, ResumedWork, UsagePause, UsageState, UsageView};
 pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
@@ -81,7 +85,7 @@ pub use skills_installed::{InstalledSkill};
 pub use workflow_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
-    FolderVersion,
+    CardOrigin, FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, RunSummary, SpecProgress, Status,

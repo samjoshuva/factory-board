@@ -661,6 +661,7 @@ impl Engine {
             status: Status::Idle,
             kind: CardKind::Review,
             created_at: at,
+            origin: crate::origin::pull_origin(review, &outcome.url),
         });
         // A ticket the autopilot gave up on waits as Needs you; a pull request settles that.
         for c in next.cards.iter_mut().filter(|c| tickets.contains(&c.id) && c.status == Status::NeedsYou) {

@@ -17,7 +17,18 @@ export interface SpecProgress {
   children: Card[];
 }
 
+/** Where a card came from, and how that place names it. */
+export interface CardOrigin {
+  /** The Source's kind (`github`, `dpaperwork`), or `board` for a card made here. */
+  source: string;
+  key: string;
+  /** The number people see: `#12`, `ACME-12`, `L-3`. */
+  label: string;
+  url: string | null;
+}
+
 export interface Card {
+  /** The board's own key. Show `cardRef(id)`, never this. */
   id: number;
   title: string;
   phase: Phase;
@@ -26,6 +37,7 @@ export interface Card {
   status: Status;
   kind: CardKind;
   created_at: number;
+  origin: CardOrigin;
 }
 
 export interface MorningReview {
@@ -1090,7 +1102,17 @@ export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" i
 
 const mock = isDemo ? createMock() : null;
 
-export const engine: Engine = mock ? mock.engine : tauriEngine;
+/** Every command and read goes through here, so `cardRef` knows the number of each card it has seen. */
+export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {
+  get(target, key, receiver) {
+    const member = Reflect.get(target, key, receiver);
+    if (typeof member !== "function") return member;
+    return (...args: unknown[]) => {
+      const result = (member as (...a: unknown[]) => unknown).apply(target, args);
+      return result instanceof Promise ? result.then(learnCards) : learnCards(result);
+    };
+  },
+});
 
 // --- Activity and needs-you notices (additive) ---
 
@@ -1308,13 +1330,23 @@ export const githubAuth = {
 
 // --- GitHub sync status and import filter (additive) ---
 
-/** Cards at or above this id are local only (captured before a repo was connected). The UI shows `L-n`. */
-export const LOCAL_ID_BASE = 1_000_000_000_000;
+/** The number people see, by card id, for places that hold only the id. */
+const cardNumbers = new Map<number, string>();
 
-/** `#12` for an issue, `L-3` for a card that exists only on this board, `new` before it has an id. */
+function learnCards<T>(value: T): T {
+  if (Array.isArray(value)) value.forEach(learnCards);
+  else if (value && typeof value === "object") {
+    const card = value as { id?: unknown; origin?: { label?: string } };
+    if (typeof card.id === "number" && card.origin?.label) cardNumbers.set(card.id, card.origin.label);
+    Object.values(value).forEach(learnCards);
+  }
+  return value;
+}
+
+/** `#12` for an issue, `ACME-12` for a Task, `L-3` for a card made on the board, `new` before it has an id. */
 export function cardRef(id: number): string {
   if (id < 0) return "new";
-  return id >= LOCAL_ID_BASE ? `L-${id - LOCAL_ID_BASE}` : `#${id}`;
+  return cardNumbers.get(id) ?? `#${id}`;
 }
 
 export type SyncResult = "unchanged" | { imported: number } | { error: string };

@@ -31,6 +31,10 @@ other idle cards are not queued. The shell's store is a JSON file in the app dat
 GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
 connected, new Ideas get local numbers from `LocalIssues`.
 
+## Card numbers (`origin.rs`)
+
+`CardId` is the board's own key and says nothing about a card. `Card.origin` holds where it came from (`github`, `dpaperwork` or `board`), the Source's key, the number people see (`#12`, `ACME-12`, `L-3`) and its page there. Branches and worktrees use that number (`factory/card-ACME-12`), as do refusals and timeline text (`BoardState::name_cards`); agents and tools keep the id. A board saved before origins gets them on load; `legacy_origin` is the one place that reads an id's range.
+
 ## GitHub sync
 
 `ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag

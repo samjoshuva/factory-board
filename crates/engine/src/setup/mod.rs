@@ -569,7 +569,7 @@ impl Engine {
         let text = over.read(repo, config::CONFIG_FILE)?.unwrap_or_default();
         let settings = config::parse(&text).or_else(|_| config::parse(&format!("[repo]\nbase_branch = \"{}\"\n", self.main_branch(repo))));
         let settings = settings.map_err(|p| EngineError::Invalid(config::describe(&p)))?;
-        let mut gate = gate_policy(SETUP_RUN, &settings, &CardGates::default());
+        let mut gate = gate_policy(SETUP_RUN, format!("factory/card-{SETUP_RUN}"), &settings, &CardGates::default());
         gate.read_only = true;
         let request = RunRequest {
             card: SETUP_RUN,

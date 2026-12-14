@@ -1,4 +1,4 @@
-import { cardRef, LOCAL_ID_BASE } from "@/lib/engine";
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { StartButton } from "@/components/StartButton";
@@ -655,7 +655,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           )}
 
           <TabsContent value="brief" forceMount className={panel}>
-            {card.id >= LOCAL_ID_BASE ? <CardText key={card.id} cardId={card.id} body={page.body} /> : <IssueText key={card.id} body={page.body} />}
+            {card.origin.source === "board" ? <CardText key={card.id} cardId={card.id} body={page.body} /> : <IssueText key={card.id} body={page.body} />}
             {card.kind === "idea" && <PromoteIdea page={page} />}
             {retro && page.retro && (
               <section aria-label="Retro report" className="flex flex-col gap-3">
@@ -776,7 +776,7 @@ export function CardDialog() {
                   </span>
                   {page.issue_url && (
                     <a href={page.issue_url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 rounded-md py-1 text-xs underline underline-offset-4">
-                      GitHub issue <ExternalLink className="size-3" aria-hidden />
+                      {page.card.origin.source === "github" ? "GitHub issue" : "Open in dpaperwork"} <ExternalLink className="size-3" aria-hidden />
                     </a>
                   )}
                 </div>

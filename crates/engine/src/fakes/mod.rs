@@ -597,7 +597,7 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(())
     }
-    fn create(&self, _repo: &str, card: CardId, _base: &str) -> Result<WorktreeInfo, EngineError> {
+    fn create(&self, _repo: &str, _card: CardId, card: &str, _base: &str) -> Result<WorktreeInfo, EngineError> {
         let path = format!("/fake/worktrees/card-{card}");
         self.inner.lock().unwrap().worktrees.push(path.clone());
         Ok(WorktreeInfo { path, branch: format!("factory/card-{card}") })

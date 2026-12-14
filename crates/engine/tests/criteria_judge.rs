@@ -71,7 +71,7 @@ fn put_card(fakes: &Fakes) {
         waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     state.github.issues.entry(7).or_default().body = BODY.into();
     state.plans.insert(7, plan());
