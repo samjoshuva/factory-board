@@ -56,3 +56,7 @@ The message names the step and the fix. Correct it in **How you work**, or ask f
 ## Factory closed while something was running
 
 Nothing is lost. The card is marked as failed with the reason. Open it and press **Resume**.
+
+## Something else is wrong
+
+[Open an issue on GitHub](https://github.com/samjoshuva/factory-board/issues) and say what you did, what you expected and what happened. Issues are public, so leave out passwords and private code.

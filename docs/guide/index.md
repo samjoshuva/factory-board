@@ -26,6 +26,8 @@ You can rename, add or remove steps. Writing an article, for example, can be Dra
 - It does not need GitHub, or Git. Any folder works.
 - It has no server of its own. It runs on your computer, with your own accounts.
 
+Factory is open source under Apache 2.0. [The code is on GitHub](https://github.com/samjoshuva/factory-board).
+
 ## What beta means
 
 Factory works, and some things will break or change between versions. It runs on Macs with Apple silicon and uses Claude Code today. Windows and other AI providers are coming soon.

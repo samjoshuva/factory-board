@@ -342,8 +342,7 @@ details:first-child summary { padding-top: .4rem; }
 .bar .menu > :not(summary) a:hover { background: var(--muted); text-decoration: none; }
 .menu h3 { padding: .6rem .5rem .2rem; font: var(--label); text-transform: uppercase; color: var(--muted-foreground); }
 .bar .phone { display: none; }
-@media (max-width: 900px) { .bar nav { gap: 1.1rem; } }
-@media (max-width: 760px) {
+@media (max-width: 960px) {
   .bar { grid-template-columns: 1fr auto auto; gap: 1rem; }
   .bar > nav { display: none; } .bar .phone { display: block; }
   .menu.phone > nav { left: auto; right: 0; min-width: 16rem; max-height: calc(100dvh - 5rem); overflow-y: auto; gap: 0; }
