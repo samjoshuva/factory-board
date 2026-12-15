@@ -16,6 +16,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Composer } from "@/components/ui/composer";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
 import { ConnectProject } from "@/components/ConnectProject";
@@ -166,38 +167,31 @@ function Describe({ folder, setup }: { folder: string; setup: Setup }) {
         turns it into a setup for you to read.
       </Heading>
       <DraftFailure setup={setup} />
-      <form
-        className="flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void draft();
-        }}
-      >
-        <Label htmlFor="how-you-work" className="sr-only">How you work</Label>
-        <Textarea
+      <div className="flex flex-col gap-2">
+        <Composer
           id="how-you-work"
+          label="How you work"
           autoFocus
-          className="min-h-40"
+          rows={8}
           placeholder={EXAMPLE}
           value={words}
-          onChange={(e) => setWords(e.target.value)}
-          onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && (e.preventDefault(), void draft())}
+          onChange={setWords}
+          onSend={() => void draft()}
+          sendLabel={busy ? "Starting the draft" : "Draft how I work"}
+          busy={busy}
+          disabled={!!agentProblem}
+          hint="Takes about a minute and one agent run. It only reads the project."
+          actions={
+            !setup.way?.set_up ? (
+              <Button type="button" size="sm" variant="ghost" onClick={() => openSettings("project")}>
+                Change project
+              </Button>
+            ) : undefined
+          }
         />
         {agentProblem && <p role="status" className="text-sm text-status-warning-fg">{agentProblem}</p>}
         {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={!words.trim() || busy || !!agentProblem} aria-describedby={!words.trim() ? "draft-why" : undefined}>
-            {busy ? <><Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> Starting the draft</> : "Draft how I work"}
-          </Button>
-          {!words.trim() && <span id="draft-why" className="text-sm text-muted-foreground">Say how you work above to draft it.</span>}
-          {!setup.way?.set_up && (
-            <Button type="button" variant="ghost" onClick={() => openSettings("project")}>
-              Change project
-            </Button>
-          )}
-          <span className="text-sm text-muted-foreground">Takes about a minute and one agent run. It only reads the project.</span>
-        </div>
-      </form>
+      </div>
       <ReadyMade folder={folder} onError={setError} onPicked={setup.reload} />
     </>
   );

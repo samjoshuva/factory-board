@@ -1,12 +1,12 @@
 import { Markdown } from "@/components/Markdown";
 import { RunningDot } from "@/components/card-bits";
 import { useState } from "react";
-import { Bot, CircleDot, FlaskConical, GitPullRequest, Send, TriangleAlert, User, type LucideIcon } from "lucide-react";
+import { Bot, CircleDot, FlaskConical, GitPullRequest, TriangleAlert, User, type LucideIcon } from "lucide-react";
 import { ResultBadge } from "@/components/ProvingPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented";
-import { Textarea } from "@/components/ui/textarea";
+import { Composer } from "@/components/ui/composer";
 import { useActions } from "@/lib/actions";
 import { spanOf, usd } from "@/lib/age";
 import { cn } from "@/lib/utils";
@@ -256,28 +256,21 @@ function CommentBox({ page }: { page: CardPage }) {
     if (ok) setText("");
   };
   return (
-    <form onSubmit={send} className="flex flex-col gap-2" aria-label="Comment">
-      <Textarea
-        aria-label="Send an update or instruction"
-        rows={2}
-        placeholder="Tell the agent what changed or what to do next"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
-        }}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          {page.pending_comments.length > 0
-            ? `${page.pending_comments.length} ${page.pending_comments.length === 1 ? "comment" : "comments"} will be passed to the agent on its next run.`
-            : "Passed to the agent on its next run."}
-        </p>
-        <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || sending}>
-          <Send /> Send comment
-        </Button>
-      </div>
-    </form>
+    <Composer
+      id={`comment-${page.card.id}`}
+      label="Send an update or instruction"
+      placeholder="Tell the agent what changed or what to do next"
+      value={text}
+      onChange={setText}
+      onSend={() => void send()}
+      sendLabel="Send comment"
+      busy={sending}
+      hint={
+        page.pending_comments.length > 0
+          ? `${page.pending_comments.length} ${page.pending_comments.length === 1 ? "comment" : "comments"} will be passed to the agent on its next run.`
+          : "Passed to the agent on its next run."
+      }
+    />
   );
 }
 

@@ -169,9 +169,10 @@ export function MorningReview() {
             </div>
           )
         ) : (
-          <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
+          <div className="@container mx-auto flex max-w-[1400px] flex-col gap-4">
             {starting && <GettingStarted folder={folder} hasWork />}
-            <OrchestratorPanel />
+            <div className="grid grid-cols-1 items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_22rem]">
+            <div className="flex min-w-0 flex-col gap-4 @5xl:order-1">
             <ProjectNotReadyRow onOpen={() => navigate("workflows")} />
             <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card ${cardRef(id)}`} />
             {BANDS.map((band) => {
@@ -251,6 +252,11 @@ export function MorningReview() {
                 </Tray>
               );
             })}
+            </div>
+            <aside className="order-first @5xl:sticky @5xl:top-0 @5xl:order-2">
+              <OrchestratorPanel />
+            </aside>
+            </div>
           </div>
         )}
       </div>

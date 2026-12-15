@@ -3,7 +3,7 @@ import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { MessageCircleQuestion } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { Composer } from "@/components/ui/composer";
 import { useActions } from "@/lib/actions";
 import { agoOf } from "@/lib/age";
 import { openCard } from "@/lib/route";
@@ -19,27 +19,23 @@ function AnswerForm({ question }: { question: Question }) {
   const [busy, setBusy] = useState(false);
   const id = `answer-${question.id}`;
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={async (e) => {
-        e.preventDefault();
+    <Composer
+      id={id}
+      label="Your answer"
+      placeholder="Your answer"
+      value={text}
+      onChange={setText}
+      busy={busy}
+      sendLabel="Send answer"
+      hint={question.from === "check" ? "The agent carries on with it at once." : question.from === "phase" ? "The next run gets it, and it decides where the card goes." : "The Orchestrator wakes and carries on from it."}
+      onSend={async () => {
         if (!text.trim()) return;
         setBusy(true);
         const ok = await actions.answerQuestion(question.card, question.id, text);
         setBusy(false);
         if (ok) setText("");
       }}
-    >
-      <label htmlFor={id} className="sr-only">
-        Your answer
-      </label>
-      <Textarea id={id} rows={2} placeholder={question.from === "check" ? "Your answer. The agent carries on with it at once." : question.from === "phase" ? "Your answer. The next run gets it, and it decides where the card goes." : "Your answer. The Orchestrator wakes and carries on from it."} value={text} onChange={(e) => setText(e.target.value)} />
-      <div>
-        <Button type="submit" size="sm" disabled={busy || !text.trim()}>
-          Send answer
-        </Button>
-      </div>
-    </form>
+    />
   );
 }
 
