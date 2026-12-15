@@ -70,6 +70,7 @@
 </ul>
 <p>The Spec&#x27;s page lists its tickets in the order they run. Each one says where it is: waiting (and for which ticket), ready, running, needs you, failed, paused, landed, left out (and why) or done. Under the list, the parent&#x27;s own criteria show their result once the whole has been judged.</p>
 <p>When every ticket has landed, the whole is checked once and comes to you as one review.</p>
+<p>Without GitHub the same holds. In a project with Git, your one approval merges the Spec&#x27;s branch into your main branch on your computer and sends nothing anywhere. In a folder without Git, the tickets share one folder and run one at a time, whatever the limit. Factory keeps a version of the folder after each ticket, named for it, and you can restore any of them. The finished folder is saved once, as the Workflow says, and every ticket is done with it.</p>
 <h2 id="permission">Permission</h2>
 <p>Factory checks each command before the agent runs it. Some things stop and wait for you, such as changing a database that is not the card&#x27;s own, publishing a release, or reaching a site you have not allowed.</p>
 <table><thead><tr><th>Press</th><th>What it allows</th></tr></thead><tbody><tr><td><strong>Approve once</strong></td><td>This one action, for the next run</td></tr><tr><td><strong>For this card</strong></td><td>The same kind of action, for this card only</td></tr><tr><td><strong>Deny with a note</strong></td><td>Nothing. The agent reads your note and finds another way</td></tr></tbody></table>

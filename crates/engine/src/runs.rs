@@ -832,7 +832,12 @@ impl Engine {
         if let (Some(folder), None) = (&prepared.card_folder, &report.failure) {
             // No Git: keep what the run left, so a bad revision can be undone.
             let at = self.ports.clock.now_unix();
-            match self.ports.folders.snapshot(folder, at, "After a run") {
+            // A child of a Spec shares the Spec's folder, so the version is named for the child.
+            let label = match next.spec_of(card) {
+                Some(_) => format!("After {}: {}", next.ref_of(card), next.cards.iter().find(|c| c.id == card).map(|c| c.title.as_str()).unwrap_or("")),
+                None => "After a run".to_string(),
+            };
+            match self.ports.folders.snapshot(folder, at, &label) {
                 Ok(Some(v)) => self.record(&mut next, card, TimelineKind::VersionKept, format!("Version {} kept: the run changed the folder", v.id)),
                 Ok(None) => {}
                 Err(e) => self.record(&mut next, card, TimelineKind::VersionKept, format!("Could not keep a version of the folder: {e}")),
