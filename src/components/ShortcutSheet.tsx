@@ -35,6 +35,7 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
     rows: [
       { keys: ["⌘", "K"], text: "Search and commands" },
       { keys: ["c"], text: "Add work" },
+      { keys: ["/"], text: "Say what to change, on How you work" },
       { keys: ["a"], text: "Show or hide Run activity" },
       { keys: ["?"], text: "This sheet" },
     ],

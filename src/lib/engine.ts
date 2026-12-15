@@ -193,6 +193,8 @@ export interface PhaseSummary {
   on_fail: { back_to: string; retries: number | null } | null;
   /** The Project's skills whose full text the run is given. */
   skills?: string[];
+  /** The connected tools an agent phase may use. */
+  tools?: string[];
   prompt?: string | null;
   /** What an agent phase is for. An older prompt shows here until the goal is saved. */
   goal?: string | null;
@@ -357,6 +359,41 @@ export interface InstalledSkill {
   files: string[];
   /** The Project already has a skill of this name: a copy is refused, never overwrites. */
   in_project: boolean;
+}
+
+/** What the step form holds. Mirrors the engine's `StepEdit`; empty means the setting is not written. */
+export interface StepEdit {
+  workflow: string;
+  /** The step being changed, by its name now; null adds one. */
+  original: string | null;
+  /** For a new step, the one it follows; null puts it first. */
+  after: string | null;
+  name: string;
+  step: StepType;
+  goal: string;
+  done_when: string;
+  skills: string[];
+  tools: string[];
+  prompt: string;
+  wait: boolean;
+  question: PhaseQuestion | null;
+  paths: PhasePath[];
+  project_checks: boolean;
+  judge_criteria: boolean;
+  review: boolean;
+  checklist: string;
+  back_to: string | null;
+  retries: number | null;
+  commands: string[];
+  file: string;
+  pull_request: boolean;
+  save_to_folder: boolean;
+}
+
+/** The workflow file before and after a step change; `before` is null when the project has none yet. */
+export interface StepChange {
+  before: string | null;
+  after: string;
 }
 
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
@@ -1089,6 +1126,8 @@ const tauriEngine = {
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
+  /** The workflow file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
+  stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>

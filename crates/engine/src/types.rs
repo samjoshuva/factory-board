@@ -1327,6 +1327,9 @@ pub struct PhaseSummary {
     /// The Project skills an agent phase gives its run.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// The connected tools an agent phase may use.
+    #[serde(default)]
+    pub tools: Vec<String>,
     /// The instructions an agent phase adds to the card's text.
     #[serde(default)]
     pub prompt: Option<String>,

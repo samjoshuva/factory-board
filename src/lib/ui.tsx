@@ -58,13 +58,13 @@ export function useQueue(ids: number[]) {
   }, [key, setQueue]);
 }
 
-const typing = (t: EventTarget | null) => {
+export const typing = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   if (!el) return false;
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.getAttribute?.("role") === "combobox";
 };
 
-const overlayOpen = () => document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') !== null;
+export const overlayOpen = () => document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') !== null;
 
 export function UiProvider({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);

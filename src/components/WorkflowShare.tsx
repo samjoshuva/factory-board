@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { Copy, Download, FileUp, Share2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Copy, Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,13 +14,14 @@ import { STEP_LABEL } from "@/lib/steps";
 
 
 /** Save one Workflow out as a file to give to another team. */
-export function ShareWorkflowButton({ folder, workflow, disabled }: { folder: string; workflow: string; disabled?: boolean }) {
+export function ShareWorkflowDialog({ folder, workflow, open, onClose }: { folder: string; workflow: string; open: boolean; onClose: () => void }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const open = () => {
+  useEffect(() => {
+    setText(null);
     setError(null);
-    engine.exportWorkflow(folder, workflow).then(setText, (e) => setError(message(e)));
-  };
+    if (open) engine.exportWorkflow(folder, workflow).then(setText, (e) => setError(message(e)));
+  }, [open, folder, workflow]);
   const files = [...(text ?? "").matchAll(/^=== file: (.+) ===$/gm)].map((m) => m[1]);
   const download = () => {
     const url = URL.createObjectURL(new Blob([text ?? ""], { type: "text/plain" }));
@@ -32,11 +33,7 @@ export function ShareWorkflowButton({ folder, workflow, disabled }: { folder: st
   };
   return (
     <>
-      <Button size="sm" variant="outline" disabled={disabled} onClick={open}>
-        <Share2 /> Share
-      </Button>
-      {error && <p role="alert" className="text-sm text-status-danger-fg">{error}</p>}
-      <Dialog open={text !== null} onOpenChange={(o) => !o && setText(null)}>
+      <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Share {workflow}</DialogTitle>
@@ -46,6 +43,7 @@ export function ShareWorkflowButton({ folder, workflow, disabled }: { folder: st
               command runs until they approve it.
             </DialogDescription>
           </DialogHeader>
+          {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
           <ul className="flex flex-wrap gap-1.5" aria-label="Files in this bundle">
             {files.map((f) => (
               <li key={f}>
@@ -69,8 +67,7 @@ export function ShareWorkflowButton({ folder, workflow, disabled }: { folder: st
 }
 
 /** Bring a shared Workflow file into this Project: read it, show every phase and command, then add it. */
-export function ImportWorkflowButton({ folder, onImported, disabled }: { folder: string; onImported: () => void; disabled?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }: { folder: string; open: boolean; onOpenChange: (open: boolean) => void; onImported: () => void }) {
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<WorkflowImportPreview | null>(null);
   const [name, setName] = useState("");
@@ -107,7 +104,7 @@ export function ImportWorkflowButton({ folder, onImported, disabled }: { folder:
     engine.importWorkflow(folder, text, name.trim() || null, withoutLabels).then(
       () => {
         toast.success(`Imported ${finalName}`, { description: "Its commands are not approved yet. Approve them on this page, where each phase shows its own." });
-        setOpen(false);
+        onOpenChange(false);
         reset();
         onImported();
       },
@@ -116,13 +113,10 @@ export function ImportWorkflowButton({ folder, onImported, disabled }: { folder:
 
   return (
     <>
-      <Button size="sm" variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
-        <FileUp /> Import
-      </Button>
       <Dialog
         open={open}
         onOpenChange={(o) => {
-          setOpen(o);
+          onOpenChange(o);
           if (!o) reset();
         }}
       >
@@ -255,7 +249,7 @@ export function ImportWorkflowButton({ folder, onImported, disabled }: { folder:
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
             <Button disabled={!ready} onClick={() => void add()}>{needsReading ? "Accept and add" : "Add this Workflow"}</Button>
           </DialogFooter>
         </DialogContent>

@@ -87,7 +87,7 @@ function lanesOf(jumps: Edge[]): number[] {
  * where it leaves. With `route`, the way a card has come is picked out. It draws what the engine
  * says the paths are and decides nothing.
  */
-export function WorkflowDiagram({ diagram, route = [], label }: { diagram: Diagram; route?: string[]; label: string }) {
+export function WorkflowDiagram({ diagram, route = [], label, onOpen }: { diagram: Diagram; route?: string[]; label: string; onOpen?: (step: string) => void }) {
   const marker = useId().replace(/:/g, "");
   const frame = useRef<HTMLDivElement>(null);
   const nodeRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -177,18 +177,28 @@ export function WorkflowDiagram({ diagram, route = [], label }: { diagram: Diagr
                 ref={(el) => {
                   nodeRefs.current[i] = el;
                 }}
+                {...(onOpen && !end
+                  ? {
+                      role: "button",
+                      tabIndex: 0,
+                      "aria-label": `Show ${node.name} in the summary`,
+                      onClick: () => onOpen(node.name),
+                      onKeyDown: (k: React.KeyboardEvent) => (k.key === "Enter" || k.key === " ") && (k.preventDefault(), onOpen(node.name)),
+                    }
+                  : {})}
                 className={cn(
                   "col-start-1 flex min-h-12 min-w-0 flex-col justify-center gap-0.5 border px-3 py-2",
+                  onOpen && !end && "cursor-pointer hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   end ? "rounded-full bg-muted text-center" : "rounded-md bg-card",
                   visited && "border-status-info",
                   current && "border-2 bg-status-info-muted",
                 )}
               >
                 <p className="break-words text-sm font-medium">{node.name}</p>
-                {node.step && <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[node.step]}</p>}
+                {node.step && <p className="text-xs text-muted-foreground">{STEP_LABEL[node.step]}</p>}
                 {node.waits && (node.step === "agent" || node.step === "checks") && (
                   <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Hand className="size-3 shrink-0" aria-hidden /> Waits for a person
+                    <Hand className="size-3 shrink-0" aria-hidden /> Waits for your approval
                   </p>
                 )}
                 {current && (

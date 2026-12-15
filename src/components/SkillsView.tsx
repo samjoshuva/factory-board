@@ -289,6 +289,9 @@ function SkillDetail({ skill, folder, onChanged, onGone }: { skill: Skill; folde
   );
 }
 
+const PLACEHOLDERS = ["Say when an agent should use this skill", "Write the instructions here."];
+const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
 function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: string; onClose: () => void; onSaved: (name: string) => void }) {
   const [name, setName] = useState("");
   const [text, setText] = useState(STARTER(""));
@@ -303,6 +306,10 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
       setError(null);
     }
   }, [open]);
+
+  const dirty = name.trim() !== "" || touched;
+  const nameProblem = name.trim() && !NAME.test(name.trim()) ? "Use lowercase letters, digits, - and _ (up to 64), for example write-article." : null;
+  const unfinished = PLACEHOLDERS.some((p) => text.includes(p));
 
   const create = async () => {
     setBusy(true);
@@ -319,8 +326,9 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-2xl">
+    <Dialog open={open} onOpenChange={(o) => !o && !dirty && onClose()}>
+      {/* What was typed is kept until Cancel: Escape and a click outside do not throw it away. */}
+      <DialogContent className="max-w-2xl" onEscapeKeyDown={(e) => dirty && e.preventDefault()} onInteractOutside={(e) => dirty && e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>New skill</DialogTitle>
           <DialogDescription>It is saved as a folder in the Project, with this text as its SKILL.md.</DialogDescription>
@@ -332,11 +340,17 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
             value={name}
             placeholder="write-article"
             className="font-mono"
+            aria-invalid={!!(nameProblem || error)}
+            aria-describedby="skill-name-note"
             onChange={(e) => {
               setName(e.target.value);
+              setError(null);
               if (!touched) setText(STARTER(e.target.value.trim()));
             }}
           />
+          <p id="skill-name-note" role={error ? "alert" : undefined} className={cn("whitespace-pre-line text-sm", nameProblem || error ? "text-status-danger-fg" : "text-muted-foreground")}>
+            {error ?? nameProblem ?? "Lowercase letters, digits, - and _."}
+          </p>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="skill-new-text">SKILL.md</Label>
@@ -350,13 +364,13 @@ function NewSkill({ open, folder, onClose, onSaved }: { open: boolean; folder: s
             className="h-64 font-mono text-xs"
             spellCheck={false}
           />
+          {unfinished && <p className="text-sm text-muted-foreground">Replace the placeholder lines: say when an agent should use it, and write the instructions.</p>}
         </div>
-        {error && <ErrorState message={error} />}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => void create()} disabled={busy || !name.trim()}>
+          <Button onClick={() => void create()} disabled={busy || !name.trim() || !!nameProblem || unfinished}>
             Create skill
           </Button>
         </DialogFooter>

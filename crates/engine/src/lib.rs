@@ -23,6 +23,7 @@ mod phase_questions;
 mod secrets;
 pub mod setup;
 mod skills;
+mod step_edit;
 mod skills_installed;
 mod origin;
 mod placement;
@@ -89,6 +90,7 @@ pub use setup::{parse_setup, PreparedSetup, SetupAnswer, SetupDraft, SetupFile, 
 pub use secrets::{Secret, SecretStatus};
 pub use orchestrator::instructions::WorkflowInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
+pub use step_edit::{StepChange, StepEdit};
 pub use skills_installed::{InstalledSkill};
 pub use workflow_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};

@@ -79,6 +79,11 @@ pub fn workflow_outline_of(engine: State<AppEngine>, text: String, folder: Optio
 }
 
 #[tauri::command(async)]
+pub fn step_change(engine: State<AppEngine>, folder: String, edit: factory_board_engine::StepEdit) -> Result<factory_board_engine::StepChange, String> {
+    engine.lock().step_change(folder.trim(), &edit).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
 pub fn workflow_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
     engine.lock().workflow_templates()
 }

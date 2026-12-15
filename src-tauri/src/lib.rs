@@ -157,6 +157,7 @@ pub fn run() {
             commands::project::check_workflow_text,
             commands::project::workflow_outline,
             commands::project::workflow_outline_of,
+            commands::project::step_change,
             commands::project::workflow_templates,
             commands::project::command_approvals,
             commands::project::skills,

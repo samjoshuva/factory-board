@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, Loader2, Square } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayHeader } from "@/components/ui/card";
+import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,8 +27,9 @@ import { engine, orchestrator, type AgentChoice, type SetupFile, type SetupView,
 import { lineDiff } from "@/lib/lineDiff";
 import { message } from "@/lib/message";
 import { repoName } from "@/lib/repoFolder";
-import { focusCapture } from "@/lib/ui";
+import { focusCapture, overlayOpen, typing } from "@/lib/ui";
 import type { Setup } from "@/lib/useSetup";
+import { recordUpdate, wayChanges } from "@/lib/wayChanges";
 
 const EXAMPLE =
   "For example: I write down what I want in a sentence or two. Plan anything bigger than a small fix and show me the plan first. Build it with tests. It is done when the tests and the build pass. I look at the result before it goes to main.";
@@ -162,7 +164,7 @@ function Describe({ folder, setup }: { folder: string; setup: Setup }) {
         Say it as you would to someone new: the steps, when a piece of work is done, and what you want to see before it goes on. Claude Code reads {repoName(folder)} and
         turns it into a setup for you to read.
       </Heading>
-      {view?.failure && <Problems title="The last draft did not finish" problems={[view.failure]} />}
+      <DraftFailure setup={setup} />
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
@@ -184,7 +186,7 @@ function Describe({ folder, setup }: { folder: string; setup: Setup }) {
         {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={!words.trim() || busy || !!agentProblem}>
-            Draft my setup
+            Draft how I work
           </Button>
           <span className="text-sm text-muted-foreground">Takes about a minute and one agent run. It only reads the project.</span>
         </div>
@@ -194,7 +196,24 @@ function Describe({ folder, setup }: { folder: string; setup: Setup }) {
   );
 }
 
-/** The ways of working that come with the app, for when there is nothing special to say. No agent runs. */
+/** A draft that did not finish, said the same way wherever it happens, with the words to send again. */
+export function DraftFailure({ setup }: { setup: Setup }) {
+  const { view } = setup;
+  const [error, setError] = useState<string | null>(null);
+  if (!view?.failure) return null;
+  const asked = view.asked;
+  return (
+    <Problems title="The last draft did not finish, so nothing changed" problems={[view.failure, ...(error ? [error] : [])]}>
+      {asked && (
+        <Button size="sm" variant="outline" className="mt-2" onClick={() => void setup.draft(asked).catch((e) => setError(message(e)))}>
+          Try again
+        </Button>
+      )}
+    </Problems>
+  );
+}
+
+/** The templates that come with the app, for when there is nothing special to say. No agent runs. */
 function ReadyMade({ folder, onPicked, onError }: { folder: string; onPicked: () => Promise<void>; onError: (e: string | null) => void }) {
   const [all, setAll] = useState<WorkflowTemplate[]>([]);
   useEffect(() => {
@@ -204,7 +223,7 @@ function ReadyMade({ folder, onPicked, onError }: { folder: string; onPicked: ()
   return (
     <Tray className="mt-4">
       <TrayHeader>
-        <h3>Or start from a ready-made way</h3>
+        <h3>Or start from a template</h3>
       </TrayHeader>
       <Card>
         <ul className="divide-y">
@@ -233,11 +252,11 @@ function ReadyMade({ folder, onPicked, onError }: { folder: string; onPicked: ()
   );
 }
 
-function Drafting({ folder, view, progress, onStopped }: { folder: string; view: SetupView; progress: string[]; onStopped: () => Promise<void> }) {
+export function Drafting({ folder, view, progress, onStopped }: { folder: string; view: SetupView; progress: string[]; onStopped: () => Promise<void> }) {
   const [stopping, setStopping] = useState(false);
   return (
     <>
-      <Heading title={view.words.length > 0 ? "Changing the draft" : "Drafting your setup"}>
+      <Heading title={view.words.length > 0 ? "Changing the draft" : "Drafting how you work"}>
         Claude Code is reading {repoName(folder)}. It writes nothing to the project. You can leave this page; the draft waits here.
       </Heading>
       <Tray>
@@ -287,6 +306,8 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
   const shown = pickWorkflow(way, picked);
   const commands = way.commands.reduce((n, p) => n + p.commands.filter((c) => !c.approved).length, 0);
   const files = view.files.length;
+  // Against what the project does now; a first setup has nothing to differ from.
+  const changes = setup.way?.set_up ? wayChanges(setup.way, way) : null;
 
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -303,7 +324,11 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
     }
   };
   const accept = async () => {
-    if (!(await run(() => engine.acceptSetup(folder, view.number)))) return;
+    const accepting = async () => {
+      await engine.acceptSetup(folder, view.number);
+      if (changes) recordUpdate(folder, changes);
+    };
+    if (!(await run(accepting))) return;
     if (!setup.way?.set_up) showGettingStarted();
     toast.success(`${repoName(folder)} now works this way`, {
       description: "Write down the first piece of work and it goes through these phases.",
@@ -349,7 +374,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
                   ))}
                 </section>
               )}
-              <WaySummary way={way} picked={picked} />
+              <WaySummary way={way} picked={picked} changes={changes} />
             </>
           )}
           {tab === "diagram" && shown && <WorkflowDiagram diagram={shown.diagram} label={`State diagram of the ${shown.name} workflow`} />}
@@ -359,7 +384,6 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
       <ChangeBox
         folder={folder}
         setup={setup}
-        button="Draft again"
         note={
           files === 0
             ? "The project already works this way."
@@ -402,27 +426,57 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
   );
 }
 
-/** The box at the foot of the page that changes a setup in words. */
-export function ChangeBox({
-  folder,
-  setup,
-  button,
-  note,
-  error,
-  actions,
-}: {
-  folder: string;
-  setup: Setup;
-  button: string;
-  note: string;
-  error?: string | null;
-  actions?: (changing: boolean) => ReactNode;
-}) {
+const SUGGESTIONS = ["Let small fixes skip the plan.", "Ask me before anything touches the database.", "Add a check that must pass before I review."];
+
+/** What the page can ask of the box: focus it, or start a change about one thing. */
+export interface ChangeHandle {
+  start: (opening?: string) => void;
+}
+
+/**
+ * The box at the foot of the page that changes a setup in words. One line until it is used, so the
+ * page above keeps its height. `about` is the Workflow being looked at, when there is more than one.
+ */
+export const ChangeBox = forwardRef<
+  ChangeHandle,
+  {
+    folder: string;
+    setup: Setup;
+    note: string;
+    about?: string;
+    /** Say the note even while the box is closed, because an action beside it depends on it. */
+    error?: string | null;
+    actions?: (changing: boolean) => ReactNode;
+  }
+>(function ChangeBox({ folder, setup, note, about, error, actions }, ref) {
   const [words, setWords] = useWords(folder, setup.view?.asked ?? null);
   const [busy, setBusy] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const agentProblem = useAgentProblem();
   const changing = words.trim() !== "";
+  const open = focused || changing || !!refused;
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  const start = (opening?: string) => {
+    if (opening) setWords(words.trim() ? `${words.trimEnd()}\n${opening}` : opening);
+    requestAnimationFrame(() => {
+      const el = box.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+  };
+  useImperativeHandle(ref, () => ({ start }));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || overlayOpen()) return;
+      e.preventDefault();
+      box.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const change = async () => {
     if (!changing || busy || agentProblem) return;
@@ -431,7 +485,8 @@ export function ChangeBox({
     const sent = words;
     typed.delete(folder);
     try {
-      await setup.draft(sent);
+      // The agent is told what was on screen; it decides whether the change is only about that.
+      await setup.draft(about ? `${sent}\n\n(Said while looking at the ${about} Workflow.)` : sent);
     } catch (e) {
       setWords(sent);
       setRefused(message(e));
@@ -440,6 +495,8 @@ export function ChangeBox({
     }
   };
 
+  const label = about ? `Say what to change in ${about}` : "Say what to change";
+
   return (
     <form
       className="border-t bg-background px-4 py-3 sm:px-6"
@@ -447,31 +504,67 @@ export function ChangeBox({
         e.preventDefault();
         void change();
       }}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
-        <Label htmlFor="setup-change">Say what to change</Label>
-        <Textarea
-          id="setup-change"
-          className="min-h-[3.75rem] resize-y"
-          rows={2}
-          placeholder="For example: let small fixes skip the plan, and ask me before anything touches the database."
-          value={words}
-          onChange={(e) => setWords(e.target.value)}
-          onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === "Enter" && (e.preventDefault(), void change())}
-        />
+        <Label htmlFor="setup-change" className={open ? undefined : "sr-only"}>{label}</Label>
+        {open && !changing && (
+          <ul aria-label="Examples" className="flex flex-wrap gap-1.5">
+            {SUGGESTIONS.map((s) => (
+              <li key={s}>
+                {/* The press must not take focus from the box, or the examples close under the pointer. */}
+                <Button type="button" size="sm" variant="outline" onMouseDown={(e) => e.preventDefault()} onClick={() => start(s)}>
+                  {s}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex items-end gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Textarea
+              id="setup-change"
+              ref={box}
+              className={open ? "min-h-20 resize-y" : "h-9 min-h-9 resize-none overflow-hidden pr-10"}
+              rows={open ? 3 : 1}
+              placeholder={open ? "What should be different?" : label}
+              value={words}
+              onFocus={() => setFocused(true)}
+              onChange={(e) => setWords(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void change();
+                } else if (e.key === "Escape") e.currentTarget.blur();
+              }}
+            />
+            {!open && <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2">/</Kbd>}
+          </div>
+          {!open && actions?.(changing)}
+        </div>
         {agentProblem && changing && <p role="status" className="text-sm text-status-warning-fg">{agentProblem}</p>}
         {(error || refused) && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{refused || error}</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="min-w-0 flex-1 basis-60 text-sm text-muted-foreground">{note}</p>
-          <Button type="submit" variant={changing ? "default" : "outline"} disabled={!changing || busy || !!agentProblem}>
-            {button}
-          </Button>
-          {actions?.(changing)}
-        </div>
+        {(open || actions) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 basis-60 text-sm text-muted-foreground">{note}</p>
+            {open && changing && (
+              <Button type="button" variant="ghost" onMouseDown={(e) => e.preventDefault()} onClick={() => { setWords(""); typed.delete(folder); box.current?.focus(); }}>
+                Clear
+              </Button>
+            )}
+            {open && (
+              <Button type="submit" variant={changing ? "default" : "outline"} disabled={!changing || busy || !!agentProblem} onMouseDown={(e) => e.preventDefault()}>
+                Draft the change
+              </Button>
+            )}
+            {/* A press here must not close the box first, or the button moves from under the pointer. */}
+            {open && <span className="contents" onMouseDown={(e) => e.preventDefault()}>{actions?.(changing)}</span>}
+          </div>
+        )}
       </div>
     </form>
   );
-}
+});
 
 /** Every file the setup writes, in full. What an agent drafted is only known by reading it. */
 function Files({ files }: { files: SetupFile[] }) {
