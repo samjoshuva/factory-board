@@ -223,7 +223,7 @@ fn card_in(phase: &str, waiting: bool, text: &str) -> (Fakes, Engine) {
         waiting,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 3));
     fakes.agent.reviewer_finds_nothing();
@@ -521,7 +521,7 @@ fn an_agent_does_not_finish_a_card_past_a_pull_request_still_open() {
 
 /// The app is closed while a resumed run is going, and opened again.
 fn closed_during_a_resumed_run(fakes: &Fakes, mut engine: Engine) -> Engine {
-    engine.prepare_run(7, "/repo", None, true).unwrap();
+    engine.start_build(7, "/repo", None, true).unwrap();
     drop(engine);
     fakes.agent.reviewer_finds_nothing();
     Engine::new(fakes.ports(200)).unwrap()

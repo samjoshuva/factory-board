@@ -1,182 +1,58 @@
-//! Long work in the background. Every job has the engine's three steps: prepare (under the
-//! lock, by the caller), execute (without it), record (under it again).
+//! Long work in the background. The engine decides what each job is and what follows it; the
+//! shell only runs a job with no engine held, records how it ended, and does the same for what
+//! comes next, each job on a thread of its own.
 
-use factory_board_engine::done_check::PreparedDoneCheck;
-use factory_board_engine::{Engine, EngineError, Event, PreparedPlan, PreparedProving, PreparedRetro, PreparedRun, PreparedWork, ResumedJob};
+use factory_board_engine::{Event, Job};
 use tauri::{AppHandle, Manager};
 
 use crate::host::{publish, publish_all, AppEngine};
 
-/// Execute prepared work off the engine and record what it produced. Returns the closing
-/// events, already published, or nothing if recording failed.
-fn run<J, R>(
-    app: &AppHandle,
-    job: &J,
-    execute: fn(&J, &mut dyn FnMut(Event)) -> R,
-    finish: fn(&mut Engine, &J, R) -> Result<Vec<Event>, EngineError>,
-) -> Option<Vec<Event>> {
-    let report = execute(job, &mut |e| publish(app, &e));
-    let events = finish(&mut app.state::<AppEngine>().lock(), job, report).ok()?;
-    publish_all(app, &events);
-    Some(events)
-}
-
-/// [`run`] on its own thread.
-pub fn spawn<J: Send + 'static, R: 'static>(
-    app: AppHandle,
-    job: J,
-    execute: fn(&J, &mut dyn FnMut(Event)) -> R,
-    finish: fn(&mut Engine, &J, R) -> Result<Vec<Event>, EngineError>,
-) {
+/// Run a job and everything that follows it on a thread of its own, then see what else the
+/// board can start (a Spec's next child, work the usage limit held, the Orchestrator's turn).
+pub fn spawn(app: AppHandle, job: Job) {
     std::thread::spawn(move || {
-        run(&app, &job, execute, finish);
+        run_chain(&app, job);
+        settle(&app);
     });
 }
 
-/// An agent build in the background, followed by Proving if it ended cleanly.
-pub fn spawn_build(app: AppHandle, prepared: PreparedRun, card: u64, repo: String) {
-    std::thread::spawn(move || {
-        if run(&app, &prepared, PreparedRun::execute, Engine::finish_run).is_some() {
-            check_until_done(&app, card, &repo);
-            after_build(&app, card, &repo);
-        }
-        // A Worker may have asked the Orchestrator something.
-        crate::orchestrator::wake_if_wanted(&app);
-    });
-}
-
-/// A Worker's result is the Orchestrator's to judge: it was woken by the run ending. Any other
-/// finished build goes on to Proving.
-fn after_build(app: &AppHandle, card: u64, repo: &str) {
-    if directed(app, card) {
-        crate::orchestrator::wake_if_wanted(app);
-    } else {
-        prove_and_rebuild(app, card, repo, None);
-    }
-}
-
-/// The card's run is a Worker's and the Orchestrator is on (the engine decides).
-fn directed(app: &AppHandle, card: u64) -> bool {
-    app.state::<AppEngine>().lock().directed_by_orchestrator(card)
-}
-
-/// Work the Orchestrator asked for (a Worker's run or Proving), then wake it for the result.
-pub fn spawn_work(app: AppHandle, prepared: PreparedWork) {
-    std::thread::spawn(move || {
-        let report = prepared.execute(&mut |e| publish(&app, &e));
-        let finished = app.state::<AppEngine>().lock().finish_work(&prepared, report);
-        if let Ok(events) = finished {
-            publish_all(&app, &events);
-        }
-        // A Worker's finished work is checked like any other.
-        let repo = app.state::<AppEngine>().lock().state().project.as_ref().map(|p| p.folder.clone());
-        if let Some(repo) = repo {
-            check_until_done(&app, prepared.card(), &repo);
-        }
-        crate::orchestrator::wake_if_wanted(&app);
-    });
-}
-
-/// Take up the work Claude's usage limit stopped, once the limit has reset. Run on the shell's
-/// clock: the engine says what is due, and each job then goes on as one a person started.
-pub fn resume_held_work(app: &AppHandle) {
-    let (resumed, events) = app.state::<AppEngine>().lock().resume_held_work();
-    publish_all(app, &events);
-    for work in resumed {
-        let (app, card, repo) = (app.clone(), work.card, work.repo);
-        match work.job {
-            ResumedJob::Build(build) => spawn_build(app, build, card, repo),
-            ResumedJob::Plan(plan) => spawn_then_wake(app, plan, PreparedPlan::execute, Engine::finish_plan),
-            ResumedJob::Retro(retro) => spawn(app, retro, PreparedRetro::execute, Engine::finish_retro),
-            // A Worker's result is the Orchestrator's to judge; a build a person started goes back
-            // to the agent by itself when it fails.
-            ResumedJob::Proving(proving) if directed(&app, card) => {
-                spawn_then_wake(app, proving, PreparedProving::execute, Engine::finish_proving)
-            }
-            ResumedJob::Proving(proving) => spawn_proving(app, proving, card, repo),
-            ResumedJob::DoneCheck => {
-                std::thread::spawn(move || {
-                    check_until_done(&app, card, &repo);
-                    after_build(&app, card, &repo);
-                });
-            }
-        }
-    }
-}
-
-/// [`spawn`], and the Orchestrator hears of the result at once.
-fn spawn_then_wake<J: Send + 'static, R: 'static>(
-    app: AppHandle,
-    job: J,
-    execute: fn(&J, &mut dyn FnMut(Event)) -> R,
-    finish: fn(&mut Engine, &J, R) -> Result<Vec<Event>, EngineError>,
-) {
-    std::thread::spawn(move || {
-        run(&app, &job, execute, finish);
-        crate::orchestrator::wake_if_wanted(&app);
-    });
-}
-
-/// What an answered phase question held back: a build the founder started goes on to Proving. The
-/// engine does nothing for any other card, and a Worker's is the Orchestrator's.
-pub fn follow_up_after_answer(app: AppHandle, card: u64) {
-    let repo = app.state::<AppEngine>().lock().state().project.as_ref().map(|p| p.folder.clone());
-    let Some(repo) = repo else { return };
-    std::thread::spawn(move || {
-        // An answer to the done check sends the agent back to work.
-        let rebuild = app.state::<AppEngine>().lock().prepare_rebuild(card, &repo);
-        if let Ok(Some(build)) = rebuild {
-            if run(&app, &build, PreparedRun::execute, Engine::finish_run).is_some() {
-                check_until_done(&app, card, &repo);
-            }
-        }
-        if !directed(&app, card) {
-            prove_and_rebuild(&app, card, &repo, None);
-        }
-    });
-}
-
-/// Proving in the background; a failure that sends the card back resumes the build.
-pub fn spawn_proving(app: AppHandle, prepared: PreparedProving, card: u64, repo: String) {
-    std::thread::spawn(move || prove_and_rebuild(&app, card, &repo, Some(prepared)));
-}
-
-/// Prove, rebuild on failure, prove again, until the card passes or the engine stops it (the
-/// retry limit, a Check that fails on the base, or anything that needs the founder).
-/// Check finished work against its done-when and set the agent on what is missing, until it
-/// passes, a person is needed or the engine stops it. Does nothing where no check is due.
-fn check_until_done(app: &AppHandle, card: u64, repo: &str) {
+/// Run `job`, record it, and go on with what the engine says follows. A job that cannot be
+/// recorded ends the chain: the engine has put its card in front of the founder.
+fn run_chain(app: &AppHandle, first: Job) {
+    let mut job = first;
     loop {
-        let job = app.state::<AppEngine>().lock().prepare_done_check(card, repo);
-        let Ok(Some(job)) = job else { return };
-        if run(app, &job, PreparedDoneCheck::execute, Engine::finish_done_check).is_none() {
-            return;
+        let report = job.execute(&mut |e| publish(app, &e), &mut |command| {
+            let events = app.state::<AppEngine>().lock().dispatch(command).unwrap_or_default();
+            for e in events.iter().filter(|e| !matches!(e, Event::ToolAnswered { .. })) {
+                publish(app, e);
+            }
+            events
+        });
+        let Ok(finished) = app.state::<AppEngine>().lock().finish_job(&job, report) else { return };
+        publish_all(app, &finished.events);
+        let mut next = finished.next.into_iter();
+        let Some(following) = next.next() else { return };
+        // Work that can go in parallel (the Workers a turn asked for) each has its own chain.
+        for other in next {
+            spawn(app.clone(), other);
         }
-        let rebuild = app.state::<AppEngine>().lock().prepare_rebuild(card, repo);
-        let Ok(Some(build)) = rebuild else { return };
-        if run(app, &build, PreparedRun::execute, Engine::finish_run).is_none() {
-            return;
-        }
+        job = following;
     }
 }
 
-fn prove_and_rebuild(app: &AppHandle, card: u64, repo: &str, mut proving: Option<PreparedProving>) {
-    loop {
-        // A refusal (no project file, say) leaves the card where "Run proving" says why.
-        let job = match proving.take() {
-            Some(job) => job,
-            None => match app.state::<AppEngine>().lock().prepare_follow_up(card, repo) {
-                Ok(Some(job)) => job,
-                _ => return,
-            },
-        };
-        if run(app, &job, PreparedProving::execute, Engine::finish_proving).is_none() {
-            return;
-        }
-        let rebuild = app.state::<AppEngine>().lock().prepare_rebuild(card, repo);
-        let Ok(Some(build)) = rebuild else { return };
-        if run(app, &build, PreparedRun::execute, Engine::finish_run).is_none() {
-            return;
-        }
+/// Start whatever the board is ready for. Called wherever the board may have moved on: a chain
+/// ended, an answer or a comment arrived, the clock ticked. Starts nothing twice.
+pub fn settle(app: &AppHandle) {
+    let ready = app.state::<AppEngine>().lock().take_ready_jobs();
+    publish_all(app, &ready.events);
+    for job in ready.jobs {
+        spawn(app.clone(), job);
+    }
+}
+
+/// What a founder's answer held back: the agent goes back to work, and the chain goes on.
+pub fn after_answer(app: &AppHandle, card: u64) {
+    for job in app.state::<AppEngine>().lock().jobs_after_answer(card) {
+        spawn(app.clone(), job);
     }
 }

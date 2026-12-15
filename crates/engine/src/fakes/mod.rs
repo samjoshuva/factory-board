@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
+    Created, NewItem, Sent, Source, SourceAccount, SourceConnector, SourceItem, SourceList, SourceProject, SourceWrite,
     UsageLimit,
     CommandEnv,
     AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
@@ -399,6 +400,8 @@ struct FakeWorktreeState {
     /// What `diff` reports; `None` means a small change to one file.
     diff: Option<String>,
     merge_conflict: Option<String>,
+    /// The base each worktree was made from, as (card name, base branch).
+    bases: Vec<(String, String)>,
     merged: Vec<(String, String)>,
     base_merges: Vec<String>,
     checkouts: Vec<String>,
@@ -422,6 +425,14 @@ impl FakeWorktrees {
     /// Make every base checkout fail, as in a repo with no commits.
     pub fn fail_checkouts(&self) {
         self.inner.lock().unwrap().missing_branch = true;
+    }
+    /// Every command run, with the environment it ran in.
+    pub fn envs(&self) -> Vec<(String, CommandEnv)> {
+        self.inner.lock().unwrap().envs.clone()
+    }
+    /// Let commands run in this folder, as in a Project folder that is not a worktree.
+    pub fn known_folder(&self, path: &str) {
+        self.inner.lock().unwrap().worktrees.push(path.into());
     }
     /// Throwaway checkouts made and not yet removed.
     pub fn open_checkouts(&self) -> Vec<String> {
@@ -538,6 +549,10 @@ impl FakeWorktrees {
     pub fn base_merges(&self) -> Vec<String> {
         self.inner.lock().unwrap().base_merges.clone()
     }
+    /// What each worktree was made from, as (card name, base branch).
+    pub fn bases(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().bases.clone()
+    }
     /// Branches merged into worktrees, as (worktree, branch).
     pub fn merged(&self) -> Vec<(String, String)> {
         self.inner.lock().unwrap().merged.clone()
@@ -597,14 +612,17 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(())
     }
-    fn create(&self, _repo: &str, card: CardId, _base: &str) -> Result<WorktreeInfo, EngineError> {
+    fn create(&self, _repo: &str, _card: CardId, card: &str, base: &str) -> Result<WorktreeInfo, EngineError> {
         let path = format!("/fake/worktrees/card-{card}");
-        self.inner.lock().unwrap().worktrees.push(path.clone());
+        let mut s = self.inner.lock().unwrap();
+        s.bases.push((card.into(), base.into()));
+        s.worktrees.push(path.clone());
+        drop(s);
         Ok(WorktreeInfo { path, branch: format!("factory/card-{card}") })
     }
     fn run_command(&self, worktree: &str, command: &str, _env: &CommandEnv) -> Result<(), EngineError> {
         let mut s = self.inner.lock().unwrap();
-        if !s.worktrees.iter().any(|w| w == worktree) {
+        if !s.worktrees.iter().chain(&s.checkouts).any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
@@ -624,7 +642,7 @@ impl Worktrees for FakeWorktrees {
     }
     fn run_check(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
-        if !s.worktrees.iter().any(|w| w == worktree) {
+        if !s.worktrees.iter().chain(&s.checkouts).any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
@@ -1021,6 +1039,7 @@ impl FakeGitHub {
             body: body.into(),
             labels: labels.iter().map(|l| l.to_string()).collect(),
             state: IssueState::Open,
+            not_planned: false,
         });
         number
     }
@@ -1600,6 +1619,8 @@ pub struct Fakes {
     pub auth: Arc<FakeGitHubAuth>,
     pub tokens: Arc<InMemoryTokenStore>,
     pub secrets: Arc<InMemorySecretStore>,
+    /// The Source that is not GitHub: what `SourceChoice::Dpaperwork` opens.
+    pub tasks: Arc<FakeSource>,
 }
 
 impl Fakes {
@@ -1617,6 +1638,7 @@ impl Fakes {
             auth: Arc::default(),
             tokens: Arc::default(),
             secrets: Arc::default(),
+            tasks: Arc::default(),
         }
     }
 
@@ -1635,7 +1657,9 @@ impl Fakes {
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),
             secrets: self.secrets.clone(),
+            sources: Arc::new(FakeSourceConnector(self.tasks.clone())),
             env_client_id: None,
+            before_build: crate::config::BeforeBuild::Off,
         }
     }
 }
@@ -1791,5 +1815,239 @@ impl crate::ports::SecretStore for InMemorySecretStore {
     fn remove(&self, name: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().remove(name);
         Ok(())
+    }
+}
+
+/// One Task of the fake second Source.
+#[derive(Debug, Clone, Default)]
+pub struct FakeItem {
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub done: bool,
+    pub parent: Option<String>,
+    pub blocked_by: Vec<String>,
+    /// Gone from the list: trashed, or no longer visible to the connected person.
+    pub gone: bool,
+    pub mine: bool,
+    pub automated: bool,
+    /// Assigned to a person other than the one connected.
+    pub others: bool,
+    pub priority: u8,
+    pub order: i64,
+    pub status: Option<crate::WorkStatus>,
+    pub checklist: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct FakeSourceState {
+    items: std::collections::BTreeMap<String, FakeItem>,
+    sent: Vec<SourceWrite>,
+    created: usize,
+    refuse: Option<String>,
+    opened_with: Vec<(String, String, String)>,
+    results: std::collections::BTreeMap<String, Vec<(String, String, Option<String>)>>,
+    made: std::collections::BTreeMap<String, String>,
+}
+
+/// A second Source with keys that are not numbers, as dpaperwork's are.
+#[derive(Debug)]
+pub struct FakeSource {
+    state: Mutex<FakeSourceState>,
+    pub capabilities: Mutex<crate::Capabilities>,
+}
+
+impl Default for FakeSource {
+    fn default() -> Self {
+        Self {
+            state: Default::default(),
+            capabilities: Mutex::new(crate::Capabilities {
+                parents: true,
+                blockers: true,
+                labels: true,
+                statuses: true,
+                results: true,
+                text: true,
+                create: true,
+                links: false,
+                nested: false,
+            }),
+        }
+    }
+}
+
+impl FakeSource {
+    fn key(n: usize) -> String {
+        format!("task-{n}")
+    }
+
+    /// Add a Task and answer its key; its number is `T-n`.
+    pub fn file(&self, title: &str, body: &str, labels: &[&str]) -> String {
+        let mut s = self.state.lock().unwrap();
+        s.created += 1;
+        let key = Self::key(s.created);
+        let labels = labels.iter().map(|l| l.to_string()).collect();
+        let status = Some(crate::WorkStatus::Todo);
+        let order = s.created as i64;
+        s.items.insert(key.clone(), FakeItem { title: title.into(), body: body.into(), labels, status, order, ..Default::default() });
+        key
+    }
+
+    /// Change a Task as a person would. `done` and a Done status stay one thing.
+    pub fn edit(&self, key: &str, change: impl FnOnce(&mut FakeItem)) {
+        let mut s = self.state.lock().unwrap();
+        let item = s.items.get_mut(key).expect("a filed Task");
+        let was = (item.done, item.status);
+        change(item);
+        if item.status != was.1 {
+            item.done = item.status == Some(crate::WorkStatus::Done);
+        } else if item.done != was.0 {
+            item.status = Some(if item.done { crate::WorkStatus::Done } else { crate::WorkStatus::Todo });
+        }
+    }
+
+    /// The results posted on a Task: (once, text, link).
+    pub fn results(&self, key: &str) -> Vec<(String, String, Option<String>)> {
+        self.state.lock().unwrap().results.get(key).cloned().unwrap_or_default()
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.state.lock().unwrap().items.keys().cloned().collect()
+    }
+
+    pub fn item(&self, key: &str) -> FakeItem {
+        self.state.lock().unwrap().items[key].clone()
+    }
+
+    /// Every write sent to it, in order.
+    pub fn sent(&self) -> Vec<SourceWrite> {
+        self.state.lock().unwrap().sent.clone()
+    }
+
+    /// Answer every call with this sentence, until `None`.
+    pub fn refuse(&self, why: Option<&str>) {
+        self.state.lock().unwrap().refuse = why.map(str::to_string);
+    }
+
+    /// The address, token and project it was opened with.
+    pub fn opened_with(&self) -> Vec<(String, String, String)> {
+        self.state.lock().unwrap().opened_with.clone()
+    }
+
+    fn check(s: &FakeSourceState) -> Result<(), EngineError> {
+        s.refuse.clone().map_or(Ok(()), |why| Err(EngineError::Source(why)))
+    }
+
+    fn as_item(key: &str, i: &FakeItem) -> SourceItem {
+        let n = key.trim_start_matches("task-");
+        SourceItem {
+            key: key.to_string(),
+            label: format!("T-{n}"),
+            url: Some(format!("https://tasks.example/t/{n}")),
+            title: i.title.clone(),
+            body: i.body.clone(),
+            labels: i.labels.clone(),
+            state: if i.done { crate::IssueState::Closed } else { crate::IssueState::Open },
+            parent: i.parent.clone(),
+            blocked_by: i.blocked_by.clone(),
+            mine: i.mine,
+            automated: i.automated,
+            others: i.others,
+            priority: i.priority,
+            order: i.order,
+            status: i.status,
+            checklist: i.checklist.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+impl Source for FakeSource {
+    fn info(&self) -> crate::SourceInfo {
+        crate::SourceInfo {
+            kind: crate::TASKS_SOURCE,
+            name: "dpaperwork",
+            noun: "Task",
+            capabilities: *self.capabilities.lock().unwrap(),
+        }
+    }
+
+    fn list(&self, _cursor: Option<&str>) -> Result<SourceList, EngineError> {
+        let s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        let items = s.items.iter().filter(|(_, i)| !i.gone).map(|(k, i)| Self::as_item(k, i)).collect();
+        Ok(SourceList::Modified { cursor: None, items, pulls: vec![] })
+    }
+
+    fn create(&self, new: &NewItem) -> Result<Created, EngineError> {
+        {
+            let s = self.state.lock().unwrap();
+            Self::check(&s)?;
+            if let Some(key) = s.made.get(&new.once) {
+                return Ok(Created::Made(Self::as_item(key, &s.items[key])));
+            }
+            let same = s.items.iter().find(|(_, i)| !i.gone && !i.done && i.title.eq_ignore_ascii_case(&new.title));
+            if let Some((key, i)) = same.filter(|_| !new.even_if_same_name) {
+                return Ok(Created::SameName(Self::as_item(key, i)));
+            }
+        }
+        let labels: Vec<&str> = new.label.iter().map(String::as_str).collect();
+        let key = self.file(&new.title, &new.text, &labels);
+        self.edit(&key, |i| i.parent = new.parent.clone());
+        self.state.lock().unwrap().made.insert(new.once.clone(), key.clone());
+        Ok(Created::Made(Self::as_item(&key, &self.item(&key))))
+    }
+
+    fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError> {
+        let mut s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        s.sent.push(write.clone());
+        use crate::WorkStatus;
+        match write {
+            SourceWrite::Close { key } => s.items.get_mut(key).into_iter().for_each(|i| {
+                (i.done, i.status) = (true, Some(WorkStatus::Done));
+            }),
+            SourceWrite::Reopen { key } => s.items.get_mut(key).into_iter().for_each(|i| {
+                (i.done, i.status) = (false, Some(WorkStatus::Todo));
+            }),
+            SourceWrite::SetText { key, text } => s.items.get_mut(key).into_iter().for_each(|i| i.body = text.clone()),
+            SourceWrite::SetStatus { key, status, expected } => {
+                if let Some(i) = s.items.get_mut(key) {
+                    if let (Some(theirs), Some(expected)) = (i.status, expected) {
+                        if theirs != *expected && theirs != *status {
+                            return Ok(Sent::Kept(theirs));
+                        }
+                    }
+                    (i.done, i.status) = (*status == WorkStatus::Done, Some(*status));
+                }
+            }
+            SourceWrite::PostResult { key, text, link, once } => {
+                let posted = s.results.entry(key.clone()).or_default();
+                if !posted.iter().any(|(o, _, _)| o == once) {
+                    posted.push((once.clone(), text.clone(), link.clone()));
+                }
+            }
+            _ => {}
+        }
+        Ok(Sent::Done)
+    }
+}
+
+struct FakeSourceConnector(Arc<FakeSource>);
+
+impl SourceConnector for FakeSourceConnector {
+    fn account(&self, address: &str, token: &str) -> Result<SourceAccount, EngineError> {
+        FakeSource::check(&self.0.state.lock().unwrap())?;
+        if token == "wrong" {
+            return Err(EngineError::Source("dpaperwork did not accept the token.".into()));
+        }
+        self.0.state.lock().unwrap().opened_with.push((address.into(), token.into(), String::new()));
+        let projects = vec![SourceProject { id: "p1".into(), name: "Acme".into() }];
+        Ok(SourceAccount { workspace: "Studio".into(), you: "Founder".into(), projects })
+    }
+
+    fn open(&self, address: &str, token: &str, project_id: &str) -> Arc<dyn Source> {
+        self.0.state.lock().unwrap().opened_with.push((address.into(), token.into(), project_id.into()));
+        self.0.clone()
     }
 }

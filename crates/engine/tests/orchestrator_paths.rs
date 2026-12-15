@@ -35,7 +35,7 @@ fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine) {
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.github.issues.entry(7).or_default().body = BODY.into();
         state.plans.insert(
@@ -186,7 +186,7 @@ fn a_finished_card_with_a_choice_wakes_the_orchestrator_and_nothing_else_moves_i
     built(&fakes, &mut engine);
 
     assert!(engine.orchestrator_wanted());
-    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+    assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
     let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 7}))]).remove(0);
     assert!(is_error && text.contains("take_path"), "{text}");
     assert_eq!(phase(&engine), "Building");
@@ -258,7 +258,7 @@ fn with_the_orchestrator_off_a_card_with_a_choice_waits_for_the_founder_to_pick(
     assert_eq!(engine.state().cards[0].status, Status::NeedsYou);
     let log = timeline(&engine);
     assert!(log.contains("Docs (when the change alters what a user reads)") && log.contains("Pick"), "{log}");
-    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+    assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
 
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Docs"), by: Mover::Founder }).unwrap();
     assert_eq!((phase(&engine).as_str(), engine.state().cards[0].status), ("Docs", Status::Idle));
@@ -422,7 +422,7 @@ fn the_checks_do_not_run_on_a_build_that_a_path_sent_the_card_back_past() {
     built(&fakes, &mut engine);
     assert_eq!(phase(&engine), "Building");
 
-    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+    assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
 
     assert_eq!(phase(&engine), "Building");
 }

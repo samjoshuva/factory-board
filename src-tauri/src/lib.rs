@@ -7,6 +7,7 @@ mod browser;
 pub mod claude_runner;
 mod clone;
 mod commands;
+mod dpaperwork;
 mod file_store;
 pub mod gate_hook;
 mod gh_cli;
@@ -66,6 +67,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
+            ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
             // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
             // An expiring token is renewed as it is read.
             ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
@@ -78,6 +80,7 @@ pub fn run() {
             ports.tokens = tokens.clone();
             // Delivery secrets live only in the Keychain too.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
+            ports.sources = Arc::new(dpaperwork::Dpaperwork::default());
             ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
             let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
             ports.github = gh.clone();
@@ -122,10 +125,9 @@ pub fn run() {
                     for e in &notices {
                         publish(&handle, e);
                     }
-                    // Before the Orchestrator looks, so it finds that work running.
-                    jobs::resume_held_work(&handle);
-                    // Wakes the app kept from before it closed, or that a turn left behind.
-                    orchestrator::wake_if_wanted(&handle);
+                    // Work the usage limit held, a Spec's next child, and the Orchestrator: wakes
+                    // the app kept from before it closed, or that a turn left behind.
+                    jobs::settle(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
             });
@@ -134,6 +136,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::board::dispatch,
             commands::board::board_state,
+            commands::board::waits_on,
             commands::board::morning_review,
             commands::board::specs,
             commands::board::as_written_candidates,
@@ -154,6 +157,8 @@ pub fn run() {
             commands::project::check_workflow_text,
             commands::project::workflow_outline,
             commands::project::workflow_outline_of,
+            commands::project::step_change,
+            commands::project::step_reshape,
             commands::project::workflow_templates,
             commands::project::command_approvals,
             commands::project::skills,
@@ -179,6 +184,12 @@ pub fn run() {
             commands::github::set_github_client_id,
             commands::browser::browser_status,
             commands::browser::install_browser,
+            commands::readiness::project_readiness,
+            commands::readiness::try_project,
+            commands::readiness::stop_try,
+            commands::readiness::start_anyway,
+            commands::readiness::ask_for_fix,
+            commands::readiness::make_repair_ticket,
             commands::setup::setup_view,
             commands::setup::way_of_working,
             commands::setup::draft_setup,
@@ -198,6 +209,8 @@ pub fn run() {
             orchestrator::orchestrator_agents,
             sync::sync_status,
             sync::sync_now,
+            sync::source_projects,
+            sync::refresh_sync_status,
             sync::repo_labels,
             sync::import_preview,
         ])

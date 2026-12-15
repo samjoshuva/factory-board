@@ -16,7 +16,7 @@ fn engine(fakes: &Fakes, services: &str) -> Engine {
     fakes.worktrees.set_changed_files(&["tests/plan.rs"]);
     {
         let mut state = fakes.store.saved.lock().unwrap();
-        state.cards.push(Card { id: 7, title: "Plan steps".into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 });
+        state.cards.push(Card { id: 7, title: "Plan steps".into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 , origin: Default::default()});
         state.github.issues.entry(7).or_default().body = "Body\n\n## Acceptance criteria\n\n1. A step is refused\n".into();
         state.plans.insert(
             7,

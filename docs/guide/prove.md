@@ -1,0 +1,39 @@
+---
+title: Prove
+description: How Factory checks finished work before it asks you to look.
+group: Daily work
+---
+An agent saying "done" is not proof. Factory checks the work itself, in this order.
+
+![A card's proof, with screenshots from before and after the change.](/img/proof-light.webp)
+
+1. **Checks.** Your own commands, such as your tests. The first failure stops the rest.
+2. **Proof.** Screenshots, measurements or a test, whichever the plan asked for.
+3. **Criteria.** A fresh agent looks at the evidence for each thing you asked for, and says whether it shows it, does not show it, or cannot tell.
+4. **Reviewer.** Another fresh agent reads the change against what you asked for.
+
+The two agents can only hold work back. They can never pass something that failed a check.
+
+Which of these run depends on your steps. The ready-made Software way of working uses all four.
+
+## The three kinds of proof
+
+- **Screenshots** show the same page before and after the change, in light and dark.
+- **Performance** runs the same measurement several times on both versions. It fails if the difference is smaller than the normal variation.
+- **Behaviour or data** runs the new test against the old version, where it must fail, and then with the change, where it must pass.
+
+Screenshots use a browser that Factory downloads once. Install it from the Orchestrator's settings in Morning review. You tell Factory how to start your app in [Project settings](/docs/project-settings#proof).
+
+## When something fails
+
+The card goes back to the build with the reason, and tries again. It does this twice by default, then stops and asks you.
+
+If the fault is your computer and not the work, such as a missing program or a database that is not running, the card says **Environment problem** and no retry is used up. Fix it, then press **Run Proving again**.
+
+If a check already fails without the change, Factory says so and does not blame the card.
+
+## When you disagree
+
+You can overrule the reviewer or the criteria check. Press **Override**, write why, and press **Override with note**. Your note is kept on the card.
+
+Press **Send to review** when you are satisfied. If some criteria are not proved, the button says **Send to review anyway**, and the pull request lists what was not proved.

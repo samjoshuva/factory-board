@@ -15,9 +15,65 @@ export interface SpecProgress {
   total: number;
   /** The Spec's Tickets, in board order. */
   children: Card[];
+  /** The parent's own card, checked and approved once every Ticket has landed. */
+  parent: Card;
+  /** It was started and has not been delivered. */
+  running: boolean;
+  landed: number[];
+  /** Why each Ticket that is not moving is not, by card id. */
+  held: Record<number, string>;
+  /** The Tickets in the order they run, each with where it is. */
+  order: SpecChild[];
+  /** The whole Spec is paused: nothing new starts on any Ticket. */
+  paused: boolean;
+}
+
+/** Where one Ticket of a Spec is, as one word. */
+export type ChildStage = "waiting" | "ready" | "running" | "needs_you" | "failed" | "paused" | "landed" | "left_out" | "done";
+
+export interface SpecChild {
+  id: number;
+  stage: ChildStage;
+  /** The blockers still holding it back. */
+  waits_for: number[];
+  /** Why it is not built, when it is left out. */
+  why: string | null;
+  /** Every blocker it has, met or not. */
+  blockers: number[];
+}
+
+/** Where a card came from, and how that place names it. */
+export interface CardOrigin {
+  /** The Source's kind (`github`, `dpaperwork`), or `board` for a card made here. */
+  source: string;
+  key: string;
+  /** The number people see: `#12`, `ACME-12`, `L-3`. */
+  label: string;
+  url: string | null;
+}
+
+export type SourceChoice =
+  | { kind: "github" }
+  | { kind: "dpaperwork"; address: string; project_id: string; project_name: string }
+  | { kind: "none" };
+
+export interface SourceAccount {
+  workspace: string;
+  you: string;
+  projects: { id: string; name: string }[];
+}
+
+/** Why a card is waiting to be told what happens to it. */
+export type Lapse = { kind: "gone" } | { kind: "unmatched" } | { kind: "same_name"; key: string; label: string };
+export type LapseChoice = "keep" | "make_anyway" | "use_existing";
+
+export interface SentResult {
+  text: string;
+  link: string | null;
 }
 
 export interface Card {
+  /** The board's own key. Show `cardRef(id)`, never this. */
   id: number;
   title: string;
   phase: Phase;
@@ -26,6 +82,7 @@ export interface Card {
   status: Status;
   kind: CardKind;
   created_at: number;
+  origin: CardOrigin;
 }
 
 export interface MorningReview {
@@ -62,7 +119,7 @@ export interface Question {
 
 export type Mover = "founder" | "agent";
 
-type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean };
+type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean; key?: string; label?: string };
 
 /** The engine answers a refused move with an event, not an error: say why in plain words. */
 function refusal(events: EngineEvent[]): void {
@@ -154,6 +211,8 @@ export interface PhaseSummary {
   on_fail: { back_to: string; retries: number | null } | null;
   /** The Project's skills whose full text the run is given. */
   skills?: string[];
+  /** The connected tools an agent phase may use. */
+  tools?: string[];
   prompt?: string | null;
   /** What an agent phase is for. An older prompt shows here until the goal is saved. */
   goal?: string | null;
@@ -320,6 +379,43 @@ export interface InstalledSkill {
   in_project: boolean;
 }
 
+/** What the step form holds. Mirrors the engine's `StepEdit`; empty means the setting is not written. */
+export interface StepEdit {
+  workflow: string;
+  /** The step being changed, by its name now; null adds one. */
+  original: string | null;
+  /** For a new step, the one it follows; null puts it first. */
+  after: string | null;
+  name: string;
+  step: StepType;
+  goal: string;
+  done_when: string;
+  skills: string[];
+  tools: string[];
+  prompt: string;
+  wait: boolean;
+  question: PhaseQuestion | null;
+  paths: PhasePath[];
+  project_checks: boolean;
+  judge_criteria: boolean;
+  review: boolean;
+  checklist: string;
+  back_to: string | null;
+  retries: number | null;
+  commands: string[];
+  file: string;
+  pull_request: boolean;
+  save_to_folder: boolean;
+}
+
+export type StepMove = "up" | "down" | "remove";
+
+/** The workflow file before and after a step change; `before` is null when the project has none yet. */
+export interface StepChange {
+  before: string | null;
+  after: string;
+}
+
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
 export interface Skill {
   /** The folder name. */
@@ -358,7 +454,7 @@ export interface ConfigValues {
   gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
   limits: { concurrency: number; retries: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
   instructions: { files: string[] };
-  autopilot: { build_ready_issues: boolean; open_pull_request: boolean };
+  autopilot: { build_ready_issues: boolean; ready_label?: string | null; open_pull_request: boolean };
   review: { e2e: string | null };
 }
 export interface ConfigOutline {
@@ -479,6 +575,7 @@ export type TimelineKind =
   | { type: "save_held" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
+  | { type: "landed" }
   | { type: "caps_changed" }
   | { type: "teardown_failed" }
   | { type: "autopilot" }
@@ -779,6 +876,10 @@ export interface CardPage {
   /** The issue's text; empty when the card has no issue yet. */
   body: string;
   issue_url: string | null;
+  /** Why this card is waiting to be told what happens to it. */
+  lapse?: Lapse | null;
+  /** What was, or is waiting to be, posted on the card's Task. */
+  result?: SentResult | null;
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
@@ -1047,6 +1148,10 @@ const tauriEngine = {
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
+  /** The workflow file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
+  stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
+  /** The file as it would be with a step moved a place or taken out; nothing is written. */
+  stepReshape: (folder: string, workflow: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, workflow, step, how }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
@@ -1092,7 +1197,17 @@ export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" i
 
 const mock = isDemo ? createMock() : null;
 
-export const engine: Engine = mock ? mock.engine : tauriEngine;
+/** Every command and read goes through here, so `cardRef` knows the number of each card it has seen. */
+export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {
+  get(target, key, receiver) {
+    const member = Reflect.get(target, key, receiver);
+    if (typeof member !== "function") return member;
+    return (...args: unknown[]) => {
+      const result = (member as (...a: unknown[]) => unknown).apply(target, args);
+      return result instanceof Promise ? result.then(learnCards) : learnCards(result);
+    };
+  },
+});
 
 // --- Activity and needs-you notices (additive) ---
 
@@ -1320,13 +1435,23 @@ export const githubAuth = {
 
 // --- GitHub sync status and import filter (additive) ---
 
-/** Cards at or above this id are local only (captured before a repo was connected). The UI shows `L-n`. */
-export const LOCAL_ID_BASE = 1_000_000_000_000;
+/** The number people see, by card id, for places that hold only the id. */
+const cardNumbers = new Map<number, string>();
 
-/** `#12` for an issue, `L-3` for a card that exists only on this board, `new` before it has an id. */
+function learnCards<T>(value: T): T {
+  if (Array.isArray(value)) value.forEach(learnCards);
+  else if (value && typeof value === "object") {
+    const card = value as { id?: unknown; origin?: { label?: string } };
+    if (typeof card.id === "number" && card.origin?.label) cardNumbers.set(card.id, card.origin.label);
+    Object.values(value).forEach(learnCards);
+  }
+  return value;
+}
+
+/** `#12` for an issue, `ACME-12` for a Task, `L-3` for a card made on the board, `new` before it has an id. */
 export function cardRef(id: number): string {
   if (id < 0) return "new";
-  return id >= LOCAL_ID_BASE ? `L-${id - LOCAL_ID_BASE}` : `#${id}`;
+  return cardNumbers.get(id) ?? `#${id}`;
 }
 
 export type SyncResult = "unchanged" | { imported: number } | { error: string };
@@ -1342,9 +1467,11 @@ export interface SyncStatus {
   /** Cards already on the board that the last pull changed. */
   updated?: number;
   pending_writes: number;
+  /** Matching Tasks another program is already doing. */
+  skipped_automated?: number;
 }
 
-export type ImportMode = "inbox" | "all_open" | { labels: string[] };
+export type ImportMode = "inbox" | "all_open" | "assigned" | { labels: string[] };
 
 export interface ImportFilter {
   mode: ImportMode;
@@ -1358,6 +1485,9 @@ export interface SyncSnapshot {
   /** The connected repo as owner/name, or null (Not connected). */
   repo: string | null;
   filter: ImportFilter;
+  source: SourceChoice;
+  status_writes: boolean;
+  results: boolean;
 }
 
 export interface RepoLabel {
@@ -1381,12 +1511,106 @@ export const browser = {
   install: (): Promise<BrowserInfo> => (mock ? mock.browser.install() : invoke<BrowserInfo>("install_browser")),
 };
 
+/** Whether one thing the Project needs works. */
+export type ReadyState = "ready" | "not_ready" | "not_set_up" | "not_tried";
+
+/** One thing the Project needs, tried or not, with what ran, what it printed and the fix. */
+export interface ReadinessItem {
+  name: string;
+  state: ReadyState;
+  ran: string | null;
+  output: string | null;
+  fix: string | null;
+  waits_for: string | null;
+  note: string | null;
+}
+
+/** The last try of the Project. `trusted` is false once the project file changed, or a day passed and the base branch moved. */
+export interface ReadinessView {
+  items: ReadinessItem[];
+  base_commit: string | null;
+  made_at: number;
+  ready: boolean;
+  trusted: boolean;
+}
+
+/** A try that is running: when it began, and the item it is at. */
+export interface TryingView {
+  started_at: number;
+  item: string | null;
+  item_since: number | null;
+}
+
+/** A Card held for the Project, and what it waits for. */
+export interface WaitingCard {
+  card: number;
+  waits: string[];
+}
+
+/** Everything the page and the board show about trying the Project. `now` is the board's clock in seconds. */
+export interface ProjectReadiness {
+  view: ReadinessView | null;
+  trying: TryingView | null;
+  waiting: WaitingCard[];
+  now: number;
+}
+
+/** Trying the Project: whether it can build and prove a Card today. */
+export const readiness = {
+  read: (repo: string): Promise<ProjectReadiness> => (mock ? mock.readiness.read(repo) : invoke<ProjectReadiness>("project_readiness", { repo })),
+  /** Start a try in the background. Does nothing while one runs. */
+  tryNow: (repo: string): Promise<void> => (mock ? mock.readiness.tryNow(repo) : invoke<void>("try_project", { repo })),
+  /** Stop after the item it is at. */
+  stop: (): Promise<boolean> => (mock ? mock.readiness.stop() : invoke<boolean>("stop_try")),
+  /** Ask for a fix: a Setup draft is made from what failed, to read before anything is written. Empty means every item that is not ready. */
+  askForFix: (repo: string, items: string[]): Promise<void> => (mock ? mock.readiness.askForFix(repo, items) : invoke<void>("ask_for_fix", { repo, items })),
+  /** Make a Ticket whose criterion is that the Check passes. */
+  makeTicket: (repo: string, item: string): Promise<void> => (mock ? mock.readiness.makeTicket(repo, item) : invoke<void>("make_repair_ticket", { repo, item })),
+  /** Start a held Card though the Project is not ready. A note is needed and stays on the timeline. */
+  startAnyway: (card: number, note: string): Promise<void> => (mock ? mock.readiness.startAnyway(card, note) : invoke<void>("start_anyway", { card, note })),
+};
+
 /** Subscribe to `browser-status` pushes (the download ended). Returns an unsubscribe. */
 export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   if (mock) return mock.browser.onStatus(cb);
   const pending = listen<BrowserInfo>("browser-status", (e) => cb(e.payload));
   return () => void pending.then((off) => off());
 }
+
+/** Where the Project's work comes from. */
+export const source = {
+  projects: (address: string, token: string): Promise<SourceAccount> =>
+    mock ? mock.source.projects(address, token) : invoke<SourceAccount>("source_projects", { address, token }),
+  connect: (address: string, token: string, project: { id: string; name: string }): Promise<unknown> =>
+    mock
+      ? mock.source.connect(address, token, project)
+      : invoke("dispatch", { command: { type: "connect_tasks", address, token, project_id: project.id, project_name: project.name } }),
+  choose: (choice: SourceChoice): Promise<unknown> =>
+    mock ? mock.source.choose(choice) : invoke("dispatch", { command: { type: "set_source", source: choice } }),
+  writes: (status: boolean, results: boolean): Promise<unknown> =>
+    mock ? mock.source.writes(status, results) : invoke("dispatch", { command: { type: "set_source_writes", status, results } }),
+  /** Push the new choice to everything that shows sync. */
+  refresh: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("refresh_sync_status")),
+  answerLapse: (card: number, choice: LapseChoice): Promise<unknown> =>
+    mock ? mock.source.answerLapse(card, choice) : invoke("dispatch", { command: { type: "answer_lapse", card, choice } }),
+  captureAsNew: (title: string): Promise<unknown> =>
+    mock ? mock.source.captureAsNew(title) : invoke("dispatch", { command: { type: "capture_as_new", title } }),
+};
+
+/** One start and one review for a parent and its children. */
+export const specRuns = {
+  start: (card: number, repo: string): Promise<unknown> =>
+    mock ? mock.specRuns.start(card) : invoke("dispatch", { command: { type: "start_spec", card, repo } }),
+  /** Pause or resume a running Spec, or one of its Tickets: work already running carries on, nothing new starts. */
+  pause: (card: number, paused: boolean): Promise<unknown> =>
+    mock ? mock.specRuns.pause(card, paused) : invoke("dispatch", { command: { type: "pause_spec", card, paused } }),
+  leaveOut: (card: number, out: boolean): Promise<unknown> =>
+    mock ? mock.specRuns.leaveOut(card, out) : invoke("dispatch", { command: { type: "leave_out", card, out } }),
+  sendBack: (card: number, children: number[], note: string): Promise<unknown> =>
+    mock ? mock.specRuns.sendBack(card, children) : invoke("dispatch", { command: { type: "send_spec_back", card, children, note } }),
+  /** The Tickets that would wait if this one were left out. */
+  waitsOn: (card: number): Promise<number[]> => (mock ? mock.specRuns.waitsOn(card) : invoke<number[]>("waits_on", { card })),
+};
 
 export const repoSync = {
   status: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("sync_status")),

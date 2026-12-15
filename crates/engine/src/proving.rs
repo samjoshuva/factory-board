@@ -78,7 +78,7 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
 
 /// A Proving run that has been checked and marked running, ready to execute.
 pub struct PreparedProving {
-    card: CardId,
+    pub(crate) card: CardId,
     run: u32,
     /// The checks phase the card is in.
     phase: String,
@@ -89,6 +89,8 @@ pub struct PreparedProving {
     worktree: String,
     database: String,
     config: ProjectConfig,
+    /// The setup commands, for a worktree no run has set up: the one a whole Spec is checked in.
+    setup: Vec<String>,
     kinds: Vec<ProofKind>,
     criteria: Vec<CriterionPlan>,
     runners: Vec<Arc<dyn ProofRunner>>,
@@ -198,7 +200,13 @@ impl PreparedProving {
         let unfinished = self.unfinished_work();
         // Checks and Proof run the project, so what it runs on has to be up first.
         let service_down = if unfinished.is_none() && (self.project_checks || !self.commands.is_empty()) {
-            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err()
+            crate::services::bring_up(self.worktrees.as_ref(), &self.config, &self.repo).err().or_else(|| {
+                self.setup.iter().find_map(|command| {
+                    let command = crate::runs::expand(command, self.card, &self.database);
+                    let failed = self.worktrees.run_command(&self.worktree, &command, &env).err()?;
+                    Some(format!("Setup step `{command}` failed: {failed}."))
+                })
+            })
         } else {
             None
         };
@@ -581,7 +589,10 @@ impl Engine {
     }
 
     /// Check a Proving run can start and mark the card running. Saves state.
-    pub fn prepare_proving(&mut self, card: CardId, repo: &str) -> Result<PreparedProving, EngineError> {
+    pub(crate) fn prepare_proving(&mut self, card: CardId, repo: &str) -> Result<PreparedProving, EngineError> {
+        if self.state.work_paused(card) {
+            return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
+        }
         let invalid = EngineError::Invalid;
         let found = self
             .state
@@ -654,7 +665,10 @@ impl Engine {
         self.record(&mut next, card, TimelineKind::ProvingStarted, format!("Proving run {number} started"));
         self.commit(next)?;
 
+        let spec = self.state.spec_runs.contains_key(&card) && !self.is_card_folder_project(repo);
+        let setup = if spec { config.worktree.setup.clone() } else { vec![] };
         Ok(PreparedProving {
+            setup,
             card,
             run: number,
             phase,
@@ -726,7 +740,7 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: agent_allowed_env(config),
             env: agent_env(card),
-            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, config, &gates) },
+            gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, self.state.branch_of(card), config, &gates) },
             tools: vec![],
             sandbox: false,
             setup: vec![],
@@ -774,7 +788,7 @@ impl Engine {
             gate: crate::gates::GatePolicy {
                 read_only: true,
                 read_within: Some(worktree.to_string()),
-                ..crate::runs::gate_policy(card, config, &gates)
+                ..crate::runs::gate_policy(card, self.state.branch_of(card), config, &gates)
             },
             tools: vec![],
             sandbox: false,
@@ -830,7 +844,7 @@ impl Engine {
 
     /// Record a Proving run. A pass leaves the card in Proving for the founder; a failure sends
     /// it back to Building until the retry limit is used up, then stops it as Needs you.
-    pub fn finish_proving(
+    pub(crate) fn finish_proving(
         &mut self,
         prepared: &PreparedProving,
         report: ProvingReport,
@@ -1009,6 +1023,21 @@ impl Engine {
         for (kind, text) in lines {
             self.record(&mut next, card, kind, text);
         }
+        if !run.passed {
+            // What Proving found out about the Project holds the next Card that needs the same item.
+            let why = run.explanation.clone().unwrap_or_default();
+            let service = why.split("service \"").nth(1).and_then(|r| r.split('"').next()).map(|n| format!("Service {n}"));
+            let learned = if let Some(check) = &report.could_not_start {
+                Some((format!("Check {check}"), FailureClass::Environment))
+            } else if run.failure == Some(FailureClass::Environment) {
+                service.or_else(|| why.contains("Setup step").then(|| "Setup".to_string())).map(|i| (i, FailureClass::Environment))
+            } else {
+                report.fails_on_base.as_ref().map(|check| (format!("Check {check}"), FailureClass::Wrong))
+            };
+            if let Some((item, class)) = learned {
+                self.learn_from_proving(&mut next, &prepared.repo, &item, &why, class);
+            }
+        }
         if let Some(note) = proof_note {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note);
         }
@@ -1131,12 +1160,7 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         let prepared = self.prepare_proving(card, repo)?;
-        let report = prepared.execute(&mut |e| emit(&e));
-        let events = self.finish_proving(&prepared, report)?;
-        for e in &events {
-            emit(e);
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 
     /// The founder sends a Proving card to Review. Pending or unproved criteria need the

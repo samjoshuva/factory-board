@@ -27,7 +27,7 @@ fn board(fakes: &Fakes, extra: &str) -> Engine {
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.plans.insert(
             CARD,
@@ -98,7 +98,7 @@ fn a_sandboxed_run_is_given_the_projects_setup_and_the_host_still_runs_it() {
     let request = fakes.agent.requests.lock().unwrap()[0].clone();
     assert_eq!(request.setup, vec!["npm ci".to_string(), format!("createdb factory_card_{CARD}")]);
     // Checks and Proof run in the worktree on the host, so it is set up too.
-    let on_host: Vec<String> = request.setup.iter().map(|c| format!("/fake/worktrees/card-{CARD}: {c}")).collect();
+    let on_host: Vec<String> = request.setup.iter().map(|c| format!("/fake/worktrees/card-L-1: {c}")).collect();
     assert_eq!(fakes.worktrees.commands(), on_host);
 
     let fakes = Fakes::new();
@@ -113,7 +113,7 @@ fn a_sandbox_can_have_its_own_setup_in_place_of_the_hosts() {
     built(&fakes, &format!("{DOCKER}{extra}"));
     let request = fakes.agent.requests.lock().unwrap()[0].clone();
     assert_eq!(request.setup, vec!["npm ci".to_string(), format!("echo factory_card_{CARD}")]);
-    assert_eq!(fakes.worktrees.commands(), vec![format!("/fake/worktrees/card-{CARD}: createdb factory_card_{CARD}")]);
+    assert_eq!(fakes.worktrees.commands(), vec![format!("/fake/worktrees/card-L-1: createdb factory_card_{CARD}")]);
 
     let fakes = Fakes::new();
     built(&fakes, &format!("{DOCKER}setup = []\n\n[worktree]\nsetup = [\"createdb {{db}}\"]\n"));

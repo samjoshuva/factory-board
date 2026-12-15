@@ -26,13 +26,16 @@ fn main() {
     ports.folders = Arc::new(FsCardFolders);
     let mut engine = Engine::new(ports).unwrap();
 
-    let prepared = engine.prepare_setup(folder, words).unwrap();
-    let report = prepared.execute(&mut |e| {
-        if let Event::SetupProgress { text } = e {
-            println!("  {text}");
-        }
-    });
-    engine.finish_setup(&prepared, report).unwrap();
+    let job = engine.start_setup(folder, words).unwrap();
+    let report = job.execute(
+        &mut |e| {
+            if let Event::SetupProgress { text } = e {
+                println!("  {text}");
+            }
+        },
+        &mut |_| vec![],
+    );
+    engine.finish_job(&job, report).unwrap();
 
     let view = engine.setup_view(folder).unwrap();
     println!("\n{:?}, ${:.2}\n", view.state, view.cost_usd);

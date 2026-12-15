@@ -228,6 +228,8 @@ export interface ReviewRowProps {
   /** When the card entered its current phase and status. */
   since?: number;
   band: BandKey;
+  /** What the Project is missing that holds this Card, when it is held. */
+  waits?: string[];
   /** Ready only: position and reorder callbacks. */
   ready?: {
     index: number;
@@ -239,7 +241,7 @@ export interface ReviewRowProps {
 }
 
 /** One dense row: number, kind, title, status with its label, age, and the decision inline. */
-export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
+export function ReviewRow({ card, since, band, waits, ready }: ReviewRowProps) {
   const [density] = useDensity();
   const compact = density === "compact";
   const { focusedId } = useUi();
@@ -250,7 +252,7 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
   const [denying, setDenying] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const focused = focusedId === card.id;
-  const reason = !compact ? reasonOf(card, page, stage) : null;
+  const reason = waits ? `Waits for the Project: ${waits.join(", ")}.` : !compact ? reasonOf(card, page, stage) : null;
   const inboxIdea = band === "inbox_ideas";
 
   return (
@@ -281,7 +283,7 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
             band === "needs_you" ? "basis-[34rem]" : "basis-[22rem]",
           )}
         >
-          <CardNumber id={card.id} className="w-9 shrink-0" />
+          <CardNumber id={card.id} className="min-w-9 shrink-0" />
           {!compact && <KindChip kind={card.kind} className="w-[4.5rem] shrink-0 justify-center" />}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{card.title}</span>

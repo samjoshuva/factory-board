@@ -3,14 +3,13 @@ import { toast } from "sonner";
 import { useBoard } from "@/lib/board";
 import { onRunEvent, orchestrator, type OrchestratorState } from "@/lib/engine";
 import { adoptRepoFolder, readRepoFolder } from "@/lib/repoFolder";
-import { useUi } from "@/lib/ui";
+import { openSettings } from "@/lib/route";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The Orchestrator's switch and last turn, kept current by run events and polling. */
 export function useOrchestrator() {
   const { refresh } = useBoard();
-  const { setConnectOpen } = useUi();
   const [status, setStatus] = useState<OrchestratorState | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -56,12 +55,12 @@ export function useOrchestrator() {
       const repo = enabled ? readRepoFolder() : (status?.repo ?? readRepoFolder());
       if (!repo) {
         toast.error("Connect a project first", { description: "The Orchestrator reads the project's folder." });
-        setConnectOpen(true);
+        openSettings("project");
         return;
       }
       void run(() => orchestrator.set(repo, enabled), enabled ? "Could not turn the Orchestrator on" : "Could not turn the Orchestrator off");
     },
-    [status, run, setConnectOpen],
+    [status, run],
   );
 
   const wake = useCallback(() => void run(orchestrator.wake, "Could not wake the Orchestrator"), [run]);

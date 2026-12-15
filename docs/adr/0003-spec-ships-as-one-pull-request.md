@@ -1,6 +1,6 @@
 # A Spec run is one agent run that ships as one pull request
 
-Status: accepted, not yet built.
+Status: accepted. One start, one review and one pull request stand. How the Spec runs (one agent run with the `implement-spec` skill) is replaced by [ADR 0015](0015-a-spec-runs-as-its-own-cards.md).
 
 GitHub only closes a blocking issue at merge, so building each Ticket from the base branch would force one merge per Ticket before the next could start. The `implement-spec` skill already builds a Spec's Tickets in dependency order, in parallel where it can, on one integration branch. We decided a Spec run starts one agent run with that skill, and the board then runs the Checks and opens the pull request itself. The founder approves once to start and reviews once at the end, with each Ticket's criteria listed.
 

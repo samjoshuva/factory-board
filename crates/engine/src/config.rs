@@ -36,6 +36,30 @@ pub struct ProjectConfig {
     pub autopilot: AutopilotSection,
     #[serde(default)]
     pub review: ReviewSection,
+    #[serde(default)]
+    pub readiness: ReadinessSection,
+}
+
+/// Whether the board waits for the Project to be ready before a Card's first build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BeforeBuild {
+    /// Try the Project, and hold a Card whose needs are not ready. The default.
+    #[default]
+    Hold,
+    /// Show the list and hold nothing.
+    Tell,
+    /// Try nothing unless a person asks.
+    Off,
+}
+
+/// `[readiness]`: what the board does about a Project that is not ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadinessSection {
+    /// Absent: what the board's own default is (`hold` in the app).
+    #[serde(default)]
+    pub before_build: Option<BeforeBuild>,
 }
 
 /// What the reviewer of a checks phase with `review` is given besides the diff.
@@ -52,13 +76,27 @@ pub struct ReviewSection {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotSection {
-    /// An issue labelled `ready-for-agent` with acceptance criteria is built as written, with no
-    /// plan to approve. Labelling it is the founder's planning.
+    /// An issue or Task carrying the ready label (`ready_label`) with acceptance criteria is built
+    /// as written, with no plan to approve. Labelling it is the founder's planning.
     #[serde(default)]
     pub build_ready_issues: bool,
+    /// The label that marks work ready to build as written. Unset or empty: `ready-for-agent`.
+    /// Compared without case, on GitHub issues and dpaperwork Tasks alike.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_label: Option<String>,
     /// When Proving passes, the Orchestrator may send the card to review and open the draft pull request.
     #[serde(default)]
     pub open_pull_request: bool,
+}
+
+/// The ready label when a project file names none.
+pub const DEFAULT_READY_LABEL: &str = "ready-for-agent";
+
+impl AutopilotSection {
+    /// The label that marks work ready to build as written.
+    pub fn ready_label(&self) -> &str {
+        self.ready_label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(DEFAULT_READY_LABEL)
+    }
 }
 
 /// The sandboxes an agent run can be put in.

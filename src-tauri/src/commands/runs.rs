@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::{Command, Engine, GateDecision, PreparedPlan, PreparedRetro};
+use factory_board_engine::{Command, GateDecision};
 use tauri::{AppHandle, State};
 
 use crate::claude_runner::ClaudeRunner;
@@ -22,16 +22,16 @@ pub fn start_run(
     prompt: Option<String>,
     resume: bool,
 ) -> Result<(), String> {
-    let prepared = engine.lock().prepare_run(card, &repo, prompt, resume).map_err(|e| e.to_string())?;
-    jobs::spawn_build(app, prepared, card, repo);
+    let job = engine.lock().start_build(card, &repo, prompt, resume).map_err(|e| e.to_string())?;
+    jobs::spawn(app, job);
     Ok(())
 }
 
 /// Run the planning agent on a card in Planning, in the background. Same shape as `start_run`.
 #[tauri::command(async)]
 pub fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
-    let prepared = engine.lock().prepare_plan(card, &repo).map_err(|e| e.to_string())?;
-    jobs::spawn(app, prepared, PreparedPlan::execute, Engine::finish_plan);
+    let job = engine.lock().start_plan(card, &repo).map_err(|e| e.to_string())?;
+    jobs::spawn(app, job);
     Ok(())
 }
 
@@ -40,10 +40,10 @@ pub fn plan_card(app: AppHandle, engine: State<AppEngine>, card: u64, repo: Stri
 /// result arrives on `run-event` as `retro_finished`. Returns whether a Retro started.
 #[tauri::command(async)]
 pub fn run_retro(app: AppHandle, engine: State<AppEngine>, repo: String, only_if_due: bool) -> Result<bool, String> {
-    let Some(prepared) = engine.lock().prepare_retro(&repo, only_if_due).map_err(|e| e.to_string())? else {
+    let Some(job) = engine.lock().start_retro(&repo, only_if_due).map_err(|e| e.to_string())? else {
         return Ok(false);
     };
-    jobs::spawn(app, prepared, PreparedRetro::execute, Engine::finish_retro);
+    jobs::spawn(app, job);
     Ok(true)
 }
 
@@ -52,8 +52,8 @@ pub fn run_retro(app: AppHandle, engine: State<AppEngine>, repo: String, only_if
 /// events arrive on `run-event`, and it goes through Proving, review and one pull request.
 #[tauri::command(async)]
 pub fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, repo: String) -> Result<(), String> {
-    let (ticket, prepared) = engine.lock().prepare_ship(retro, &repo).map_err(|e| e.to_string())?;
-    jobs::spawn_build(app, prepared, ticket, repo);
+    let (_ticket, job) = engine.lock().start_ship(retro, &repo).map_err(|e| e.to_string())?;
+    jobs::spawn(app, job);
     Ok(())
 }
 
@@ -61,8 +61,8 @@ pub fn ship_retro_changes(app: AppHandle, engine: State<AppEngine>, retro: u64, 
 /// The result arrives on `run-event` as `proving_ended` (and `card_moved` when sent back).
 #[tauri::command(async)]
 pub fn run_proving(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
-    let prepared = engine.lock().prepare_proving(card, &repo).map_err(|e| e.to_string())?;
-    jobs::spawn_proving(app, prepared, card, repo);
+    let job = engine.lock().start_proving(card, &repo).map_err(|e| e.to_string())?;
+    jobs::spawn(app, job);
     Ok(())
 }
 
@@ -74,9 +74,9 @@ pub fn run_builder(app: AppHandle, engine: State<AppEngine>, repo: String) -> Re
     let picked = engine.build_candidates(&repo).map_err(|e| e.to_string())?;
     let mut started = vec![];
     for card in picked {
-        let Ok(prepared) = engine.prepare_run(card, &repo, None, false) else { continue };
+        let Ok(job) = engine.start_build(card, &repo, None, false) else { continue };
         started.push(card);
-        jobs::spawn_build(app.clone(), prepared, card, repo.clone());
+        jobs::spawn(app.clone(), job);
     }
     Ok(started)
 }
@@ -91,12 +91,12 @@ pub fn decide_gate(
     repo: String,
     decision: GateDecision,
 ) -> Result<(), String> {
-    let prepared = {
+    let job = {
         let mut engine = engine.lock();
         engine.dispatch(Command::DecideGate { card, decision }).map_err(|e| e.to_string())?;
-        engine.prepare_run(card, &repo, None, true).map_err(|e| e.to_string())?
+        engine.start_build(card, &repo, None, true).map_err(|e| e.to_string())?
     };
-    jobs::spawn_build(app, prepared, card, repo);
+    jobs::spawn(app, job);
     Ok(())
 }
 

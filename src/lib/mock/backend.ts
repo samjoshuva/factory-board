@@ -1,4 +1,5 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
+import { applyStep, reshapeStep } from "@/lib/mock/stepEdit";
 import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
@@ -15,6 +16,11 @@ import type {
   GateDecision,
   GithubAuthStatus,
   ImportFilter,
+  Lapse,
+  LapseChoice,
+  SentResult,
+  SourceAccount,
+  SourceChoice,
   Kanban,
   LoginPoll,
   LoginStart,
@@ -32,6 +38,8 @@ import type {
   WorkflowSummary,
   Phase,
   RepoLabel,
+  SpecChild,
+  ChildStage,
   SpecProgress,
   SyncSnapshot,
   StepType,
@@ -41,14 +49,14 @@ import type {
   RunSummary,
 } from "../engine";
 import { diagramOf, inboxIn, routeOf } from "./diagram";
-import { LOCAL_ID_BASE } from "@/lib/engine";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createSetup } from "./setup";
 import { writePref } from "@/lib/prefs";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
+import { createReadiness } from "./readiness";
 import { createRepos, demoFolderSlug } from "./repos";
-import { pageOf, seedBoard, sinceOf, type Rec } from "./seed";
+import { issueOrigin, pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
 /** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
 async function demoShot(name: string): Promise<number[] | null> {
@@ -109,6 +117,9 @@ const BUILD_TICKS = 3;
 /** A skill a Template ships: name, SKILL.md and the other files in its folder. */
 type TemplateSkill = [string, string, string[]];
 
+/** Where the demo numbers its board cards from, clear of its issue numbers. */
+const LOCAL_ID_BASE = 1_000_000_000_000;
+
 export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
   const empty = new URLSearchParams(location.search).get("demo") === "empty";
@@ -121,6 +132,32 @@ export function createMock() {
   const recs = new Map<number, Rec>(seed.recs.map((r) => [r.card.id, r]));
   let readyOrder = [...seed.readyOrder];
   let nextId = seed.nextId;
+  // `?demo=dpaperwork`: work comes from a pretend Project's Tasks. One card's Task is gone, one
+  // captured thought shares a Task's name, and finished cards show what was posted.
+  const demoTasks = new URLSearchParams(location.search).get("demo") === "dpaperwork";
+  const demoProject = { kind: "dpaperwork" as const, address: "https://tasks.example/api/workspaces/demo/mcp", project_id: "web", project_name: "Acme web" };
+  let sourceChoice: SourceChoice = demoTasks ? demoProject : { kind: "github" };
+  let statusWrites = true;
+  let resultWrites = true;
+  const lapses = new Map<number, Lapse>();
+  const specsRunning = new Map<number, { landed: Set<number>; out: Set<number>; paused: boolean; pausedKids: Set<number> }>();
+  // The demo opens with a Spec half way: its first Ticket is done, the next has landed, one is being built.
+  specsRunning.set(3, { landed: new Set([13]), out: new Set(), paused: false, pausedKids: new Set() });
+  const results = new Map<number, SentResult>();
+  const taskOrigin = (id: number) => ({ source: "dpaperwork", key: `task-${id}`, label: `ACME-${id}`, url: `https://tasks.example/tasks/${id}` });
+  if (demoTasks) {
+    for (const r of recs.values()) if (r.card.origin.source === "github") r.card.origin = taskOrigin(r.card.id);
+    const waiting = [...recs.values()].filter((r) => r.card.phase === "Inbox" && r.card.kind !== "spec");
+    if (waiting[0]) lapses.set(waiting[0].card.id, { kind: "gone" });
+    if (waiting[1]) lapses.set(waiting[1].card.id, { kind: "same_name", key: "task-7", label: "ACME-7" });
+    for (const r of recs.values()) {
+      if (r.card.phase !== "Done" || r.card.kind === "retro" || r.card.kind === "review") continue;
+      results.set(r.card.id, {
+        text: `Done: ${r.card.title}. Every acceptance criterion was proved before the pull request merged.`,
+        link: "https://github.com/acme/factory-demo/pull/12",
+      });
+    }
+  }
   const demoConfig =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
   /** Null when the Project has no factory.toml: a first visit (`?demo=empty`). */
@@ -402,7 +439,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skills: [], prompt: null, goal: null, done_when: null, review: false, commands: [], problems: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skills: [], tools: [], prompt: null, goal: null, done_when: null, review: false, commands: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -421,6 +458,7 @@ export function createMock() {
         if (kv[1] === "save_to_folder") phase.save_to_folder = kv[2].startsWith("true");
         if (kv[1] === "checklist") phase.checklist = /checklist\s*=\s*"""\n?([\s\S]*?)"""/.exec(text.slice(text.indexOf(raw)))?.[1].trim() ?? kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "skills") phase.skills = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+        if (kv[1] === "tools") phase.tools = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "goal") phase.goal = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "done_when") phase.done_when = kv[2].replace(/^"|"$/g, "");
@@ -648,9 +686,12 @@ export function createMock() {
       return [{ phase: place === "shipped" ? "Done" : nm(place), skips }];
     });
   };
-  const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting"> & { phase: Place }, over: Partial<Rec> = {}, fixedId?: number): Rec => {
-    const id = fixedId ?? nextId++;
-    const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec() };
+  /** A card of the demo's repo, or with `local` one made on the board, numbered `L-{local}`. */
+  const create = (partial: Omit<Card, "id" | "created_at" | "phase" | "waiting" | "origin"> & { phase: Place }, over: Partial<Rec> = {}, local?: number): Rec => {
+    const id = local === undefined ? nextId++ : LOCAL_ID_BASE + local;
+    const origin =
+      local === undefined ? (sourceChoice.kind === "dpaperwork" ? taskOrigin(id) : issueOrigin(id)) : { source: "board", key: "", label: `L-${local}`, url: null };
+    const card: Card = { ...partial, phase: nm(partial.phase), waiting: partial.phase === "ready", id, created_at: nowSec(), origin };
     const r: Rec = {
       card,
       criteria: [],
@@ -1005,10 +1046,41 @@ export function createMock() {
     defaultConfig: demoConfig,
   });
 
+  // `?demo=notready`: a Check fails on the base branch and the screenshot browser is missing, so two Ready Cards wait.
+  const readinessDemo = createReadiness({
+    broken: new URLSearchParams(location.search).get("demo") === "notready",
+    holdable: () => [...readyOrder],
+    browserInstalled: () => browserInfo.installed,
+    draft: (words) => setup.engine.draftSetup("/demo/board", words),
+    makeTicket: (item, output) => {
+      const check = item.replace(/^Check /, "");
+      const r = create(
+        { title: `Make the ${check} Check pass on the base branch`, kind: "ticket", phase: "ready", status: "idle" },
+        {
+          criteria: [{ number: 1, text: `The ${check} Check passes on the base branch.`, state: "pending", evidence: null }],
+          plan: { summary: `Make the ${check} Check pass on the base branch.`, proof_kinds: ["none"], pr_group: [], state: "approved", notes: [], approved_at: nowSec() },
+          body: `The ${check} Check fails on the base branch.\n\n${output}`,
+        },
+      );
+      place(r, "ready", "idle");
+      log(r, { type: "promoted" }, `Made from the Project's list: ${item} fails on the base branch`);
+      return r.card.id;
+    },
+    start: async (card, note) => {
+      log(get(card), { type: "decision" }, `Started anyway by the founder, though the Project is not ready: ${note}`);
+      await engine.startRun(card, "", null, false);
+    },
+  });
+
   const engine: Engine = {
     ...setup.engine,
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
+      const waits = resume ? null : readinessDemo.holds(card);
+      if (waits) {
+        log(r, { type: "decision" }, `Waits for the Project: ${waits.join(", ")}. It starts by itself once they are ready.`);
+        throw new Error(`card #${card} waits for the Project: ${waits.join(", ")}. It starts by itself once they are ready, or a person can start it anyway with a note.`);
+      }
       // The phase's skills: a missing or invalid one stops the run before it starts, saying which.
       const here = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.find((w) => w.is_default)?.phases.find((p) => p.name === r.card.phase);
       const given = resume ? (r.run?.skills ?? []) : (here?.skills ?? []);
@@ -1322,6 +1394,8 @@ export function createMock() {
       const page: CardPage = pageOf(r);
       page.run = r.run ?? (r.card.status === "running" ? { state: "running", resumable: true, has_worktree: true, discardable: false, reason: null, brief: null } : null);
       page.task = taskOf(r.card);
+      page.lapse = lapses.get(card) ?? null;
+      page.result = results.get(card) ?? null;
       page.moves = movesOf(r);
       const flows = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows;
       const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
@@ -1785,6 +1859,17 @@ export function createMock() {
       return delay([{ type: "skill_copied", repo: _repo, name: found.name, files: found.files, skipped: [] }], 80);
     },
     openSkillFolder: async () => delay(undefined, 40),
+    stepChange: async (_folder, edit) => {
+      const before = workflowFile;
+      const after = applyStep(before ?? defaultWorkflowFull(), edit, outlineOf(before ?? defaultWorkflowFull()).workflows.find((w) => w.name === edit.workflow));
+      return delay({ before, after }, 60);
+    },
+    stepReshape: async (_folder, workflow, step, how) => {
+      const before = workflowFile;
+      const text = before ?? defaultWorkflowFull();
+      const after = reshapeStep(text, workflow, step, how, outlineOf(text).workflows.find((w) => w.name === workflow));
+      return delay({ before, after }, 60);
+    },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
       // A card that has started keeps the version it started with: it holds its old phase name and
@@ -1907,12 +1992,51 @@ export function createMock() {
         .filter((r) => r.card.kind === "spec")
         .map((spec) => {
           const kids = [...recs.values()].filter((r) => r.parent === spec.card.id).map((r) => r.card);
+          const run = specsRunning.get(spec.card.id);
+          const held: Record<number, string> = {};
+          if (run) for (const k of kids) if (run.out.has(k.id)) held[k.id] = "Not built: you left it out";
+          const blockers = (id: number) => recs.get(id)?.blockedBy ?? [];
+          const placed: number[] = [];
+          while (placed.length < kids.length) {
+            const next = kids.find((k) => !placed.includes(k.id) && blockers(k.id).every((b) => !kids.some((x) => x.id === b) || placed.includes(b)));
+            placed.push((next ?? kids.find((k) => !placed.includes(k.id))!).id);
+          }
+          const order: SpecChild[] = placed.map((id) => {
+            const c = kids.find((k) => k.id === id)!;
+            const met = (b: number) => (recs.get(b) ? ph(recs.get(b)!.card) === "shipped" : true) || !!run?.landed.has(b);
+            const waits_for = blockers(id).filter((b) => !met(b));
+            const left = !!run?.out.has(id);
+            const stage: ChildStage = run?.landed.has(id)
+              ? "landed"
+              : ph(c) === "shipped"
+                ? "done"
+                : left
+                  ? "left_out"
+                  : run && (run.paused || run.pausedKids.has(id))
+                    ? "paused"
+                    : c.status === "failed"
+                      ? "failed"
+                      : c.status === "needs_you"
+                        ? "needs_you"
+                        : c.status === "running"
+                          ? "running"
+                          : waits_for.length
+                            ? "waiting"
+                            : "ready";
+            return { id, stage, waits_for, why: left ? "you left it out" : null, blockers: blockers(id) };
+          });
           return {
             id: spec.card.id,
             title: spec.card.title,
             shipped: kids.filter((c) => ph(c) === "shipped").length,
             total: kids.length,
             children: kids,
+            parent: spec.card,
+            running: !!run,
+            landed: run ? kids.filter((c) => !run.out.has(c.id) && run.landed.has(c.id)).map((c) => c.id) : [],
+            held,
+            order,
+            paused: !!run?.paused,
           };
         });
       return delay(clone(out), 100);
@@ -1946,8 +2070,11 @@ export function createMock() {
       return delay(undefined);
     },
     captureIdea: async (title) => {
+      // As the engine does: nothing is made while a Task already has this name.
+      const same = [...recs.values()].find((c) => c.card.origin.source === "dpaperwork" && c.card.title.toLowerCase() === title.trim().toLowerCase());
+      if (sourceChoice.kind === "dpaperwork" && same) return delay([{ type: "same_name_found", key: same.card.origin.key, label: same.card.origin.label }], 150);
       // A first visit has no repo, so its cards are local ones, as in the app.
-      const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" }, {}, empty ? LOCAL_ID_BASE + nextId++ : undefined);
+      const r = create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" }, {}, empty ? nextId++ : undefined);
       log(r, { type: "captured" }, `Captured: ${r.card.title}`);
       return delay([{ type: "card_captured", card: { id: r.card.id } }], 150);
     },
@@ -2061,7 +2188,7 @@ export function createMock() {
   });
   const importedNumbers = new Set<number>();
   let syncRepo: string | null = syncFlag === "notconnected" || empty ? null : "samjoshuva/factory-demo";
-  let syncFilter: ImportFilter = { mode: "inbox", include_closed: false };
+  let syncFilter: ImportFilter = demoTasks ? { mode: { labels: ["factory"] }, include_closed: false } : { mode: "inbox", include_closed: false };
   let filterChanged = false;
   let syncing = false;
   const syncListeners = new Set<(s: SyncSnapshot) => void>();
@@ -2076,15 +2203,15 @@ export function createMock() {
           imported_total: 0,
           pending_writes: 2,
         }
-      : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0 };
-  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter) });
+      : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0, skipped_automated: demoTasks ? 2 : 0 };
+  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter), source: clone(sourceChoice), status_writes: statusWrites, results: resultWrites });
   const pushSync = () => {
     const s = syncSnapshot();
     syncListeners.forEach((l) => l(s));
   };
   const picks = (f: ImportFilter, issue: (typeof remoteIssues)[number]) => {
     if (issue.closed && !f.include_closed) return false;
-    if (f.mode === "inbox") return false;
+    if (f.mode === "inbox" || f.mode === "assigned") return false;
     if (f.mode === "all_open") return true;
     return f.mode.labels.some((l) => issue.labels.includes(l));
   };
@@ -2092,7 +2219,7 @@ export function createMock() {
   const sync = {
     status: async () => delay(syncSnapshot(), 60),
     now: async (): Promise<SyncSnapshot> => {
-      if (!syncRepo || syncing) return syncSnapshot();
+      if ((!syncRepo && sourceChoice.kind !== "dpaperwork") || sourceChoice.kind === "none" || syncing) return syncSnapshot();
       syncing = true;
       pushSync();
       await delay(undefined, syncFlag === "syncing" ? 20000 : 1400);
@@ -2131,6 +2258,73 @@ export function createMock() {
     onStatus: (cb: (s: SyncSnapshot) => void) => {
       syncListeners.add(cb);
       return () => void syncListeners.delete(cb);
+    },
+  };
+  const source = {
+    projects: async (address: string, token: string): Promise<SourceAccount> => {
+      if (!address.startsWith("https://")) throw new Error(`${address.trim()} is not an https address. Fix: copy it from dpaperwork's Settings, MCP page.`);
+      if (token.trim() === "wrong") throw new Error("dpaperwork did not accept the token. Fix: make a new one in dpaperwork's Settings, MCP page, and connect again.");
+      return delay({ workspace: "Acme", you: "Asha", projects: [{ id: "web", name: "Acme web" }, { id: "app", name: "Acme mobile" }] }, 500);
+    },
+    connect: async (address: string, _token: string, project: { id: string; name: string }) => {
+      sourceChoice = { kind: "dpaperwork", address: address.trim(), project_id: project.id, project_name: project.name };
+      syncFilter = { mode: { labels: ["factory"] }, include_closed: false };
+      pushSync();
+      return delay(undefined, 200);
+    },
+    choose: async (choice: SourceChoice) => {
+      sourceChoice = choice;
+      lapses.clear();
+      syncFilter = { mode: "inbox", include_closed: false };
+      pushSync();
+      return delay(undefined, 100);
+    },
+    writes: async (status: boolean, result: boolean) => {
+      statusWrites = status;
+      resultWrites = result;
+      pushSync();
+      return delay(undefined, 60);
+    },
+    answerLapse: async (card: number, _choice: LapseChoice) => {
+      lapses.delete(card);
+      return delay(undefined, 150);
+    },
+    captureAsNew: async (title: string) => {
+      create({ title: title.trim(), kind: "idea", phase: "inbox", status: "idle" });
+      return delay(undefined, 150);
+    },
+  };
+  const specRuns = {
+    start: async (card: number) => {
+      const kids = [...recs.values()].filter((r) => r.parent === card).map((r) => r.card);
+      // The demo shows a run half way: the first Ticket has landed.
+      specsRunning.set(card, { landed: new Set(kids.slice(0, 1).map((c) => c.id)), out: new Set(), paused: false, pausedKids: new Set() });
+      return delay(undefined, 200);
+    },
+    pause: async (card: number, paused: boolean) => {
+      const whole = specsRunning.get(card);
+      const parent = recs.get(card)?.parent;
+      const run = whole ?? (parent == null ? undefined : specsRunning.get(parent));
+      if (!run) throw new Error("that card is not part of a Spec that is running.");
+      if (whole) whole.paused = paused;
+      else if (paused) run.pausedKids.add(card);
+      else run.pausedKids.delete(card);
+      return delay(undefined, 100);
+    },
+    leaveOut: async (card: number, out: boolean) => {
+      const spec = recs.get(card)?.parent;
+      const run = spec === undefined || spec === null ? undefined : specsRunning.get(spec);
+      if (out) run?.out.add(card);
+      else run?.out.delete(card);
+      return delay(undefined, 100);
+    },
+    sendBack: async (card: number, children: number[]) => {
+      for (const c of children) specsRunning.get(card)?.landed.delete(c);
+      return delay(undefined, 100);
+    },
+    waitsOn: async (card: number) => {
+      const spec = recs.get(card)?.parent;
+      return delay([...recs.values()].filter((r) => r.parent === spec && r.card.id > card && r.card.status === "blocked").map((r) => r.card.id), 60);
     },
   };
   const connect = engine.connectRepo;
@@ -2184,7 +2378,10 @@ export function createMock() {
     engine,
     onSetup: setup.subscribe,
     browser,
+    readiness: readinessDemo,
     sync,
+    source,
+    specRuns,
     githubAuth,
     repos,
     orchestrator: {

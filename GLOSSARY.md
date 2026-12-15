@@ -9,7 +9,7 @@ One piece of work on the board, from a Source or captured on the board. Where a 
 _Avoid_: Task, item
 
 **Idea**:
-A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue is labelled `ready-for-agent` and the project file allows that.
+A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue or Task carries the project's ready label (`ready-for-agent` unless changed) and the project file allows that.
 _Avoid_: Inbox item
 
 **Done check**:
@@ -29,7 +29,10 @@ A parent issue whose child issues are Tickets. Shown as a progress rollup, not a
 _Avoid_: Epic, project
 
 **Spec run**:
-Building a Spec's Tickets as one piece of work, in the order their GitHub blocked-by links give, ending in one pull request.
+Building a Spec's Tickets as one piece of work, in the order their blockers give, each on the ones before it, ending in one review and one pull request. Each Ticket is a Card of its own.
+
+**Landed**:
+A Ticket of a Spec run that finished its working phases and was merged into the Spec's shared branch. It frees the Tickets it blocked; nothing has reached the base branch.
 _Avoid_: Batch, sprint
 
 **Workflow**:
@@ -69,7 +72,7 @@ _Avoid_: Prompt, plugin, slash command
 One text file that shares a Workflow whole: the Workflow file, the skills its phases name with their supporting files, and its Orchestrator instructions. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Project is never replaced. A Workflow file shared on its own still imports.
 
 **Source**:
-A system Cards come from and report back to, such as GitHub or dpaperwork.
+A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Project can have either without the other.
 _Avoid_: Integration, tracker
 
 **Deliver**:
@@ -154,6 +157,14 @@ _Avoid_: Manager, lead agent, supervisor
 **Worker**:
 The agent session that does one Card's work, in that Card's own worktree or folder.
 _Avoid_: Subagent, child agent
+
+**Job**:
+One piece of long work the board does without a person: a build, a done check, proving, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
+_Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
+
+**Readiness**:
+Whether a Project can build and prove a Card today, found by trying it on the base branch with no Card and no agent. The app says "Try the Project", never "readiness check": a Check keeps its own meaning.
+_Avoid_: Doctor, health check, preflight
 
 **Brief**:
 What the Orchestrator writes for a Worker when it starts it: the goal, the approved plan, the criteria and what was learned from other Cards.

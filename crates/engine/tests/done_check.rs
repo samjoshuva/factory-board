@@ -26,7 +26,7 @@ fn started(script: Vec<ScriptedRun>) -> (Fakes, Engine, u64) {
     engine.dispatch(Command::CaptureIdea { title: "Reply to the tenant".into() }).unwrap();
     let card = engine.state().cards[0].id;
     engine.dispatch(Command::TakeOn { card }).unwrap();
-    engine.dispatch(Command::StartRun { card, repo: NOTES.into(), prompt: None }).unwrap();
+    engine.dispatch(Command::RunChain { card, repo: NOTES.into(), prompt: None, resume: false }).unwrap();
     (fakes, engine, card)
 }
 
@@ -58,7 +58,7 @@ fn what_only_a_person_has_is_asked_for_and_the_answer_starts_it_again() {
     let question = engine.state().orchestrator.questions[0].id;
     fakes.agent.scripted.lock().unwrap().extend([work(), says(DoneState::Done, "answered")]);
     engine.dispatch(Command::AnswerQuestion { question, text: "The tap leaks".into() }).unwrap();
-    engine.dispatch(Command::ResumeRun { card, repo: NOTES.into() }).unwrap();
+    engine.dispatch(Command::RunChain { card, repo: NOTES.into(), prompt: None, resume: true }).unwrap();
 
     assert_eq!(here(&engine), ("Read".into(), Status::Idle));
     let requests = fakes.agent.requests.lock().unwrap();

@@ -34,7 +34,7 @@ fn board(fakes: &Fakes, method: &str) -> Engine {
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.plans.insert(
             CARD,
@@ -78,7 +78,7 @@ fn the_founders_merge_puts_the_branch_on_the_local_base_and_finishes_the_card() 
 
         merge(&mut engine).unwrap();
 
-        assert_eq!(fakes.worktrees.base_merges(), vec![format!("factory/card-{CARD} into main ({method})")]);
+        assert_eq!(fakes.worktrees.base_merges(), vec![format!("factory/card-L-1 into main ({method})")]);
         let page = engine.card_page(CARD).unwrap();
         assert_eq!(page.card.phase, Phase::done());
         assert!(!page.local_merge);
@@ -92,7 +92,7 @@ fn the_founders_merge_puts_the_branch_on_the_local_base_and_finishes_the_card() 
 fn a_merge_git_refuses_is_recorded_and_changes_nothing() {
     let fakes = Fakes::new();
     let mut engine = in_review(&fakes, "squash");
-    fakes.worktrees.conflict_on(&format!("factory/card-{CARD}"));
+    fakes.worktrees.conflict_on("factory/card-L-1");
 
     let events = merge(&mut engine).unwrap();
 

@@ -488,6 +488,7 @@ fn parse_list_response(text: &str) -> Result<IssueList, EngineError> {
                     .filter_map(|l| l["name"].as_str().map(String::from))
                     .collect(),
                 state: if i["state"] == "closed" { IssueState::Closed } else { IssueState::Open },
+                not_planned: i["state_reason"] == "not_planned",
             })
         })
         .collect();

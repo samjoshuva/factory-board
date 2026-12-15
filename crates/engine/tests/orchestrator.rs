@@ -22,6 +22,7 @@ fn board(fakes: &Fakes, bodies: &[(u64, &str)]) {
             status: Status::Idle,
             kind: CardKind::Ticket,
             created_at: 0,
+            origin: Default::default(),
         });
         state.github.issues.entry(*id).or_default().body = (*body).into();
     }
@@ -318,11 +319,11 @@ fn switched_off_mid_turn_its_tool_calls_are_refused() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
     turn_calling(&fakes, vec![decide(1, "Plan", "why")]);
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: false }).unwrap();
 
     let report = turn.execute(&mut |_| {}, &mut |command| engine.dispatch(command).unwrap());
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
 
     assert!(fakes.agent.replies()[0].is_error);
     assert!(decisions(&engine, 1).is_empty());
@@ -334,16 +335,16 @@ fn switched_off_mid_turn_its_tool_calls_are_refused() {
 fn one_turn_runs_at_a_time() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
-    let _running = engine.prepare_turn("/repo").unwrap();
+    let _running = engine.start_turn("/repo").unwrap();
 
-    assert!(engine.prepare_turn("/repo").is_err());
+    assert!(engine.start_turn("/repo").is_err());
 }
 
 #[test]
 fn a_turn_the_app_lost_is_reported_after_a_restart() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
-    let _lost = engine.prepare_turn("/repo").unwrap();
+    let _lost = engine.start_turn("/repo").unwrap();
 
     let restarted = Engine::new(fakes.ports(200)).unwrap();
 

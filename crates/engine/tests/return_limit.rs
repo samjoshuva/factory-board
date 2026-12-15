@@ -34,7 +34,7 @@ fn board(workflow: &str) -> (Fakes, Engine) {
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.github.issues.entry(7).or_default().body = BODY.into();
         state.plans.insert(
@@ -242,7 +242,7 @@ fn a_build_the_founder_started_is_not_followed_back_into_checks_at_the_limit() {
     assert!(!take(&fakes, &mut engine, "Polish").1);
     resume(&fakes, &mut engine);
 
-    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+    assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
 
     assert_eq!((phase(&engine).as_str(), status(&engine)), ("Polish", Status::NeedsYou), "{}", timeline(&engine));
 }

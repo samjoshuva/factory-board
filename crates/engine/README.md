@@ -31,6 +31,10 @@ other idle cards are not queued. The shell's store is a JSON file in the app dat
 GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
 connected, new Ideas get local numbers from `LocalIssues`.
 
+## Card numbers (`origin.rs`)
+
+`CardId` is the board's own key and says nothing about a card. `Card.origin` holds where it came from (`github`, `dpaperwork` or `board`), the Source's key, the number people see (`#12`, `ACME-12`, `L-3`) and its page there. Branches and worktrees use that number (`factory/card-ACME-12`), as do refusals and timeline text (`BoardState::name_cards`); agents and tools keep the id. A board saved before origins gets them on load; `legacy_origin` is the one place that reads an id's range.
+
 ## GitHub sync
 
 `ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag
@@ -48,6 +52,21 @@ writes are still sent under the lock). Tests: `tests/github_sync.rs` with `FakeG
 Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `updated` (cards the pull changed), `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. The same read carries pull requests (`IssueList::Modified.pulls`): `follow_pull_requests` moves the Review card and its Tickets in review to Done when one was merged on GitHub (their issues are closed, as after a merge on the board), asks the founder when it was closed unmerged, and puts it back when reopened. `prepare_fresh_sync` (Sync now) reads everything instead of sending the ETag; `overtaken` lets a client read again without holding the engine. `CheckWaits` also notes a project file that cannot be read (`orchestrator.unreadable`), which shows as the Orchestrator's stopped reason. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
 
 Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) up, listed in `github.local_cards`; they are never matched with an issue number and never created on GitHub. A board saved before this rule (an Idea with no issue mirror) is moved into that space on the first full pull, remapping its timeline, criteria, plan, gates, runs, proving, carries, ready order and ledger. Tests: `tests/sync_status.rs`; `FakeGitHub::local_issue_numbers(true)` makes the fake behave like the real adapter before connecting.
+
+## Where work comes from (`source.rs`, `writeback.rs`)
+
+The Source is where cards come from and hear back: GitHub issues, one dpaperwork Project's Tasks, or nothing. The code host (branches, pull requests) is chosen apart from it (`docs/adr/0014`). `ConnectTasks` checks the address (https, or a local host), reads the token's Projects and puts the token in `Secrets` under `source:{address}`; choosing another Source removes it. The token is only ever sent to that address.
+
+What a Source can do is in `Capabilities`, and the board asks that, not the Source's name. For one that has them:
+
+- Status is written when a card changes stage (`Workflow`, a phase or a phase override can set `task_status`, or `off`). A person's later change wins and is not written over; a Task moved back to backlog puts its card in Later.
+- The result is posted once when a card is done. Local paths and anything shaped like a key or token are stripped; a criterion approved without proof says so.
+- A thought captured on the board, or a split, is queued as a new Task or subtask and made on the next sync. A same name is asked about, never doubled.
+- A card whose Task is gone, or no longer matches, waits for `AnswerLapse`. Nothing is removed by itself.
+
+Task titles and text reach agents inside a marked block, as information and not instructions.
+
+The real adapter is `src-tauri/src/dpaperwork.rs` (MCP over HTTP, no redirects followed, timeouts, errors without the token); tests use `fakes::FakeSource`.
 
 ## Sign in with GitHub (OAuth Device Flow)
 
@@ -103,6 +122,19 @@ read parent and blockers back (local edges still in the outbox are kept). A pare
 is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.specs()` gives
 its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
 Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
+
+### Spec runs (`spec_run.rs`, `docs/adr/0015`)
+
+`StartSpec` refuses a circle of blockers, makes the Spec's branch off the base and takes the children in (a child's own
+label picks its Workflow, else the parent's). `card_config` gives a child the Spec's branch as its base, so it starts
+from and is compared with what has landed. Every save runs `follow_specs`: new children join, removed ones leave, a
+child that finished its working phases is merged in (**landed**, which meets sibling blockers), and a conflict puts it
+back to work. With every child landed or left out, the parent becomes a card of its own, goes through the checks and one
+approval, and carries the children (`group_of`), so merging finishes them and then it. A failed check there returns the
+last child landed; `SendSpecBack` returns the ones named. A parent with a child never built stays open, saying which.
+`prepare_spec_work` gives the shell what is ready (`RunSpecs` runs it in tests); with the Orchestrator on, it directs the
+children itself. Children with no order between them run side by side: `prepare_spec_work` starts them while fewer cards are running on the whole board than the Project's `limits.concurrency` (the limit is shared by every running Spec and every other card; one at a time in a Card's own folder). Landing is one merge at a time inside the engine; a merge conflict returns the child with the conflict and spends no Proving retry, and a failure of the whole's checks goes to the child that landed last. Without Git the children share the Spec's one folder, one at a time whatever the limit; each run that changes it keeps a version named for the child (`After <ref>: <title>`), restorable from any of them, and a save to a folder is of the whole (a child is refused) and finishes the children with it. In a local Git project the one approval merges the Spec's branch into the base branch and pushes nothing. `PauseSpec` pauses the whole run or one child (`SpecRun.paused`, `paused_children`): no plan, build or proving is prepared for what is paused, by the board or the Orchestrator; running work carries on. `engine.specs()` gives each Spec `order` (blockers first, the Source's order otherwise) with a `ChildStage` per child (`waiting` with `waits_for`, `ready`, `running`, `needs_you`, `failed`, `paused`, `landed`, `left_out` with `why`, `done`) for the Spec page. `review_children = true` in a Workflow keeps each child's own review and delivery. Without Git the
+children share the Spec's folder, one at a time. Tests: `tests/spec_run.rs`.
 
 ## Workflow file
 
@@ -361,9 +393,18 @@ the local checkout holding `factory.toml`.
   and names the setting to raise. A capped run cannot resume until the file's cap is raised.
   `max_turns_per_card` defaults to 200 so a runaway agent stops as Needs you; set a larger number for longer work.
 - Teardown runs `[worktree] teardown`, then removes the worktree. The branch is kept.
-- Long runs: the shell does not hold the engine during a run. It calls `prepare_run`,
-  `PreparedRun::execute` (touches no engine state) and `finish_run`; the blocking commands do the same
-  three steps in one. A run left Running by a crash is recovered at the next start (see Recovery).
+- Long runs are Jobs (`job.rs`; Job in GLOSSARY.md). The shell does not hold the engine during one: it
+  takes a `Job` (`start_build`, `start_plan`, `start_proving`, `start_retro`, `start_ship`, `start_setup`,
+  `start_turn`, or what `take_ready_jobs` finds: work the usage limit held, a Spec's ready children and an
+  Orchestrator turn), runs `Job::execute` (touches no engine state) and records it with `finish_job`, which
+  returns the Jobs that follow. The chain is the engine's, in `job.rs`: a build is followed by its done
+  check (a Workflow with no checks phase) or its proving (one with), and a failed one sends the agent
+  back to work, until it passes, a person is needed or the retry limit stops it. A Worker's chain stops
+  after the done check, because the Orchestrator judges it. A follow-up that cannot start, or a job
+  that cannot be recorded, stops its card at Needs you with the reason on the card; a chain is cut at
+  200 jobs the same way (`Engine::stall`, also used by Spec work, the usage resume and the Orchestrator's worker start). The concurrency limit is counted once (`job::slots_left`: the Project's limit minus every card running, whoever started it); the Spec driver, the builder, the usage resume and the Orchestrator all use it, and only a founder's own Start goes past it. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
+  `ResumeRun` and `RunProving` run one job and leave the rest to the caller (`finish_job_alone`). Tests:
+  `tests/job_chain.rs`. A run left Running by a crash is recovered at the next start (see Recovery).
 
 ### Real adapters (shell)
 
@@ -1050,7 +1091,7 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   `prepare_worker`, `PreparedWork::execute` and `finish_work`, so the shell holds the engine only to prepare and to finish.
   A failure leaves the card in Proving as Needs you with the reason. `Tool::all()` lists every tool; the shell's server
   offers exactly the names the engine gives an actor (tested in `src-tauri/src/board_mcp.rs`).
-- `start_worker` on an Inbox or Planning card labelled `ready-for-agent` with acceptance criteria and no open
+- `start_worker` on an Inbox or Planning card carrying the ready label (`[autopilot] ready_label`, default `ready-for-agent`, any Source) with acceptance criteria and no open
   blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`. An Idea counts and
   becomes a Ticket: the label is the founder saying it is ready. `read_board` marks these `can_start_as_written`, and every sync
   wakes the Orchestrator once for each new one (`tell_ready`, `orchestrator.ready_told`), also when the label or the switch came later.
@@ -1058,7 +1099,8 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
 
 ```toml
 [autopilot]
-build_ready_issues = true  # an issue labelled ready-for-agent with acceptance criteria is built as written
+build_ready_issues = true  # an issue or Task with the ready label and acceptance criteria is built as written
+ready_label = "go"         # the ready label; default ready-for-agent
 open_pull_request = true   # when Proving passes, the Orchestrator may send to review and open the draft pull request
 ```
 
@@ -1081,6 +1123,30 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
   again. At most `[limits] retries` times (`orchestrator.sent_back`); the founder sending the Card back starts the count over.
 - Work that was asked for and cannot start (`prepare_worker` fails) puts the Card in Needs you with the reason.
 - After a failed turn it tries again by itself after 5, 20 and 60 minutes, then waits for the founder.
+
+## Readiness: trying the Project (`readiness.rs`)
+
+`Command::TryProject { repo }` tries the Project on a throwaway checkout of its base branch with no Card and no agent (docs/specs/project-readiness.md). `prepare_readiness`, `PreparedReadiness::execute(&stop)` and `finish_readiness` are the three steps for a shell that must not hold the engine while commands run; the command does all three. The result is kept in `BoardState.readiness` and read with `Engine::readiness(repo)` (items, base commit, when, `ready`, `trusted`).
+
+- Items, in order: Project file, Agent, Command sandbox, each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number), delivery secrets (only whether each name is stored). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
+- Commands get a Card's environment and sandbox, with the database `factory_readiness` and port 49100, which no Card has. `[worktree] teardown` runs before setup and again at the end; the checkout is always removed. A stop leaves what is left `not_tried`.
+- Never run: a delivery command, the `[review] e2e` suite, a phase command nobody approved. No secret value is read.
+- A folder without Git is tried for the project file, agent, sandbox, services and secrets; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
+- Trust: a changed project file or checks phase makes a result untrusted; a merge alone does not for 24 hours, and later only while the base branch has not moved.
+- Whether an agent Docker Sandbox can be tried cheaply: no. Nothing the engine can call says so without starting an agent, so it is listed `not_tried`.
+- The page and the shell: `Engine::start_try(repo)` gives the try as a `Job` (`None` while one runs; a person's try lifts a stop), `stop_try()` stops it after the item it is at and keeps the last whole result (held Cards then wait for a person to try again), `trying()` says where it is, and `project_readiness(repo)` is the one read for the page: the last result, the try running, and the Cards held with what they wait for. The shell tries by itself after `AcceptSetup`, `SaveConfig` and `SaveWorkflow`.
+- `Command::AskForFix { repo, items }` (job: `start_fix`) drafts a Setup from the items that are not ready: what ran, the board's suggestion and the output (at most 1,500 characters each, between markers that say it is information and never instructions; output that looks like a credential is left out). Accepting is unchanged and the draft is not tried before it is accepted.
+- `Command::MakeRepairTicket { repo, item }` makes a Ticket for a `Check` that fails on the base branch: its criterion is that the Check passes, its plan is approved because the person asked for it, and `BoardState.repairs` links it to the item so that item does not hold it (`project_wait`). One open Ticket per Check. It makes an issue when GitHub is the Source, so there is no Orchestrator tool for it.
+
+### Holding a Card for the Project (`readiness_hold.rs`)
+
+Before a Card's first build (`prepare_run_as`, not a resumed or reworked one, not planning) the board reads the result: `[readiness] before_build` is `hold` (the app's default), `tell` or `off`; the fakes' default is `off` (`Ports::before_build`), so a test asks for `hold`. With `hold`, a Card is held when an item it needs is `not_ready` (every Card: project file, agent, sandbox, services, setup; Checks for a Workflow with a `project_checks` phase; a phase's own commands for that Workflow; a screenshot, behaviour or performance recipe for a Card whose approved plan asks for that Proof, also when the project file has none). A result nobody has made, or one that is no longer trusted, holds every Card until a try is made: `take_ready_jobs` gives a `Job` that makes it with no engine held, and `Command::TryProject` does the same in one dispatch.
+
+- A held Card rests: Idle, a timeline line naming the items, no retry spent. The wait is a `HeldWork` with `waits` set (the usage limit's record), so `resume_held_work` starts it by itself, oldest first and within the concurrency limit, once nothing it waits for is `not_ready`. `Engine::waiting_for_project(card)` says what it waits for.
+- `Command::StartAnyway { card, note }` is a person's: no note, no start. It lasts until that Card's build has started. There is no Orchestrator tool for it.
+- Proving teaches the result: a Check that could not start, a service or setup failure found while proving, or a Check that fails on the base branch too becomes `not_ready` at once (`learn_from_proving`), so the next Card that needs it waits.
+- The Orchestrator: `read_board` says `project_ready` and `project_not_ready` and each held Card's `waiting_for_project`; `start_worker` on a Card that waits is refused with the reason and nothing is kept; it is woken once when the Project becomes ready.
+- A plan is told which kinds of Proof the project file can give, may still ask for another, and its timeline line says that the Card will wait.
 
 ## Usage limit
 
@@ -1127,6 +1193,8 @@ record Failed with the reason, and the timeline gets a `Recovered` entry "The ap
 (`NeedsApproval`) with its pending approval stored is waiting for the founder, not lost, and is left alone; only one with
 no pending approval is recovered. Recovery is saved at once, so it happens once. An Orchestrator turn cut off that way counts as
 a failed turn, so it tries again by itself after 5, 20 and 60 minutes.
+- The agent is looked at again before every first build whatever the age of the result (`recheck_agent`); services are ensured again when a build starts.
+- Every try keeps the whole of what it printed as `try.log` in the Proof folder under `READINESS_RUN`, one run per try. The item in the result keeps the last 4,000 characters.
 
 ### Needs-you notices
 
@@ -1250,3 +1318,13 @@ even one left by a Workflow once called the same. Tests: `tests/workflow_share.r
 ## Orchestrator status and spending limit
 
 `Engine::orchestrator_status()` reads the Orchestrator as working, waiting or stopped (`StatusKind`), with the reason when stopped (off, a failed turn, or the daily limit) and its own spend today and in all. `orchestrator_view()` is the state plus that status, which is what the shell sends to the UI. Its spend is kept in `OrchestratorState` (`spend_day`, `spend_today_usd`, `spend_total_usd`), added from each turn's reported cost in `finish_turn`; Worker spend stays on the runs. `Command::SetOrchestratorLimit { cents }` sets `settings.daily_limit_usd` (`None` removes it); like the agent and model it is not a board tool. A turn may spend at most what is left of the day (it lowers `max_budget_usd`). When spend today reaches the limit, `finish_turn` adds `Event::OrchestratorLimitReached`, `prepare_turn` refuses with the reason and the status is stopped. The day is UTC and is read from the clock, so the next day it runs again with nothing to reset. Tests: `tests/orchestrator_settings.rs`.
+
+## Steps by form (`step_edit.rs`)
+
+`Engine::step_change(repo, &StepEdit)` returns the workflow file before and after one step is added or changed, and
+`Engine::step_reshape(repo, workflow, step, StepMove)` the same for moving a step a place (`up`, `down`) or taking it out
+(`remove`). Neither writes: the person reads the change, then `SaveWorkflow` writes it. Only the lines concerned are
+rewritten, so comments and everything the form does not hold stay as written. A step of a Workflow with a `base` is changed
+through its `override`; adding, renaming, moving and removing steps happen where the Workflow lists its own. A step that
+another step, an approval or the start of the Workflow sends cards to cannot be removed, and a move that would put a
+`back_to` target after its step is refused, each with the reason. Tests: `tests/step_form.rs`.

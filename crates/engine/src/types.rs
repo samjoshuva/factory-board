@@ -2,8 +2,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::gates::{DeniedAction, Gate, Grant};
 
-/// A card is the board's view of one GitHub issue; its id is the issue number.
+/// The board's own key for a card. It says nothing about where the card came from: see [`CardOrigin`].
 pub type CardId = u64;
+
+/// Where a card came from, and how that place names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardOrigin {
+    /// The Source's kind (`github`, `dpaperwork`), or `board` for a card made here.
+    pub source: String,
+    /// The Source's own key for it; empty for a board card.
+    #[serde(default)]
+    pub key: String,
+    /// The number people see: `#12`, `ACME-12`, `L-3`.
+    pub label: String,
+    /// Its page at the Source.
+    #[serde(default)]
+    pub url: Option<String>,
+}
 
 /// A card's phase: the name of one of its Workflow's phases, or the two the board keeps for every
 /// Workflow, `Inbox` before the first phase and `Done` after the last. A workflow's own phases can
@@ -105,6 +120,43 @@ pub struct AsWrittenCandidate {
     pub has_plan: bool,
 }
 
+/// Where one child of a Spec is, as one word the page can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChildStage {
+    /// A blocker has not landed or finished yet; `waits_for` names it.
+    Waiting,
+    /// Nothing holds it back; it starts when the Project's limit has room.
+    Ready,
+    Running,
+    NeedsYou,
+    Failed,
+    /// The founder paused it, or its whole Spec: no new work starts on it.
+    Paused,
+    /// Merged into the Spec's branch.
+    Landed,
+    /// Not built; `why` says why.
+    LeftOut,
+    /// Finished and delivered.
+    Done,
+}
+
+/// One child of a Spec, in the order they run, with where it is and what it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecChild {
+    pub id: CardId,
+    pub stage: ChildStage,
+    /// The blockers that still hold it back.
+    #[serde(default)]
+    pub waits_for: Vec<CardId>,
+    /// Why it is left out.
+    #[serde(default)]
+    pub why: Option<String>,
+    /// Every blocker it has, met or not.
+    #[serde(default)]
+    pub blockers: Vec<CardId>,
+}
+
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecProgress {
@@ -115,6 +167,23 @@ pub struct SpecProgress {
     /// The Spec's Tickets, in board order.
     #[serde(default)]
     pub children: Vec<Card>,
+    /// The parent's own card, which is checked and approved once every child has landed.
+    pub parent: Card,
+    /// It was started and has not been delivered.
+    #[serde(default)]
+    pub running: bool,
+    /// The children merged into the Spec's branch.
+    #[serde(default)]
+    pub landed: Vec<CardId>,
+    /// Why each child that is not moving is not.
+    #[serde(default)]
+    pub held: std::collections::BTreeMap<CardId, String>,
+    /// The children in the order they run: blockers first, the Source's order otherwise.
+    #[serde(default)]
+    pub order: Vec<SpecChild>,
+    /// The whole Spec is paused: no new work starts on any child.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +200,8 @@ pub struct Card {
     pub kind: CardKind,
     /// Unix seconds, from the injected clock.
     pub created_at: u64,
+    #[serde(default)]
+    pub origin: CardOrigin,
 }
 
 /// The whole board as the UI sees it. Serialisable so the shell can pass it through unchanged.
@@ -141,6 +212,9 @@ pub struct BoardState {
     #[serde(default)]
     pub version: u32,
     pub cards: Vec<Card>,
+    /// The Specs that were started, by the parent's id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub spec_runs: std::collections::BTreeMap<CardId, crate::SpecRun>,
     /// When each card entered its current phase and status, so waiting is not read as card age.
     /// Absent for a card unchanged since before this was kept.
     #[serde(default)]
@@ -243,6 +317,16 @@ pub struct BoardState {
     /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
     #[serde(default)]
     pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
+    /// What the last try of the Project found (Readiness). `None` until the first try.
+    #[serde(default)]
+    pub readiness: Option<crate::readiness::Readiness>,
+    /// Cards a person said to build although the Project is not ready, with the note they gave.
+    /// It lasts until that Card's build has started.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub start_anyway: std::collections::BTreeMap<CardId, String>,
+    /// Tickets made to repair an item of the Project (`Check build`): the item does not hold them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub repairs: std::collections::BTreeMap<CardId, String>,
     /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
     /// here, not in `workflow.toml`, so a file an agent can edit never picks where work goes.
     #[serde(default)]
@@ -837,6 +921,8 @@ pub enum TimelineKind {
     MergeRefused,
     /// The founder sent a pull request back with changes to make.
     ChangesRequested,
+    /// Merged into its Spec's branch.
+    Landed,
     /// The founder changed this card's cost or turn cap.
     CapsChanged,
     /// A worktree could not be torn down after a merge.
@@ -946,6 +1032,12 @@ pub struct CardPage {
     pub questions_earlier: Vec<crate::Question>,
     /// For a Review card, the Tickets it carries.
     pub carries: Vec<Card>,
+    /// Why this card is waiting for the person to say what happens to it.
+    #[serde(default)]
+    pub lapse: Option<crate::Lapse>,
+    /// What was, or is waiting to be, posted on the card's item.
+    #[serde(default)]
+    pub result: Option<crate::SentResult>,
     /// The blocked action waiting for the founder, when the card needs an approval.
     pub pending_approval: Option<PendingApproval>,
     /// The gate badge: changed files on gated paths. Empty means no badge.
@@ -1110,6 +1202,9 @@ pub struct IssueMirror {
     #[serde(default)]
     pub blocked_by: Vec<CardId>,
     pub state: IssueState,
+    /// It was closed without being done.
+    #[serde(default)]
+    pub not_planned: bool,
     /// Labels on the issue, never including the `inbox` transport label.
     pub labels: Vec<String>,
     /// The body as the board shows it (may hold local edits not yet on GitHub).
@@ -1136,6 +1231,12 @@ pub enum Write {
     CloseIssue { issue: CardId },
     /// Reopen an issue (its card left Done on the board).
     ReopenIssue { issue: CardId },
+    /// The status of an item, kept if a person changed it from `expected`.
+    SetStatus { issue: CardId, status: crate::WorkStatus, expected: Option<crate::WorkStatus> },
+    /// A finished card's result.
+    PostResult { issue: CardId, text: String, link: Option<String> },
+    /// Make the item of a card captured while the Source could not be reached.
+    Create { issue: CardId, even_if_same_name: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1168,6 +1269,38 @@ pub struct GithubSync {
     /// space and can never equal an issue number.
     #[serde(default)]
     pub local_cards: Vec<CardId>,
+    /// Where the Project's work comes from. `etag`, `issues` and `outbox` above are that
+    /// Source's, whichever it is; `repo` is the code host.
+    #[serde(default)]
+    pub source: crate::SourceChoice,
+    /// The board id given to each key of a Source whose keys are not numbers.
+    #[serde(default)]
+    pub keys: std::collections::BTreeMap<String, CardId>,
+    /// ETag of the code host's pull request list, when it is not also the Source.
+    #[serde(default)]
+    pub pulls_etag: Option<String>,
+    /// What the last pull said about every item, by board id.
+    #[serde(default)]
+    pub items: std::collections::BTreeMap<CardId, crate::ItemMeta>,
+    /// Cards whose item changed under them, waiting for the person to say what happens.
+    #[serde(default)]
+    pub lapsed: std::collections::BTreeMap<CardId, crate::Lapse>,
+    /// Cards whose item was made from the board: taken whatever the filter says.
+    #[serde(default)]
+    pub made_here: std::collections::BTreeSet<CardId>,
+    /// The status the board last decided for each card: a new one is written when it changes, so
+    /// a person's own change stands until the card moves.
+    #[serde(default)]
+    pub told: std::collections::BTreeMap<CardId, crate::WorkStatus>,
+    /// The person turned status writing off.
+    #[serde(default)]
+    pub status_writes_off: bool,
+    /// The person turned result posting off: results stay on the card.
+    #[serde(default)]
+    pub results_off: bool,
+    /// The result of each finished card, written once.
+    #[serde(default)]
+    pub results: std::collections::BTreeMap<CardId, crate::SentResult>,
 }
 
 /// Which body wins when a body conflict is resolved.
@@ -1247,6 +1380,9 @@ pub struct PhaseSummary {
     /// The Project skills an agent phase gives its run.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// The connected tools an agent phase may use.
+    #[serde(default)]
+    pub tools: Vec<String>,
     /// The instructions an agent phase adds to the card's text.
     #[serde(default)]
     pub prompt: Option<String>,
@@ -1310,6 +1446,17 @@ pub struct FailRoute {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    /// Start a parent and its children as one piece of work (`repo` is the local checkout).
+    StartSpec { card: CardId, repo: String },
+    /// Do everything the running Specs can do now.
+    RunSpecs { repo: String },
+    /// Send a finished Spec back: the note is for these children, and only they run again.
+    SendSpecBack { card: CardId, children: Vec<CardId>, note: String },
+    /// Whether a child is built in its running Spec (`out`: it is not).
+    LeaveOut { card: CardId, out: bool },
+    /// Pause or resume a running Spec, or one of its children (`card` is either). Work already
+    /// running carries on; nothing new starts on what is paused.
+    PauseSpec { card: CardId, paused: bool },
     /// Turn the Orchestrator on or off for the project (`repo` is the local checkout).
     SetOrchestrator { repo: String, enabled: bool },
     /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
@@ -1340,6 +1487,31 @@ pub enum Command {
     ConnectRepo { repo: String },
     /// Connect a folder on this computer as the Project, Git repository or not. Cards of a folder
     /// that is not a Git repository run in a folder of their own, with no GitHub, branch or pull request.
+    /// Choose where the Project's work comes from. Cards already on the board stay.
+    SetSource {
+        source: crate::SourceChoice,
+    },
+    /// Make one dpaperwork Project the Source. The token goes to the keychain.
+    ConnectTasks {
+        address: String,
+        token: crate::Secret,
+        project_id: String,
+        project_name: String,
+    },
+    /// Turn writing statuses and posting results back to the Source on or off.
+    SetSourceWrites {
+        status: bool,
+        results: bool,
+    },
+    /// Say what happens to a card whose item changed under it.
+    AnswerLapse {
+        card: CardId,
+        choice: crate::LapseChoice,
+    },
+    /// Capture a thought although an open item of its name exists at the Source.
+    CaptureAsNew {
+        title: String,
+    },
     ConnectFolder { folder: String },
     /// One pull: send pending writes, fetch issues if changed, import `inbox` issues, merge.
     Sync,
@@ -1369,6 +1541,9 @@ pub enum Command {
     /// Run a card's agent in its own worktree. `repo` is the local checkout. Blocks until the
     /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
     StartRun { card: CardId, repo: String, prompt: Option<String> },
+    /// [`Command::StartRun`] (or [`Command::ResumeRun`] with `resume`), and then everything the board does after a build, as the app does:
+    /// the done check, proving, and back to the agent while either sends it back.
+    RunChain { card: CardId, repo: String, prompt: Option<String>, resume: bool },
     /// Continue a stopped run from its stored session, in the same worktree.
     ResumeRun { card: CardId, repo: String },
     /// Remove the card's worktree and its private database.
@@ -1427,6 +1602,19 @@ pub enum Command {
     /// three-step form. A failure sends the card back to Building up to `[limits] retries`,
     /// then stops it as Needs you.
     RunProving { card: CardId, repo: String },
+    /// Try the Project on its base branch, with no Card and no agent: the project file, agent,
+    /// sandbox, services, setup, every Check and the proof recipes. The result is kept with the
+    /// board's state; read it with `Engine::readiness`.
+    TryProject { repo: String },
+    /// A person starts a Card the Project is not ready for. The note says why and stays on the
+    /// card's timeline. No agent and no Orchestrator tool can do this.
+    StartAnyway { card: CardId, note: String },
+    /// Ask for a fix to items that are not ready: a Setup draft is made from what they printed,
+    /// as information. Nothing is written before it is accepted.
+    AskForFix { repo: String, items: Vec<String> },
+    /// Make a Ticket whose criterion is that a Check passes on the base branch. A person's, since
+    /// in a Project connected to GitHub it makes an issue.
+    MakeRepairTicket { repo: String, item: String },
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
@@ -1557,6 +1745,10 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    SpecStarted { spec: CardId, children: Vec<CardId> },
+    /// The Project was tried. `not_ready` names the items that failed.
+    ProjectTried { repo: String, ready: bool, not_ready: Vec<String> },
+    SpecSentBack { spec: CardId, children: Vec<CardId> },
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
     QuestionAnswered { card: CardId, question: u64 },
@@ -1571,6 +1763,12 @@ pub enum Event {
     /// false when Claude did not say when it resets and the board only tries again then.
     UsagePaused { until: u64, exact: bool },
     UsageResumed,
+    /// Nothing was captured: the Source has an open item of this name. Take it, or capture anew.
+    SameNameFound {
+        title: String,
+        key: String,
+        label: String,
+    },
     CardCaptured { card: Card },
     RepoConnected { repo: String },
     FolderConnected { folder: String, git: bool },
@@ -1674,6 +1872,9 @@ pub enum EngineError {
     Invalid(String),
     #[error("github: {0}")]
     GitHub(String),
+    /// The Source refused or could not be reached; the text says why and what to do.
+    #[error("{0}")]
+    Source(String),
     #[error("store: {0}")]
     Store(String),
     #[error("agent: {0}")]
@@ -1690,10 +1891,14 @@ impl Command {
     pub(crate) fn project_folder(&self) -> Option<&str> {
         match self {
             Command::ConnectFolder { folder: repo }
+            | Command::StartSpec { repo, .. }
+            | Command::RunSpecs { repo }
             | Command::SaveConfig { repo, .. }
             | Command::SaveWorkflow { repo, .. }
             | Command::ApproveCommands { repo, .. }
             | Command::DraftSetup { repo, .. }
+            | Command::AskForFix { repo, .. }
+            | Command::MakeRepairTicket { repo, .. }
             | Command::StandardSetup { repo, .. }
             | Command::AcceptSetup { repo, .. }
             | Command::SetSecret { repo, .. }
@@ -1704,12 +1909,14 @@ impl Command {
             | Command::DeleteSkill { repo, .. }
             | Command::CopySkill { repo, .. }
             | Command::StartRun { repo, .. }
+            | Command::RunChain { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }
             | Command::RestoreVersion { repo, .. }
             | Command::PlanCard { repo, .. }
             | Command::RunBuilder { repo }
             | Command::RunProving { repo, .. }
+            | Command::TryProject { repo }
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }

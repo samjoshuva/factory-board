@@ -1,0 +1,33 @@
+---
+title: Approve a plan
+description: Read a short plan before any work starts, then approve it or send it back.
+group: Daily work
+nav: Plan
+---
+A plan is a short list of steps and how each result will be proved. The planning agent can read your project but cannot change it.
+
+## Get a plan
+
+Open a card in Planning and press **Draft a plan**. The [Orchestrator](/docs/orchestrator) can do this for you.
+
+## Decide
+
+| Press | What happens |
+| --- | --- |
+| **Approve plan** | The card is ready to build |
+| **Deny with a note** | The agent plans again, and reads your note |
+
+If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.
+
+## When the work is too big
+
+The plan may suggest splitting the card into smaller tickets. Press **Create these tickets** to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.
+
+## Skip the plan
+
+If a ticket already says exactly what to do, press **Build as written**. You choose how it will be proved:
+
+- **UI.** Screenshots from before and after.
+- **Performance.** The same measurement before and after.
+- **Behaviour or data.** A test that fails without the change and passes with it.
+- **None.** Only your tests run.

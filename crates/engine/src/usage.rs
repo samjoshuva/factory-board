@@ -59,6 +59,10 @@ pub struct HeldWork {
     /// Where the card was. Moving it is a person's decision, and drops the held work.
     pub phase: Phase,
     pub kind: HeldKind,
+    /// The Project's items this Card waits for, when the wait is for the Project and not for the
+    /// usage limit. It goes on once they are ready.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -154,7 +158,7 @@ impl Engine {
     pub(crate) fn hold_work(&self, next: &mut BoardState, card: CardId, repo: &str, kind: HeldKind) {
         let Some(c) = next.cards.iter_mut().find(|c| c.id == card) else { return };
         c.status = Status::Idle;
-        let held = HeldWork { at: self.ports.clock.now_unix(), repo: repo.to_string(), phase: c.phase.clone(), kind };
+        let held = HeldWork { at: self.ports.clock.now_unix(), repo: repo.to_string(), phase: c.phase.clone(), kind, waits: vec![] };
         next.usage.held.insert(card, held);
     }
 
@@ -199,7 +203,7 @@ impl Engine {
 
     /// Prepare the work the limit stopped, oldest first, as far as the project's concurrency limit
     /// allows; the rest follows on later calls. Nothing during the pause. Run on the shell's clock.
-    pub fn resume_held_work(&mut self) -> (Vec<ResumedWork>, Vec<Event>) {
+    pub(crate) fn resume_held_work(&mut self) -> (Vec<ResumedWork>, Vec<Event>) {
         let (mut resumed, mut events) = (vec![], vec![]);
         if self.usage_paused() {
             return (resumed, events);
@@ -219,6 +223,10 @@ impl Engine {
             let running = self.state.cards.iter().filter(|c| c.status == Status::Running).count();
             if running >= config.limits.concurrency as usize {
                 break;
+            }
+            // A Card that waits for the Project goes on only once the Project is ready.
+            if self.still_waits_for_project(card, &work) {
+                continue;
             }
             let repo = work.repo.clone();
             let job = match work.kind {

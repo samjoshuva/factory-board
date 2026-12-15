@@ -37,7 +37,7 @@ fn proving_card(fakes: &Fakes, toml: &str) -> Engine {
             phase: Phase::new("Building"), waiting: true,
             status: Status::Idle,
             kind: Default::default(),
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.github.issues.entry(7).or_default().body = BODY.into();
         state.plans.insert(

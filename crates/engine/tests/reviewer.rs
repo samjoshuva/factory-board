@@ -66,7 +66,7 @@ fn put_card(fakes: &Fakes) {
         waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     state.github.issues.entry(7).or_default().body = BODY.into();
     state.plans.insert(7, plan());
@@ -504,7 +504,7 @@ fn a_review_cut_off_by_a_restart_leaves_the_card_unchecked() {
     nothing_found(&fakes);
     prove(&mut engine);
     // The app closes in the middle of the next run: nothing of it is recorded.
-    let _lost = engine.prepare_proving(7, "/repo").unwrap();
+    let _lost = engine.start_proving(7, "/repo").unwrap();
     drop(engine);
 
     let mut engine = Engine::new(fakes.ports(200)).unwrap();
@@ -530,11 +530,11 @@ fn work_that_changes_during_the_review_does_not_count() {
     // so the Project is a Git one when the run is prepared.
     fakes.folders.set_folder("/notes", true);
     fakes.repo.put("factory.toml", TOML);
-    let prepared = engine.prepare_proving(7, "/notes").unwrap();
-    let report = prepared.execute(&mut |_| {});
+    let prepared = engine.start_proving(7, "/notes").unwrap();
+    let report = prepared.execute(&mut |_| {}, &mut |_| vec![]);
     fakes.folders.set_folder("/notes", false);
     engine.dispatch(Command::RestoreVersion { card: 7, repo: "/notes".into(), version: first }).unwrap();
-    engine.finish_proving(&prepared, report).unwrap();
+    engine.finish_job_alone(&prepared, report).unwrap();
 
     let run = last_run(&engine);
     assert_eq!(run.review.unwrap().status, ReviewStatus::Passed, "the reviewer saw the old work");
@@ -667,7 +667,7 @@ fn after_a_review_is_cut_off_the_orchestrator_proves_again_and_cannot_send_the_o
     shows(&fakes);
     nothing_found(&fakes);
     prove(&mut engine);
-    let _lost = engine.prepare_proving(7, "/repo").unwrap();
+    let _lost = engine.start_proving(7, "/repo").unwrap();
     drop(engine);
     let mut engine = Engine::new(fakes.ports(200)).unwrap();
     engine.register_proof_runner(Arc::new(Shots));
@@ -926,7 +926,7 @@ fn a_review_with_no_verdict_cannot_be_overridden_even_when_the_suite_also_failed
 fn a_review_is_not_overridden_while_the_card_is_running() {
     let fakes = Fakes::new();
     let mut engine = review_failed(&fakes);
-    let _going = engine.prepare_proving(7, "/repo").unwrap();
+    let _going = engine.start_proving(7, "/repo").unwrap();
 
     assert!(refusal(&mut engine, 1).contains("running"));
 }

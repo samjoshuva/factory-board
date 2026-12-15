@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { BuildAsWritten } from "@/components/BuildAsWritten";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Hammer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
@@ -9,10 +9,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Activity } from "lucide-react";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { QuestionsBand } from "@/components/QuestionsPanel";
-import { CaptureBox } from "@/components/CaptureBox";
 import { ErrorState, RunningDot } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
 import { ImportHint } from "@/components/SyncRow";
+import { ProjectNotReadyRow } from "@/components/ReadinessPanel";
+import { navigate } from "@/lib/route";
+import { useReadiness } from "@/lib/useReadiness";
+import { GettingStarted, useGettingStarted } from "@/components/GettingStarted";
 import { useActions } from "@/lib/actions";
 import { ageOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
@@ -77,6 +80,14 @@ export function MorningReview() {
   useRepoFolder();
   const folder = repoForRun();
   const setup = useSetup(folder);
+  const readiness = useReadiness(folder);
+  const held = readiness.data?.waiting;
+  // The board moved (a Card started, a try ended): who waits may have changed.
+  const reloadReadiness = readiness.reload;
+  const waiting = useMemo(() => new Map((held ?? []).map((w) => [w.card, w.waits])), [held]);
+  useEffect(() => {
+    void reloadReadiness();
+  }, [review, reloadReadiness]);
   const [dragId, setDragId] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
 
@@ -85,6 +96,8 @@ export function MorningReview() {
 
   const total = kanban?.columns.reduce((n, c) => n + c.cards.length, 0) ?? null;
   const firstVisit = review !== null && total === 0;
+  const settingUp = firstVisit && needsSetup(folder, setup);
+  const starting = useGettingStarted(firstVisit) && !settingUp && !!folder && review !== null;
   const counts = review ? BANDS.map((b) => ({ band: b, n: review[b.key].length })).filter((x) => x.n > 0) : [];
 
   const jump = (band: Band) => {
@@ -96,12 +109,12 @@ export function MorningReview() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-6">
-        <h1 className="text-xl font-semibold">Morning review</h1>
+        <h1 className="text-xl font-semibold">{settingUp ? "Set up" : "Morning review"}</h1>
         <div aria-live="polite" className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
           {review === null ? (
             error ? "The board did not load." : <Skeleton className="h-4 w-48 max-w-full" />
           ) : counts.length === 0 ? (
-            firstVisit ? (needsSetup(folder, setup) ? "Set up how you work to start." : "The board is empty.") : (review.questions ?? []).length > 0 ? "A question is waiting for you." : "All clear. Nothing needs you."
+            firstVisit ? (settingUp ? "Three steps. Nothing is written until the last one." : "The board is empty.") : (review.questions ?? []).length > 0 ? "A question is waiting for you." : "All clear. Nothing needs you."
           ) : (
             counts.map(({ band, n }, i) => (
               <Fragment key={band.key}>
@@ -120,13 +133,17 @@ export function MorningReview() {
             ))
           )}
         </div>
-        <CaptureBox className="w-full sm:w-96" />
-        <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
-          <Activity />
-        </IconButton>
+        {/* Before the project works there is nowhere for work to go. */}
+        {!settingUp && (
+          <>
+            <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
+              <Activity />
+            </IconButton>
+          </>
+        )}
       </header>
 
-      {firstVisit && needsSetup(folder, setup) ? (
+      {settingUp ? (
         <SetupSteps folder={folder} setup={setup} />
       ) : (
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
@@ -139,14 +156,23 @@ export function MorningReview() {
             <span className="sr-only">Loading the board. It appears in a moment.</span>
           </div>
         ) : firstVisit ? (
-          <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-20 text-center">
-            <p className="text-base font-medium">Nothing on the board yet. Start with one idea.</p>
-            <ImportHint />
-            <Button onClick={focusCapture}>Add your first piece of work</Button>
-          </div>
+          starting ? (
+            <div className="mx-auto flex max-w-3xl flex-col gap-4">
+              <GettingStarted folder={folder} hasWork={false} />
+              <ImportHint />
+            </div>
+          ) : (
+            <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-20 text-center">
+              <p className="text-base font-medium">Nothing on the board yet. Start with one idea.</p>
+              <ImportHint />
+              <Button onClick={focusCapture}>Add your first piece of work</Button>
+            </div>
+          )
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
+            {starting && <GettingStarted folder={folder} hasWork />}
             <OrchestratorPanel />
+            <ProjectNotReadyRow onOpen={() => navigate("workflows")} />
             <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card ${cardRef(id)}`} />
             {BANDS.map((band) => {
               const cards = review[band.key];
@@ -182,6 +208,7 @@ export function MorningReview() {
                           card={c}
                           since={review.since[c.id]}
                           band={band.key}
+                          waits={waiting.get(c.id)}
                           ready={
                             isReady
                               ? {

@@ -285,7 +285,7 @@ export function Kanban() {
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
           <div className="flex flex-col gap-1">
             <h2 className="font-medium">No cards yet</h2>
-            <p className="max-w-[45ch] text-sm text-muted-foreground">Say what needs doing and press Enter. Work starts, and it comes back to you to check.</p>
+            <p className="max-w-[45ch] text-sm text-muted-foreground">Press c, say what needs doing and press Enter. Work starts, and it comes back to you to check.</p>
           </div>
           <Button onClick={focusCapture}>Add work</Button>
           <ImportHint />

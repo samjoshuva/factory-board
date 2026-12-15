@@ -88,10 +88,10 @@ fn a_change_during_a_turn_applies_from_the_next_wake() {
     let mut engine = ready(&fakes);
     pick(&mut engine, "claude", "opus");
 
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     pick(&mut engine, "claude", "sonnet");
     let report = turn.execute(&mut |_| {}, &mut |_| vec![]);
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
     wake(&mut engine);
 
     assert_eq!(models_run(&fakes), ["opus", "sonnet"].map(|m| Some(m.to_string())));
@@ -223,10 +223,10 @@ fn status_is_working_during_a_turn() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
 
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     assert_eq!(engine.orchestrator_status().state, Status::Working);
     let report = turn.execute(&mut |_| {}, &mut |_| vec![]);
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
     assert_ne!(engine.orchestrator_status().state, Status::Working);
 }
 

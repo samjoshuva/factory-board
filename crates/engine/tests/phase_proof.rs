@@ -41,7 +41,7 @@ fn at_the_approval() -> (Fakes, Engine) {
         waiting: true,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Wrote"], 0.1, 1));
     let mut engine = Engine::new(fakes.ports(1)).unwrap();

@@ -47,6 +47,14 @@ pub struct WorkflowFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workflow {
+    /// The status a Source's item is given while its card is here (`backlog`, `todo`,
+    /// `in_progress`, `review`, `done`), or `off` to write none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
+    /// A Spec under this Workflow has each child reviewed and delivered on its own, not one
+    /// review for the whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review_children: bool,
     #[serde(default)]
     pub agent: WorkflowAgent,
     /// A card carrying one of these labels takes this workflow.
@@ -78,6 +86,7 @@ pub struct Workflow {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseOverride {
+    pub task_status: Option<String>,
     pub step: Option<StepType>,
     /// Gone; see [`WorkflowPhase::skill`].
     #[serde(default, skip_serializing)]
@@ -151,6 +160,9 @@ impl PhaseOverride {
         if self.question.is_some() {
             phase.question = self.question.clone();
         }
+        if self.task_status.is_some() {
+            phase.task_status = self.task_status.clone();
+        }
     }
 }
 
@@ -186,6 +198,7 @@ impl WorkflowPhase {
         check("approved", self.approved != base.approved);
         check("changes", self.changes != base.changes);
         check("question", self.question != base.question);
+        check("task_status", self.task_status != base.task_status);
         out
     }
 }
@@ -218,6 +231,10 @@ pub enum StepType {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowPhase {
+    /// The status a Source's item is given while its card is here (`backlog`, `todo`,
+    /// `in_progress`, `review`, `done`), or `off` to write none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
     pub name: String,
     pub step: StepType,
     /// Gone: one line naming a skill installed on the machine. `skills` names the Project's own.
@@ -503,6 +520,15 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
             }
         }
         path_problems(name, workflow, &mut out);
+        let phases = workflow.phases.iter().map(|p| (format!(", phase \"{}\"", p.name), &p.task_status));
+        for (at, status) in std::iter::once((String::new(), &workflow.task_status)).chain(phases) {
+            if let Some(status) = status {
+                if status != "off" && crate::source::WorkStatus::parse(status).is_none() {
+                    let known = crate::source::WorkStatus::ALL.map(|s| s.key()).join(", ");
+                    out.push(format!("workflow \"{name}\"{at}: task_status \"{status}\" is not a status. Fix: use one of {known}, or off."));
+                }
+            }
+        }
     }
     out
 }

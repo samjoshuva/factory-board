@@ -7,7 +7,8 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Age, CardNumber, ErrorState, StatusDot } from "@/components/card-bits";
 import { phaseLabel, useBoard } from "@/lib/board";
-import { navigate, openCard } from "@/lib/route";
+import { SpecPage } from "@/components/SpecPage";
+import { navigate, openCard, openSpec, useRoute } from "@/lib/route";
 import type { SpecProgress } from "@/lib/engine";
 
 function SpecRow({ spec }: { spec: SpecProgress }) {
@@ -20,8 +21,8 @@ function SpecRow({ spec }: { spec: SpecProgress }) {
         <IconButton dense label={open ? "Collapse" : "Expand"} accessibleName={`${open ? "Collapse" : "Expand"} ${spec.title}`} aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown /> : <ChevronRight />}
         </IconButton>
-        <CardNumber id={spec.id} className="w-9" />
-        <Button variant="ghost" onClick={() => openCard(spec.id)} className="h-auto min-h-6 min-w-0 flex-1 basis-48 justify-start p-0 text-left text-sm font-medium hover:bg-transparent hover:underline">
+        <CardNumber id={spec.id} className="min-w-9" />
+        <Button variant="ghost" onClick={() => openSpec(spec.id)} className="h-auto min-h-6 min-w-0 flex-1 basis-48 justify-start p-0 text-left text-sm font-medium hover:bg-transparent hover:underline">
           <span className="truncate">{spec.title}</span>
         </Button>
         <div className="flex w-full items-center gap-3 sm:w-72">
@@ -36,7 +37,7 @@ function SpecRow({ spec }: { spec: SpecProgress }) {
         <ul className="divide-y border-t bg-muted/50">
           {spec.children.map((c) => (
             <li key={c.id} className="flex items-center gap-3 py-2 pl-14 pr-3">
-              <CardNumber id={c.id} className="w-9" />
+              <CardNumber id={c.id} className="min-w-9" />
               <Button variant="ghost" onClick={() => openCard(c.id)} className="h-auto min-h-6 min-w-0 flex-1 justify-start p-0 text-left text-sm font-normal hover:bg-transparent hover:underline">
                 <span className="truncate">{c.title}</span>
               </Button>
@@ -53,6 +54,11 @@ function SpecRow({ spec }: { spec: SpecProgress }) {
 
 /** Specs: each with shipped of total, expandable into its tickets. */
 export function SpecsView() {
+  const { spec } = useRoute();
+  return spec ? <SpecPage id={spec} /> : <SpecList />;
+}
+
+function SpecList() {
   const { specs, error, refresh } = useBoard();
   return (
     <div className="flex min-h-0 flex-1 flex-col">

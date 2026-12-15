@@ -52,7 +52,7 @@ fn proving_card_with(fakes: &Fakes, kinds: &[ProofKind], toml: &str) -> Engine {
             phase: Phase::new("Building"), waiting: true,
             status: Status::Idle,
             kind: Default::default(),
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.github.issues.entry(7).or_default().body = BODY.into();
         state.plans.insert(
@@ -96,10 +96,10 @@ fn a_clean_build_moves_to_proving_and_is_ready_to_check() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[]);
     // Not in Building any more: there is nothing to follow up.
-    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+    assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
 
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Building"), by: Mover::Founder }).unwrap();
-    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_some());
+    assert!(engine.start_follow_up(7, "/repo").unwrap().is_some());
     assert_eq!(phase(&engine), (Phase::new("Proving"), Status::Running));
 }
 
@@ -510,12 +510,12 @@ fn a_check_that_passes_on_the_base_branch_is_retried() {
 fn a_failed_proving_can_resume_the_build_with_the_failure_text() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[]);
-    assert!(engine.prepare_rebuild(7, "/repo").unwrap().is_none());
+    assert!(engine.start_rebuild(7, "/repo").unwrap().is_none());
     // Fails in the worktree, passes on a clean base checkout: the card's own fault.
     fakes.worktrees.script_check("cargo build", false, "boom");
     prove(&mut engine);
     assert_eq!(phase(&engine), (Phase::new("Building"), Status::Idle));
-    assert!(engine.prepare_rebuild(7, "/repo").unwrap().is_some());
+    assert!(engine.start_rebuild(7, "/repo").unwrap().is_some());
     assert_eq!(phase(&engine), (Phase::new("Building"), Status::Running));
 }
 

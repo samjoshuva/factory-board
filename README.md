@@ -2,6 +2,8 @@
 
 A local-first board that gets work done the way you do it. You say how you work, Claude Code does the work, and you are asked only where you said you want to be. It handles software (planned, built in isolated git worktrees, proven with before/after screenshots or metrics, opened as a pull request) and work that has nothing to do with code, in any folder. A retro loop feeds lessons back into the rules.
 
+Factory is in beta, for Macs with Apple silicon. [Download it](https://factory.dpaperwork.in/#download), or read [the docs](https://factory.dpaperwork.in/docs).
+
 ## Start
 
 1. **Say where the work is.** A folder on this computer, with or without Git, or a GitHub repo. GitHub is optional.
@@ -30,8 +32,8 @@ Choosing a GitHub repo first signs the board in to GitHub with OAuth, using the 
 5. Give the Client ID to the board in one of three ways (first match wins; an empty value counts as not set):
    - the environment variable `FACTORY_BOARD_GITHUB_CLIENT_ID`;
    - a `.env` file at the repo root: copy `.env.example` to `.env` and fill in the value. `pnpm tauri dev` reads it (a real environment variable wins over `.env`). `.env` is git-ignored, never commit it;
-   - paste it into the connect dialog, which saves it as an app setting (the Client ID is not a secret).
-6. Restart `pnpm tauri dev` if you set it in the environment or `.env`, open **Connect a project**, press **Choose a repo** and **Sign in with GitHub**, press **Open GitHub**, type the code, and approve. The dialog says `Signed in as @you via OAuth`.
+   - paste it into Settings, under Project and GitHub, which saves it as an app setting (the Client ID is not a secret).
+6. Restart `pnpm tauri dev` if you set it in the environment or `.env`, open **Settings**, then **Project and GitHub**, press **Choose a repo** and **Sign in with GitHub**, press **Open GitHub**, type the code, and approve. The page says `Signed in as @you via OAuth`.
 
 ### What the token can do, and where it lives
 
@@ -43,7 +45,7 @@ Choosing a GitHub repo first signs the board in to GitHub with OAuth, using the 
 
 ### Sign out and revoke
 
-- **Sign out** in the connect dialog deletes the token from the Keychain. Your `gh` login is untouched and becomes the fallback.
+- **Sign out** in Settings, under Project and GitHub, deletes the token from the Keychain. Your `gh` login is untouched and becomes the fallback.
 - To revoke it on GitHub as well, open https://github.com/settings/applications, find your OAuth App, and press **Revoke**.
 
 ## Which GitHub issues become cards
@@ -90,3 +92,7 @@ start = "docker start app-postgres || docker run -d --name app-postgres -e POSTG
 ```
 
 What a project's commands may reach is set in `[sandbox]` in its `factory.toml`; see `crates/engine/README.md`.
+
+## Licence
+
+[Apache License 2.0](LICENSE).

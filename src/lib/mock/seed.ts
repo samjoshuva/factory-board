@@ -42,6 +42,8 @@ export interface Rec {
   versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
+  /** The Tickets this one waits for. */
+  blockedBy?: number[];
   /** The issue's text, for the demo. */
   body?: string;
   /** The card's agent run, for the demo's resume and restart. */
@@ -70,6 +72,7 @@ export function seedBoard(now: number): Seed {
     status,
     kind,
     created_at: createdAt,
+    origin: issueOrigin(id),
   });
   const entry = (at: number, kind: TimelineKind, text: string, delivered = true): TimelineEntry => ({
     at,
@@ -155,6 +158,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(6, "ticket", "ready", "idle", "Persist onboarding progress between launches", ago(3, 4)), {
       parent: 3,
+      blockedBy: [5],
       criteria: [crit(1, "Closing the app mid-flow and reopening resumes at the same step"), crit(2, "Finishing the flow clears the saved step")],
       plan: {
         summary: "Store the current step in local storage behind a guarded read. Clear it on the last step.",
@@ -196,6 +200,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(7, "ticket", "building", "running", "Skip-for-now handling in the onboarding steps", ago(2, 5)), {
       parent: 3,
+      blockedBy: [4],
       criteria: [crit(1, "Skipping step 2 never blocks step 3"), crit(2, "A skipped step shows as Skipped on the summary")],
       plan: {
         summary: "Add Skip to steps 2 and 3 and show skipped steps on the summary.",
@@ -489,6 +494,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(13, "ticket", "review", "idle", "Empty-state copy for the Specs page", ago(2, 8)), {
       parent: 3,
+      blockedBy: [4],
       proving: {
         runs: [
           {
@@ -566,6 +572,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(17, "ticket", "building", "failed", "Update the proof folder path after the rename", ago(6, 1)), {
       parent: 19,
+      blockedBy: [8],
       run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found.", brief: null },
       criteria: [crit(1, "Proof is written under proof/<card>/run-<n>/")],
       plan: {
@@ -747,6 +754,11 @@ export function seedBoard(now: number): Seed {
 /** The demo's stand-in for when a card entered its status: its latest timeline entry. */
 export const sinceOf = (r: Rec) => r.timeline.reduce((at, e) => (e.kind.type === "comment" ? at : Math.max(at, e.at)), 0) || r.card.created_at;
 
+/** The demo's cards are issues of its made-up repo. */
+export function issueOrigin(id: number) {
+  return { source: "github", key: String(id), label: `#${id}`, url: `https://github.com/acme/factory-demo/issues/${id}` };
+}
+
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
@@ -754,7 +766,7 @@ export function pageOf(r: Rec): CardPage {
     // The demo board fills these in; it knows the phases.
     moves: [],
     body: r.body ?? "",
-    issue_url: r.card.id > 0 && r.card.kind !== "review" ? `https://github.com/acme/factory-demo/issues/${r.card.id}` : null,
+    issue_url: r.card.kind !== "review" ? r.card.origin.url : null,
     criteria: r.criteria,
     timeline: r.timeline,
     pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),

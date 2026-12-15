@@ -19,6 +19,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
         status: Status::Idle,
         kind: CardKind::Ticket,
         created_at: 0,
+        origin: Default::default(),
     });
     state.github.issues.entry(id).or_default().body = BODY.into();
     state.plans.insert(
@@ -153,5 +154,5 @@ fn a_founder_can_run_a_later_card_but_the_orchestrator_cannot_start_it() {
     turn(&fakes, &mut engine, vec![Attempt::board("start_worker", json!({"card": 1, "brief": "Go."}))]);
     assert!(fakes.agent.replies()[0].is_error);
 
-    assert!(engine.prepare_run(1, "/repo", None, false).is_ok());
+    assert!(engine.start_build(1, "/repo", None, false).is_ok());
 }

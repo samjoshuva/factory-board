@@ -36,7 +36,7 @@ fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine) {
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.github.issues.entry(7).or_default().body = BODY.into();
         state.plans.insert(
@@ -202,7 +202,7 @@ fn an_unanswered_question_keeps_the_card_where_proving_would_take_it() {
     let (text, is_error) = call(&fakes, &mut engine, "run_proving", json!({"card": 7}));
 
     assert!(is_error && text.contains("question"), "{text}");
-    assert!(engine.prepare_follow_up(7, "/repo").unwrap().is_none());
+    assert!(engine.start_follow_up(7, "/repo").unwrap().is_none());
     let moved = engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     assert!(matches!(moved[..], [Event::MoveRefused { .. }]), "{moved:?}");
     assert_eq!(phase(&engine), "Building");
