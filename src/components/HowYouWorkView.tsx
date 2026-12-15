@@ -11,6 +11,7 @@ import { StepForm } from "@/components/StepForm";
 import { StepReshape } from "@/components/StepReshape";
 import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { ImportWorkflowDialog, ShareWorkflowDialog } from "@/components/WorkflowShare";
+import { ReadinessPanel } from "@/components/ReadinessPanel";
 import { WorkflowText } from "@/components/WorkflowText";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
 import { useSetup } from "@/lib/useSetup";
@@ -91,6 +92,7 @@ export function HowYouWorkView() {
                   }}
                 />
               )}
+              {tab === "summary" && <ReadinessPanel />}
               {tab === "text" ? (
                 <WorkflowText folder={folder} onSaved={() => void setup.reload()} />
               ) : (

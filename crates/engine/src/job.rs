@@ -98,7 +98,7 @@ impl Job {
             Kind::Plan(p) => JobReport::Plan(p.execute(emit)),
             Kind::Retro(p) => JobReport::Retro(p.execute(emit)),
             Kind::Setup(p) => JobReport::Setup(p.execute(emit)),
-            Kind::Readiness(p) => JobReport::Readiness(p.execute(&std::sync::atomic::AtomicBool::new(false))),
+            Kind::Readiness(p) => JobReport::Readiness(p.execute(&p.stop)),
             Kind::Work(p) => JobReport::Work(p.execute(emit)),
             Kind::Turn(p) => JobReport::Turn(p.execute(emit, call)),
         }
@@ -392,8 +392,7 @@ impl Engine {
         }
         // Cards waiting for the Project to be tried: try it, with no engine held.
         if let Some(repo) = self.wants_a_try() {
-            self.readiness_running = true;
-            jobs.push(Job::new(self.prepare_readiness(&repo), &repo));
+            jobs.extend(self.start_try(&repo));
         }
         if let Some(repo) = self.state.project.as_ref().map(|p| p.folder.clone()).or_else(|| self.project_folder.clone()) {
             for work in self.prepare_spec_work(&repo) {

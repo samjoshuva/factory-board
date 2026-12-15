@@ -5,5 +5,6 @@ pub mod board;
 pub mod browser;
 pub mod github;
 pub mod project;
+pub mod readiness;
 pub mod runs;
 pub mod setup;

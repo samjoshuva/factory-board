@@ -1499,6 +1499,61 @@ export const browser = {
   install: (): Promise<BrowserInfo> => (mock ? mock.browser.install() : invoke<BrowserInfo>("install_browser")),
 };
 
+/** Whether one thing the Project needs works. */
+export type ReadyState = "ready" | "not_ready" | "not_set_up" | "not_tried";
+
+/** One thing the Project needs, tried or not, with what ran, what it printed and the fix. */
+export interface ReadinessItem {
+  name: string;
+  state: ReadyState;
+  ran: string | null;
+  output: string | null;
+  fix: string | null;
+  waits_for: string | null;
+  note: string | null;
+}
+
+/** The last try of the Project. `trusted` is false once the project file changed, or a day passed and the base branch moved. */
+export interface ReadinessView {
+  items: ReadinessItem[];
+  base_commit: string | null;
+  made_at: number;
+  ready: boolean;
+  trusted: boolean;
+}
+
+/** A try that is running: when it began, and the item it is at. */
+export interface TryingView {
+  started_at: number;
+  item: string | null;
+  item_since: number | null;
+}
+
+/** A Card held for the Project, and what it waits for. */
+export interface WaitingCard {
+  card: number;
+  waits: string[];
+}
+
+/** Everything the page and the board show about trying the Project. `now` is the board's clock in seconds. */
+export interface ProjectReadiness {
+  view: ReadinessView | null;
+  trying: TryingView | null;
+  waiting: WaitingCard[];
+  now: number;
+}
+
+/** Trying the Project: whether it can build and prove a Card today. */
+export const readiness = {
+  read: (repo: string): Promise<ProjectReadiness> => (mock ? mock.readiness.read(repo) : invoke<ProjectReadiness>("project_readiness", { repo })),
+  /** Start a try in the background. Does nothing while one runs. */
+  tryNow: (repo: string): Promise<void> => (mock ? mock.readiness.tryNow(repo) : invoke<void>("try_project", { repo })),
+  /** Stop after the item it is at. */
+  stop: (): Promise<boolean> => (mock ? mock.readiness.stop() : invoke<boolean>("stop_try")),
+  /** Start a held Card though the Project is not ready. A note is needed and stays on the timeline. */
+  startAnyway: (card: number, note: string): Promise<void> => (mock ? mock.readiness.startAnyway(card, note) : invoke<void>("start_anyway", { card, note })),
+};
+
 /** Subscribe to `browser-status` pushes (the download ended). Returns an unsubscribe. */
 export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   if (mock) return mock.browser.onStatus(cb);

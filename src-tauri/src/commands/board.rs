@@ -9,7 +9,15 @@ use crate::host::{notify, AppEngine};
 
 #[tauri::command(async)]
 pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> Result<Vec<Event>, String> {
+    // Accepting how you work or saving the project file changes what the Project needs: try it again.
+    let retry = match &command {
+        Command::SaveConfig { repo, .. } | Command::SaveWorkflow { repo, .. } | Command::AcceptSetup { repo, .. } => Some(repo.clone()),
+        _ => None,
+    };
     let events = engine.lock().dispatch(command).map_err(|e| e.to_string())?;
+    if let Some(job) = retry.and_then(|repo| engine.lock().start_try(&repo)) {
+        crate::jobs::spawn(app.clone(), job);
+    }
     // The UI gets the events as the return value; the notice is the shell's alone.
     for e in &events {
         notify(&app, e);

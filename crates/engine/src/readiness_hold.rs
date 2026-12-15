@@ -116,7 +116,7 @@ impl Engine {
 
     /// Whether any held Card waits on a try that has not been made, so a job should make one.
     pub(crate) fn wants_a_try(&self) -> Option<String> {
-        if self.readiness_running {
+        if self.readiness_running || self.readiness_stopped {
             return None;
         }
         let work = self.state.usage.held.values().find(|h| h.waits.iter().any(|w| w == NOT_TRIED_YET))?;
@@ -169,4 +169,45 @@ pub(crate) fn proof_the_project_gives(config: &crate::config::ProjectConfig) -> 
         }
     }
     (gives, lacks)
+}
+
+/// A Card that waits for the Project, and what for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WaitingCard {
+    pub card: CardId,
+    pub waits: Vec<String>,
+}
+
+/// Everything the "How you work" page and the board show about Readiness, in one read.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectReadiness {
+    /// The last result, or `None` before the first try.
+    pub view: Option<crate::ReadinessView>,
+    /// The try that is running now.
+    pub trying: Option<crate::TryingView>,
+    /// Cards held for the Project, oldest first.
+    pub waiting: Vec<WaitingCard>,
+    /// Seconds now, from the board's clock, so a page can say how long ago.
+    pub now: u64,
+}
+
+impl Engine {
+    /// The Project's Readiness for the page and the board.
+    pub fn project_readiness(&self, repo: &str) -> ProjectReadiness {
+        let mut waiting: Vec<(u64, WaitingCard)> = self
+            .state
+            .usage
+            .held
+            .iter()
+            .filter(|(_, h)| h.repo == repo && !h.waits.is_empty())
+            .filter_map(|(card, h)| Some((h.at, WaitingCard { card: *card, waits: self.waiting_for_project(*card)? })))
+            .collect();
+        waiting.sort_by_key(|(at, w)| (*at, w.card));
+        ProjectReadiness {
+            view: self.readiness(repo),
+            trying: self.trying(),
+            waiting: waiting.into_iter().map(|(_, w)| w).collect(),
+            now: self.ports.clock.now_unix(),
+        }
+    }
 }
