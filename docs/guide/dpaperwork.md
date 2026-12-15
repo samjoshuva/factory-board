@@ -63,6 +63,17 @@ Each line should be something that can be checked. "The export has a row for eve
 
 A Task with neither arrives as an idea in the Inbox, and you can add the criteria in Factory.
 
+## Let Factory start it by itself
+
+A Task you take normally waits for you: you promote it and approve its plan. To skip both, give it a second label that says it is ready.
+
+1. Open [Project settings](/docs/project-settings#the-orchestrator) and turn on **Build ready issues as written**.
+2. Under **Ready label**, keep `ready-for-agent` or type your own, such as `go`.
+3. Turn the Orchestrator on.
+4. In dpaperwork, give a Task with acceptance criteria that label, as well as the one that brings it in.
+
+At the next sync the Orchestrator starts it as written, with no plan to approve. A Task with the label but no criteria is left for you.
+
 ## Bigger work
 
 Give a Task subtasks and it shows up in **Specs**. You only label the parent: its subtasks come with it. A subtask assigned to nobody or to you is built. One assigned to someone else is left to them.

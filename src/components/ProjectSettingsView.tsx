@@ -390,7 +390,8 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
       </Section>
 
       <Section {...section("autopilot", "How far the Orchestrator goes on its own in this project, when it is switched on. Merging always stays yours.")}>
-        <SwitchSetting id="autopilot.build_ready_issues" label="Build ready issues as written" help="An issue labelled ready-for-agent that has acceptance criteria is built without you promoting it or approving a plan." checked={v.autopilot.build_ready_issues} onChange={(on) => apply("autopilot", "build_ready_issues", on)} />
+        <SwitchSetting id="autopilot.build_ready_issues" label="Build ready issues as written" help="An issue or Task with the ready label and acceptance criteria is built without you promoting it or approving a plan." checked={v.autopilot.build_ready_issues} onChange={(on) => apply("autopilot", "build_ready_issues", on)} />
+        <TextSetting id="autopilot.ready_label" label="Ready label" help="The label that marks an issue or Task ready to build as written. Empty means ready-for-agent." value={v.autopilot.ready_label ?? ""} placeholder="ready-for-agent" onCommit={optional("autopilot", "ready_label")} />
         <SwitchSetting id="autopilot.open_pull_request" label="Open pull requests" help="When Proving passes, the Orchestrator may send the card to review and open a draft pull request." checked={v.autopilot.open_pull_request} onChange={(on) => apply("autopilot", "open_pull_request", on)} />
       </Section>
 

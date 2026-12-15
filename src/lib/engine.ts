@@ -395,7 +395,7 @@ export interface ConfigValues {
   gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
   limits: { concurrency: number; retries: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
   instructions: { files: string[] };
-  autopilot: { build_ready_issues: boolean; open_pull_request: boolean };
+  autopilot: { build_ready_issues: boolean; ready_label?: string | null; open_pull_request: boolean };
   review: { e2e: string | null };
 }
 export interface ConfigOutline {

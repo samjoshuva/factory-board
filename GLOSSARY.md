@@ -9,7 +9,7 @@ One piece of work on the board, from a Source or captured on the board. Where a 
 _Avoid_: Task, item
 
 **Idea**:
-A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue is labelled `ready-for-agent` and the project file allows that.
+A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue or Task carries the project's ready label (`ready-for-agent` unless changed) and the project file allows that.
 _Avoid_: Inbox item
 
 **Done check**:

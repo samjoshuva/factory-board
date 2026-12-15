@@ -66,7 +66,10 @@ pub(super) fn read(engine: &Engine, files: &dyn RepoFiles, repo: &str) -> WayOfW
 fn alone(c: &ProjectConfig) -> Vec<String> {
     let mut out = vec![];
     if c.autopilot.build_ready_issues {
-        out.push("Builds an issue labelled ready-for-agent that has acceptance criteria, with no plan for you to approve.".into());
+        out.push(format!(
+            "Builds an issue or Task labelled {} that has acceptance criteria, with no plan for you to approve.",
+            c.autopilot.ready_label()
+        ));
     }
     if c.autopilot.open_pull_request {
         out.push("Opens the draft pull request once the checks pass.".into());
