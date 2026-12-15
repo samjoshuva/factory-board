@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::ports::AgentRunner;
-use crate::{BoardState, Engine, EngineError, Event};
+use crate::{BoardState, Effort, Engine, EngineError, Event};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,13 +16,15 @@ pub struct OrchestratorSettings {
     pub agent: String,
     /// The model chosen for each agent. No entry: that agent's own default.
     pub models: BTreeMap<String, String>,
+    /// How hard it thinks. `None`: the agent's own default.
+    pub effort: Option<Effort>,
     /// What its own turns may cost in one day (UTC). `None`: no limit.
     pub daily_limit_usd: Option<f64>,
 }
 
 impl Default for OrchestratorSettings {
     fn default() -> Self {
-        Self { agent: "claude".into(), models: BTreeMap::new(), daily_limit_usd: None }
+        Self { agent: "claude".into(), models: BTreeMap::new(), effort: None, daily_limit_usd: None }
     }
 }
 
@@ -40,6 +42,8 @@ pub struct AgentChoice {
     pub name: String,
     /// Models the adapter suggests. Any other name may be typed.
     pub models: Vec<String>,
+    /// Effort levels it takes, lowest first. Empty: it has no such setting.
+    pub efforts: Vec<Effort>,
     pub installed: bool,
     pub signed_in: bool,
 }
@@ -52,7 +56,7 @@ pub fn agent_choices(runner: &dyn AgentRunner) -> Vec<AgentChoice> {
         .into_iter()
         .map(|a| {
             let status = runner.agent_status(&a.id);
-            AgentChoice { id: a.id, name: a.name, models: a.models, installed: status.installed, signed_in: status.signed_in }
+            AgentChoice { id: a.id, name: a.name, models: a.models, efforts: a.efforts, installed: status.installed, signed_in: status.signed_in }
         })
         .collect()
 }
@@ -80,6 +84,11 @@ impl Engine {
             return Err(EngineError::Invalid("the daily limit must be more than zero. Fix: type an amount in dollars, or clear it for no limit.".into()));
         }
         next.orchestrator.settings.daily_limit_usd = usd;
+        Ok(vec![Event::OrchestratorSettingsChanged])
+    }
+
+    pub(crate) fn set_orchestrator_effort(&mut self, next: &mut BoardState, effort: Option<Effort>) -> Result<Vec<Event>, EngineError> {
+        next.orchestrator.settings.effort = effort;
         Ok(vec![Event::OrchestratorSettingsChanged])
     }
 

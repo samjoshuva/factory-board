@@ -440,10 +440,12 @@ export interface ConfigCheck {
   name: string;
   command: string;
 }
+/** How hard an agent thinks. More costs more and takes longer. */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 /** factory.toml with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
 export interface ConfigValues {
   repo: { base_branch: string; merge_method: Record<string, MergeMethod> };
-  agent: { model: string | null; api_key_switch: boolean; allowed_env: string[] };
+  agent: { model: string | null; effort: Effort | null; api_key_switch: boolean; allowed_env: string[] };
   worktree: { setup: string[]; teardown: string[] };
   /** What the board starts before a build and before Proving when it is down. */
   services: { name: string; ready: string; start: string }[];
@@ -1242,6 +1244,8 @@ export interface OrchestratorSettings {
   agent: string;
   /** The model chosen for each agent by id. No entry: that agent's default. */
   models: Record<string, string>;
+  /** Null: the agent's own default. */
+  effort: Effort | null;
   /** What its own turns may cost per day (UTC), in dollars. Null: no limit. */
   daily_limit_usd: number | null;
 }
@@ -1252,6 +1256,8 @@ export interface AgentChoice {
   name: string;
   /** Models the adapter suggests. Any other name may be typed. */
   models: string[];
+  /** Effort levels it takes, lowest first. Empty: it has no such setting. */
+  efforts: Effort[];
   installed: boolean;
   signed_in: boolean;
 }
@@ -1323,6 +1329,12 @@ export const orchestrator = {
     if (mock) return mock.orchestrator.setLimit(usd);
     const cents = usd === null ? null : Math.round(usd * 100);
     await invoke("dispatch", { command: { type: "set_orchestrator_limit", cents } });
+    return invoke<OrchestratorState>("orchestrator_status");
+  },
+  /** Null means the agent's own default. */
+  setEffort: async (effort: Effort | null): Promise<OrchestratorState> => {
+    if (mock) return mock.orchestrator.setEffort(effort);
+    await invoke("dispatch", { command: { type: "set_orchestrator_effort", effort } });
     return invoke<OrchestratorState>("orchestrator_status");
   },
   /** An empty model means the agent's own default. */

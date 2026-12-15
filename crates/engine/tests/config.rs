@@ -1,7 +1,7 @@
 //! Project config and its first draft, through the engine interface with the fakes.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{Command, ConfigChange, ConfigValue, Engine};
+use factory_board_engine::{Command, ConfigChange, ConfigValue, Effort, Engine};
 
 const REPO: &str = "/work/app";
 
@@ -403,4 +403,23 @@ fn a_service_needs_its_three_parts_and_a_name_of_its_own() {
     assert_eq!((service.name.as_str(), service.ready_timeout_secs), ("pg", 120));
     assert!(load_err(&with(&format!("{one}{one}"))).contains("two services are named"));
     assert!(load_err(&with(&one.replace("docker start pg", ""))).contains("a `start` command"));
+}
+
+#[test]
+fn the_effort_is_one_of_the_levels_or_left_to_the_agent() {
+    let with = |effort: &str| VALID.replace("model = \"sonnet\"", &format!("model = \"sonnet\"\neffort = \"{effort}\""));
+    let load = |text: &str| engine_with(&[("factory.toml", text)]).1.project_config(REPO).unwrap().agent.effort;
+    assert_eq!(load(VALID), None);
+    assert_eq!(load(&with("xhigh")), Some(Effort::Xhigh));
+    let err = load_err(&with("huge"));
+    assert!(err.contains("line 10") && err.contains("huge") && err.contains("medium") && err.contains("Fix:"), "{err}");
+}
+
+#[test]
+fn the_form_writes_the_effort_and_takes_it_out_again() {
+    let (_f, engine) = engine_with(&[]);
+    let set = |text: &str, value| engine.edit_config_text(text, &ConfigChange { section: "agent".into(), key: "effort".into(), value }).unwrap();
+    let high = set(VALID, Some(ConfigValue::Text("high".into())));
+    assert!(high.contains("effort = \"high\""), "{high}");
+    assert_eq!(set(&high, None), VALID);
 }

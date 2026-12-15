@@ -1,4 +1,4 @@
-import type { AgentChoice, OrchestratorMessage, OrchestratorState, OrchestratorStatus } from "@/lib/engine";
+import type { AgentChoice, Effort, OrchestratorMessage, OrchestratorState, OrchestratorStatus } from "@/lib/engine";
 
 /**
  * The demo Orchestrator: a turn takes a moment, then records what it would do next on one card.
@@ -6,9 +6,9 @@ import type { AgentChoice, OrchestratorMessage, OrchestratorState, OrchestratorS
  */
 export function createOrchestrator(decide: () => void, stuck: () => string[], paused: () => boolean) {
   // What the demo's adapter reports; the real one asks each agent's command.
-  const choices: AgentChoice[] = [{ id: "claude", name: "Claude", models: ["opus", "sonnet", "haiku"], installed: true, signed_in: true }];
+  const choices: AgentChoice[] = [{ id: "claude", name: "Claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], installed: true, signed_in: true }];
   const state: Omit<OrchestratorState, "status"> = {
-    settings: { agent: "claude", models: {}, daily_limit_usd: null },
+    settings: { agent: "claude", models: {}, effort: null, daily_limit_usd: null },
     enabled: false,
     repo: null,
     working: false,
@@ -96,6 +96,10 @@ export function createOrchestrator(decide: () => void, stuck: () => string[], pa
     setLimit: async (usd: number | null) => {
       if (usd !== null && !(usd > 0)) throw new Error("The daily limit must be more than zero. Fix: type an amount in dollars, or clear it for no limit.");
       state.settings = { ...state.settings, daily_limit_usd: usd };
+      return copy();
+    },
+    setEffort: async (effort: Effort | null) => {
+      state.settings = { ...state.settings, effort };
       return copy();
     },
     setModel: async (agent: string, model: string) => {

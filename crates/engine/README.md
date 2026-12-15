@@ -1314,7 +1314,7 @@ even one left by a Workflow once called the same. Tests: `tests/workflow_share.r
 
 ## Orchestrator settings
 
-`OrchestratorState.settings` holds the Orchestrator's agent and a model per agent (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent` and `Command::SetOrchestratorModel`, which are not board tools, so no agent can change them. The Workers' model still comes from the project file. A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the UI holds no model list. A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.
+`OrchestratorState.settings` holds the Orchestrator's agent, a model per agent and an `effort` (no entry means the agent's default). It is app-level, kept with the board's state, and set only by `Command::SetOrchestratorAgent`, `SetOrchestratorModel` and `SetOrchestratorEffort`, which are not board tools, so no agent can change them. Every other run takes `model` and `effort` from `[agent]` in the project file (`effort` is `low`, `medium`, `high`, `xhigh` or `max`). A change applies from the next `prepare_turn`. `Engine::agent_choices` lists what the adapter offers (`AgentRunner::agents`, `agent_status`); the models and effort levels included, so the UI holds no list of either. A run that ends with `AgentMessage::ModelRejected` fails with an error naming the model and the setting.
 
 ## Orchestrator status and spending limit
 

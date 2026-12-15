@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { EffortPicker, ModelPicker } from "@/components/AgentPickers";
 import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
 import { openProjectFileAt } from "@/components/ProjectSettingsView";
 import { SettingsGroup, SettingsSection } from "@/components/settings/SettingsSection";
@@ -15,7 +16,7 @@ import { useOrchestrator } from "@/lib/orchestrator";
 
 export const agentState = (a: AgentChoice) => (!a.installed ? "Not installed" : !a.signed_in ? "Not signed in" : "Installed and signed in");
 
-/** The Orchestrator: whether it is on, which agent and model it runs on, what it may spend, and its instructions. Workers are not affected. */
+/** The Orchestrator: whether it is on, which agent, model and effort it runs on, what it may spend, and its instructions. Workers are not affected. */
 export function OrchestratorSettings() {
   const live = useOrchestrator();
   const [state, setState] = useState<OrchestratorState | null>(null);
@@ -73,7 +74,7 @@ export function OrchestratorSettings() {
   return (
     <SettingsSection
       title="Orchestrator"
-      intro="An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs Proving and sends failures back. It never approves, merges or completes your tasks. Each look is a paid model run. These settings apply to the Orchestrator only, from its next wake; Workers keep the agent and model in the project file."
+      intro="An agent that directs the board: it drafts plans, starts a Worker on each ready card, runs Proving and sends failures back. It never approves, merges or completes your tasks. Each look is a paid model run. These settings apply to the Orchestrator only, from its next wake; Workers use the ones in Project settings, under Agent and model."
     >
       <SettingsGroup title="Switch" id="orch-switch">
         <label className="flex w-fit cursor-pointer items-center gap-3 text-sm">
@@ -106,32 +107,29 @@ export function OrchestratorSettings() {
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="orchestrator-model">Model</Label>
-          <form
-            className="flex max-w-sm gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void setModel(typed);
-            }}
-          >
-            <Input id="orchestrator-model" value={typed} placeholder="Default" onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
-            <Button type="submit" variant="outline" disabled={typed.trim() === chosen}>
-              Save
-            </Button>
-          </form>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant={chosen === "" ? "secondary" : "outline"} onClick={() => void setModel("")}>
-              Default
-            </Button>
-            {agent?.models.map((m) => (
-              <Button key={m} size="sm" variant={chosen === m ? "secondary" : "outline"} onClick={() => void setModel(m)}>
-                {m}
+          <ModelPicker id="orchestrator-model" agent={agent} value={chosen} onChange={(m) => void setModel(m)}>
+            <form
+              className="flex max-w-sm gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void setModel(typed);
+              }}
+            >
+              <Input aria-label="Model name" value={typed} placeholder="The name as the agent spells it" onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+              <Button type="submit" variant="outline" disabled={typed.trim() === "" || typed.trim() === chosen}>
+                Save
               </Button>
-            ))}
-          </div>
-          <p className="max-w-[65ch] text-sm text-muted-foreground">
-            Default uses the agent&rsquo;s own default. Type any other name the agent accepts. The choice is kept for each agent.
-          </p>
+            </form>
+          </ModelPicker>
+          <p className="max-w-[65ch] text-sm text-muted-foreground">Default uses the agent&rsquo;s own default. The choice is kept for each agent.</p>
         </div>
+        {(!agent || agent.efforts.length > 0) && (
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="orchestrator-effort">Effort</Label>
+            <EffortPicker id="orchestrator-effort" agent={agent} value={state?.settings.effort ?? null} onChange={(e) => void change(() => orchestrator.setEffort(e), "Could not set the effort")} />
+            <p className="max-w-[65ch] text-sm text-muted-foreground">How hard it thinks before it acts. Higher is slower and uses more of your limit.</p>
+          </div>
+        )}
       </SettingsGroup>
 
       <SettingsGroup title="Spending" id="orch-limit">

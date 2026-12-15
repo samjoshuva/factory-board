@@ -465,6 +465,7 @@ impl Engine {
             cwd: repo.to_string(),
             resume_session: None,
             model: self.state.orchestrator.settings.model().map(String::from),
+            effort: self.state.orchestrator.settings.effort,
             max_turns: Some(TURN_MAX_TURNS),
             max_budget_usd: budget,
             use_api_key: config.agent.api_key_switch,

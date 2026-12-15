@@ -193,7 +193,7 @@ impl FakeAgentRunner {
     /// Offer another agent beside "claude".
     pub fn offer_agent(&self, id: &str, name: &str, models: &[&str]) {
         let models = models.iter().map(|m| m.to_string()).collect();
-        self.extra_agents.lock().unwrap().push(AgentInfo { id: id.into(), name: name.into(), models });
+        self.extra_agents.lock().unwrap().push(AgentInfo { id: id.into(), name: name.into(), models, efforts: vec![] });
     }
     /// Say an agent is missing or signed out; by default each is installed and signed in.
     pub fn set_agent_status(&self, id: &str, installed: bool, signed_in: bool) {
@@ -233,7 +233,7 @@ impl AgentRunner for FakeAgentRunner {
     }
 
     fn agents(&self) -> Vec<AgentInfo> {
-        let claude = AgentInfo { id: "claude".into(), name: "Claude".into(), models: vec!["big".into(), "small".into()] };
+        let claude = AgentInfo { id: "claude".into(), name: "Claude".into(), models: vec!["big".into(), "small".into()], efforts: crate::Effort::ALL.to_vec() };
         std::iter::once(claude).chain(self.extra_agents.lock().unwrap().iter().cloned()).collect()
     }
 

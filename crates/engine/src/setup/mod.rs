@@ -577,6 +577,7 @@ impl Engine {
             cwd: repo.to_string(),
             resume_session: None,
             model: settings.agent.model.clone(),
+            effort: settings.agent.effort,
             max_turns: Some(MAX_TURNS),
             max_budget_usd: settings.limits.cost_usd_per_card,
             use_api_key: settings.agent.api_key_switch,
