@@ -22,7 +22,7 @@ use crate::gate_hook;
 use factory_board_engine::ports::{
     AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult, UsageLimit,
 };
-use factory_board_engine::{says_usage_limit, CardId, EngineError, ReplySlot, ToolReply};
+use factory_board_engine::{says_usage_limit, CardId, Effort, EngineError, ReplySlot, ToolReply};
 use serde_json::Value;
 
 /// Variables the child always gets so `claude` can find its own login and tools.
@@ -185,6 +185,9 @@ pub fn build_args(request: &RunRequest, settings: &Path, mcp_config: Option<&Pat
     args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
     if let Some(model) = &request.model {
         args.extend(["--model".into(), model.clone()]);
+    }
+    if let Some(effort) = request.effort {
+        args.extend(["--effort".into(), effort.as_str().into()]);
     }
     if let Some(turns) = request.max_turns {
         args.extend(["--max-turns".into(), turns.to_string()]);
@@ -472,6 +475,7 @@ impl AgentRunner for ClaudeRunner {
             id: "claude".into(),
             name: "Claude".into(),
             models: SUGGESTED_MODELS.iter().map(|m| m.to_string()).collect(),
+            efforts: Effort::ALL.to_vec(),
         }]
     }
 
@@ -740,6 +744,7 @@ mod tests {
             cwd: "/w".into(),
             resume_session: None,
             model: None,
+            effort: None,
             max_turns: None,
             max_budget_usd: None,
             use_api_key: false,
@@ -916,9 +921,12 @@ mod tests {
         r.max_budget_usd = Some(2.5);
         r.resume_session = Some("sess".into());
         r.model = Some("sonnet".into());
+        r.effort = Some(Effort::Xhigh);
         let args = build_args(&r, Path::new("/g/settings.json"), None).join(" ");
         assert!(args.starts_with("-p --output-format stream-json --verbose"));
         assert!(args.contains("--permission-mode default --settings /g/settings.json"));
+        assert!(args.contains("--model sonnet --effort xhigh"));
+        assert!(!build_args(&request(), Path::new("/g/s.json"), None).join(" ").contains("--effort"), "unset leaves the agent's default");
         assert!(args.contains("--max-turns 12 --max-budget-usd 2.50 --resume sess"));
         assert!(!args.contains("bypass") && !args.contains("--bare"));
         assert!(!args.contains("do it"), "the prompt goes through stdin");
