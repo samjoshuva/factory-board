@@ -830,6 +830,9 @@ impl Engine {
             Command::RunSpecs { repo } => {
                 return self.run_specs(&repo, emit);
             }
+            Command::TryProject { repo } => {
+                return self.try_project(&repo, emit);
+            }
             Command::RunProving { card, repo } => {
                 return self.proving_blocking(card, &repo, emit);
             }
@@ -1127,6 +1130,7 @@ impl Engine {
             | Command::Sync
             | Command::WakeOrchestrator { .. }
             | Command::RunBuilder { .. }
+            | Command::TryProject { .. }
             | Command::RunSpecs { .. } => unreachable!("handled in dispatch_with"),
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),

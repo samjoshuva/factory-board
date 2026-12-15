@@ -426,6 +426,14 @@ impl FakeWorktrees {
     pub fn fail_checkouts(&self) {
         self.inner.lock().unwrap().missing_branch = true;
     }
+    /// Every command run, with the environment it ran in.
+    pub fn envs(&self) -> Vec<(String, CommandEnv)> {
+        self.inner.lock().unwrap().envs.clone()
+    }
+    /// Let commands run in this folder, as in a Project folder that is not a worktree.
+    pub fn known_folder(&self, path: &str) {
+        self.inner.lock().unwrap().worktrees.push(path.into());
+    }
     /// Throwaway checkouts made and not yet removed.
     pub fn open_checkouts(&self) -> Vec<String> {
         self.inner.lock().unwrap().checkouts.clone()
@@ -614,7 +622,7 @@ impl Worktrees for FakeWorktrees {
     }
     fn run_command(&self, worktree: &str, command: &str, _env: &CommandEnv) -> Result<(), EngineError> {
         let mut s = self.inner.lock().unwrap();
-        if !s.worktrees.iter().any(|w| w == worktree) {
+        if !s.worktrees.iter().chain(&s.checkouts).any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
@@ -634,7 +642,7 @@ impl Worktrees for FakeWorktrees {
     }
     fn run_check(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
-        if !s.worktrees.iter().any(|w| w == worktree) {
+        if !s.worktrees.iter().chain(&s.checkouts).any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
