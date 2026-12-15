@@ -11,7 +11,9 @@ labels = ["article", "seo"]
 [[workflows.seo-article.phases]]
 name = "Drafting"
 step = "agent"
-prompt = "The card is the brief: topic, audience, target keyword and length. Write the article in article.md in your folder: one H1 title, a short intro, H2 sections, a closing call to action, and a meta description of at most 155 characters on the last line. Use plain words and name your sources. If a note from the writer is attached, change the draft to answer it."
+skills = ["read-seo-brief", "write-seo-article"]
+goal = "Turn the brief on the card into a finished article in article.md. If a note from the writer is attached, change the draft to answer it."
+done_when = "article.md has one H1 naming the target keyword, a short intro, H2 sections that answer the brief, a closing call to action, a source for every claim and a meta description of at most 155 characters on the last line."
 
 [[workflows.seo-article.phases]]
 name = "Checking"

@@ -1,13 +1,14 @@
 import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
-import { Settings } from "lucide-react";
-import { OrchestratorSettingsDialog } from "@/components/OrchestratorSettingsDialog";
+import { NotebookPen, Settings } from "lucide-react";
+import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agoOf } from "@/lib/age";
 import { useOrchestrator } from "@/lib/orchestrator";
+import { openSettings } from "@/lib/route";
 import { cn } from "@/lib/utils";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -18,11 +19,13 @@ export function OrchestratorPanel() {
   const [text, setText] = useState("");
   const messages = (status?.messages ?? []).slice(-6).reverse();
   const on = status?.enabled ?? false;
+  const quiet = !on && (status?.messages ?? []).length === 0;
   const stopped = status?.status.state === "stopped";
-  const reason = on && stopped ? (status?.status.reason ?? null) : null;
-  const state = status?.status.state === "working" ? "Working" : stopped ? "Stopped" : status?.last_turn_at ? `Waiting, looked ${agoOf(status.last_turn_at)}` : "Waiting";
+  const paused = status?.status.state === "paused";
+  const reason = on && (stopped || paused) ? (status?.status.reason ?? null) : null;
+  const state = status?.status.state === "working" ? "Working" : paused ? "Paused" : stopped ? "Stopped" : status?.last_turn_at ? `Waiting, looked ${agoOf(status.last_turn_at)}` : "Waiting";
   return (
-    <section aria-label="Orchestrator" className={cn("flex flex-col gap-2 rounded-xl border px-4 py-3", reason && "border-status-danger-border bg-status-danger-muted")}>
+    <section aria-label="Orchestrator" className={cn("flex flex-col gap-2 rounded-xl border px-4 py-3", reason && (paused ? "border-status-info-border bg-status-info-muted" : "border-status-danger-border bg-status-danger-muted"))}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -44,12 +47,17 @@ export function OrchestratorPanel() {
             {status.status.daily_limit_usd !== null && ` of ${usd(status.status.daily_limit_usd)}`}
           </span>
         )}
-        <OrchestratorSettingsDialog>
-          <Button size="sm" variant="ghost" className="ml-auto" aria-label="Orchestrator settings">
-            <Settings className="h-4 w-4" aria-hidden />
-            Settings
+        {/* Off and never used, it is one switch: the rest is noise until it is on. */}
+        {!quiet && <OrchestratorInstructionsDialog>
+          <Button size="sm" variant="ghost" className="ml-auto" aria-label="Orchestrator instructions">
+            <NotebookPen className="h-4 w-4" aria-hidden />
+            Instructions
           </Button>
-        </OrchestratorSettingsDialog>
+        </OrchestratorInstructionsDialog>}
+        <Button size="sm" variant="ghost" className={cn(quiet && "ml-auto")} aria-label="Orchestrator settings" onClick={() => openSettings("orchestrator")}>
+          <Settings className="h-4 w-4" aria-hidden />
+          Settings
+        </Button>
         {on && (
           <Button size="sm" variant="outline" disabled={busy || !status?.status.can_wake} onClick={wake}>
             Wake
@@ -57,7 +65,7 @@ export function OrchestratorPanel() {
         )}
       </div>
       {reason && <p className="text-sm">{reason}</p>}
-      <form
+      {!quiet && <form
         className="flex flex-col gap-2"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -83,7 +91,7 @@ export function OrchestratorPanel() {
             What is stuck?
           </Button>
         </div>
-      </form>
+      </form>}
       {messages.length > 0 && (
         <ul aria-label="Messages with the Orchestrator" className="flex flex-col gap-2 text-sm">
           {messages.map((m) => (

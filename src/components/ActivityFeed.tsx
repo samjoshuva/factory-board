@@ -1,4 +1,5 @@
 import { Markdown } from "@/components/Markdown";
+import { RunningDot } from "@/components/card-bits";
 import { useState } from "react";
 import { Bot, CircleDot, FlaskConical, GitPullRequest, Send, TriangleAlert, User, type LucideIcon } from "lucide-react";
 import { ResultBadge } from "@/components/ProvingPanel";
@@ -42,17 +43,18 @@ const YOU: Type[] = [
   "unproved_approved",
   "merge_gate_approved",
   "pull_request_merged",
+  "merged_locally",
   "version_restored",
   "caps_changed",
   "saved_to_folder",
 ];
-const AGENT: Type[] = ["decision", "worker_started", "worker_report", "question_asked", "tool_refused", "gate_blocked", "plan_drafted", "run_started", "run_progress", "run_ended", "run_cap_reached", "autopilot"];
+const AGENT: Type[] = ["decision", "worker_started", "worker_report", "question_asked", "tool_refused", "gate_blocked", "plan_drafted", "run_started", "run_progress", "run_ended", "run_cap_reached", "usage_limit", "autopilot"];
 const PROVING: Type[] = ["proving_started", "check_finished", "proof_recorded", "proving_passed", "proving_failed"];
 const PROBLEMS: Type[] = ["proving_failed", "environment_problem", "run_cap_reached", "move_refused", "tool_refused", "gate_blocked", "recovered", "merge_refused", "pull_request_warning", "teardown_failed", "save_held", "plan_denied"];
 
 /** Entries a run takes in while it is open. Anything else stands on its own. */
-const IN_BUILD: Type[] = ["run_progress", "worker_started", "worker_report", "version_kept", "comments_delivered", "run_ended", "run_cap_reached", "recovered"];
-const IN_PROVING: Type[] = ["check_finished", "proof_recorded", "proving_passed", "proving_failed"];
+const IN_BUILD: Type[] = ["run_progress", "worker_started", "worker_report", "version_kept", "comments_delivered", "run_ended", "run_cap_reached", "usage_limit", "recovered"];
+const IN_PROVING: Type[] = ["check_finished", "proof_recorded", "proving_passed", "proving_failed", "usage_limit"];
 
 function whoOf(e: TimelineEntry, retro: boolean): Who {
   const t = e.kind.type;
@@ -81,7 +83,7 @@ function group(timeline: TimelineEntry[]): Item[] {
       items.push(proving);
     } else if (build && IN_BUILD.includes(t)) {
       build.entries.push(e);
-      if (t === "run_ended" || t === "run_cap_reached" || t === "recovered") {
+      if (t === "run_ended" || t === "run_cap_reached" || t === "usage_limit" || t === "recovered") {
         build.end = t;
         build = null;
       }
@@ -160,7 +162,7 @@ function BuildRun({ item, running }: { item: Item; running: boolean }) {
     <>
       <div className="flex min-h-7 items-center gap-2 text-sm">
         <h4 className="font-semibold">Agent build</h4>
-        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg">Running</Badge>}
+        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg"><span className="mr-1.5 inline-flex"><RunningDot /></span>Running</Badge>}
         {item.end === "run_cap_reached" && <Badge variant="outline" className="border-transparent bg-status-warning-muted text-status-warning-fg">Cap reached</Badge>}
         {item.end === "recovered" && <Badge variant="outline" className="border-transparent bg-status-warning-muted text-status-warning-fg">Cut off</Badge>}
         <Time>
@@ -195,7 +197,7 @@ function ProvingRun({ item, running }: { item: Item; running: boolean }) {
       <div className="flex min-h-7 items-center gap-2 text-sm">
         <h4 className="font-semibold">Proving run {item.number}</h4>
         {item.end && <ResultBadge status={item.end === "proving_passed" ? "passed" : "failed"} />}
-        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg">Running</Badge>}
+        {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg"><span className="mr-1.5 inline-flex"><RunningDot /></span>Running</Badge>}
         <Time>
           {time(first.at)}
           {item.end && ` · ${spanOf(last(item).at - first.at)}`}

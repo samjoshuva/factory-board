@@ -23,6 +23,10 @@ base_branch = "main"
 [worktree]
 setup = []
 
+[[checks]]
+name = "tests"
+command = "cargo test"
+
 [limits]
 retries = 2
 "#;
@@ -46,7 +50,7 @@ fn seeded(fakes: &Fakes) {
             phase: Phase::new("Building"),
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0, ..Default::default()
+            created_at: 0, origin: Default::default(), ..Default::default()
         });
     }
     let t = &mut state.timelines;
@@ -69,9 +73,11 @@ fn seeded(fakes: &Fakes) {
         2,
         ProvingRecord {
             runs: vec![ProvingRun {
+                phase: String::new(),
                 number: 1,
                 at: 4 * DAY,
                 checklist: vec![],
+                verdicts: vec![],
                 checks: vec![CheckResult {
                     name: "engine".into(),
                     command: "cargo test".into(),
@@ -83,6 +89,8 @@ fn seeded(fakes: &Fakes) {
                 passed: false,
                 explanation: Some("Check \"engine\" failed".into()),
                 failure: None,
+                superseded: false,
+                review: None,
             }],
             ..Default::default()
         },
@@ -93,6 +101,7 @@ fn seeded(fakes: &Fakes) {
 }
 
 fn engine_at(fakes: &Fakes, now: u64) -> Engine {
+    fakes.agent.reviewer_finds_nothing();
     Engine::new(fakes.ports(now)).unwrap()
 }
 
@@ -440,7 +449,7 @@ fn approved_proposals_ship_as_one_ordinary_review_card_per_project() {
     let review_page = engine.card_page(review).unwrap();
     assert_eq!(review_page.card.kind, CardKind::Review);
     assert_eq!(review_page.carries.iter().map(|c| c.id).collect::<Vec<_>>(), [ticket]);
-    assert_eq!(fakes.github.pull_request(review).head.as_str(), format!("factory/card-{ticket}"));
+    assert_eq!(fakes.github.pull_request(review).head.as_str(), format!("factory/card-{}", engine.state().ref_of(ticket).trim_start_matches('#')));
 
     // The agent cannot take it past the merge gate; the founder merges.
     let refused = engine.dispatch(Command::MoveCard { card: review, to: Phase::done(), by: Mover::Agent }).unwrap();
@@ -603,4 +612,23 @@ fn a_rejected_proposal_can_be_taken_back() {
     assert!(engine.state().rejected_proposals.is_empty());
     assert!(engine.morning_review().needs_you.iter().any(|c| c.id == retro), "it waits for you again");
     assert!(engine.dispatch(Command::ReopenProposal { retro, number: 1 }).is_err(), "nothing to take back");
+}
+
+#[test]
+fn a_proposal_about_a_skill_must_name_a_skill_in_the_project() {
+    let fakes = Fakes::new();
+    seeded(&fakes);
+    fakes.repo.put(".claude/skills/review/SKILL.md", "---\nname: review\ndescription: d\n---\nRead the diff.\n");
+    script(&fakes, "r", vec![]);
+    let mut engine = engine_at(&fakes, T0);
+    let retro = run_now(&mut engine);
+
+    let target = |name: &str| ProposalTarget::Skill { name: name.into() };
+    let ghost = draft("Tighten the ghost skill", target("ghost"), &[1, 2], 3);
+    let err = engine.dispatch(Command::AddProposal { retro, proposal: ghost }).unwrap_err().to_string();
+    assert!(err.contains("ghost") && err.contains("no skill"), "{err}");
+
+    let real = draft("Tighten the review skill", target("review"), &[1, 2], 3);
+    engine.dispatch(Command::AddProposal { retro, proposal: real }).unwrap();
+    assert_eq!(summaries(&engine, retro), ["Tighten the review skill"]);
 }

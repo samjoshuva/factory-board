@@ -16,6 +16,7 @@ fn card(fakes: &Fakes, id: u64, status: Status) {
         status,
         kind: CardKind::Ticket,
         created_at: 0,
+        origin: Default::default(),
     });
 }
 
@@ -142,4 +143,45 @@ fn its_replies_are_recorded_on_the_board_and_only_it_holds_the_tools() {
         .unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::ToolAnswered { is_error: true, .. })));
     assert_eq!(engine.orchestrator_messages().iter().filter(|m| m.from == MessageFrom::Orchestrator).count(), 1);
+}
+
+/// A turn that reads the board and ends with these words.
+fn ending(fakes: &Fakes, engine: &mut Engine, words: &str, mut calls: Vec<Attempt>) {
+    calls.insert(0, Attempt::board("read_board", serde_json::json!({})));
+    let mut run = ScriptedRun::attempting("s", calls);
+    run.messages.push(factory_board_engine::ports::AgentMessage::Progress { text: words.into() });
+    fakes.agent.scripted.lock().unwrap().push(run);
+    engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+}
+
+fn replies(engine: &Engine) -> Vec<String> {
+    engine.orchestrator_messages().into_iter().filter(|m| m.from == MessageFrom::Orchestrator).map(|m| m.text).collect()
+}
+
+#[test]
+fn an_instruction_it_cannot_act_on_is_answered_on_the_board_with_its_closing_words() {
+    let fakes = Fakes::new();
+    let mut engine = engine_on(&fakes);
+    engine.dispatch(Command::SendInstruction { text: "Implement #5".into() }).unwrap();
+    ending(&fakes, &mut engine, "#5 is an Idea. Promote it first.", vec![]);
+    assert_eq!(replies(&engine), ["#5 is an Idea. Promote it first."]);
+
+    // Its own reply is the answer: the closing words are not added to it.
+    engine.dispatch(Command::SendInstruction { text: "And #6".into() }).unwrap();
+    let reply = Attempt::board("reply_to_founder", serde_json::json!({"text": "#6 is blocked."}));
+    ending(&fakes, &mut engine, "Replied.", vec![reply]);
+    assert_eq!(replies(&engine).last().unwrap(), "#6 is blocked.");
+    assert_eq!(replies(&engine).len(), 2);
+}
+
+#[test]
+fn a_turn_the_founder_did_not_ask_for_adds_no_message() {
+    let fakes = Fakes::new();
+    let mut engine = engine_on(&fakes);
+    engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
+    fakes.github.file_issue("Add export", "Text", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+    assert!(engine.orchestrator_wanted());
+    ending(&fakes, &mut engine, "Nothing to do.", vec![]);
+    assert!(replies(&engine).is_empty());
 }

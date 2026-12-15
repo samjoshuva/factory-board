@@ -1,0 +1,117 @@
+---
+title: The workflow file
+description: What goes in workflow.toml, for when you would rather edit the text.
+group: Make it yours
+nav: Workflow file
+---
+`workflow.toml` sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.
+
+## A small example
+
+```toml
+version = 1
+default = "article"
+
+[workflows.article]
+agent = "claude"
+labels = ["article"]
+
+[[workflows.article.phases]]
+name = "Drafting"
+step = "agent"
+goal = "Turn the brief on the card into a finished article in article.md."
+done_when = "Every section answers the brief and every claim names a source."
+
+[[workflows.article.phases]]
+name = "Checking"
+step = "checks"
+project_checks = false
+checklist = """
+- The title says what the article is about
+- Every figure names a source
+"""
+on_fail = { back_to = "Drafting", retries = 2 }
+
+[[workflows.article.phases]]
+name = "Approval"
+step = "approval"
+
+[[workflows.article.phases]]
+name = "Save"
+step = "deliver"
+save_to_folder = true
+```
+
+## Kinds of step
+
+| `step` | What happens |
+| --- | --- |
+| `agent` | An agent works. Add `wait = true` to stop for your approval afterwards |
+| `checks` | Factory checks the work |
+| `approval` | You decide. `prompt` can hold the question you want to be asked |
+| `task` | A person does something. `prompt` says what |
+| `wait` | The card waits for something outside. Name a `file` to carry on when it appears |
+| `deliver` | The work is delivered. It must be last, and follow an approval |
+
+Name your steps whatever you like, except `Inbox` and `Done`, which are always there.
+
+## Settings for agent steps
+
+| Setting | What it does |
+| --- | --- |
+| `goal` | What the step is for |
+| `done_when` | How to tell it is finished |
+| `skills` | Names of [skills](/docs/skills) the agent must follow |
+| `question` | Something to ask you, with an optional `when` |
+| `paths` | Where the card can go next, with a `when` for each |
+
+## Settings for check steps
+
+| Setting | What it does |
+| --- | --- |
+| `project_checks` | Run the checks and proof in `factory.toml` |
+| `checklist` | A written list that a second agent scores the work against |
+| `judge_criteria` | Have an agent check the evidence for each criterion |
+| `review` | Have an agent read the change |
+| `commands` | Extra commands. You must allow each one first |
+| `on_fail` | Which step to go back to, and how many times |
+
+## Ways to deliver
+
+Choose one for the last step.
+
+| Setting | What it does |
+| --- | --- |
+| `pull_request = true` | Merges a pull request, or the branch if there is no GitHub |
+| `save_to_folder = true` | Saves the files where you choose |
+| `commands` | Runs your own commands when you deliver |
+
+A delivery command may need a password or key. List its name in `secrets`, and Factory asks for the value and keeps it in your Mac's keychain. Never write the value in the file.
+
+## Where cards start
+
+`inbox` sends cards to different first steps. Factory reads each `when`, and the last line is used if nothing else fits.
+
+```toml
+[workflows.software]
+inbox = [
+  { to = "Building", when = "the change is small and fully spelled out" },
+  { to = "Planning" },
+]
+```
+
+## A variation on another
+
+Use `base` to copy another way of working and change a few settings:
+
+```toml
+[workflows.bugs]
+agent = "claude"
+base = "software"
+labels = ["bug"]
+
+[workflows.bugs.override.Building]
+goal = "Write a test that shows the bug, then fix it."
+```
+
+If the file has a mistake, Factory names the line or step and how to fix it. It will not save a file it cannot run.

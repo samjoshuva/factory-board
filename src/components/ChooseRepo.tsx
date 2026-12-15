@@ -21,7 +21,7 @@ const matches = (value: string, search: string, keywords?: string[]) => {
 };
 
 /**
- * Step 2 of the connect dialog: a searchable list of the founder's GitHub repos. Repos the founder
+ * A searchable list of the founder's GitHub repos. Repos the founder
  * cannot push to are shown but cannot be picked, with the reason. `reloadKey` changes when the
  * GitHub sign-in does, so the list always belongs to the signed-in account.
  */

@@ -9,19 +9,20 @@
 //! Unit tests cover parsing of the stream and the environment rules. The real command is only
 //! run in the manual check (see crates/engine/README.md).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
 
-use crate::board_mcp::{self, Bridge};
+use crate::board_mcp::{self, Bridge, HttpBridge};
+use crate::agent_sandbox::{DockerSandbox, Prepared};
 use crate::gate_hook;
 
 use factory_board_engine::ports::{
-    AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult,
+    AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult, UsageLimit,
 };
-use factory_board_engine::{CardId, EngineError, ReplySlot, ToolReply};
+use factory_board_engine::{says_usage_limit, CardId, EngineError, ReplySlot, ToolReply};
 use serde_json::Value;
 
 /// Variables the child always gets so `claude` can find its own login and tools.
@@ -34,25 +35,118 @@ const CREDENTIAL_ENV: &[&str] = &[
 ];
 
 #[derive(Default)]
+struct UnderWay {
+    stop_asked: bool,
+    /// Setup commands are running in the card's sandbox.
+    setting_up: bool,
+}
+
+#[derive(Default)]
 pub struct ClaudeRunner {
     /// Process ids of running children, by card, so a run can be stopped.
     running: Mutex<HashMap<CardId, u32>>,
     stopping: Mutex<Vec<CardId>>,
+    /// Cards whose build run has begun, so a Stop counts before there is a process to signal.
+    /// Locked after `running`, never before it.
+    under_way: Mutex<HashMap<CardId, UnderWay>>,
+    /// Where sandboxed runs go (ADR 0012). `None`: a run that asks for a sandbox does not start.
+    sandbox: Option<DockerSandbox>,
+    /// The running cards whose agent is inside its sandbox.
+    sandboxed: Mutex<HashSet<CardId>>,
 }
 
 impl ClaudeRunner {
+    pub fn with_sandbox(sandbox: DockerSandbox) -> Self {
+        ClaudeRunner { sandbox: Some(sandbox), ..Default::default() }
+    }
+
     /// Ask a running card's agent to stop. It ends the turn cleanly (SIGINT); the run then
     /// returns `Stopped` and can be resumed from its stored session.
     pub fn stop(&self, card: CardId) -> bool {
-        let pid = self.running.lock().unwrap().get(&card).copied();
-        match pid {
-            Some(pid) => {
-                self.stopping.lock().unwrap().push(card);
-                interrupt(pid);
-                true
-            }
-            None => false,
+        let running = self.running.lock().unwrap();
+        if let Some(pid) = running.get(&card).copied() {
+            drop(running);
+            self.stopping.lock().unwrap().push(card);
+            self.halt(card, pid);
+            return true;
         }
+        // No process yet: note it for the run to see. `running` stays locked so the run cannot
+        // start its agent in between.
+        let setting_up = match self.under_way.lock().unwrap().get_mut(&card) {
+            None => return false,
+            Some(run) => {
+                run.stop_asked = true;
+                run.setting_up
+            }
+        };
+        drop(running);
+        if let (true, Some(sandbox)) = (setting_up, &self.sandbox) {
+            sandbox.abort(card);
+        }
+        true
+    }
+
+    fn stop_asked(&self, card: CardId) -> bool {
+        self.under_way.lock().unwrap().get(&card).is_some_and(|r| r.stop_asked)
+    }
+
+    fn setting_up(&self, card: CardId, now: bool) {
+        if let Some(run) = self.under_way.lock().unwrap().get_mut(&card) {
+            run.setting_up = now;
+        }
+    }
+
+    /// Interrupt a card's agent. In a sandbox the signal has to be sent inside it too.
+    fn halt(&self, card: CardId, pid: u32) {
+        if let Some(sandbox) = &self.sandbox {
+            if self.sandboxed.lock().unwrap().contains(&card) {
+                sandbox.interrupt(card);
+            }
+        }
+        interrupt(pid);
+    }
+
+    /// The card's sandbox for a run that asks for one. Such a run never falls back to the host.
+    fn sandbox_for(&self, request: &RunRequest) -> Result<Option<(&DockerSandbox, Prepared)>, EngineError> {
+        if !request.sandbox {
+            return Ok(None);
+        }
+        if request.use_api_key {
+            return Err(EngineError::Agent(
+                "api_key_switch does not reach into a sandbox. Fix: run `sbx secret set anthropic`, or turn the switch off.".into(),
+            ));
+        }
+        let sandbox = self.sandbox.as_ref().ok_or_else(|| {
+            EngineError::Agent("this run asks for a sandbox and the board has none. The agent was not started.".into())
+        })?;
+        Ok(Some((sandbox, sandbox.prepare(request.card, &request.cwd)?)))
+    }
+}
+
+/// What a sandboxed agent sees: the project's `allowed_env` and the card's variables. The
+/// sandbox has its own HOME, PATH and login.
+fn sandbox_env(request: &RunRequest, lookup: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let allowed = request.allowed_env.iter().filter(|n| !CREDENTIAL_ENV.contains(&n.as_str()));
+    allowed.filter_map(|n| lookup(n).map(|v| (n.clone(), v))).chain(request.env.iter().cloned()).collect()
+}
+
+/// The guard's policy for a run that works in the sandbox's clone instead of `cwd`.
+fn gate_for(request: &RunRequest, prep: &Prepared) -> factory_board_engine::gates::GatePolicy {
+    let mut gate = request.gate.clone();
+    gate.workspace = Some(prep.clone.to_string_lossy().into_owned());
+    gate
+}
+
+/// The board's tools offered to one sandboxed run. Dropping it closes the port again.
+struct OpenTools<'a> {
+    sandbox: &'a DockerSandbox,
+    prep: Prepared,
+    bridge: HttpBridge,
+}
+
+impl Drop for OpenTools<'_> {
+    fn drop(&mut self) {
+        self.sandbox.close_port(&self.prep, self.bridge.port);
     }
 }
 
@@ -72,6 +166,20 @@ pub fn build_args(request: &RunRequest, settings: &Path, mcp_config: Option<&Pat
     // so a flag must follow it.
     if let Some(config) = mcp_config {
         args.extend(["--mcp-config".into(), config.to_string_lossy().into_owned(), "--strict-mcp-config".into()]);
+    }
+    // Claude Code no longer offers Glob and Grep unless they are named, and tells the agent to
+    // search through Bash instead, which the guard refuses a run that only reads. The shell stays
+    // for a `gh` lookup, except where the run may read nothing but its own folder.
+    if request.gate.read_only {
+        let mut tools = vec!["Read", "Glob", "Grep", "Skill", "Task"];
+        if request.gate.read_within.is_none() {
+            tools.push("Bash");
+        }
+        // It loads the board's tools, and the guard allows it only to a run that holds some.
+        if !request.gate.board_tools.is_empty() {
+            tools.push("ToolSearch");
+        }
+        args.extend(["--tools".into(), tools.join(",")]);
     }
     args.extend(["--permission-mode".into(), "default".into()]);
     args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
@@ -122,7 +230,9 @@ pub fn build_env(
 pub enum Parsed {
     Messages(Vec<AgentMessage>),
     /// The final `result` line.
-    Result { outcome: RunOutcome, session_id: Option<String>, cost_usd: f64, turns: u32 },
+    Result { outcome: RunOutcome, session_id: Option<String>, cost_usd: f64, turns: u32, said: Option<String> },
+    /// Where the account stands with its usage limit. Claude says so as the run goes.
+    RateLimit { refused: bool, resets_at: Option<u64> },
     Ignored,
 }
 
@@ -165,6 +275,12 @@ pub fn parse_line(line: &str) -> Parsed {
                 match block.get("type").and_then(Value::as_str) {
                     Some("text") => {
                         let full = block.get("text").and_then(Value::as_str).unwrap_or("");
+                        // A setup run ends with its files as plain text: nothing to show as a
+                        // line of progress, and any block inside belongs to a skill it wrote.
+                        if let Some(setup) = factory_board_engine::parse_setup(full) {
+                            out.push(AgentMessage::Setup(setup));
+                            continue;
+                        }
                         // A planning run ends with a fenced factory-plan block.
                         if let Some(plan) = factory_board_engine::parse_plan(full) {
                             out.push(AgentMessage::Plan(plan));
@@ -176,6 +292,19 @@ pub fn parse_line(line: &str) -> Parsed {
                         // A checklist scoring run ends with a fenced factory-scores block.
                         if let Some(scores) = factory_board_engine::checklist::parse_scores(full) {
                             out.push(AgentMessage::Scores(scores));
+                        }
+                        // The criteria judge ends with a fenced factory-criteria block.
+                        if let Some(verdicts) = factory_board_engine::judge::parse_verdicts(full) {
+                            out.push(AgentMessage::Verdicts(verdicts));
+                        }
+                        // A done check ends with a fenced factory-done block.
+                        if let Some(answer) = factory_board_engine::done_check::parse_done(full) {
+                            out.push(AgentMessage::Done(answer));
+                        }
+                        // The reviewer ends with a fenced factory-review block. A broken one is
+                        // reported too, so it cannot leave an earlier answer standing.
+                        if let Some(review) = factory_board_engine::review::parse_review(full) {
+                            out.push(AgentMessage::Review(review));
                         }
                         let text = short(full, 240);
                         if !text.is_empty() {
@@ -191,6 +320,12 @@ pub fn parse_line(line: &str) -> Parsed {
                 }
             }
             if out.is_empty() { Parsed::Ignored } else { Parsed::Messages(out) }
+        }
+        Some("rate_limit_event") => {
+            let info = &v["rate_limit_info"];
+            // Past the plan's limit a run still goes on where the account pays for extra usage.
+            let refused = info["status"].as_str() == Some("rejected") && info["isUsingOverage"].as_bool() != Some(true);
+            Parsed::RateLimit { refused, resets_at: info["resetsAt"].as_u64() }
         }
         Some("user") => {
             // A tool result the gate hook blocked carries the hook's marker line. A blocked call
@@ -238,9 +373,21 @@ pub fn parse_line(line: &str) -> Parsed {
                 session_id: v.get("session_id").and_then(Value::as_str).map(String::from),
                 cost_usd: v.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
                 turns: v.get("num_turns").and_then(Value::as_u64).unwrap_or(0) as u32,
+                said: v.get("result").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from),
             }
         }
         _ => Parsed::Ignored,
+    }
+}
+
+/// A run that failed because the account's usage limit is reached. `refused` is the last thing
+/// Claude said about the limit in this run; its closing words say the same when it said nothing.
+fn at_usage_limit(outcome: RunOutcome, refused: Option<Option<u64>>) -> RunOutcome {
+    match outcome {
+        RunOutcome::Failed { reason } if refused.is_some() || says_usage_limit(&reason) => {
+            RunOutcome::UsageLimit(UsageLimit { resets_at: refused.flatten() })
+        }
+        other => other,
     }
 }
 
@@ -261,6 +408,31 @@ enum Incoming {
     End,
 }
 
+/// Hand a tool call to the run's thread and wait for its answer.
+fn ask_the_run(calls: mpsc::Sender<Incoming>) -> impl Fn(String, String) -> ToolReply + Send + 'static {
+    let calls = Mutex::new(calls);
+    move |tool, input| {
+        let (answer, answered) = mpsc::channel();
+        let _ = calls.lock().unwrap().send(Incoming::Call { tool, input, answer });
+        answered.recv().unwrap_or_else(|_| ToolReply { text: "The run has ended.".into(), is_error: true })
+    }
+}
+
+/// The same tools over HTTP, for a sandbox, and the `--mcp-config` file that points at them.
+fn offer_tools_to_sandbox<'a>(
+    request: &RunRequest,
+    sandbox: &'a DockerSandbox,
+    prep: &Prepared,
+    calls: mpsc::Sender<Incoming>,
+) -> Result<(OpenTools<'a>, std::path::PathBuf), EngineError> {
+    let failed = |e: std::io::Error| EngineError::Agent(format!("could not offer the board's tools: {e}"));
+    let bridge = HttpBridge::start(request.tools.clone(), ask_the_run(calls)).map_err(failed)?;
+    let config = prep.gate.join("mcp.json");
+    std::fs::write(&config, bridge.mcp_config().to_string()).map_err(failed)?;
+    sandbox.open_port(prep, bridge.port)?;
+    Ok((OpenTools { sandbox, prep: prep.clone(), bridge }, config))
+}
+
 /// Open this run's socket and write the `--mcp-config` file that points the agent's server at it.
 fn offer_tools(
     request: &RunRequest,
@@ -268,13 +440,7 @@ fn offer_tools(
     calls: mpsc::Sender<Incoming>,
 ) -> Result<(Bridge, std::path::PathBuf), EngineError> {
     let failed = |e: std::io::Error| EngineError::Agent(format!("could not offer the board's tools: {e}"));
-    let calls = Mutex::new(calls);
-    let bridge = Bridge::start(move |tool, input| {
-        let (answer, answered) = mpsc::channel();
-        let _ = calls.lock().unwrap().send(Incoming::Call { tool, input, answer });
-        answered.recv().unwrap_or_else(|_| ToolReply { text: "The run has ended.".into(), is_error: true })
-    })
-    .map_err(failed)?;
+    let bridge = Bridge::start(ask_the_run(calls)).map_err(failed)?;
     let config = dir.join("mcp.json");
     std::fs::write(&config, board_mcp::mcp_config(&own_exe()?, &bridge.path, &request.tools).to_string())
         .map_err(failed)?;
@@ -296,6 +462,11 @@ pub fn says_model_rejected(reason: &str) -> bool {
 const SUGGESTED_MODELS: &[&str] = &["opus", "sonnet", "haiku"];
 
 impl AgentRunner for ClaudeRunner {
+    // Checked by hand with the claude CLI: its Read tool opens a PNG outside the working folder.
+    fn can_read_images(&self) -> bool {
+        true
+    }
+
     fn agents(&self) -> Vec<AgentInfo> {
         vec![AgentInfo {
             id: "claude".into(),
@@ -322,7 +493,26 @@ impl AgentRunner for ClaudeRunner {
         }
     }
 
+    fn starting(&self, card: CardId) {
+        self.under_way.lock().unwrap().insert(card, UnderWay::default());
+    }
+
+    fn finished(&self, card: CardId) {
+        self.under_way.lock().unwrap().remove(&card);
+    }
+
+    fn release(&self, card: CardId) {
+        if let Some(sandbox) = &self.sandbox {
+            sandbox.release(card);
+        }
+    }
+
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
+        if let Some((sandbox, prep)) = self.sandbox_for(request)? {
+            let exe = prep.gate.join("factory-gate-hook");
+            gate_hook::write_gate_files(&prep.gate, &gate_for(request, &prep), &exe)?;
+            return gate_hook::canary_in(&sandbox.launch(&prep), &exe, &prep.gate.join("policy.json"));
+        }
         let exe = own_exe()?;
         gate_hook::write_gate_files(&gate_hook::gate_dir(request.card), &request.gate, &exe)?;
         let guarded = gate_hook::canary(&exe, &gate_hook::gate_dir(request.card).join("policy.json"))?;
@@ -337,22 +527,66 @@ impl AgentRunner for ClaudeRunner {
         request: &RunRequest,
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError> {
-        let env = build_env(request, &|n| std::env::var(n).ok())?;
-        let dir = gate_hook::gate_dir(request.card);
-        let settings = gate_hook::write_gate_files(&dir, &request.gate, &own_exe()?)?;
+        // Stopped before the agent started: nothing to bring back, and a stored session is kept.
+        let not_started = || {
+            Ok(RunResult { outcome: RunOutcome::Stopped, session_id: request.resume_session.clone(), cost_usd: 0.0, turns: 0, said: None })
+        };
+        let card = request.card;
+        if self.stop_asked(card) {
+            return not_started();
+        }
+        let sandboxed = self.sandbox_for(request)?;
+        if let Some((sandbox, prep)) = &sandboxed {
+            let env = sandbox_env(request, &|n| std::env::var(n).ok());
+            self.setting_up(card, true);
+            let ready = sandbox.set_up(prep, &env, &request.setup, &|| self.stop_asked(card));
+            self.setting_up(card, false);
+            if self.stop_asked(card) {
+                return not_started();
+            }
+            ready?;
+        }
         // The child's output and its tool calls come in on one channel, so the sink only ever
         // runs on this thread.
         let (tx, rx) = mpsc::channel();
-        let bridge = match request.tools.is_empty() {
-            true => None,
-            false => Some(offer_tools(request, &dir, tx.clone())?),
+        let (mut bridge, mut open_tools) = (None, None);
+        let mut command = match &sandboxed {
+            None => {
+                let env = build_env(request, &|n| std::env::var(n).ok())?;
+                let dir = gate_hook::gate_dir(request.card);
+                let settings = gate_hook::write_gate_files(&dir, &request.gate, &own_exe()?)?;
+                let mut mcp_config = None;
+                if !request.tools.is_empty() {
+                    let (offered, config) = offer_tools(request, &dir, tx.clone())?;
+                    bridge = Some(offered);
+                    mcp_config = Some(config);
+                }
+                let mut command = Command::new("claude");
+                command
+                    .args(build_args(request, &settings, mcp_config.as_deref()))
+                    .current_dir(&request.cwd)
+                    .env_clear()
+                    .envs(env);
+                command
+            }
+            Some((sandbox, prep)) => {
+                let exe = prep.gate.join("factory-gate-hook");
+                let settings = gate_hook::write_gate_files(&prep.gate, &gate_for(request, prep), &exe)?;
+                let mut mcp_config = None;
+                if !request.tools.is_empty() {
+                    let (offered, config) = offer_tools_to_sandbox(request, sandbox, prep, tx.clone())?;
+                    open_tools = Some(offered);
+                    mcp_config = Some(config);
+                }
+                self.sandboxed.lock().unwrap().insert(request.card);
+                let env = sandbox_env(request, &|n| std::env::var(n).ok());
+                sandbox.command(prep, &env, "claude", &build_args(request, &settings, mcp_config.as_deref()))?
+            }
         };
-        let mcp_config = bridge.as_ref().map(|(_, config)| config.as_path());
-        let mut child = Command::new("claude")
-            .args(build_args(request, &settings, mcp_config))
-            .current_dir(&request.cwd)
-            .env_clear()
-            .envs(env)
+        if self.stop_asked(card) {
+            return not_started();
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -360,6 +594,11 @@ impl AgentRunner for ClaudeRunner {
             .map_err(not_found)?;
         let pid = child.id();
         self.running.lock().unwrap().insert(request.card, pid);
+        // A Stop that arrived while the process was being started.
+        if self.stop_asked(card) {
+            self.stopping.lock().unwrap().push(card);
+            self.halt(card, pid);
+        }
 
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(request.prompt.as_bytes());
@@ -380,8 +619,10 @@ impl AgentRunner for ClaudeRunner {
         });
 
         let mut session_id = request.resume_session.clone();
+        let mut closing = None;
         let mut final_result: Option<(RunOutcome, f64, u32)> = None;
         let mut stopped_by_sink = false;
+        let mut refused: Option<Option<u64>> = None;
         let stdout = child.stdout.take().expect("piped stdout");
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -398,7 +639,7 @@ impl AgentRunner for ClaudeRunner {
                     let reply = ReplySlot::default();
                     if !sink(AgentMessage::ToolCall { tool, input, reply: reply.clone() }) && !stopped_by_sink {
                         stopped_by_sink = true;
-                        interrupt(pid);
+                        self.halt(request.card, pid);
                     }
                     let _ = answer.send(reply.take());
                     continue;
@@ -413,11 +654,12 @@ impl AgentRunner for ClaudeRunner {
                         }
                         if !sink(message) && !stopped_by_sink {
                             stopped_by_sink = true;
-                            interrupt(pid);
+                            self.halt(request.card, pid);
                         }
                     }
                 }
-                Parsed::Result { outcome, session_id: s, cost_usd, turns } => {
+                Parsed::Result { outcome, session_id: s, cost_usd, turns, said } => {
+                    closing = said;
                     if s.is_some() {
                         session_id = s;
                     }
@@ -430,12 +672,14 @@ impl AgentRunner for ClaudeRunner {
                     }
                     final_result = Some((outcome, cost_usd, turns));
                 }
+                Parsed::RateLimit { refused: yes, resets_at } => refused = yes.then_some(resets_at),
                 Parsed::Ignored => {}
             }
         }
         // Drops any call still waiting for an answer, then closes the socket.
         drop(rx);
         drop(bridge);
+        drop(open_tools);
         let status = child.wait().map_err(|e| EngineError::Agent(e.to_string()))?;
         let stderr_tail = tail.join().unwrap_or_default();
         self.running.lock().unwrap().remove(&request.card);
@@ -461,7 +705,27 @@ impl AgentRunner for ClaudeRunner {
                 0,
             ),
         };
-        Ok(RunResult { outcome, session_id, cost_usd, turns })
+        let outcome = at_usage_limit(outcome, refused);
+        let outcome = match &sandboxed {
+            None => outcome,
+            Some((sandbox, prep)) => {
+                self.sandboxed.lock().unwrap().remove(&request.card);
+                let outcome = match outcome {
+                    RunOutcome::Failed { reason } if reason.to_lowercase().contains("authenticat") => RunOutcome::Failed {
+                        reason: format!("{reason} Fix: run `sbx run --name {}`, type /login, then start again.", prep.name),
+                    },
+                    other => other,
+                };
+                // Also after a stopped or failed run: what the agent committed is not lost.
+                match sandbox.collect(prep, &request.cwd) {
+                    Ok(()) => outcome,
+                    Err(e) => RunOutcome::Failed {
+                        reason: format!("the agent's work could not be brought back: {e}. It is still in {}", prep.clone.display()),
+                    },
+                }
+            }
+        };
+        Ok(RunResult { outcome, session_id, cost_usd, turns, said: closing })
     }
 }
 
@@ -483,7 +747,33 @@ mod tests {
             env: vec![],
             gate: Default::default(),
             tools: vec![],
+            sandbox: false,
+            setup: vec![],
         }
+    }
+
+    #[test]
+    fn the_usage_limit_is_told_from_other_failures_with_its_reset_time() {
+        // The three lines that matter of a real run at the limit.
+        let event = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797253800,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false}}"#;
+        assert_eq!(parse_line(event), Parsed::RateLimit { refused: true, resets_at: Some(1797253800) });
+        let end = r#"{"type":"result","subtype":"success","is_error":true,"num_turns":1,"total_cost_usd":0,"session_id":"s","result":"You've hit your 5-hour limit \u00b7 resets 6:40pm (Asia/Calcutta)"}"#;
+        let Parsed::Result { outcome, .. } = parse_line(end) else { panic!("not a result") };
+        let limit = |resets_at| RunOutcome::UsageLimit(UsageLimit { resets_at });
+        assert_eq!(at_usage_limit(outcome.clone(), Some(Some(1797253800))), limit(Some(1797253800)));
+        // Without the event the words are enough, and the board tries again later.
+        assert_eq!(at_usage_limit(outcome, None), limit(None));
+
+        // Near the limit, or paying for extra usage: the run goes on, and its failure is its own.
+        for going_on in [r#""status":"allowed_warning""#, r#""status":"rejected","isUsingOverage":true"#] {
+            let line = format!(r#"{{"type":"rate_limit_event","rate_limit_info":{{{going_on},"resetsAt":5}}}}"#);
+            assert_eq!(parse_line(&line), Parsed::RateLimit { refused: false, resets_at: Some(5) });
+        }
+        for reason in ["the command ended with error_during_execution", "API Error: 529 Overloaded", "Invalid API key", "Request rejected (429)"] {
+            let failed = RunOutcome::Failed { reason: reason.into() };
+            assert_eq!(at_usage_limit(failed.clone(), None), failed);
+        }
+        assert_eq!(at_usage_limit(RunOutcome::Completed, Some(Some(5))), RunOutcome::Completed);
     }
 
     #[test]
@@ -513,6 +803,28 @@ mod tests {
     }
 
     #[test]
+    fn a_fenced_factory_review_block_becomes_a_review() {
+        let text = "Done.\\n```factory-review\\n{\\\"result\\\": \\\"fail\\\", \\\"findings\\\": [{\\\"where\\\": \\\"a.rs:1\\\", \\\"tried\\\": \\\"An empty board\\\", \\\"happened\\\": \\\"No file\\\"}]}\\n```";
+        let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let Parsed::Messages(messages) = parse_line(&line) else { panic!("not parsed") };
+        let review = messages.iter().find_map(|m| if let AgentMessage::Review(r) = m { Some(r.clone()) } else { None });
+        let review = review.expect("a Review message").expect("a readable block");
+        assert_eq!(review.result, factory_board_engine::ReviewResult::Fail);
+        assert_eq!(review.findings[0].location, "a.rs:1");
+    }
+
+    #[test]
+    fn a_fenced_factory_criteria_block_becomes_verdicts() {
+        let text = "Done.\\n```factory-criteria\\n[{\\\"number\\\": 2, \\\"verdict\\\": \\\"does_not_show\\\", \\\"reason\\\": \\\"The page lists nothing.\\\"}]\\n```";
+        let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        let Parsed::Messages(messages) = parse_line(&line) else { panic!("not parsed") };
+        let verdicts = messages.iter().find_map(|m| if let AgentMessage::Verdicts(v) = m { Some(v.clone()) } else { None });
+        let verdicts = verdicts.expect("a Verdicts message");
+        assert_eq!((verdicts[0].number, verdicts[0].verdict), (2, factory_board_engine::Verdict::DoesNotShow));
+        assert_eq!(verdicts[0].reason, "The page lists nothing.");
+    }
+
+    #[test]
     fn assistant_text_and_tools_become_progress_lines() {
         let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Reading   the issue"},{"type":"tool_use","name":"Edit","input":{"file_path":"src/a.ts"}}]}}"#;
         assert_eq!(
@@ -526,10 +838,10 @@ mod tests {
 
     #[test]
     fn result_lines_map_to_outcomes() {
-        let ok = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","total_cost_usd":1.5,"num_turns":4}"#;
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"All done.","session_id":"s","total_cost_usd":1.5,"num_turns":4}"#;
         assert_eq!(
             parse_line(ok),
-            Parsed::Result { outcome: RunOutcome::Completed, session_id: Some("s".into()), cost_usd: 1.5, turns: 4 }
+            Parsed::Result { outcome: RunOutcome::Completed, session_id: Some("s".into()), cost_usd: 1.5, turns: 4, said: Some("All done.".into()) }
         );
         let turns = r#"{"type":"result","subtype":"error_max_turns","session_id":"s","total_cost_usd":1.0,"num_turns":30}"#;
         assert!(matches!(parse_line(turns), Parsed::Result { outcome: RunOutcome::HitTurnCap, .. }));
@@ -576,6 +888,19 @@ mod tests {
         let args = build_args(&request(), Path::new("/g/settings.json"), Some(Path::new("/g/mcp.json"))).join(" ");
         assert!(args.contains("--mcp-config /g/mcp.json --strict-mcp-config --permission-mode"));
         assert!(!build_args(&request(), Path::new("/g/s.json"), None).join(" ").contains("mcp"));
+    }
+
+    #[test]
+    fn a_run_that_only_reads_is_given_the_search_tools_by_name() {
+        let args = |r: &RunRequest| build_args(r, Path::new("/g/settings.json"), None).join(" ");
+        let mut r = request();
+        assert!(!args(&r).contains("--tools"), "a building run keeps Claude Code's own set");
+        r.gate.read_only = true;
+        assert!(args(&r).contains("--tools Read,Glob,Grep,Skill,Task,Bash --permission-mode"));
+        r.gate.read_within = Some("/repo".into());
+        assert!(args(&r).contains("--tools Read,Glob,Grep,Skill,Task --permission-mode"));
+        r.gate.board_tools = vec!["mcp__factory_board__read_board".into()];
+        assert!(args(&r).contains("Task,ToolSearch --permission-mode"));
     }
 
     #[test]
@@ -630,5 +955,135 @@ mod tests {
         let mut r = request();
         r.env = vec![("FACTORY_DB_NAME".into(), "factory_card_7".into())];
         assert!(build_env(&r, &lookup).unwrap().contains(&("FACTORY_DB_NAME".into(), "factory_card_7".into())));
+    }
+
+    use crate::agent_sandbox::tests::{fixture, git, script};
+
+    /// A runner whose sandbox is the stand-in, with `claude` as a script beside it.
+    fn sandboxed(name: &str, claude: &str) -> (ClaudeRunner, RunRequest, std::path::PathBuf) {
+        let f = fixture(name);
+        script(&f.dir.join("claude"), claude);
+        let mut r = request();
+        r.cwd = f.worktree.to_string_lossy().into_owned();
+        r.sandbox = true;
+        r.env = vec![("FACTORY_CARD".into(), "7".into())];
+        (ClaudeRunner::with_sandbox(f.sandbox), r, f.dir)
+    }
+
+    const AGENT: &str = r#"#!/bin/sh
+cat > /dev/null
+echo "$@" > "$(dirname "$0")/args"
+echo "$FACTORY_CARD" > made-by-agent
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s1","total_cost_usd":0.5,"num_turns":2}'
+"#;
+
+    #[test]
+    fn a_sandboxed_run_brings_its_work_back_and_closes_the_port_it_opened() {
+        let (runner, mut r, dir) = sandboxed("run", AGENT);
+        r.tools = vec![factory_board_engine::Tool::ReportProgress];
+        let result = runner.run(&r, &mut |_| true).unwrap();
+
+        assert_eq!((result.outcome, result.session_id.as_deref(), result.turns), (RunOutcome::Completed, Some("s1"), 2));
+        assert_eq!(std::fs::read_to_string(Path::new(&r.cwd).join("made-by-agent")).unwrap(), "7\n");
+        assert_eq!(git(Path::new(&r.cwd), &["status", "--porcelain"]), "");
+
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains("/gate/settings.json") && args.contains("--strict-mcp-config"), "{args}");
+        assert!(args.contains("--permission-mode default"), "{args}");
+        let policy = std::fs::read_to_string(dir.join("sandboxes/card-7/gate/policy.json")).unwrap();
+        assert!(policy.contains("card-7/repo"), "the guard's workspace is the clone: {policy}");
+
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let port = calls.split("policy allow network").nth(1).and_then(|l| l.split("localhost:").nth(1)).and_then(|l| l.lines().next());
+        let port = port.expect("a port was opened").to_string();
+        assert!(calls.contains("policy rm network") && calls.matches(&format!("localhost:{port}")).count() >= 2, "{calls}");
+    }
+
+    #[test]
+    fn an_expired_login_in_the_sandbox_says_how_to_sign_in() {
+        let (runner, r, _) = sandboxed(
+            "login",
+            "#!/bin/sh\ncat >/dev/null\necho '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Failed to authenticate: OAuth session expired\"}'\n",
+        );
+        let outcome = runner.run(&r, &mut |_| true).unwrap().outcome;
+        let RunOutcome::Failed { reason } = outcome else { panic!("{outcome:?}") };
+        assert!(reason.contains("sbx run --name factory-") && reason.contains("/login"), "{reason}");
+    }
+
+    #[test]
+    fn a_sandboxed_run_is_never_run_on_the_host_instead() {
+        let mut r = request();
+        r.sandbox = true;
+        let none = ClaudeRunner::default().run(&r, &mut |_| true).unwrap_err().to_string();
+        assert!(none.contains("sandbox"), "{none}");
+        let (runner, mut r, _) = sandboxed("key", AGENT);
+        r.use_api_key = true;
+        let key = runner.run(&r, &mut |_| true).unwrap_err().to_string();
+        assert!(key.contains("sbx secret set anthropic"), "{key}");
+    }
+
+    #[test]
+    fn a_sandboxed_run_sets_the_clone_up_before_the_agent() {
+        let (runner, mut r, _) = sandboxed("run-setup", "#!/bin/sh\ncat >/dev/null\ncat deps > saw-setup\necho '{\"type\":\"result\",\"subtype\":\"success\"}'\n");
+        r.setup = vec!["echo installed > deps".into()];
+        runner.run(&r, &mut |_| true).unwrap();
+        assert_eq!(std::fs::read_to_string(Path::new(&r.cwd).join("saw-setup")).unwrap(), "installed\n");
+    }
+
+    const DONE: &str = "#!/bin/sh\ncat >/dev/null\ntouch agent-ran\necho '{\"type\":\"result\",\"subtype\":\"success\"}'\n";
+
+    #[test]
+    fn a_stop_pressed_before_the_agent_exists_keeps_it_from_starting() {
+        let (runner, mut r, _) = sandboxed("run-early-stop", DONE);
+        r.resume_session = Some("s1".into());
+        runner.starting(7);
+        assert!(runner.stop(7));
+        let result = runner.run(&r, &mut |_| true).unwrap();
+        assert_eq!(result.outcome, RunOutcome::Stopped);
+        assert_eq!(result.session_id.as_deref(), Some("s1"), "it can still be resumed");
+        assert!(!Path::new(&r.cwd).join("agent-ran").exists());
+        runner.finished(7);
+    }
+
+    #[test]
+    fn a_stop_during_sandbox_setup_ends_it_and_the_agent_does_not_start() {
+        let (runner, mut r, dir) = sandboxed("run-setup-stop", DONE);
+        let marks = dir.join("marks");
+        std::fs::create_dir_all(&marks).unwrap();
+        let m = marks.display();
+        r.setup = vec![
+            format!("touch '{m}/started'; while [ ! -f '{m}/go' ]; do sleep 0.02; done"),
+            format!("touch '{m}/second'"),
+        ];
+        let runner = std::sync::Arc::new(runner);
+        runner.starting(7);
+        let stopper = {
+            let (runner, marks) = (runner.clone(), marks.clone());
+            std::thread::spawn(move || {
+                while !marks.join("started").exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let taken = runner.stop(7);
+                std::fs::write(marks.join("go"), "").unwrap();
+                taken
+            })
+        };
+        let result = runner.run(&r, &mut |_| true).unwrap();
+        assert!(stopper.join().unwrap());
+        assert_eq!(result.outcome, RunOutcome::Stopped);
+        assert!(!marks.join("second").exists(), "the rest of setup is skipped");
+        assert!(!Path::new(&r.cwd).join("agent-ran").exists());
+        assert!(std::fs::read_to_string(dir.join("calls")).unwrap().lines().any(|l| l.starts_with("stop factory-")), "the sandbox is stopped, which ends the command");
+    }
+
+    #[test]
+    fn a_stop_with_no_run_under_way_is_not_kept_for_the_next_one() {
+        let (runner, r, _) = sandboxed("run-stale-stop", DONE);
+        assert!(!runner.stop(7));
+        runner.starting(7);
+        runner.finished(7);
+        assert!(!runner.stop(7));
+        runner.starting(7);
+        assert_eq!(runner.run(&r, &mut |_| true).unwrap().outcome, RunOutcome::Completed);
     }
 }

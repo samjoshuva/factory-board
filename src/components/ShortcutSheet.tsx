@@ -7,11 +7,15 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
     label: "Go to",
     rows: [
       { keys: ["g", "r"], text: "Morning review" },
-      { keys: ["g", "k"], text: "Kanban" },
+      { keys: ["g", "k"], text: "Board" },
       { keys: ["g", "s"], text: "Specs" },
       { keys: ["g", "a"], text: "Activity" },
       { keys: ["g", "t"], text: "Retro" },
-      { keys: ["g", "l"], text: "Skills" },
+      { keys: ["g", "w"], text: "How you work" },
+      { keys: ["g", ","], text: "Settings" },
+      { keys: ["g", "p"], text: "Settings: project file" },
+      { keys: ["g", "o"], text: "Settings: Orchestrator" },
+      { keys: ["g", "l"], text: "Settings: skills" },
     ],
   },
   {
@@ -30,7 +34,8 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
     label: "Anywhere",
     rows: [
       { keys: ["⌘", "K"], text: "Search and commands" },
-      { keys: ["c"], text: "Capture an idea" },
+      { keys: ["c"], text: "Add work" },
+      { keys: ["/"], text: "Say what to change, on How you work" },
       { keys: ["a"], text: "Show or hide Run activity" },
       { keys: ["?"], text: "This sheet" },
     ],

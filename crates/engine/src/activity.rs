@@ -23,6 +23,12 @@ pub enum LedgerKind {
     Build,
     /// A planning run.
     Plan,
+    /// The criteria judge of a Proving run.
+    Judge,
+    /// The checklist scorer of a Proving run.
+    Checklist,
+    /// The reviewer of a Proving run.
+    Review,
 }
 
 /// One finished agent run. Cost and turns are what this run added.
@@ -196,7 +202,7 @@ impl Engine {
         let day_of = |at: u64| (at as i64 + offset).max(0) as u64 / DAY;
         let today = day_of(now);
         let week_start = today.saturating_sub(6);
-        let cards = || state.cards.iter().filter(|c| c.kind != CardKind::Spec && !state.test_cards.contains_key(&c.id));
+        let cards = || state.cards.iter().filter(|c| c.kind != CardKind::Spec);
 
         let running = cards()
             .filter(|c| c.status == Status::Running)
@@ -220,7 +226,7 @@ impl Engine {
             .collect();
 
         let mut spend = Spend { today: 0.0, this_week: 0.0, total: 0.0 };
-        for e in state.ledger.iter().filter(|e| !state.test_cards.contains_key(&e.card)) {
+        for e in state.ledger.iter() {
             let day = day_of(e.at);
             if day == today {
                 spend.today += e.cost_usd;
@@ -240,8 +246,9 @@ impl Engine {
             let plan_cost: f64 = of(LedgerKind::Plan).map(|e| e.cost_usd).sum();
             let plan_turns: u32 = of(LedgerKind::Plan).map(|e| e.turns).sum();
             // Spend from before the ledger existed has a run record but no dated entry.
+            let side_cost: f64 = of(LedgerKind::Judge).chain(of(LedgerKind::Checklist)).chain(of(LedgerKind::Review)).map(|e| e.cost_usd).sum();
             let older = (record.map(|r| r.cost_usd).unwrap_or(0.0) - build_cost).max(0.0);
-            let cost_usd = build_cost + plan_cost + older;
+            let cost_usd = build_cost + plan_cost + side_cost + older;
             let turns = plan_turns + record.map(|r| r.turns).unwrap_or(0).max(build_turns);
             let proving_runs = state.proving.get(&c.id).map(|p| p.runs.len() as u32).unwrap_or(0);
             if entries.is_empty() && cost_usd == 0.0 && proving_runs == 0 {
@@ -269,11 +276,11 @@ impl Engine {
                 let day = today.saturating_sub(DAYS_SHOWN - 1 - i);
                 DayActivity {
                     day: day_label(day),
-                    agent_runs: state.ledger.iter().filter(|e| day_of(e.at) == day && !state.test_cards.contains_key(&e.card)).count() as u32,
+                    agent_runs: state.ledger.iter().filter(|e| day_of(e.at) == day).count() as u32,
                     proving_runs: state
                         .proving
                         .iter()
-                        .filter(|(id, _)| !state.test_cards.contains_key(id))
+                        
                         .flat_map(|(_, p)| p.runs.iter())
                         .filter(|r| day_of(r.at) == day)
                         .count() as u32,
@@ -282,7 +289,7 @@ impl Engine {
             .collect();
 
         let (mut passed, mut failed) = (0u32, 0u32);
-        for check in state.proving.iter().filter(|(id, _)| !state.test_cards.contains_key(id)).flat_map(|(_, p)| p.runs.iter()).flat_map(|r| r.checks.iter()) {
+        for check in state.proving.iter().flat_map(|(_, p)| p.runs.iter()).flat_map(|r| r.checks.iter()) {
             match check.status {
                 ResultStatus::Passed => passed += 1,
                 ResultStatus::Failed => failed += 1,

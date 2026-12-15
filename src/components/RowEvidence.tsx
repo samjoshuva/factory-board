@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { GATE_LABEL } from "@/components/ApprovalPanel";
 import { PROOF_LABEL } from "@/components/PlanPanel";
@@ -10,7 +11,7 @@ const box = "max-h-48 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text
 function PlanSummary({ cardId, plan }: { cardId: number; plan: Plan }) {
   const split = plan.split ?? [];
   const others = plan.pr_group.filter((id) => id !== cardId);
-  const recipes = (plan.criteria ?? []).filter((c) => c.recipe);
+  const recipes = (plan.criteria ?? []).filter((c) => c.recipe || c.page);
   return (
     <>
       <Markdown text={plan.summary || "No summary was written."} />
@@ -31,14 +32,14 @@ function PlanSummary({ cardId, plan }: { cardId: number; plan: Plan }) {
       ) : (
         <p className="text-xs text-muted-foreground">
           Proof: {plan.proof_kinds.map((k) => PROOF_LABEL[k]).join(", ") || "none"}.{" "}
-          {others.length === 0 ? "Gets its own pull request." : `Shares one pull request with ${others.map((id) => `#${id}`).join(", ")}.`}
+          {others.length === 0 ? "Gets its own pull request." : `Shares one pull request with ${others.map(cardRef).join(", ")}.`}
         </p>
       )}
       {recipes.length > 0 && (
         <ul className={box}>
           {recipes.map((c) => (
             <li key={c.number} className="break-all">
-              {c.number}. {c.recipe}
+              {c.number}. {[c.recipe, c.page].filter(Boolean).join(" ")}
             </li>
           ))}
         </ul>
@@ -57,7 +58,7 @@ export function RowEvidence({ card, page, stage }: { card: Card; page: CardPage;
   const paths = !pending && stage === "review" && !page.merge_gate_approved ? page.gated_paths : [];
   if (!pending && !plan && paths.length === 0) return null;
   return (
-    <div role="group" aria-label={`What you would approve on #${card.id}`} className="flex flex-col gap-2 px-3 pb-3 pl-[3.75rem]">
+    <div role="group" aria-label={`What you would approve on ${cardRef(card.id)}`} className="flex flex-col gap-2 px-3 pb-3 pl-[3.75rem]">
       {pending && (
         <>
           <p className="max-w-[75ch] text-sm">

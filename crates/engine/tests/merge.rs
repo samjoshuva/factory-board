@@ -20,6 +20,10 @@ main = "{method}"
 [worktree]
 setup = []
 
+[[checks]]
+name = "tests"
+command = "cargo test"
+
 [gates]
 migration_paths = ["db/migrations/**"]
 auth_paths = []
@@ -52,7 +56,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
                 phase: Phase::new("Building"), waiting: true,
                 status: Status::Idle,
                 kind: CardKind::Ticket,
-                created_at: 0,
+                created_at: 0, origin: Default::default(),
             });
             state.plans.insert(
                 id,
@@ -69,6 +73,7 @@ fn in_review(fakes: &Fakes, method: &str, changed: [&[&str]; 2]) -> Engine {
             );
         }
     }
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::Sync).unwrap();
     for (id, files) in [(1, changed[0]), (2, changed[1])] {
@@ -207,6 +212,25 @@ fn a_gated_diff_cannot_merge_until_the_founder_approves_the_gate_and_the_approva
 }
 
 #[test]
+fn a_changed_skill_or_orchestrator_instruction_file_cannot_merge_until_the_founder_approves() {
+    for path in [".claude/skills/write/SKILL.md", ".claude/skills/write/notes/tone.md", ".claude/orchestrator/software.md"] {
+        let fakes = Fakes::new();
+        let mut engine = in_review(&fakes, "squash", [&["src/app.ts", path], &["src/lib.ts"]]);
+        let review = review_of(&engine);
+        let badge: Vec<String> = engine.card_page(review).unwrap().gated_paths.iter().map(|g| g.path.clone()).collect();
+        assert_eq!(badge, vec![path.to_string()]);
+
+        let err = merge(&mut engine, review).unwrap_err();
+        assert!(err.to_string().contains(path) && err.to_string().contains("approve"), "{err}");
+        assert!(!fakes.github.pull_request(review).merged);
+
+        engine.dispatch(Command::ApproveMergeGate { card: review }).unwrap();
+        merge(&mut engine, review).unwrap();
+        assert!(fakes.github.pull_request(review).merged, "{path}");
+    }
+}
+
+#[test]
 fn approving_a_gate_that_is_not_there_is_refused() {
     let fakes = Fakes::new();
     let mut engine = clean(&fakes);
@@ -310,4 +334,64 @@ fn only_a_review_card_with_an_open_pull_request_can_be_merged() {
     merge(&mut engine, review).unwrap();
     let again = merge(&mut engine, review).unwrap_err();
     assert!(again.to_string().contains("already merged"), "{again}");
+}
+
+fn status(engine: &Engine, card: u64) -> Status {
+    engine.state().cards.iter().find(|c| c.id == card).unwrap().status
+}
+
+#[test]
+fn a_pull_request_merged_on_github_ships_its_cards_on_the_next_sync() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    let tickets = engine.state().pull_requests[&review].tickets.clone();
+    engine.dispatch(Command::Sync).unwrap();
+    assert_ne!(phase(&engine, review), Phase::done());
+
+    fakes.github.edit_pull(review, |p| {
+        p.merged = true;
+        p.draft = false;
+    });
+    engine.dispatch(Command::Sync).unwrap();
+
+    for card in tickets.iter().copied().chain([review]) {
+        assert_eq!(phase(&engine, card), Phase::done(), "#{card}");
+        assert!(engine.timeline(card).iter().any(|e| e.text.starts_with("Merged on GitHub")), "#{card}");
+    }
+    assert!(!engine.state().pull_requests[&review].draft);
+    assert!(engine.sync_status().updated >= 2);
+    let before = engine.timeline(review).len();
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(engine.timeline(review).len(), before, "said once");
+}
+
+#[test]
+fn a_pull_request_closed_without_merging_asks_the_founder_and_a_reopened_one_is_in_review_again() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    let lead = engine.state().pull_requests[&review].lead;
+    let in_review = phase(&engine, review);
+
+    fakes.github.edit_pull(review, |p| p.closed = true);
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(phase(&engine, review), Phase::done());
+    assert_eq!((phase(&engine, lead), status(&engine, lead)), (in_review.clone(), Status::NeedsYou));
+
+    fakes.github.edit_pull(review, |p| p.closed = false);
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(phase(&engine, review), in_review);
+    assert_eq!(status(&engine, lead), Status::Idle);
+}
+
+#[test]
+fn a_merge_made_on_the_board_is_not_followed_twice() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    merge(&mut engine, review).unwrap();
+    fakes.github.edit_pull(review, |_| {});
+    engine.dispatch(Command::Sync).unwrap();
+    assert!(!engine.timeline(review).iter().any(|e| e.text.starts_with("Merged on GitHub")));
 }

@@ -3,7 +3,13 @@
 
 use crate::config::{self, line_problems};
 use crate::ports::RepoFiles;
-use crate::{ConfigDraft, EngineError};
+use crate::EngineError;
+
+/// A drafted project file, and what its reader should know about it.
+pub struct Draft {
+    pub text: String,
+    pub notes: Vec<String>,
+}
 
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -21,21 +27,20 @@ fn slug(command: &str) -> String {
     s.split('-').filter(|p| !p.is_empty()).take(4).collect::<Vec<_>>().join("-")
 }
 
-pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineError> {
+pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, EngineError> {
     if files.exists(repo, config::CONFIG_FILE)? {
         return Err(EngineError::Invalid(format!(
             "{} already exists in this repo. Edit it directly; the connect wizard only drafts a new one.",
             config::CONFIG_FILE
         )));
     }
-    let mut notes = vec![
-        "The base branch is assumed to be main with squash merges. Change it if the repo differs."
-            .to_string(),
-    ];
+    let mut notes = vec![format!("Work starts from {branch} and is merged into it with a squash merge. Change it if the repo differs.")];
     let mut setup: Vec<String> = Vec::new();
     let mut checks: Vec<(String, String)> = Vec::new();
     // Root scripts that became checks, and whether each is a plain `turbo run`.
     let mut scripts: Vec<(&str, bool)> = Vec::new();
+
+    let mut serve: Option<String> = None;
 
     // package.json scripts.
     if let Some(pkg) = files.read(repo, "package.json")? {
@@ -51,6 +56,7 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
         setup.push(format!("{pm} install"));
         match serde_json::from_str::<serde_json::Value>(&pkg) {
             Ok(v) => {
+                serve = v["scripts"]["dev"].as_str().and_then(|script| serve_command(pm, script));
                 for name in ["typecheck", "lint", "test", "build"] {
                     if let Some(script) = v["scripts"].get(name) {
                         checks.push((name.to_string(), format!("{pm} run {name}")));
@@ -150,15 +156,26 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     if auth.is_empty() {
         notes.push("No auth folder was found; add auth and permission paths if the repo has any.".into());
     }
+    if serve.is_some() {
+        notes.push("The board starts the dev script to take screenshots. If the app needs a sign-in, a database or settings first, add them to the recipe.".into());
+    }
+    for f in ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"] {
+        if files.exists(repo, f)? {
+            notes.push(format!("{f} starts services. If a check, test or the app needs one, add it under [[services]] so the board starts it before Proving."));
+        }
+    }
     if checks.is_empty() {
         notes.push("No test, lint or build commands were found; add the checks that define done.".into());
     }
 
     let mut t = String::new();
-    t.push_str("# dpaperwork Factory project file. Never put secret values or production database addresses here.\n\n");
-    t.push_str("[repo]\nbase_branch = \"main\"\n\n[repo.merge_method]\nmain = \"squash\"\n\n");
+    t.push_str("# Factory project file. Never put secret values or production database addresses here.\n\n");
+    t.push_str(&format!("[repo]\nbase_branch = {0}\n\n[repo.merge_method]\n{0} = \"squash\"\n\n", quote(branch)));
     t.push_str("[agent]\nagent = \"claude\"\napi_key_switch = false\nallowed_env = [\"PATH\", \"HOME\"]\n\n");
     t.push_str(&format!("[worktree]\nsetup = {}\nteardown = []\n\n", list(&setup)));
+    t.push_str("# What must be running before the commands below can work. The board starts what is down, outside the\n");
+    t.push_str("# sandbox, and leaves it running. `ready` succeeds only when it answers.\n");
+    t.push_str("# [[services]]\n# name = \"postgres\"\n# ready = \"pg_isready -h localhost -p 5432\"\n# start = \"docker start my-postgres\"\n\n");
     for (name, command) in &checks {
         t.push_str(&format!("[[checks]]\nname = {}\ncommand = {}\n\n", quote(name), quote(command)));
     }
@@ -175,8 +192,14 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     t.push_str("# Setup and checks run sandboxed: they write only the card's folder and `write`, and reach\n");
     t.push_str("# only localhost and `domains`. List a command in `unsandboxed` if it cannot work this way.\n");
     t.push_str(&format!("[sandbox]\ndomains = {}\nwrite = {}\nunsandboxed = []\n\n", list(&domains), list(&caches)));
-    t.push_str("# Proof recipes: add a screenshot or performance recipe when a ticket needs one.\n");
-    t.push_str("# [[proof.screenshot]]\n# name = \"home\"\n# url = \"http://localhost:5173\"\n\n");
+    t.push_str("# How the board runs the app to prove a change. A plan names the pages to open; {port} is a port of the\n");
+    t.push_str("# card's own.\n");
+    let hash = if serve.is_some() { "" } else { "# " };
+    let serve = serve.unwrap_or_else(|| "npm run dev -- --port {port}".into());
+    t.push_str(&format!(
+        "{hash}[[proof.screenshot]]\n{hash}name = \"app\"\n{hash}url = \"http://localhost:{{port}}/\"\n{hash}serve = {}\n{hash}ready_url = \"http://localhost:{{port}}/\"\n\n",
+        quote(&serve)
+    ));
     t.push_str(&format!(
         "[gates]\nmigration_paths = {}\nauth_paths = {}\n\n",
         list(&migrations),
@@ -184,12 +207,27 @@ pub fn draft(files: &dyn RepoFiles, repo: &str) -> Result<ConfigDraft, EngineErr
     ));
     t.push_str("[limits]\nconcurrency = 1\nretries = 2\n\n");
     t.push_str("# How far the Orchestrator goes on its own. Merging always stays yours.\n");
-    t.push_str("[autopilot]\n# Build an issue labelled ready-for-agent with acceptance criteria, with no plan to approve.\nbuild_ready_issues = false\n");
+    t.push_str("[autopilot]\n# Build an issue labelled ready-for-agent with acceptance criteria, with no plan to approve.\nbuild_ready_issues = false\n# The label that marks work ready to build as written.\n# ready_label = \"ready-for-agent\"\n");
     t.push_str("# When Proving passes, open the draft pull request without waiting for you.\nopen_pull_request = false\n\n");
     t.push_str(&format!("[instructions]\nfiles = {}\n", list(&rules)));
 
     config::parse(&t).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
-    Ok(ConfigDraft { repo: repo.to_string(), text: t, notes })
+    Ok(Draft { text: t, notes })
+}
+
+/// How to start a dev script on the card's own port, when the script is one whose port flag is known.
+fn serve_command(pm: &str, script: &str) -> Option<String> {
+    let flags = match script.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["vite", ..] => "--port {port} --strictPort",
+        ["next", "dev", ..] | ["astro", "dev", ..] => "--port {port}",
+        _ => return None,
+    };
+    // Anything chained after it would be given the flag instead.
+    if script.contains(['&', '|', ';']) || script.contains("--port") || script.contains(" -p") {
+        return None;
+    }
+    let dashes = if pm == "npm" { "-- " } else { "" };
+    Some(format!("{pm} run dev {dashes}{flags}"))
 }
 
 /// The root script that already runs a CI command: the script itself under any package

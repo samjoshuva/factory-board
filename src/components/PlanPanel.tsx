@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { Check, ClipboardList, Hand, RotateCcw } from "lucide-react";
@@ -105,7 +106,7 @@ export function PlanPanel({ page }: { page: Page }) {
                 {links.map((l) => (
                   <li key={l.number}>
                     {l.number}. {l.proof === "none" ? "No automatic proof: you judge it" : PROOF_LABEL[l.proof]}
-                    {l.recipe ? ` (${l.recipe})` : ""}
+                    {l.recipe || l.page ? ` (${[l.recipe, l.page].filter(Boolean).join(" ")})` : ""}
                   </li>
                 ))}
               </ul>
@@ -127,7 +128,7 @@ export function PlanPanel({ page }: { page: Page }) {
               <p className="text-sm">
                 {others.length === 0
                   ? "Gets its own pull request."
-                  : `Shares one pull request with ${others.map((id) => `#${id}`).join(", ")}.`}
+                  : `Shares one pull request with ${others.map(cardRef).join(", ")}.`}
               </p>
             </div>
           </div>

@@ -46,6 +46,16 @@ pub fn check_config(engine: State<AppEngine>, text: String) -> Vec<String> {
 }
 
 #[tauri::command(async)]
+pub fn config_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::ConfigOutline {
+    engine.lock().config_outline_of(&text)
+}
+
+#[tauri::command(async)]
+pub fn edit_config_text(engine: State<AppEngine>, text: String, change: factory_board_engine::ConfigChange) -> Result<String, String> {
+    engine.lock().edit_config_text(&text, &change)
+}
+
+#[tauri::command(async)]
 pub fn check_workflow(engine: State<AppEngine>, folder: String) -> Option<String> {
     engine.lock().workflow_problem(folder.trim())
 }
@@ -61,28 +71,26 @@ pub fn workflow_outline(engine: State<AppEngine>, folder: String) -> factory_boa
 }
 
 #[tauri::command(async)]
-pub fn workflow_outline_of(engine: State<AppEngine>, text: String) -> factory_board_engine::WorkflowOutline {
-    engine.lock().workflow_outline_of(&text)
+pub fn workflow_outline_of(engine: State<AppEngine>, text: String, folder: Option<String>) -> factory_board_engine::WorkflowOutline {
+    match folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(folder) => engine.lock().workflow_outline_in(folder, &text),
+        None => engine.lock().workflow_outline_of(&text),
+    }
 }
 
 #[tauri::command(async)]
-pub fn edit_workflow_text(engine: State<AppEngine>, text: String, edit: factory_board_engine::PhaseEdit) -> Result<String, String> {
-    engine.lock().edit_workflow_text(&text, &edit)
+pub fn step_reshape(engine: State<AppEngine>, folder: String, workflow: String, step: String, how: factory_board_engine::StepMove) -> Result<factory_board_engine::StepChange, String> {
+    engine.lock().step_reshape(folder.trim(), &workflow, &step, how).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
-pub fn edit_workflow_shape(engine: State<AppEngine>, text: String, edit: factory_board_engine::ShapeEdit) -> Result<String, String> {
-    engine.lock().edit_workflow_shape(&text, &edit)
+pub fn step_change(engine: State<AppEngine>, folder: String, edit: factory_board_engine::StepEdit) -> Result<factory_board_engine::StepChange, String> {
+    engine.lock().step_change(folder.trim(), &edit).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
 pub fn workflow_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
     engine.lock().workflow_templates()
-}
-
-#[tauri::command(async)]
-pub fn add_workflow_from_template(engine: State<AppEngine>, text: String, template: String) -> Result<factory_board_engine::TemplateAdded, String> {
-    engine.lock().add_workflow_from_template(&text, &template)
 }
 
 #[tauri::command(async)]
@@ -193,12 +201,36 @@ pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_bo
     engine.lock().skills(folder.trim()).map_err(|e| e.to_string())
 }
 
+/// The Orchestrator's instructions for each Workflow of the Project. Create and edit them with
+/// the `save_orchestrator_instructions` command through `dispatch`.
+#[tauri::command(async)]
+pub fn orchestrator_instructions(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::WorkflowInstructions>, String> {
+    engine.lock().orchestrator_instructions(folder.trim()).map_err(|e| e.to_string())
+}
+
+/// The skills installed on this machine that can be copied into the Project. Reads only.
+#[tauri::command(async)]
+pub fn installed_skills(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::InstalledSkill> {
+    engine.lock().installed_skills(folder.trim())
+}
+
 /// Open a skill's folder in the machine's file manager or default editor. The engine names the
 /// folder, so only a skill folder of the project can be opened.
 #[tauri::command(async)]
 pub fn open_skill_folder(engine: State<AppEngine>, folder: String, name: String) -> Result<(), String> {
     let path = engine.lock().skill_folder(folder.trim(), &name).map_err(|e| e.to_string())?;
-    let status = std::process::Command::new("open").arg(&path).status().map_err(|e| format!("could not open the folder ({e})"))?;
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let status = std::process::Command::new(opener).arg(&path).status().map_err(|e| format!("could not open the folder ({e})"))?;
+    // explorer reports 1 even when it opened the folder.
+    if cfg!(target_os = "windows") {
+        return Ok(());
+    }
     if !status.success() {
         return Err("the folder did not open".into());
     }

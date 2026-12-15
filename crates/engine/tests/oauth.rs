@@ -229,7 +229,7 @@ fn the_token_is_never_in_state_events_timelines_or_the_agents_environment() {
         phase: Phase::new("Building"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     fakes.repo.put("factory.toml", FACTORY_TOML);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Working"], 0.1, 2));

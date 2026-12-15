@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { useState } from "react";
 import { CircleStop, Play, RotateCcw } from "lucide-react";
 import {
@@ -22,7 +23,7 @@ export function StopRunButton({ cardId, className }: { cardId: number; className
       size="sm"
       variant="outline"
       className={className}
-      aria-label={`Stop the agent on #${cardId}`}
+      aria-label={`Stop the agent on ${cardRef(cardId)}`}
       disabled={busy}
       onClick={async () => {
         setBusy(true);
@@ -47,8 +48,9 @@ export function BuildRecovery({ page, primaryOnly }: { page: CardPage; primaryOn
   const { card, run } = page;
   const recovered = page.timeline.some((e) => e.kind.type === "recovered");
   const resume = !!run?.resumable;
-  // The engine also starts a fresh run in the same worktree when a crash left no session.
-  const start = !resume && (!run?.has_worktree || recovered);
+  // The engine also starts a fresh run in the same worktree when a crash, or a Stop, left no
+  // session.
+  const start = !resume && (!run?.has_worktree || recovered || run.state === "stopped");
   const restart = !!run?.discardable;
 
   const go = async (resuming: boolean) => {
@@ -60,12 +62,12 @@ export function BuildRecovery({ page, primaryOnly }: { page: CardPage; primaryOn
   return (
     <>
       {resume && (
-        <Button size="sm" variant={primaryOnly ? "outline" : "default"} disabled={busy} aria-label={`Resume #${card.id}`} onClick={() => void go(true)}>
+        <Button size="sm" variant={primaryOnly ? "outline" : "default"} disabled={busy} aria-label={`Resume ${cardRef(card.id)}`} onClick={() => void go(true)}>
           <Play aria-hidden /> Resume
         </Button>
       )}
       {start && (
-        <Button size="sm" variant={primaryOnly ? "outline" : "default"} disabled={busy} aria-label={`Start the build for #${card.id}`} onClick={() => void go(false)}>
+        <Button size="sm" variant={primaryOnly ? "outline" : "default"} disabled={busy} aria-label={`Start the build for ${cardRef(card.id)}`} onClick={() => void go(false)}>
           <Play aria-hidden /> Start the build
         </Button>
       )}
@@ -77,7 +79,7 @@ export function BuildRecovery({ page, primaryOnly }: { page: CardPage; primaryOn
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Restart the build for #{card.id}?</AlertDialogTitle>
+            <AlertDialogTitle>Restart the build for {cardRef(card.id)}?</AlertDialogTitle>
             <AlertDialogDescription>
               This deletes the card's worktree and private database, then builds again from the plan. Changes the agent
               had not committed are lost. Commits on the card's branch are kept.

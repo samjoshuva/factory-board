@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use factory_board_engine::ports::{
     BranchState, CommandEnv, CommandOutput, Sandbox, ScreenshotRequest, SeriesOutput, WorktreeInfo, Worktrees,
 };
+use factory_board_engine::config::{MergeMethod, Service};
 use factory_board_engine::{CardId, EngineError};
 
 pub struct GitWorktrees;
@@ -17,14 +18,14 @@ fn err(msg: impl Into<String>) -> EngineError {
     EngineError::Invalid(msg.into())
 }
 
-fn worktree_path(repo: &str, card: CardId) -> Result<PathBuf, EngineError> {
+fn worktree_path(repo: &str, name_of_card: &str) -> Result<PathBuf, EngineError> {
     let repo = Path::new(repo);
     let name = repo
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| err(format!("{} is not a repo folder", repo.display())))?;
     let parent = repo.parent().ok_or_else(|| err("the repo folder has no parent folder"))?;
-    Ok(parent.join(format!("{name}-worktrees")).join(format!("card-{card}")))
+    Ok(parent.join(format!("{name}-worktrees")).join(format!("card-{name_of_card}")))
 }
 
 fn git(repo: &str, args: &[&str]) -> Result<std::process::Output, EngineError> {
@@ -42,6 +43,52 @@ fn stderr(out: &std::process::Output) -> String {
 
 fn nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+}
+
+/// Run git and give back what it printed, or what it complained of.
+fn said(dir: &str, args: &[&str]) -> Result<String, EngineError> {
+    let out = git(dir, args)?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() {
+        return Ok(stdout);
+    }
+    Err(err(format!("{stdout} {}", stderr(&out)).trim().to_string()))
+}
+
+/// Put each branch on top of the checkout's HEAD and return the commit that results.
+fn merge_each(dir: &str, branches: &[(String, String)], method: MergeMethod) -> Result<String, EngineError> {
+    for (branch, message) in branches {
+        let done = match method {
+            MergeMethod::Merge => said(dir, &["merge", "--no-ff", "-m", message, branch]),
+            MergeMethod::Squash => said(dir, &["merge", "--squash", branch]).and_then(|_| {
+                // A branch that changes nothing leaves nothing to commit.
+                match said(dir, &["diff", "--cached", "--quiet"]) {
+                    Ok(out) => Ok(out),
+                    Err(_) => said(dir, &["commit", "-m", message]),
+                }
+            }),
+            MergeMethod::Rebase => said(dir, &["rev-parse", "HEAD"]).and_then(|head| {
+                let tip = said(dir, &["rev-parse", "--verify", branch])?;
+                said(dir, &["rebase", &head, &tip])
+            }),
+        };
+        done.map_err(|e| err(format!("{branch} does not merge cleanly: {e}")))?;
+    }
+    said(dir, &["rev-parse", "HEAD"])
+}
+
+/// The folder that has this branch checked out, if any.
+fn checked_out_at(repo: &str, branch_ref: &str) -> Result<Option<String>, EngineError> {
+    let list = said(repo, &["worktree", "list", "--porcelain"])?;
+    let mut folder = None;
+    for line in list.lines() {
+        if let Some(path) = line.strip_prefix("worktree ") {
+            folder = Some(path.to_string());
+        } else if line.strip_prefix("branch ") == Some(branch_ref) {
+            return Ok(folder);
+        }
+    }
+    Ok(None)
 }
 
 /// Bring `origin/<base>` up to date. Best effort: offline, or with no `origin`, the board works
@@ -103,15 +150,56 @@ impl<'a> BaseCheckout<'a> {
         self.path.to_string_lossy().into_owned()
     }
 
-    /// Installed dependencies are not in git; borrow the card's so commands can run.
-    fn borrow_modules(&self) {
-        let modules = Path::new(self.worktree).join("node_modules");
-        let to = self.path.join("node_modules");
-        if modules.exists() && !to.exists() {
-            #[cfg(unix)]
-            let _ = std::os::unix::fs::symlink(&modules, to);
+    /// Installed dependencies are not in git, so copy the card's for commands to run. A copy and
+    /// not a link: in a monorepo `node_modules` links to the repo's own packages by relative path,
+    /// and through a link those would be the card's changed ones, not the base branch's.
+    fn copy_modules(&self) {
+        for dir in module_folders(Path::new(self.worktree)) {
+            let to = self.path.join(&dir);
+            if !to.exists() && to.parent().is_some_and(Path::exists) {
+                copy_tree(&Path::new(self.worktree).join(&dir), &to);
+            }
         }
     }
+}
+
+/// Every `node_modules` of a repo, relative to it: its own and its packages'.
+fn module_folders(root: &Path) -> Vec<PathBuf> {
+    fn look(root: &Path, at: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(root.join(at)) else { return };
+        for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            let name = entry.file_name();
+            if name == "node_modules" {
+                out.push(at.join(name));
+            } else if depth > 0 && name != "target" && !name.to_string_lossy().starts_with('.') {
+                look(root, &at.join(name), depth - 1, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    look(root, Path::new(""), 3, &mut out);
+    out
+}
+
+/// Copy a folder as it is, links included. Copy-on-write where the disk can, so it costs little.
+fn copy_tree(from: &Path, to: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+        if let (Ok(from), Ok(to)) = (c(from), c(to)) {
+            // SAFETY: both are valid C strings for the length of the call.
+            if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+                return;
+            }
+        }
+    }
+    let mut cp = Command::new("cp");
+    cp.arg("-R");
+    if cfg!(target_os = "linux") {
+        cp.arg("--reflink=auto");
+    }
+    let _ = cp.arg(from).arg(to).output();
 }
 
 impl Drop for BaseCheckout<'_> {
@@ -229,6 +317,84 @@ impl Drop for ServerGroup {
     }
 }
 
+/// Run a `ready` command and say whether it succeeded. One that hangs counts as not ready.
+fn is_ready(dir: &str, ready: &str, env: &CommandEnv) -> Result<bool, EngineError> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{ready}`: {e}."));
+    let mut process = in_env("sh", dir, env);
+    process.arg("-c").arg(ready).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    let mut child = ServerGroup(process.spawn().map_err(failed)?);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if let Some(status) = child.0.try_wait().map_err(failed)? {
+            return match status.code() {
+                Some(127) => Err(EngineError::Environment(format!(
+                    "`{ready}` ended with command not found. Fix: install the program it runs, or write `ready` with one that is installed."
+                ))),
+                _ => Ok(status.success()),
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(false)
+}
+
+/// Start a service that is not up and wait until it is. It outlives this call, and the app.
+fn start_service(dir: &str, service: &Service, env: &CommandEnv) -> Result<(), EngineError> {
+    use std::os::unix::process::CommandExt;
+    // Two cards must not both start it: the second finds it up.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if is_ready(dir, &service.ready, env)? {
+        return Ok(());
+    }
+    let start = &service.start;
+    let log_path = std::env::temp_dir().join(format!("factory-board-service-{}-{}.log", std::process::id(), nanos()));
+    let no_log = |e: std::io::Error| err(format!("could not keep the service's output: {e}"));
+    let log = std::fs::File::create(&log_path).map_err(no_log)?;
+    let log_err = log.try_clone().map_err(no_log)?;
+    let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{start}`: {e}."));
+    let mut process = in_env("sh", dir, env);
+    process.arg("-c").arg(start).stdin(std::process::Stdio::null()).stdout(log).stderr(log_err).process_group(0);
+    let mut child = process.spawn().map_err(failed)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(service.ready_timeout_secs);
+    let why = loop {
+        // Asked before `ready`, so a `start` that has ended still gets one last look.
+        let ended = child.try_wait().map_err(failed)?;
+        if is_ready(dir, &service.ready, env)? {
+            // A service in the foreground keeps running; this only collects it when it ends.
+            std::thread::spawn(move || child.wait());
+            let _ = std::fs::remove_file(&log_path);
+            return Ok(());
+        }
+        if let Some(status) = ended.filter(|s| !s.success()) {
+            break format!("`{start}` failed ({status})");
+        }
+        if std::time::Instant::now() >= deadline {
+            break format!("`{}` did not succeed within {} seconds after `{start}`", service.ready, service.ready_timeout_secs);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    };
+    if matches!(child.try_wait(), Ok(None)) {
+        drop(ServerGroup(child));
+    }
+    let said = last_lines_of(&log_path);
+    let _ = std::fs::remove_file(&log_path);
+    let said = if said.is_empty() { String::new() } else { format!(": {said}") };
+    Err(EngineError::Environment(format!(
+        "{why}{said}. Fix: run that command yourself to see why, then correct `start` or `ready` of \"{}\" in factory.toml.",
+        service.name
+    )))
+}
+
+/// The end of a log, short enough for a card.
+fn last_lines_of(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(3)..].iter().map(|l| l.trim().chars().take(240).collect::<String>()).collect::<Vec<_>>().join(" | ")
+}
+
 /// Start `serve` in `dir` (sandboxed like any command, in its own process group), wait for
 /// `ready_url`, call `run`, and stop the group on every path.
 fn serve_and_run(
@@ -240,19 +406,11 @@ fn serve_and_run(
     run: &mut dyn FnMut(&str) -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
     use std::os::unix::process::CommandExt;
-    // Something that answers before `serve` runs is another app, and its pictures would pass for
-    // this one's. The short wait lets the server of the run before finish dying. `true` is the
-    // engine's stand-in for a recipe with no `serve`, which means the app already running.
-    if serve != "true" {
-        let freed = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while answers(ready_url) {
-            if std::time::Instant::now() >= freed {
-                return Err(EngineError::Environment(format!(
-                    "{ready_url} already answers before `{serve}` was started, so the board cannot tell which app it would capture. Fix: stop whatever is listening there, or give the recipe another port."
-                )));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
+    // Whatever answers now is not this card's app, and its pages would prove nothing.
+    if answers(ready_url) {
+        return Err(EngineError::Environment(format!(
+            "something else already answers at {ready_url}, so the card's own app could not be told from it. Fix: stop it, or use {{port}} in `serve`, `url` and `ready_url` so each card gets its own port."
+        )));
     }
     let log_path = std::env::temp_dir().join(format!("factory-board-serve-{}-{}.log", std::process::id(), nanos()));
     let log = std::fs::File::create(&log_path).map_err(|e| err(format!("could not keep the server's output: {e}")))?;
@@ -273,14 +431,7 @@ fn serve_and_run(
     };
     process.stdout(log).stderr(log_err).process_group(0);
     let mut child = ServerGroup(process.spawn().map_err(failed)?);
-    let tail = || {
-        let text = std::fs::read_to_string(&log_path).unwrap_or_default();
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        if lines.is_empty() {
-            return "it printed nothing".to_string();
-        }
-        lines[lines.len().saturating_sub(3)..].iter().map(|l| l.trim().chars().take(240).collect::<String>()).collect::<Vec<_>>().join(" | ")
-    };
+    let tail = || last_lines_of(&log_path);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     let result = loop {
         if answers(ready_url) {
@@ -312,9 +463,15 @@ fn serve_and_run(
 /// Run `sh -c` in a folder and return what it printed, whether it passed or not.
 fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
     let out = shell(dir, command, env)?;
-    // The shell's own "command not found": the program is not installed, which no rebuild fixes.
-    if out.status.code() == Some(127) {
-        return Err(EngineError::Environment(format!("`{command}` ended with command not found: {}.", stderr(&out))));
+    // The shell's own "command not found" (127) and "not executable" (126): the program is not
+    // installed or cannot be run, which no rebuild fixes.
+    let not_run = match out.status.code() {
+        Some(127) => Some("ended with command not found"),
+        Some(126) => Some("could not be executed"),
+        _ => None,
+    };
+    if let Some(how) = not_run {
+        return Err(EngineError::Environment(format!("`{command}` {how}: {}.", stderr(&out))));
     }
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -322,9 +479,9 @@ fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput
 }
 
 impl Worktrees for GitWorktrees {
-    fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError> {
-        let path = worktree_path(repo, card)?;
-        let branch = format!("factory/card-{card}");
+    fn create(&self, repo: &str, _card: CardId, name: &str, base_branch: &str) -> Result<WorktreeInfo, EngineError> {
+        let path = worktree_path(repo, name)?;
+        let branch = format!("factory/card-{name}");
         std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
             .map_err(|e| err(format!("could not create the worktrees folder: {e}")))?;
         let path_s = path.to_string_lossy().to_string();
@@ -418,7 +575,7 @@ impl Worktrees for GitWorktrees {
             }
             std::fs::copy(Path::new(worktree).join(file), &to).map_err(|e| err(format!("could not copy {file}: {e}")))?;
         }
-        base.borrow_modules();
+        base.copy_modules();
         sh_output(&base.dir(), command, env)
     }
 
@@ -432,7 +589,7 @@ impl Worktrees for GitWorktrees {
         env: &CommandEnv,
     ) -> Result<SeriesOutput, EngineError> {
         let base = BaseCheckout::new(worktree, base_branch, "perf")?;
-        base.borrow_modules();
+        base.copy_modules();
         let dir = base.dir();
         let built = sh_output(&dir, build, env)?;
         let mut runs = vec![];
@@ -447,6 +604,16 @@ impl Worktrees for GitWorktrees {
             }
         }
         Ok(SeriesOutput { build: built, runs })
+    }
+
+    fn diff(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError> {
+        // The branch's own git settings must not hide or rewrite what it changed.
+        let range = format!("{}...HEAD", base_ref(worktree, base_branch));
+        let out = git(worktree, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--text", &range])?;
+        if !out.status.success() {
+            return Err(err(stderr(&out)));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError> {
@@ -479,6 +646,48 @@ impl Worktrees for GitWorktrees {
         let said = format!("{} {}", String::from_utf8_lossy(&out.stdout).trim(), stderr(&out));
         let _ = git(worktree, &["merge", "--abort"]);
         Err(err(format!("could not merge {branch} into this branch, so nothing was changed: {}", said.trim())))
+    }
+
+    fn merge_into_base(
+        &self,
+        repo: &str,
+        base_branch: &str,
+        branches: &[(String, String)],
+        method: MergeMethod,
+    ) -> Result<(), EngineError> {
+        let local = format!("refs/heads/{base_branch}");
+        let old = said(repo, &["rev-parse", "--verify", &local])?;
+        // Built in a checkout of its own, so a conflict leaves the founder's folder untouched.
+        let checkout = add_base_checkout(repo, base_branch, "merge")?.to_string_lossy().into_owned();
+        let merged = merge_each(&checkout, branches, method);
+        drop_checkout(repo, &checkout);
+        let new = merged?;
+        if said(repo, &["merge-base", "--is-ancestor", &old, &new]).is_err() {
+            return Err(err(format!(
+                "your local {base_branch} and origin/{base_branch} have diverged. Fix: bring them together, then merge."
+            )));
+        }
+        match checked_out_at(repo, &local)? {
+            // Fast-forward only: git refuses rather than overwrite uncommitted work.
+            Some(folder) => said(&folder, &["merge", "--ff-only", "--quiet", &new])
+                .map_err(|e| err(format!("could not move {base_branch} in {folder}: {e}")))?,
+            None => said(repo, &["update-ref", &local, &new, &old])?,
+        };
+        Ok(())
+    }
+
+    fn main_branch(&self, repo: &str) -> Result<Option<String>, EngineError> {
+        let name = |args: &[&str]| said(repo, args).ok().filter(|s| !s.is_empty());
+        let remote = name(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+        Ok(remote
+            .and_then(|r| r.strip_prefix("origin/").map(String::from))
+            .or_else(|| name(&["symbolic-ref", "--short", "HEAD"])))
+    }
+
+    fn branches(&self, repo: &str) -> Result<Vec<String>, EngineError> {
+        let all = said(repo, &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"])?;
+        let name = |r: &str| r.strip_prefix("refs/heads/").or_else(|| r.strip_prefix("refs/remotes/origin/")).map(String::from);
+        Ok(all.lines().filter_map(name).filter(|b| b != "HEAD").collect())
     }
 
     fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError> {
@@ -551,12 +760,16 @@ impl Worktrees for GitWorktrees {
             None => run(worktree),
             Some(base) => {
                 let base = BaseCheckout::new(worktree, base, "shotbase")?;
-                base.borrow_modules();
+                base.copy_modules();
                 run(&base.dir())
             }
         };
         let _ = std::fs::remove_dir_all(&out_dir);
         result
+    }
+
+    fn ensure_service(&self, dir: &str, service: &Service, env: &CommandEnv) -> Result<(), EngineError> {
+        start_service(dir, service, env)
     }
 
     fn with_served_app(
@@ -573,7 +786,7 @@ impl Worktrees for GitWorktrees {
             None => serve_and_run(worktree, serve, ready_url, timeout_secs, env, run),
             Some(base) => {
                 let base = BaseCheckout::new(worktree, base, "serve")?;
-                base.borrow_modules();
+                base.copy_modules();
                 serve_and_run(&base.dir(), serve, ready_url, timeout_secs, env, run)
             }
         }
@@ -599,6 +812,86 @@ mod tests {
     }
 
     #[test]
+    fn a_base_checkout_uses_its_own_packages_and_not_the_cards() {
+        let root = std::env::temp_dir().join(format!("fb-mono-{}", nanos()));
+        std::fs::create_dir_all(root.join("packages/tools")).unwrap();
+        let d = root.to_str().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        write(".gitignore", "node_modules\n");
+        write("packages/tools/value", "before");
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["add", "."],
+            vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
+        ] {
+            assert!(git(d, &args).unwrap().status.success(), "{args:?}");
+        }
+        // Installed after the checkout, as a setup command does.
+        std::fs::create_dir_all(root.join("node_modules/left-pad")).unwrap();
+        write("node_modules/left-pad/index", "installed");
+        std::os::unix::fs::symlink("../packages/tools", root.join("node_modules/tools")).unwrap();
+        std::fs::create_dir_all(root.join("packages/tools/node_modules/own")).unwrap();
+        write("packages/tools/value", "after");
+
+        let read = "cat node_modules/tools/value node_modules/left-pad/index; ls packages/tools/node_modules; echo x > node_modules/left-pad/index";
+        let out = GitWorktrees.run_on_base(d, "main", &[], read, &test_env()).unwrap();
+        assert_eq!(out.output, "beforeinstalledown\n");
+        assert_eq!(std::fs::read_to_string(root.join("node_modules/left-pad/index")).unwrap(), "installed", "the card's copy was changed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn service(ready: &str, start: &str, secs: u64) -> Service {
+        Service { name: "db".into(), ready: ready.into(), start: start.into(), ready_timeout_secs: secs }
+    }
+
+    #[test]
+    fn a_service_that_is_down_is_started_once_and_left_running() {
+        let dir = std::env::temp_dir().join(format!("fb-service-{}", nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_str().unwrap();
+        // In the foreground, as `redis-server` would be. It ends by itself.
+        let s = service("test -f up", "echo x >> starts; sleep 1; touch up; sleep 3; touch survived", 20);
+        GitWorktrees.ensure_service(d, &s, &test_env()).unwrap();
+        GitWorktrees.ensure_service(d, &s, &test_env()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("starts")).unwrap(), "x\n");
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert!(dir.join("survived").exists(), "the service was stopped");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_service_that_does_not_come_up_says_why_as_an_environment_problem() {
+        let d = std::env::temp_dir().to_string_lossy().into_owned();
+        let of = |s: Service| match GitWorktrees.ensure_service(&d, &s, &test_env()) {
+            Err(EngineError::Environment(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        let failed = of(service("false", "echo no docker daemon >&2; exit 1", 20));
+        assert!(failed.contains("no docker daemon") && failed.contains("Fix:"), "{failed}");
+        let silent = of(service("false", "true", 1));
+        assert!(silent.contains("within 1 seconds"), "{silent}");
+        let missing = of(service("no-such-program-fb", "true", 1));
+        assert!(missing.contains("command not found"), "{missing}");
+    }
+
+    #[test]
+    fn an_app_already_on_the_port_is_never_taken_for_the_cards() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/", server.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for stream in server.incoming() {
+                let mut s = stream.unwrap();
+                let _ = s.read(&mut [0; 1024]);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let d = std::env::temp_dir().to_string_lossy().into_owned();
+        let e = serve_and_run(&d, "sleep 5", &url, 5, &test_env(), &mut |_| panic!("used another app")).unwrap_err();
+        assert!(matches!(&e, EngineError::Environment(w) if w.contains("already answers")), "{e}");
+    }
+
+    #[test]
     fn a_served_app_is_waited_for_used_and_always_stopped() {
         let dir = std::env::temp_dir().join(format!("fb-serve-{}", nanos()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -617,36 +910,6 @@ mod tests {
         let e = serve_and_run(d, "sleep 30", "http://127.0.0.1:1/", 1, &test_env(), &mut |_| Ok(())).unwrap_err();
         assert!(matches!(e, EngineError::Environment(_)) && e.to_string().contains("Fix:"), "{e}");
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn an_app_already_answering_is_not_taken_for_the_one_serve_starts() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                use std::io::{Read, Write};
-                let _ = stream.read(&mut [0; 1024]);
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-            }
-        });
-        let dir = std::env::temp_dir();
-        let d = dir.to_str().unwrap();
-        let mut ran = 0;
-        let e = serve_and_run(d, "sleep 30", &url, 5, &test_env(), &mut |_| {
-            ran += 1;
-            Ok(())
-        })
-        .unwrap_err();
-        assert!(matches!(e, EngineError::Environment(_)) && e.to_string().contains("already answers"), "{e}");
-        assert_eq!(ran, 0);
-        // A recipe with no `serve` still captures the app that is running.
-        serve_and_run(d, "true", &url, 5, &test_env(), &mut |_| {
-            ran += 1;
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(ran, 1);
     }
 
     /// Needs the real `sandbox-runtime`: `FACTORY_BOARD_SRT=<path to srt> cargo test -- --ignored`.
@@ -701,7 +964,7 @@ mod tests {
 
     #[test]
     fn worktrees_live_beside_the_repo_not_inside_it() {
-        let p = worktree_path("/home/me/code/app", 12).unwrap();
+        let p = worktree_path("/home/me/code/app", "12").unwrap();
         assert_eq!(p, PathBuf::from("/home/me/code/app-worktrees/card-12"));
     }
 
@@ -723,13 +986,13 @@ mod tests {
         run(&at(""), &["clone", "-q", &upstream, &repo]);
         run(&upstream, &["commit", "-q", "--allow-empty", "-m", "two"]);
 
-        let info = GitWorktrees.create(&repo, 1, "develop").unwrap();
+        let info = GitWorktrees.create(&repo, 1, "1", "develop").unwrap();
         assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "two");
 
         // Unpushed work on the local base is kept.
         run(&repo, &["merge", "-q", "--ff-only", "origin/develop"]);
         run(&repo, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
-        let info = GitWorktrees.create(&repo, 2, "develop").unwrap();
+        let info = GitWorktrees.create(&repo, 2, "2", "develop").unwrap();
         assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "unpushed");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -743,15 +1006,15 @@ mod tests {
         let run = |c: &str| assert!(shell(&repo, c, &test_env()).unwrap().status.success(), "{c}");
         run("git init -q -b main && git config user.email t@t.test && git config user.name t && git commit -q --allow-empty -m a");
 
-        let first = GitWorktrees.create(&repo, 5, "main").unwrap();
+        let first = GitWorktrees.create(&repo, 5, "5", "main").unwrap();
         std::fs::write(Path::new(&first.path).join("wip"), "half done").unwrap();
         // The app closed before recording it: the folder and its work are still there.
-        assert_eq!(GitWorktrees.create(&repo, 5, "main").unwrap().path, first.path);
+        assert_eq!(GitWorktrees.create(&repo, 5, "5", "main").unwrap().path, first.path);
         assert!(Path::new(&first.path).join("wip").exists());
 
         // Someone deleted the folder by hand: git still lists it, which must not block.
         std::fs::remove_dir_all(&first.path).unwrap();
-        assert!(Path::new(&GitWorktrees.create(&repo, 5, "main").unwrap().path).join(".git").exists());
+        assert!(Path::new(&GitWorktrees.create(&repo, 5, "5", "main").unwrap().path).join(".git").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -770,6 +1033,19 @@ mod tests {
         let out = GitWorktrees.run_check(dir.to_str().unwrap(), "echo hello; echo bad >&2; exit 2", &test_env()).unwrap();
         assert!(!out.success);
         assert!(out.output.contains("hello") && out.output.contains("bad"), "{}", out.output);
+    }
+
+    #[test]
+    fn a_command_the_shell_cannot_execute_could_not_start() {
+        let dir = std::env::temp_dir().join(format!("factory-board-noexec-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("e2e.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+
+        let e = GitWorktrees.run_check(dir.to_str().unwrap(), "./e2e.sh", &test_env()).unwrap_err();
+
+        assert!(matches!(e, EngineError::Environment(_)), "{e:?}");
+        assert!(e.to_string().contains("could not be executed"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -795,6 +1071,38 @@ mod tests {
     }
 
     #[test]
+    fn merging_into_the_base_moves_it_or_changes_nothing() {
+        for (method, checked_out) in [MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase]
+            .into_iter()
+            .flat_map(|m| [(m, true), (m, false)])
+        {
+            let tmp = std::env::temp_dir().join(format!("fb-merge-{}-{}", std::process::id(), nanos()));
+            std::fs::create_dir_all(&tmp).unwrap();
+            let dir = tmp.to_string_lossy().into_owned();
+            let run = |c: &str| assert!(shell(&dir, c, &test_env()).unwrap().status.success(), "{c}");
+            run("git init -q -b main && git config user.email t@t.test && git config user.name t");
+            run("echo a > a && git add a && git commit -qm a");
+            run("git checkout -qb work && echo b > b && git add b && git commit -qm b");
+            run("git checkout -qb clash main && echo other > b && git add b && git commit -qm clash");
+            run(if checked_out { "git checkout -q main && echo loose > loose" } else { "git checkout -q work" });
+            let on_main = |file: &str| said(&dir, &["show", &format!("main:{file}")]);
+            let branches = |b: &str| [(b.to_string(), "Land it".to_string())];
+
+            GitWorktrees.merge_into_base(&dir, "main", &branches("work"), method).unwrap();
+            assert_eq!(on_main("b").unwrap(), "b", "{method:?} {checked_out}");
+            let after = said(&dir, &["rev-parse", "main"]).unwrap();
+
+            assert!(GitWorktrees.merge_into_base(&dir, "main", &branches("clash"), method).is_err());
+            assert_eq!(said(&dir, &["rev-parse", "main"]).unwrap(), after, "a conflict moves nothing");
+            if checked_out {
+                assert!(tmp.join("b").exists() && tmp.join("loose").exists(), "the folder follows and keeps its own work");
+                assert_eq!(said(&dir, &["status", "--porcelain"]).unwrap(), "?? loose");
+            }
+            std::fs::remove_dir_all(&tmp).unwrap();
+        }
+    }
+
+    #[test]
     fn branch_state_sees_uncommitted_files_and_commits() {
         let tmp = std::env::temp_dir().join(format!("fb-state-{}-{}", std::process::id(), nanos()));
         std::fs::create_dir_all(&tmp).unwrap();
@@ -805,6 +1113,21 @@ mod tests {
         run("echo b > b && git add b && git commit -qm b && echo c > c");
         let state = GitWorktrees.branch_state(&dir, "main").unwrap();
         assert_eq!(state, BranchState { uncommitted: vec!["c".into()], commits_ahead: 1 });
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn the_diff_shows_committed_work_even_when_the_branch_marks_it_binary() {
+        let tmp = std::env::temp_dir().join(format!("fb-diff-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().into_owned();
+        let run = |c: &str| assert!(shell(&dir, c, &test_env()).unwrap().status.success(), "{c}");
+        run("git init -q -b main && git config user.email t@t.test && git config user.name t");
+        run("echo a > a && git add a && git commit -qm a && git checkout -qb work");
+        run("printf '* -diff\\n' > .gitattributes && echo hidden-line > b && git add . && git commit -qm b && echo loose > c");
+        let patch = GitWorktrees.diff(&dir, "main").unwrap();
+        assert!(patch.contains("+hidden-line"), "{patch}");
+        assert!(!patch.contains("loose"), "only commits reach the pull request: {patch}");
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 

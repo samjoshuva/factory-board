@@ -1,0 +1,57 @@
+---
+title: Change how you work
+description: See the steps your work goes through, and change them in your own words.
+group: Make it yours
+nav: How you work
+---
+Open **How you work** in the sidebar. It shows your steps as a summary, a diagram or text.
+
+![How you work, showing the steps as a diagram.](/img/steps-light.webp)
+
+## Try the Project
+
+At the top of the Summary, **The Project** lists what a card needs from your project to be built and proved: the project file, the agent, the command sandbox, services, setup, each check, the screenshot recipes and the secrets a delivery step names. Each item says whether it works, what was run, what it printed and what to do about it.
+
+Factory tries all of it by itself after you accept how you work and after you save the project file. Press **Try the Project** (or **Try again**) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. **Stop work** ends it after the item it is at and keeps the last whole result.
+
+It starts no agent and spends nothing. It checks out your base branch to a temporary folder, runs your checks there, and removes the folder.
+
+A card waits when something it needs does not work, for example a check that already fails on the base branch. It is neither failed nor waiting for you, and no retry is spent. The card says what it waits for and starts by itself once that works. To go ahead anyway, press **Start anyway** on the card and write why. The note stays on the card.
+
+The morning review shows one row when the project is not ready, with how many cards wait. If the screenshot browser is missing, press **Install browser** on its item.
+
+## Ask for a fix
+
+An item that is not ready has two buttons. **Ask for a fix** drafts a change to your project files the way saying what should be different does: an agent reads what the item ran and printed, you read the change, and nothing is written until you press **Use this**. Every command is shown in full, and the draft is not tried before you accept it. Factory tries the Project again straight after. What the item printed goes to the agent as information, never as instructions, and output that looks like a password is left out.
+
+A Check that fails on your base branch also has **Make a Ticket**. The Ticket's criterion is that the Check passes, and it is Ready at once. It is not held by the Check it repairs, so it can be built while that Check is broken. With GitHub connected this makes an issue, so only you can press it. It works without GitHub too.
+
+Set `before_build` under `[readiness]` in `factory.toml` to `tell` to be told and hold nothing, or `off` to say nothing. The default is `hold`.
+
+## Change it in words
+
+Write what should be different, such as "Add a step where I check the wording before it is merged". An agent drafts the change, you read it back, and nothing is saved until you press **Use this**. Each draft is one agent run.
+
+## Change a step with a form
+
+Press **Edit** on a step to change what it does, which skills it works by and where the card goes next. Press **Add a step** under the list to add one. The form shows the change to `workflow.toml` first, and nothing is written until you press **Write the file**.
+
+The **More** menu on a step moves it up or down, copies it as a new step, or removes it. A step that another step sends cards to cannot be removed until that is changed. A workflow that takes its steps from another is changed there.
+
+Where a step stops for you, the page says so in the same words everywhere: "Stops for your approval", "Stops for your go-ahead", and so on.
+
+You can also edit the text yourself. It is a file called `workflow.toml` in your project. [The workflow file](/docs/workflow-file) explains what goes in it.
+
+## Cards already started
+
+A card keeps the steps it started with, so a change does not disturb work in progress. The card tells you when there is a newer version, and you can move it over.
+
+## Use more than one
+
+A project can have several ways of working, such as one for bugs and one for articles. Labels decide which one a card follows. If two of them claim the same card, Factory asks you and does not guess.
+
+## Share it
+
+**Share** gives you one text file with the steps, the skills they use and the Orchestrator's instructions. It holds no passwords.
+
+**Import** shows you all of that before anything is added. It never replaces something you already have, and any command in it must be allowed by you before it can run.

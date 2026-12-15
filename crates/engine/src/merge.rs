@@ -9,9 +9,11 @@
 //! After a merge the carried Tickets are Shipped, their issues closed (a close that cannot be
 //! sent is queued for the next sync), their worktrees torn down, and the Review card is Shipped.
 
-use crate::placement::Stage;
+use crate::placement::{Dest, Stage};
+use crate::ports::{PullState, RemotePull};
+use crate::workflow::StepType;
 use crate::{
-    BoardState, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
+    BoardState, Card, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
 };
 
 /// The gated paths the Tickets of a pull request touch, each once, in ticket order.
@@ -48,7 +50,100 @@ pub(crate) fn gated_delivery_refusal(paths: &[String]) -> String {
     )
 }
 
+impl BoardState {
+    /// Whether the card's coming delivery is the founder's merge into the local base branch: it
+    /// waits for approval before a pull request phase, there is no repo to open one on, and it
+    /// has a branch.
+    pub(crate) fn merges_locally(&self, card: &Card) -> bool {
+        self.github.repo.is_none()
+            && self.stage_of(card) == Stage::Review
+            && self.runs.get(&card.id).is_some_and(|r| r.branch.is_some())
+            && self.flow_of(card).is_some_and(|flow| {
+                flow.index_of(card.phase.as_str())
+                    .and_then(|at| flow.phases.get(at + 1))
+                    .is_some_and(|p| p.step == StepType::Deliver && p.pull_request)
+            })
+    }
+}
+
 impl Engine {
+    pub(crate) fn merge_locally(&mut self, next: &mut BoardState, card: CardId, repo: &str) -> Result<Vec<Event>, EngineError> {
+        let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
+            return Err(Self::no_card(card));
+        };
+        if !next.merges_locally(&c) {
+            return Err(EngineError::Invalid(
+                "this card is not waiting to be merged here. Fix: build it, send it to review, and merge with no GitHub repo connected (with one, merge its pull request).".into(),
+            ));
+        }
+        Self::ships_on_its_own(next, card)?;
+        let tickets = Self::group_of(next, card);
+        Self::require_in_review(next, &tickets)?;
+        if let Some(reason) = self.not_checked_any(next, &tickets) {
+            return Err(EngineError::Invalid(reason));
+        }
+        let unapproved: Vec<String> = tickets.iter().flat_map(|t| unapproved_gated_paths(next, *t)).collect();
+        if !unapproved.is_empty() {
+            return Err(EngineError::Invalid(gated_delivery_refusal(&unapproved)));
+        }
+        // A Spec's branch already holds its children.
+        let carriers: Vec<CardId> = if next.spec_runs.contains_key(&card) { vec![card] } else { tickets.clone() };
+        let branches = carriers
+            .iter()
+            .map(|t| {
+                let branch = next.runs.get(t).and_then(|r| r.branch.clone()).ok_or_else(|| {
+                    EngineError::Invalid("a card in this group has no branch, so its code cannot be merged. Fix: build it first.".into())
+                })?;
+                let title = next.cards.iter().find(|c| c.id == *t).map(|c| c.title.clone()).unwrap_or_default();
+                Ok((branch, title))
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
+        let settings = self.project_config(repo)?.repo;
+        let base = settings.base_branch.clone();
+        let method = settings.merge_method_of(&base);
+
+        if let Err(e) = self.ports.worktrees.merge_into_base(repo, &base, &branches, method) {
+            let reason = match e {
+                EngineError::Invalid(m) => m,
+                other => other.to_string(),
+            };
+            let text = format!("Could not merge into {base}: {reason} Nothing was merged and nothing moved.");
+            for t in &tickets {
+                self.record(next, *t, TimelineKind::MergeRefused, text.clone());
+            }
+            return Ok(vec![Event::MergeRefused { review: card, reason }]);
+        }
+
+        // Merged. From here nothing may fail the command, or the board would disagree.
+        let text = format!("Merged by the founder into {base} ({})", method.as_str());
+        let mut events = vec![Event::MergedLocally {
+            card,
+            base,
+            method: method.as_str().to_string(),
+            tickets: tickets.clone(),
+        }];
+        for t in &tickets {
+            let Some(c) = next.cards.iter_mut().find(|c| c.id == *t) else { continue };
+            let from = c.phase.clone();
+            c.phase = Phase::done();
+            c.waiting = false;
+            c.status = Status::Idle;
+            self.record(next, *t, TimelineKind::MergedLocally, text.clone());
+            self.record(next, *t, TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder }, format!("Moved from {from} to Done"));
+            events.push(Event::CardMoved { card: *t, from, to: Phase::done(), by: Mover::Founder });
+        }
+        for t in &tickets {
+            if !next.runs.get(t).is_some_and(|r| r.worktree.is_some()) {
+                continue;
+            }
+            match self.teardown(next, *t, repo) {
+                Ok(more) => events.extend(more),
+                Err(e) => self.record(next, *t, TimelineKind::TeardownFailed, format!("Merged, but not torn down: {e}")),
+            }
+        }
+        Ok(events)
+    }
+
     fn open_review(state: &BoardState, review: CardId) -> Result<crate::PullRequest, EngineError> {
         let Some(pr) = state.pull_requests.get(&review) else {
             return Err(EngineError::Invalid(format!(
@@ -103,6 +198,9 @@ impl Engine {
     ) -> Result<Vec<Event>, EngineError> {
         let pr = Self::open_review(next, review)?;
         Self::require_in_review(next, &pr.tickets)?;
+        if let Some(reason) = self.not_checked_any(next, &pr.tickets) {
+            return Err(EngineError::Invalid(reason));
+        }
         let unapproved: Vec<String> = {
             let approved = next.merge_approvals.get(&review);
             gated_paths_of(next, &pr.tickets)
@@ -140,6 +238,8 @@ impl Engine {
         // GitHub merged. From here nothing may fail the command, or the board would disagree.
         if let Some(p) = next.pull_requests.get_mut(&review) {
             p.draft = false;
+            p.on_github = PullState::Merged;
+            p.followed = PullState::Merged;
         }
         let text = format!("Merged by the founder ({}): {}", method.as_str(), pr.url);
         let mut events = vec![Event::PullRequestMerged { review, method: method.as_str().to_string(), tickets: pr.tickets.clone() }];
@@ -160,8 +260,27 @@ impl Engine {
             });
             events.push(Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder });
         }
-        for t in &pr.tickets {
-            let closed = self.ports.github.close_issue(*t);
+        // Cards are finished at their Source; a card made on the board, or of a Source the
+        // Project has left, has nowhere to finish.
+        let source = self.source().ok().flatten();
+        let held: Vec<CardId> = pr
+            .tickets
+            .iter()
+            .copied()
+            .filter(|t| !next.stays_open(*t))
+            .filter(|t| {
+                next.cards.iter().any(|c| {
+                    c.id == *t
+                        && !crate::sync::is_local(&next, c)
+                        && source.as_ref().is_some_and(|s| crate::source::held_by(c, s.info().kind))
+                })
+            })
+            .collect();
+        // A Source with statuses is told when the board is saved, so a person's change can win.
+        let by_status = source.as_ref().is_some_and(|s| s.info().capabilities.statuses);
+        for t in held.iter().filter(|_| !by_status) {
+            let write = next.source_write(&Write::CloseIssue { issue: *t });
+            let closed = write.and_then(|w| source.as_ref().map_or(Ok(()), |s| s.send(&w).map(|_| ())));
             if closed.is_err() && !next.github.outbox.iter().any(|w| matches!(w, Write::CloseIssue { issue } if issue == t)) {
                 next.github.outbox.push(Write::CloseIssue { issue: *t });
             }
@@ -181,5 +300,81 @@ impl Engine {
             }
         }
         Ok(events)
+    }
+
+    /// Bring the cards in line with what happened to their pull requests on GitHub: merged or
+    /// closed there, or reopened. A pull request with a running card waits for a later pull.
+    pub(crate) fn follow_pull_requests(&mut self, next: &mut BoardState, pulls: &[RemotePull]) -> Vec<Event> {
+        for remote in pulls {
+            let Some(pr) = next.pull_requests.get_mut(&remote.number) else { continue };
+            pr.on_github = remote.state;
+            pr.draft = remote.draft;
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == remote.number) {
+                c.title = remote.title.clone();
+            }
+        }
+        let running = |id: &CardId| next.cards.iter().any(|c| c.id == *id && c.status == Status::Running);
+        let due: Vec<crate::pr::PullRequest> = next
+            .pull_requests
+            .values()
+            .filter(|p| p.on_github != p.followed && !running(&p.number) && !p.tickets.iter().any(running))
+            .cloned()
+            .collect();
+        let mut events = vec![];
+        for pr in due {
+            if let Some(p) = next.pull_requests.get_mut(&pr.number) {
+                p.followed = pr.on_github;
+            }
+            let in_review = |next: &BoardState, id: CardId| next.cards.iter().any(|c| c.id == id && next.stage_of(c) == Stage::Review);
+            let tickets: Vec<CardId> = pr.tickets.iter().copied().filter(|t| in_review(next, *t)).collect();
+            match pr.on_github {
+                PullState::Merged => {
+                    let text = format!("Merged on GitHub: {}", pr.url);
+                    for card in std::iter::once(pr.number).chain(tickets) {
+                        events.extend(self.move_for_pull(next, card, Phase::done(), TimelineKind::PullRequestMerged, &text));
+                    }
+                }
+                PullState::Closed => {
+                    let text = format!(
+                        "Closed on GitHub without merging: {}. Reopen it there, or move the card back to a build phase to change the work.",
+                        pr.url
+                    );
+                    events.extend(self.move_for_pull(next, pr.number, Phase::done(), TimelineKind::PullRequestWarning, &text));
+                    for t in tickets {
+                        self.record(next, t, TimelineKind::PullRequestWarning, text.clone());
+                        if let Some(c) = next.cards.iter_mut().find(|c| c.id == t) {
+                            c.status = Status::NeedsYou;
+                        }
+                    }
+                }
+                PullState::Open => {
+                    let Some(review) = next.cards.iter().find(|c| tickets.contains(&c.id)).map(|c| c.phase.clone()) else { continue };
+                    let text = format!("Reopened on GitHub: {}", pr.url);
+                    events.extend(self.move_for_pull(next, pr.number, review, TimelineKind::PullRequestUpdated, &text));
+                    for t in tickets {
+                        self.record(next, t, TimelineKind::PullRequestUpdated, text.clone());
+                        if let Some(c) = next.cards.iter_mut().find(|c| c.id == t && c.status == Status::NeedsYou) {
+                            c.status = Status::Idle;
+                        }
+                    }
+                }
+            }
+        }
+        events
+    }
+
+    /// Put a card where its pull request's state on GitHub says, with why. Nothing when it is there.
+    fn move_for_pull(&self, next: &mut BoardState, card: CardId, to: Phase, kind: TimelineKind, text: &str) -> Option<Event> {
+        let from = next.cards.iter().find(|c| c.id == card)?.phase.clone();
+        if from == to {
+            return None;
+        }
+        next.put_card(card, &Dest { phase: to.clone(), waiting: false });
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Idle;
+        }
+        self.record(next, card, kind, text);
+        self.record(next, card, TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder }, format!("Moved from {from} to {to}"));
+        Some(Event::CardMoved { card, from, to, by: Mover::Founder })
     }
 }

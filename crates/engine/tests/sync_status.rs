@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::{
-    Command, Engine, ImportFilter, ImportMode, IssueState, Phase, RepoLabel, SyncResult, LOCAL_ID_BASE,
+    CardKind, Command, Engine, ImportFilter, ImportMode, IssueState, Mover, Phase, RepoLabel, SyncResult, LOCAL_ID_BASE,
 };
 
 const REPO: &str = "me/app";
@@ -243,6 +243,65 @@ fn an_idea_captured_before_connecting_gets_a_local_id_that_no_issue_can_have() {
     assert!(engine.state().github.local_cards.contains(&card.id));
 }
 
+fn capture_local(fakes: &Fakes, engine: &mut Engine, title: &str) -> u64 {
+    fakes.github.local_issue_numbers(true);
+    engine.dispatch(Command::CaptureIdea { title: title.into() }).unwrap();
+    engine.state().cards.iter().find(|c| c.title == title).unwrap().id
+}
+
+fn promote(engine: &mut Engine, card: u64) {
+    let criteria = vec!["it says hello".to_string()];
+    engine.dispatch(Command::PromoteToTicket { card, criteria }).unwrap();
+}
+
+#[test]
+fn a_local_idea_is_promoted_and_keeps_its_criteria_on_the_board() {
+    let fakes = Fakes::new();
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    let card = capture_local(&fakes, &mut engine, "fix the greeting");
+
+    promote(&mut engine, card);
+
+    let page = engine.card_page(card).unwrap();
+    assert_eq!(page.card.kind, CardKind::Ticket);
+    assert_eq!(page.criteria.len(), 1);
+    assert_eq!(page.issue_url, None);
+    assert!(engine.state().github.outbox.is_empty());
+}
+
+#[test]
+fn nothing_about_a_local_ticket_is_ever_sent_to_github() {
+    let fakes = Fakes::new();
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    let card = capture_local(&fakes, &mut engine, "fix the greeting");
+    promote(&mut engine, card);
+    engine.dispatch(Command::ConnectRepo { repo: REPO.into() }).unwrap();
+
+    engine.dispatch(Command::AddLabel { card, label: "bug".into() }).unwrap();
+    engine.dispatch(Command::SetBody { card, body: "## Acceptance criteria\n1. it waves".into() }).unwrap();
+    engine.dispatch(Command::Sync).unwrap();
+
+    assert!(engine.state().github.outbox.is_empty());
+    assert!(matches!(engine.state().github.sync_status.last_result, Some(SyncResult::Unchanged | SyncResult::Imported(_))));
+    assert_eq!(engine.card_page(card).unwrap().criteria.len(), 1);
+}
+
+#[test]
+fn a_finished_local_blocker_no_longer_blocks() {
+    let fakes = Fakes::new();
+    let mut engine = Engine::new(fakes.ports(1)).unwrap();
+    let blocker = capture_local(&fakes, &mut engine, "first");
+    let card = capture_local(&fakes, &mut engine, "second");
+    promote(&mut engine, blocker);
+    promote(&mut engine, card);
+    engine.dispatch(Command::AddBlockedBy { card, blocker }).unwrap();
+
+    engine.dispatch(Command::MoveCard { card: blocker, to: Phase::done(), by: Mover::Founder }).unwrap();
+
+    assert_eq!(engine.state().github.issues[&blocker].state, IssueState::Closed);
+    assert!(engine.state().github.outbox.is_empty());
+}
+
 #[test]
 fn a_local_card_is_never_overwritten_by_an_issue_with_the_same_number() {
     // The founder's case: local card #1 "test", and the repo has a real issue #1.
@@ -274,7 +333,7 @@ fn a_board_saved_before_the_local_id_rule_is_moved_over_on_the_first_pull() {
             phase: Phase::inbox(),
             status: Default::default(),
             kind: Default::default(),
-            created_at: 0, ..Default::default()
+            created_at: 0, origin: Default::default(), ..Default::default()
         });
         s.timelines.insert(
             1,
@@ -340,4 +399,31 @@ fn a_failed_read_in_steps_is_recorded() {
 
     assert!(engine.finish_sync(prepared, fetched).is_err());
     assert!(matches!(engine.sync_status().last_result, Some(SyncResult::Error(_))));
+}
+
+#[test]
+fn a_fresh_pull_reads_everything_even_when_github_says_nothing_changed() {
+    let (fakes, mut engine) = connected();
+    let a = fakes.github.file_issue("A", "", &["inbox"]);
+    engine.dispatch(Command::Sync).unwrap();
+    engine.dispatch(Command::Sync).unwrap();
+    fakes.github.edit_quietly(a, |i| i.title = "A, renamed".into());
+    engine.dispatch(Command::Sync).unwrap();
+    assert_eq!(titles(&engine), vec!["A"], "the conditional pull cannot see it");
+
+    let prepared = engine.prepare_fresh_sync().unwrap();
+    let fetched = prepared.execute();
+    engine.finish_sync(prepared, fetched).unwrap();
+
+    assert_eq!(titles(&engine), vec!["A, renamed"]);
+    assert_eq!(engine.sync_status().updated, 1);
+}
+
+#[test]
+fn a_client_can_tell_a_read_was_overtaken() {
+    let (_fakes, mut engine) = connected();
+    let prepared = engine.prepare_sync().unwrap();
+    assert!(!engine.overtaken(&prepared));
+    engine.dispatch(Command::CaptureIdea { title: "local".into() }).unwrap();
+    assert!(engine.overtaken(&prepared));
 }

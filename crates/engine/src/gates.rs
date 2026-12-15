@@ -29,6 +29,16 @@ pub enum Gate {
 /// merge; no project file can turn this off.
 pub const RULE_FILES: [&str; 2] = [crate::config::CONFIG_FILE, crate::workflow::WORKFLOW_FILE];
 
+/// Folders whose every file steers an agent: skills and the Orchestrator's instructions. A change
+/// under one is gated like a rule file, so an agent cannot quietly rewrite its own instructions.
+pub const RULE_DIRS: [&str; 2] = [crate::skills::SKILLS_DIR, crate::orchestrator::instructions::INSTRUCTIONS_DIR];
+
+/// Whether `path` (relative to the repo root) is a rule file or sits under a rule folder.
+pub fn is_rule_path(path: &str) -> bool {
+    let path = path.trim_start_matches("./");
+    RULE_FILES.contains(&path) || RULE_DIRS.iter().any(|d| path.strip_prefix(d).is_some_and(|rest| rest.starts_with('/')))
+}
+
 impl Gate {
     pub fn label(self) -> &'static str {
         match self {
@@ -96,6 +106,18 @@ pub struct GatePolicy {
     /// other than `/tmp`, is refused. `None` until the run has its folder.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// Where proof is kept on disk. When set, no read tool may touch anything under it except the
+    /// files in `proof_readable`.
+    #[serde(default)]
+    pub proof_root: Option<String>,
+    /// The proof files this run may read: its own evidence for the claimed criteria.
+    #[serde(default)]
+    pub proof_readable: Vec<String>,
+    /// When set, the read tools may open and search only this folder, besides the files in
+    /// `proof_readable`. A Proving agent reads its worktree and its evidence: nothing that holds
+    /// another session, such as the transcripts and memory under the agent's home.
+    #[serde(default)]
+    pub read_within: Option<String>,
 }
 
 /// The guard's answer.
@@ -178,6 +200,18 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
         };
     }
 
+    if let Some(root) = policy.proof_root.as_deref().filter(|r| !r.is_empty()) {
+        if let Some(denied) = proof_folder_denial(policy, root, tool, &input) {
+            return denied;
+        }
+    }
+
+    if let Some(root) = policy.read_within.as_deref().filter(|r| !r.is_empty()) {
+        if let Some(denied) = outside_folder_denial(policy, root, tool, &input) {
+            return denied;
+        }
+    }
+
     let verdict = match tool {
         "Bash" => worse(outside_own_folder_bash(policy, &text("command")), classify_bash(policy, &text("command"))),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
@@ -212,6 +246,151 @@ pub fn guard(policy: &GatePolicy, raw: &str) -> Verdict {
         t => Verdict::Ask { gate: Gate::OutwardAction, action: format!("{t} (a tool the board does not know)") },
     };
     apply_decisions(policy, verdict)
+}
+
+/// Resolve `.` and `..` without touching the disk. A relative path is joined to `base` when there
+/// is one; with none, leading `..` stay so the caller can see it escapes.
+fn lexical_path(path: &str, base: Option<&str>) -> String {
+    let joined = if path.starts_with('/') || base.is_none_or(|b| b.is_empty()) { path.to_string() } else { format!("{}/{path}", base.unwrap_or("")) };
+    let absolute = joined.starts_with('/');
+    let mut parts: Vec<&str> = vec![];
+    for part in joined.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|p| *p != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push("..");
+                }
+            }
+            p => parts.push(p),
+        }
+    }
+    format!("{}{}", if absolute { "/" } else { "" }, parts.join("/"))
+}
+
+/// The forms a path can take on disk: lexically normalised, and resolved through symlinks when
+/// it (or its nearest existing parent) exists.
+fn path_forms(path: &str, base: Option<&str>) -> Vec<String> {
+    let lexical = lexical_path(path, base);
+    let mut forms = vec![lexical.clone()];
+    let mut probe = std::path::PathBuf::from(&lexical);
+    let mut tail: Vec<std::ffi::OsString> = vec![];
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&probe) {
+            let mut full = real;
+            for t in tail.iter().rev() {
+                full.push(t);
+            }
+            let full = full.to_string_lossy().to_string();
+            if !forms.contains(&full) {
+                forms.push(full);
+            }
+            break;
+        }
+        match (probe.file_name().map(|n| n.to_os_string()), probe.parent().map(|p| p.to_path_buf())) {
+            (Some(name), Some(parent)) => {
+                tail.push(name);
+                probe = parent;
+            }
+            _ => break,
+        }
+    }
+    forms
+}
+
+/// Whether `path` is `root` or inside it, by whole path components.
+fn path_within(path: &str, root: &str) -> bool {
+    path == root || path.strip_prefix(root).is_some_and(|rest| root.ends_with('/') || rest.starts_with('/'))
+}
+
+/// The part of a glob pattern before its first wildcard, cut back to a whole directory.
+fn glob_base(pattern: &str) -> &str {
+    let cut = pattern.find(['*', '?', '[', '{']).unwrap_or(pattern.len());
+    if cut == pattern.len() {
+        return pattern;
+    }
+    match pattern[..cut].rfind('/') {
+        Some(i) => &pattern[..i.max(1)],
+        None => "",
+    }
+}
+
+/// A run that holds `proof_root` may open only the files in `proof_readable`. Refuses any read, or
+/// any search whose base is the proof folder, inside it, or a folder that contains it.
+fn proof_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &serde_json::Value) -> Option<Verdict> {
+    if !matches!(tool, "Read" | "Glob" | "Grep" | "LS" | "NotebookRead") {
+        return None;
+    }
+    let base = policy.workspace.as_deref();
+    let roots = path_forms(root, None);
+    let readable: Vec<String> = policy.proof_readable.iter().flat_map(|p| path_forms(p, None)).collect();
+    let searches = matches!(tool, "Glob" | "Grep" | "LS");
+    let get = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    for key in ["file_path", "notebook_path", "path", "pattern"] {
+        let value = get(key);
+        if value.is_empty() {
+            continue;
+        }
+        let target = if key == "pattern" { glob_base(&value).to_string() } else { value.clone() };
+        if key == "pattern" && !value.starts_with('/') && !value.contains("..") {
+            continue;
+        }
+        let forms = path_forms(&target, base);
+        // A relative path that climbs out with no known base could land anywhere.
+        let escapes = forms.iter().any(|f| f == ".." || f.starts_with("../"));
+        let inside = forms.iter().any(|f| roots.iter().any(|r| path_within(f, r)));
+        let contains = searches && forms.iter().any(|f| roots.iter().any(|r| path_within(r, f)));
+        let named = !searches && forms.iter().any(|f| readable.contains(f));
+        if escapes || contains || (inside && !named) {
+            return Some(Verdict::Deny {
+                gate: None,
+                action: format!("{tool} {value}"),
+                reason: "the proof folder holds more than this run may see: open only the evidence files named in the request".into(),
+            });
+        }
+    }
+    None
+}
+
+/// A run that holds `read_within` may open or search only inside it, or open a file in
+/// `proof_readable`. A link that leads out of the folder is outside it.
+fn outside_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &serde_json::Value) -> Option<Verdict> {
+    if !matches!(tool, "Read" | "Glob" | "Grep" | "LS" | "NotebookRead") {
+        return None;
+    }
+    let roots = path_forms(root, None);
+    let readable: Vec<String> = policy.proof_readable.iter().flat_map(|p| path_forms(p, None)).collect();
+    let get = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let deny = |value: &str| {
+        Some(Verdict::Deny {
+            gate: None,
+            action: format!("{tool} {value}"),
+            reason: "this run reads only its worktree and the files named in the request".into(),
+        })
+    };
+    let mut targets = vec![get("file_path"), get("notebook_path"), get("path")];
+    // Only a Glob's pattern is a path: a Grep's is text to look for.
+    if tool == "Glob" {
+        let pattern = get("pattern");
+        // What a wildcard or a brace hides cannot be checked, so these are not taken at all.
+        if pattern.contains("..") || pattern.contains("{/") || pattern.contains(",/") || pattern.starts_with(['~', '$']) {
+            return deny(&pattern);
+        }
+        if pattern.starts_with('/') {
+            targets.push(glob_base(&pattern).to_string());
+        }
+    }
+    for value in targets.iter().filter(|v| !v.is_empty()) {
+        let forms = path_forms(value, Some(root));
+        let inside = forms.iter().all(|f| roots.iter().any(|r| path_within(f, r)));
+        let named = matches!(tool, "Read" | "NotebookRead") && forms.iter().any(|f| readable.contains(f));
+        if value.starts_with(['~', '$']) || !(inside || named) {
+            return deny(value);
+        }
+    }
+    None
 }
 
 /// A connected tool (`mcp__server__tool`). A phase that lists tools refuses any other; a listed

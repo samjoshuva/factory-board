@@ -15,9 +15,65 @@ export interface SpecProgress {
   total: number;
   /** The Spec's Tickets, in board order. */
   children: Card[];
+  /** The parent's own card, checked and approved once every Ticket has landed. */
+  parent: Card;
+  /** It was started and has not been delivered. */
+  running: boolean;
+  landed: number[];
+  /** Why each Ticket that is not moving is not, by card id. */
+  held: Record<number, string>;
+  /** The Tickets in the order they run, each with where it is. */
+  order: SpecChild[];
+  /** The whole Spec is paused: nothing new starts on any Ticket. */
+  paused: boolean;
+}
+
+/** Where one Ticket of a Spec is, as one word. */
+export type ChildStage = "waiting" | "ready" | "running" | "needs_you" | "failed" | "paused" | "landed" | "left_out" | "done";
+
+export interface SpecChild {
+  id: number;
+  stage: ChildStage;
+  /** The blockers still holding it back. */
+  waits_for: number[];
+  /** Why it is not built, when it is left out. */
+  why: string | null;
+  /** Every blocker it has, met or not. */
+  blockers: number[];
+}
+
+/** Where a card came from, and how that place names it. */
+export interface CardOrigin {
+  /** The Source's kind (`github`, `dpaperwork`), or `board` for a card made here. */
+  source: string;
+  key: string;
+  /** The number people see: `#12`, `ACME-12`, `L-3`. */
+  label: string;
+  url: string | null;
+}
+
+export type SourceChoice =
+  | { kind: "github" }
+  | { kind: "dpaperwork"; address: string; project_id: string; project_name: string }
+  | { kind: "none" };
+
+export interface SourceAccount {
+  workspace: string;
+  you: string;
+  projects: { id: string; name: string }[];
+}
+
+/** Why a card is waiting to be told what happens to it. */
+export type Lapse = { kind: "gone" } | { kind: "unmatched" } | { kind: "same_name"; key: string; label: string };
+export type LapseChoice = "keep" | "make_anyway" | "use_existing";
+
+export interface SentResult {
+  text: string;
+  link: string | null;
 }
 
 export interface Card {
+  /** The board's own key. Show `cardRef(id)`, never this. */
   id: number;
   title: string;
   phase: Phase;
@@ -26,6 +82,7 @@ export interface Card {
   status: Status;
   kind: CardKind;
   created_at: number;
+  origin: CardOrigin;
 }
 
 export interface MorningReview {
@@ -41,11 +98,11 @@ export interface MorningReview {
   questions: Question[];
 }
 
-/** A question on a card: a Worker asks the Orchestrator, the Orchestrator asks you. */
+/** A question on a card: a Worker asks the Orchestrator, the Orchestrator or a phase asks you. */
 export interface Question {
   id: number;
   card: number;
-  from: "worker" | "orchestrator";
+  from: "worker" | "orchestrator" | "phase" | "check";
   to: "orchestrator" | "founder";
   text: string;
   asked_at: number;
@@ -53,11 +110,16 @@ export interface Question {
   passed: boolean;
   answer: string | null;
   answered_at: number | null;
+  /** For a phase's question: the phase that asks, and the condition it was asked under. */
+  phase?: string | null;
+  when?: string | null;
+  /** The card went on before it was answered. */
+  withdrawn?: boolean;
 }
 
 export type Mover = "founder" | "agent";
 
-type EngineEvent = { type: string; reason?: string; card?: { id: number } };
+type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean; key?: string; label?: string };
 
 /** The engine answers a refused move with an event, not an error: say why in plain words. */
 function refusal(events: EngineEvent[]): void {
@@ -102,6 +164,41 @@ export interface Kanban {
   need_you: number;
   /** Cards the board cannot place; they show in every Workflow's Inbox. */
   conflicts: LabelConflict[];
+  usage: UsageView;
+}
+
+/** The pause at Claude's usage limit. */
+export interface UsageView {
+  /** Null when agents may start. `exact` is false when Claude did not say when it resets. */
+  pause: { since: number; until: number; exact: boolean } | null;
+  /** Cards that carry on by themselves, now or after the pause. */
+  held: number[];
+}
+
+/** A Workflow as a state diagram, as the engine follows it. */
+export interface Diagram {
+  /** "Inbox", the phases in file order, then "Done". */
+  nodes: { name: string; step: StepType | null; waits: boolean }[];
+  paths: DiagramPath[];
+}
+
+export interface DiagramPath {
+  from: string;
+  to: string;
+  /** `fail` is the way back: failed checks, or changes asked for at an approval. */
+  kind: "next" | "fail";
+  /** It goes back: a `fail` path, or one to a phase every card taking it has already been in. */
+  back: boolean;
+  /** The condition written on the path, in plain words. */
+  when: string | null;
+}
+
+/** The Workflow a card follows, with the way it has come. */
+export interface CardDiagram {
+  workflow: string;
+  diagram: Diagram;
+  /** The phases the card has been in, in order, ending where it is. */
+  route: string[];
 }
 
 /** One phase of a Workflow, as the list shows it. */
@@ -112,35 +209,55 @@ export interface PhaseSummary {
   waits: boolean;
   /** Where a failure goes; null means it stops and asks. */
   on_fail: { back_to: string; retries: number | null } | null;
-  skill?: string | null;
+  /** The Project's skills whose full text the run is given. */
+  skills?: string[];
+  /** The connected tools an agent phase may use. */
+  tools?: string[];
   prompt?: string | null;
+  /** What an agent phase is for. An older prompt shows here until the goal is saved. */
+  goal?: string | null;
+  /** How to tell an agent phase is done. The Orchestrator judges against it; it is never a Check. */
+  done_when?: string | null;
   /** The file a wait phase ends on. */
   file?: string | null;
-  /** The settings the editor offers: only what this Step type uses. */
-  editable?: PhaseField[];
+  /** Where the card may go next, in order; empty means the next phase. */
+  paths?: PhasePath[];
+  /** Where an approval leads when approved; null means the next phase. */
+  approved?: string | null;
+  /** Where an approval leads when changes are requested; null means the nearest agent phase before. */
+  changes?: string | null;
+  /** The question an agent or checks phase asks you when its work is done. */
+  question?: PhaseQuestion | null;
+  /** Whether a checks phase runs the reviewer after everything else has passed. */
+  review: boolean;
+  /** The shell commands a checks or deliver phase runs itself. */
+  commands?: string[];
+  /** The checklist a checks phase scores the work against. */
+  checklist?: string | null;
+  /** Whether a checks phase runs the project's own checks. */
+  project_checks?: boolean;
+  /** Whether a checks phase judges the evidence for each acceptance criterion. */
+  judge_criteria?: boolean;
+  /** Where a delivery goes. Neither: its own commands deliver. */
+  pull_request?: boolean;
+  save_to_folder?: boolean;
   /** What is wrong with this phase, in plain words. */
   problems?: string[];
   /** Settings that differ from the Workflow's base (names as in the file); empty without a base. */
   changed: string[];
 }
 
-export type PhaseField = "name" | "skill" | "prompt" | "file" | "wait" | "return_to" | "retries";
+/** A phase's question: what you are asked, and when (in plain words; absent means always). */
+export interface PhaseQuestion {
+  ask: string;
+  when?: string | null;
+}
 
-/** One change to one phase, applied to the file's text by the engine. */
-export type PhaseChange =
-  | { field: "name"; value: string }
-  | { field: "skill"; value: string | null }
-  | { field: "prompt"; value: string | null }
-  | { field: "file"; value: string | null }
-  | { field: "wait"; value: boolean }
-  | { field: "return_to"; value: string | null }
-  | { field: "retries"; value: number | null };
-
-/** A change to which phases a Workflow has and in what order. */
-export type ShapeChange =
-  | { change: "add"; step: StepType; at: number | null }
-  | { change: "remove"; phase: number }
-  | { change: "move"; from: number; to: number };
+/** One destination of a phase: a phase name or "Done", and when it is the one, in plain words. */
+export interface PhasePath {
+  to: string;
+  when?: string | null;
+}
 
 export interface WorkflowSummary {
   name: string;
@@ -149,17 +266,8 @@ export interface WorkflowSummary {
   labels: string[];
   /** The Workflow this one is based on; `phases` is the combined result. */
   base: string | null;
-  /** Creates a Card by itself now and then; null when it does not. */
-  schedule?: ScheduleSummary | null;
   phases: PhaseSummary[];
-}
-
-/** A Workflow's schedule: how often, and the next date a Card is made (unix seconds, UTC). */
-export interface ScheduleSummary {
-  every: "daily" | "weekly" | "monthly";
-  title: string;
-  paused: boolean;
-  next_due: number;
+  diagram: Diagram;
 }
 
 /** A Project's Workflows as a list of phases. `workflows` is empty when the file cannot be read; `problems` says why. */
@@ -178,15 +286,9 @@ export interface WorkflowTemplate {
   name: string;
   summary: string;
   phases: PhaseSummary[];
-}
-
-/** The file text with a Template added as a new Workflow. */
-export interface TemplateAdded {
-  text: string;
-  /** The name the new Workflow has in the file. */
-  workflow: string;
-  /** Labels the Template names that another Workflow already has; the new one does not take them. */
-  dropped_labels: string[];
+  diagram: Diagram;
+  /** The skills it comes with. */
+  skills: string[];
 }
 
 /** One command a phase asks to run, as it will be typed, and whether a person approved exactly this text. */
@@ -211,18 +313,107 @@ export interface SecretStatus {
   used_by: string[];
 }
 
+/** A skill in a bundle, shown in full before it is written. */
+export interface ImportSkill {
+  name: string;
+  description: string;
+  /** The whole SKILL.md. */
+  content: string;
+  files: { name: string; content: string }[];
+  problems: string[];
+  /** A skill of this name is here with other text: not replaced, and the import is refused. */
+  taken: boolean;
+  /** The Project already has exactly this skill. */
+  same: boolean;
+}
+
+export interface ImportInstructions {
+  content: string;
+  /** The Workflow already has instructions here with other text: not replaced, and the import is refused. */
+  taken: boolean;
+  same: boolean;
+}
+
 /** What importing a shared Workflow file would do, read without writing anything. */
 export interface WorkflowImportPreview {
   /** The Workflow's name in the file, when it has exactly one. */
   workflow: string | null;
   labels: string[];
+  diagram: Diagram;
   /** Every phase with every command it would run once a person approves it. */
-  phases: { phase: string; step: StepType; commands: string[] }[];
+  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null; question: PhaseQuestion | null }[];
   /** A Workflow of that name already exists in this project. */
   name_taken: boolean;
   label_conflicts: { label: string; workflow: string }[];
+  /** The skills a bundle brings, each in full. Empty for a plain Workflow file. */
+  skills: ImportSkill[];
+  /** The bundle's Orchestrator instructions, in full. */
+  instructions: ImportInstructions | null;
   /** Why the file cannot be imported at all (does not parse, or the board cannot run it). */
   problems: string[];
+}
+
+/** The Orchestrator's instructions for one Workflow: a file in the Project, kept with a card's version like its skills. */
+export interface WorkflowInstructions {
+  workflow: string;
+  /** Where the file is, relative to the Project. */
+  path: string;
+  /** The text as written; null when there is no file yet. */
+  content: string | null;
+  /** What is wrong with it, in words that never repeat the text. */
+  problems: string[];
+}
+
+/** A skill installed on this machine that can be copied into the Project. */
+export interface InstalledSkill {
+  /** The folder name; what the copy is called in the Project. */
+  name: string;
+  /** How Claude Code invokes it, for example `plugin:name`. */
+  invoked_as: string;
+  /** Where it was found, in words. */
+  source: string;
+  description: string;
+  /** Its other files, copied with it. */
+  files: string[];
+  /** The Project already has a skill of this name: a copy is refused, never overwrites. */
+  in_project: boolean;
+}
+
+/** What the step form holds. Mirrors the engine's `StepEdit`; empty means the setting is not written. */
+export interface StepEdit {
+  workflow: string;
+  /** The step being changed, by its name now; null adds one. */
+  original: string | null;
+  /** For a new step, the one it follows; null puts it first. */
+  after: string | null;
+  name: string;
+  step: StepType;
+  goal: string;
+  done_when: string;
+  skills: string[];
+  tools: string[];
+  prompt: string;
+  wait: boolean;
+  question: PhaseQuestion | null;
+  paths: PhasePath[];
+  project_checks: boolean;
+  judge_criteria: boolean;
+  review: boolean;
+  checklist: string;
+  back_to: string | null;
+  retries: number | null;
+  commands: string[];
+  file: string;
+  pull_request: boolean;
+  save_to_folder: boolean;
+}
+
+export type StepMove = "up" | "down" | "remove";
+
+/** The workflow file before and after a step change; `before` is null when the project has none yet. */
+export interface StepChange {
+  before: string | null;
+  after: string;
 }
 
 /** One skill of the Project: a folder in `.claude/skills` with a SKILL.md. */
@@ -233,6 +424,8 @@ export interface Skill {
   description: string;
   /** The whole SKILL.md as written. */
   content: string;
+  /** The instructions after the front matter. */
+  body: string;
   /** Other files in the folder, copied with the skill. */
   files: string[];
   /** What is wrong with it, in words that never repeat the content. */
@@ -242,15 +435,92 @@ export interface Skill {
 }
 
 /** The project file in the editor; `on_disk` is false when `text` is a draft for a repo with none. */
+export type MergeMethod = "squash" | "merge" | "rebase";
+export interface ConfigCheck {
+  name: string;
+  command: string;
+}
+/** factory.toml with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
+export interface ConfigValues {
+  repo: { base_branch: string; merge_method: Record<string, MergeMethod> };
+  agent: { model: string | null; api_key_switch: boolean; allowed_env: string[] };
+  worktree: { setup: string[]; teardown: string[] };
+  /** What the board starts before a build and before Proving when it is down. */
+  services: { name: string; ready: string; start: string }[];
+  checks: ConfigCheck[];
+  proof: { screenshot: unknown[]; performance: unknown | null; behaviour: unknown | null };
+  gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
+  limits: { concurrency: number; retries: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
+  instructions: { files: string[] };
+  autopilot: { build_ready_issues: boolean; ready_label?: string | null; open_pull_request: boolean };
+  review: { e2e: string | null };
+}
+export interface ConfigOutline {
+  /** Null when the text cannot be read as settings. */
+  values: ConfigValues | null;
+  /** The settings written in the text, as `section.key`. */
+  set: string[];
+  problems: { section: string | null; message: string }[];
+}
+export type ConfigValue = boolean | number | string | string[] | ConfigCheck[] | Record<string, MergeMethod>;
+export interface ConfigChange {
+  section: string;
+  key: string;
+  value: ConfigValue | null;
+}
+
 export interface ConfigFile {
   text: string;
   on_disk: boolean;
 }
 
-export interface ConfigDraft {
-  repo: string;
+/** How a Project works, read from its files: every sentence comes from a setting, so it holds whoever wrote the file. */
+export interface WayOfWorking {
+  outline: WorkflowOutline;
+  /** The Project has a workflow.toml or factory.toml of its own. */
+  set_up: boolean;
+  /** The branch work starts from; null for a folder without Git. */
+  base_branch: string | null;
+  /** Commands run once in each card's copy. */
+  prepare: string[];
+  /** What "done" means: the project's checks, in order. */
+  checks: ConfigCheck[];
+  /** What it does without asking, and where it stops by itself. */
+  alone: string[];
+  /** What agents and commands may use beyond the card's own folder. */
+  reach: string[];
+  /** Commands the phases themselves run, with what a person has approved. */
+  commands: PhaseCommands[];
+}
+
+/** One file a setup writes. `before` is what it holds now; null when it is new. */
+export interface SetupFile {
+  path: string;
   text: string;
+  before: string | null;
+}
+
+/** A setup being worked out, as you read it before accepting. Nothing is written until then. */
+export interface SetupView {
+  repo: string;
+  /** Accepting names it, so it is the draft that was shown. */
+  number: number;
+  state: "drafting" | "ready" | "failed";
+  /** What you wrote that this draft answers: how you work, then each change. */
+  words: string[];
+  /** What you wrote last, until a draft answers it. */
+  asked: string | null;
+  failure: string | null;
+  /** The agent's own account of the draft. Show it as that, never as what the files do. */
+  summary: string;
+  /** What to check in a project file the board drafted itself. */
   notes: string[];
+  cost_usd: number;
+  /** How the Project would work, read from the drafted files. Null when there is no draft yet. */
+  way: WayOfWorking | null;
+  files: SetupFile[];
+  /** Why it cannot be accepted as it is. */
+  problems: string[];
 }
 
 export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable";
@@ -274,6 +544,7 @@ export type TimelineKind =
   | { type: "tool_refused"; by: "orchestrator" | { worker: { card: number } }; tool: string }
   | { type: "run_started" }
   | { type: "run_progress" }
+  | { type: "done_checked" }
   | { type: "run_ended" }
   | { type: "run_cap_reached" }
   | { type: "version_kept" }
@@ -289,6 +560,7 @@ export type TimelineKind =
   | { type: "proving_passed" }
   | { type: "proving_failed" }
   | { type: "environment_problem" }
+  | { type: "usage_limit" }
   | { type: "sent_back" }
   | { type: "unproved_approved" }
   | { type: "pull_request_opened" }
@@ -296,11 +568,12 @@ export type TimelineKind =
   | { type: "pull_request_warning" }
   | { type: "merge_gate_approved" }
   | { type: "pull_request_merged" }
-  | { type: "delivery_skipped" }
+  | { type: "merged_locally" }
   | { type: "saved_to_folder" }
   | { type: "save_held" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
+  | { type: "landed" }
   | { type: "caps_changed" }
   | { type: "teardown_failed" }
   | { type: "autopilot" }
@@ -350,16 +623,69 @@ export interface ChecklistResult {
   overridden: ChecklistOverride | null;
 }
 
+/** What the criteria judge says one criterion's evidence does. */
+export type CriterionVerdict = "shows" | "does_not_show" | "cannot_tell";
+
+/** The criteria judge's verdict on one criterion of a Proving run. A rejection can be overridden; the verdict itself is kept. */
+export interface CriterionJudgement {
+  number: number;
+  /** The criterion's words as judged; absent or empty for runs saved before they were kept. */
+  criterion?: string;
+  verdict: CriterionVerdict;
+  /** One sentence naming what was seen. */
+  reason: string;
+  /** The evidence Proof claimed for the criterion. */
+  evidence: string | null;
+  overridden: ChecklistOverride | null;
+}
+
+/** One thing the reviewer found wrong. */
+export interface ReviewFinding {
+  where: string;
+  tried: string;
+  happened: string;
+}
+
+/** `off`: the phase does not review. `skipped`: an earlier step failed. `no_verdict`: no usable answer, never a pass. */
+export type ReviewStatus = "off" | "skipped" | "passed" | "failed" | "no_verdict";
+
+/** The reviewer's part of a Proving run. A pass means nothing was found, not that the change is proved. */
+export interface Review {
+  status: ReviewStatus;
+  reason: string;
+  findings: ReviewFinding[];
+  /** The board's own run of the end-to-end suite; skipped when none is configured. Absent when the reviewer was not started. */
+  e2e?: CheckResult | null;
+  /** A person's override of a failed review. The findings stay. */
+  overridden?: ChecklistOverride | null;
+  /** The suite failed and the reviewer gave no verdict: nobody read the work, so it cannot be overridden. */
+  no_answer?: boolean;
+  /** Criteria (number, evidence link) the run would have proved had the review not failed. */
+  held?: [number, string][];
+  /** Whether a person may override this review now. Set on the card page. */
+  can_override?: boolean;
+  /** The checks phase to move the card to first, when nothing else stands in the way of an override. */
+  override_in?: string | null;
+}
+
 export interface ProvingRun {
   number: number;
   at: number;
+  /** The checks phase it ran in. Absent for runs saved before this was recorded. */
+  phase?: string;
   checks: CheckResult[];
   proofs: ProofItem[];
   checklist: ChecklistResult[];
+  /** Empty when the phase does not judge, the judge did not run, or the run is older than judging. */
+  verdicts: CriterionJudgement[];
+  /** Absent for a phase that is not a checks phase and for runs older than the reviewer. */
+  review?: Review;
   passed: boolean;
   explanation: string | null;
   /** Set when the run failed. */
   failure?: FailureClass | null;
+  /** An agent has worked on the card since this run, so it says nothing about that work. */
+  superseded?: boolean;
 }
 
 export interface ProvingRecord {
@@ -387,6 +713,8 @@ export interface CriterionPlan {
   number: number;
   proof: ProofKind;
   recipe?: string | null;
+  /** For UI proof, the page that shows it, such as `/clients`. */
+  page?: string | null;
 }
 
 /** A smaller Ticket proposed in place of one too big for one agent run. */
@@ -529,12 +857,16 @@ export interface RunSummary {
   has_worktree: boolean;
   discardable: boolean;
   reason: string | null;
+  /** The Project skills this run was given, by name. */
+  skills?: string[];
   /** What the Orchestrator told the Worker to do; null for a run you started. */
   brief: string | null;
 }
 
 export interface CardPage {
   card: Card;
+  /** Its Workflow as a state diagram, with the route it has taken. */
+  diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
   since: number;
   /** The phases you can move the card to now, each with the phases the move passes over. */
@@ -542,6 +874,10 @@ export interface CardPage {
   /** The issue's text; empty when the card has no issue yet. */
   body: string;
   issue_url: string | null;
+  /** Why this card is waiting to be told what happens to it. */
+  lapse?: Lapse | null;
+  /** What was, or is waiting to be, posted on the card's Task. */
+  result?: SentResult | null;
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
@@ -567,8 +903,6 @@ export interface CardPage {
   /** The person's task the card waits on, with the phase's instructions. */
   task: PersonTask | null;
   approval_question: PersonTask | null;
-  /** Set on a test Card: the Workflow it was made to try. It delivers nothing and is left out of Activity. */
-  test_workflow: string | null;
   /** A project without Git: the kept versions of the Card's folder, newest first. */
   versions: FolderVersion[];
   /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
@@ -577,6 +911,8 @@ export interface CardPage {
   waiting_for: WaitingFor | null;
   /** Set while the card waits for a person to deliver it by saving to a folder. */
   save_delivery: SaveDelivery | null;
+  /** The card waits for the founder to merge it into the local base branch (no GitHub repo). */
+  local_merge: boolean;
 }
 
 /** One kept version of a Card's folder (a project without Git). */
@@ -624,6 +960,10 @@ export interface WorkflowUpdate {
   workflow: string;
   /** The phase the card would land in. */
   lands_in: Phase;
+  /** Skills whose text differs between the card's version and the current one. */
+  changed_skills: string[];
+  /** The Orchestrator's instructions for the Workflow differ between the card's version and the current one. */
+  instructions_changed: boolean;
 }
 
 export interface RepoInspection {
@@ -702,6 +1042,9 @@ const tauriEngine = {
    */
   mergePullRequest: (card: number, repo: string) =>
     invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
+  /** Merge into the local base branch (founder's click only, with no repo connected). */
+  mergeLocally: (card: number, repo: string) =>
+    invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_locally", card, repo } }),
   /**
    * Deliver by saving the card's files to a folder (a person's click only). `folder` null uses the
    * one chosen before. A `save_needs_yes` event lists files that would be replaced: nothing was
@@ -726,34 +1069,44 @@ const tauriEngine = {
   /** Answer a question the Orchestrator asked you; it wakes the Orchestrator. */
   answerQuestion: (question: number, text: string) =>
     invoke("dispatch", { command: { type: "answer_question", question, text } }),
+  /** A person's override of a `does_not_show` verdict, with a note. The engine refuses it from an agent or the Orchestrator. */
+  overrideCriterion: (card: number, run: number, criterion: number, note: string) =>
+    invoke("dispatch", { command: { type: "override_criterion", card, run, criterion, note } }),
+  /** A person's override of a failed review, with a note. Only the latest run, with the card in its checks phase and not running. */
+  overrideReview: (card: number, run: number, note: string) =>
+    invoke("dispatch", { command: { type: "override_review", card, run, note } }),
   overrideChecklist: (card: number, run: number, item: number, note: string) =>
     invoke("dispatch", { command: { type: "override_checklist", card, run, item, note } }),
   setCriterion: (card: number, number: number, state: CriterionState, evidence: string | null) =>
     invoke("dispatch", { command: { type: "set_criterion", card, number, state, evidence } }),
-  pendingConfigs: async () =>
-    (await invoke<{ pending_configs?: ConfigDraft[] }>("board_state")).pending_configs ?? [],
-  proposeConfig: (repo: string) => invoke("dispatch", { command: { type: "propose_config", repo } }),
-  approveConfig: (repo: string) => invoke("dispatch", { command: { type: "approve_config", repo } }),
+  /** How the project works now, read from its files. */
+  wayOfWorking: (folder: string) => invoke<WayOfWorking>("way_of_working", { folder }),
+  /** The setup being worked out for this folder, or null. */
+  setupView: (folder: string) => invoke<SetupView | null>("setup_view", { folder }),
+  /** Ask Claude Code for a draft from your words, or for a change to the one shown. Runs in the background; `run-event`s say how it goes. */
+  draftSetup: (folder: string, words: string) => invoke<void>("draft_setup", { folder, words }),
+  /** Stop the agent that is drafting. */
+  stopSetup: () => invoke<boolean>("stop_setup"),
+  /** Draft from a ready-made way of working, with no agent. */
+  standardSetup: (repo: string, template: string) => invoke("dispatch", { command: { type: "standard_setup", repo, template } }),
+  /** Write the draft that was shown and approve the commands in it. Refused when the draft or a file it replaces changed since. */
+  acceptSetup: (repo: string, number: number) => invoke("dispatch", { command: { type: "accept_setup", repo, number } }),
+  discardSetup: () => invoke("dispatch", { command: { type: "discard_setup" } }),
   readConfig: (folder: string) => invoke<ConfigFile>("read_config", { folder }),
   checkConfig: (text: string) => invoke<string[]>("check_config", { text }),
+  /** factory.toml text as form fields, saved or not. */
+  configOutlineOf: (text: string) => invoke<ConfigOutline>("config_outline_of", { text }),
+  /** The text with one setting changed; comments and other lines stay. */
+  editConfigText: (text: string, change: ConfigChange) => invoke<string>("edit_config_text", { text, change }),
   /** What is wrong with the repo's workflow.toml, or null. */
   checkWorkflow: (folder: string) => invoke<string | null>("check_workflow", { folder }),
   readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
   /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
   workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
-  /** The same list for text being edited, saved or not. */
-  workflowOutlineOf: (text: string) => invoke<WorkflowOutline>("workflow_outline_of", { text }),
-  /** The text with one phase setting changed; rejects with the reason it cannot be. */
-  editWorkflowText: (text: string, workflow: string, phase: number, change: PhaseChange) =>
-    invoke<string>("edit_workflow_text", { text, edit: { workflow, phase, change } }),
-  /** The text with a phase added, removed or moved. A return phase left pointing nowhere shows as a problem on that phase; saving refuses it. */
-  editWorkflowShape: (text: string, workflow: string, change: ShapeChange) =>
-    invoke<string>("edit_workflow_shape", { text, edit: { workflow, change } }),
+  /** The same list for text being edited, saved or not. With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
+  workflowOutlineOf: (text: string, folder?: string | null) => invoke<WorkflowOutline>("workflow_outline_of", { text, folder: folder ?? null }),
   /** The built-in Templates, each with its phases. */
   workflowTemplates: () => invoke<WorkflowTemplate[]>("workflow_templates"),
-  /** The text with a Template added as a new Workflow; what is there is kept, and no taken label is claimed. */
-  addWorkflowFromTemplate: (text: string, template: string) =>
-    invoke<TemplateAdded>("add_workflow_from_template", { text, template }),
   /** The commands the workflow file asks to run, with what is approved. */
   commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
@@ -780,20 +1133,25 @@ const tauriEngine = {
   /** Delete a skill's folder. Rejects naming the phases that use it unless `evenIfUsed`. */
   deleteSkill: (repo: string, name: string, evenIfUsed: boolean) =>
     invoke("dispatch", { command: { type: "delete_skill", repo, name, even_if_used: evenIfUsed } }),
+  /** The Orchestrator's instructions for each Workflow of the Project. */
+  orchestratorInstructions: (folder: string) => invoke<WorkflowInstructions[]>("orchestrator_instructions", { folder }),
+  /** Create (`previous` null) or edit a Workflow's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
+  saveOrchestratorInstructions: (repo: string, workflow: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, workflow, text, previous } }),
+  /** The skills installed on this machine (user folder, plugins), each saying whether the Project already has one of that name. */
+  installedSkills: (folder: string) => invoke<InstalledSkill[]>("installed_skills", { folder }),
+  /** Copy an installed skill into the Project with its supporting files. Rejects, writing nothing, when the Project has one of that name or the skill holds a credential (never repeated). */
+  copySkill: (repo: string, name: string, source: string | null) =>
+    invoke("dispatch", { command: { type: "copy_skill", repo, name, source } }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
+  /** The workflow file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
+  stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
+  /** The file as it would be with a step moved a place or taken out; nothing is written. */
+  stepReshape: (folder: string, workflow: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, workflow, step, how }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
-  /** Try a Workflow end to end with a test Card that delivers nothing. */
-  startTestCard: (repo: string, workflow: string) =>
-    invoke("dispatch", { command: { type: "start_test_card", repo, workflow } }),
-  /** Pause or resume a Workflow's schedule. Resuming does not make up the dates skipped. */
-  setSchedulePaused: (repo: string, workflow: string, paused: boolean) =>
-    invoke("dispatch", { command: { type: "set_schedule_paused", repo, workflow, paused } }),
-  /** Remove a test Card and what it created. */
-  removeTestCard: (card: number, repo: string) =>
-    invoke("dispatch", { command: { type: "remove_test_card", card, repo } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
@@ -810,13 +1168,24 @@ const tauriEngine = {
   asWrittenCandidates: () => invoke<AsWrittenCandidate[]>("as_written_candidates"),
   promoteToTicket: (card: number, criteria: string[]) =>
     invoke("dispatch", { command: { type: "promote_to_ticket", card, criteria } }),
+  /** "Do this": the idea goes on from the Inbox with no criteria to write first. */
+  orchestratorEnabled: (): Promise<boolean> => orchestrator.status().then((s) => s.enabled),
+  takeOn: (card: number) => invoke("dispatch", { command: { type: "take_on", card } }),
+  /** Replace a card's text (its issue body on GitHub, when it has one). */
+  setBody: (card: number, body: string) => invoke("dispatch", { command: { type: "set_body", card, body } }),
   captureIdea: (title: string) => invoke<EngineEvent[]>("dispatch", { command: { type: "capture_idea", title } }),
   connectRepo: (repo: string) => invoke("dispatch", { command: { type: "connect_repo", repo } }),
   /** Connect any folder as the Project, Git or not. Without Git each card works in its own folder beside it (`<folder>-cards/card-<n>`). */
-  connectFolder: (folder: string) => invoke("dispatch", { command: { type: "connect_folder", folder } }),
+  /** Resolves to whether the folder is a Git repository. */
+  connectFolder: (folder: string) =>
+    invoke<EngineEvent[]>("dispatch", { command: { type: "connect_folder", folder } }).then((events) =>
+      events.some((e) => e.type === "folder_connected" && e.git === true),
+    ),
   /** Read-only look at a local folder: its GitHub remote and whether it has a valid project file. */
   inspectRepo: (folder: string) => invoke<RepoInspection>("inspect_repo", { folder }),
   sync: () => invoke("dispatch", { command: { type: "sync" } }),
+  /** You added usage or changed account: end the pause at Claude's usage limit now. */
+  endUsagePause: () => invoke("dispatch", { command: { type: "end_usage_pause" } }),
 };
 
 export type Engine = typeof tauriEngine;
@@ -826,7 +1195,17 @@ export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" i
 
 const mock = isDemo ? createMock() : null;
 
-export const engine: Engine = mock ? mock.engine : tauriEngine;
+/** Every command and read goes through here, so `cardRef` knows the number of each card it has seen. */
+export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {
+  get(target, key, receiver) {
+    const member = Reflect.get(target, key, receiver);
+    if (typeof member !== "function") return member;
+    return (...args: unknown[]) => {
+      const result = (member as (...a: unknown[]) => unknown).apply(target, args);
+      return result instanceof Promise ? result.then(learnCards) : learnCards(result);
+    };
+  },
+});
 
 // --- Activity and needs-you notices (additive) ---
 
@@ -879,8 +1258,8 @@ export interface AgentChoice {
 
 /** Working, waiting for something to wake it, or stopped. */
 export interface OrchestratorStatus {
-  state: "working" | "waiting" | "stopped";
-  /** Why it is stopped and what to do. */
+  state: "working" | "waiting" | "paused" | "stopped";
+  /** Why it is stopped or paused, and what to do. */
   reason: string | null;
   /** Whether a wake would start a turn now (a failed turn still allows it). */
   can_wake: boolean;
@@ -972,6 +1351,19 @@ export function onRunEvent(cb: () => void): () => void {
   return () => void pending.then((off) => off());
 }
 
+/** What the setup is doing: a line of progress, or a change worth reading `setupView` again for. */
+export type SetupNews = { type: "progress"; text: string } | { type: "changed" };
+
+/** Subscribe to the setup being drafted. Returns an unsubscribe. */
+export function onSetup(cb: (news: SetupNews) => void): () => void {
+  if (mock) return mock.onSetup(cb);
+  const pending = listen<{ type: string; text?: string }>("run-event", (e) => {
+    if (e.payload.type === "setup_progress") cb({ type: "progress", text: e.payload.text ?? "" });
+    else if (e.payload.type.startsWith("setup_")) cb({ type: "changed" });
+  });
+  return () => void pending.then((off) => off());
+}
+
 /** Subscribe to `needs_you` events (the Tauri `run-event` stream, filtered). Returns an unsubscribe. */
 export function onNeedsYou(cb: (notice: NeedsYou) => void): () => void {
   if (mock) return mock.onNeedsYou(cb);
@@ -1031,8 +1423,24 @@ export const githubAuth = {
 
 // --- GitHub sync status and import filter (additive) ---
 
-/** Cards at or above this id are local only (captured before a repo was connected). The UI shows `L-n`. */
-export const LOCAL_ID_BASE = 1_000_000_000_000;
+/** The number people see, by card id, for places that hold only the id. */
+const cardNumbers = new Map<number, string>();
+
+function learnCards<T>(value: T): T {
+  if (Array.isArray(value)) value.forEach(learnCards);
+  else if (value && typeof value === "object") {
+    const card = value as { id?: unknown; origin?: { label?: string } };
+    if (typeof card.id === "number" && card.origin?.label) cardNumbers.set(card.id, card.origin.label);
+    Object.values(value).forEach(learnCards);
+  }
+  return value;
+}
+
+/** `#12` for an issue, `ACME-12` for a Task, `L-3` for a card made on the board, `new` before it has an id. */
+export function cardRef(id: number): string {
+  if (id < 0) return "new";
+  return cardNumbers.get(id) ?? `#${id}`;
+}
 
 export type SyncResult = "unchanged" | { imported: number } | { error: string };
 
@@ -1044,10 +1452,14 @@ export interface SyncStatus {
   last_result: SyncResult | null;
   issues_seen: number;
   imported_total: number;
+  /** Cards already on the board that the last pull changed. */
+  updated?: number;
   pending_writes: number;
+  /** Matching Tasks another program is already doing. */
+  skipped_automated?: number;
 }
 
-export type ImportMode = "inbox" | "all_open" | { labels: string[] };
+export type ImportMode = "inbox" | "all_open" | "assigned" | { labels: string[] };
 
 export interface ImportFilter {
   mode: ImportMode;
@@ -1061,6 +1473,9 @@ export interface SyncSnapshot {
   /** The connected repo as owner/name, or null (Not connected). */
   repo: string | null;
   filter: ImportFilter;
+  source: SourceChoice;
+  status_writes: boolean;
+  results: boolean;
 }
 
 export interface RepoLabel {
@@ -1084,12 +1499,106 @@ export const browser = {
   install: (): Promise<BrowserInfo> => (mock ? mock.browser.install() : invoke<BrowserInfo>("install_browser")),
 };
 
+/** Whether one thing the Project needs works. */
+export type ReadyState = "ready" | "not_ready" | "not_set_up" | "not_tried";
+
+/** One thing the Project needs, tried or not, with what ran, what it printed and the fix. */
+export interface ReadinessItem {
+  name: string;
+  state: ReadyState;
+  ran: string | null;
+  output: string | null;
+  fix: string | null;
+  waits_for: string | null;
+  note: string | null;
+}
+
+/** The last try of the Project. `trusted` is false once the project file changed, or a day passed and the base branch moved. */
+export interface ReadinessView {
+  items: ReadinessItem[];
+  base_commit: string | null;
+  made_at: number;
+  ready: boolean;
+  trusted: boolean;
+}
+
+/** A try that is running: when it began, and the item it is at. */
+export interface TryingView {
+  started_at: number;
+  item: string | null;
+  item_since: number | null;
+}
+
+/** A Card held for the Project, and what it waits for. */
+export interface WaitingCard {
+  card: number;
+  waits: string[];
+}
+
+/** Everything the page and the board show about trying the Project. `now` is the board's clock in seconds. */
+export interface ProjectReadiness {
+  view: ReadinessView | null;
+  trying: TryingView | null;
+  waiting: WaitingCard[];
+  now: number;
+}
+
+/** Trying the Project: whether it can build and prove a Card today. */
+export const readiness = {
+  read: (repo: string): Promise<ProjectReadiness> => (mock ? mock.readiness.read(repo) : invoke<ProjectReadiness>("project_readiness", { repo })),
+  /** Start a try in the background. Does nothing while one runs. */
+  tryNow: (repo: string): Promise<void> => (mock ? mock.readiness.tryNow(repo) : invoke<void>("try_project", { repo })),
+  /** Stop after the item it is at. */
+  stop: (): Promise<boolean> => (mock ? mock.readiness.stop() : invoke<boolean>("stop_try")),
+  /** Ask for a fix: a Setup draft is made from what failed, to read before anything is written. Empty means every item that is not ready. */
+  askForFix: (repo: string, items: string[]): Promise<void> => (mock ? mock.readiness.askForFix(repo, items) : invoke<void>("ask_for_fix", { repo, items })),
+  /** Make a Ticket whose criterion is that the Check passes. */
+  makeTicket: (repo: string, item: string): Promise<void> => (mock ? mock.readiness.makeTicket(repo, item) : invoke<void>("make_repair_ticket", { repo, item })),
+  /** Start a held Card though the Project is not ready. A note is needed and stays on the timeline. */
+  startAnyway: (card: number, note: string): Promise<void> => (mock ? mock.readiness.startAnyway(card, note) : invoke<void>("start_anyway", { card, note })),
+};
+
 /** Subscribe to `browser-status` pushes (the download ended). Returns an unsubscribe. */
 export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   if (mock) return mock.browser.onStatus(cb);
   const pending = listen<BrowserInfo>("browser-status", (e) => cb(e.payload));
   return () => void pending.then((off) => off());
 }
+
+/** Where the Project's work comes from. */
+export const source = {
+  projects: (address: string, token: string): Promise<SourceAccount> =>
+    mock ? mock.source.projects(address, token) : invoke<SourceAccount>("source_projects", { address, token }),
+  connect: (address: string, token: string, project: { id: string; name: string }): Promise<unknown> =>
+    mock
+      ? mock.source.connect(address, token, project)
+      : invoke("dispatch", { command: { type: "connect_tasks", address, token, project_id: project.id, project_name: project.name } }),
+  choose: (choice: SourceChoice): Promise<unknown> =>
+    mock ? mock.source.choose(choice) : invoke("dispatch", { command: { type: "set_source", source: choice } }),
+  writes: (status: boolean, results: boolean): Promise<unknown> =>
+    mock ? mock.source.writes(status, results) : invoke("dispatch", { command: { type: "set_source_writes", status, results } }),
+  /** Push the new choice to everything that shows sync. */
+  refresh: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("refresh_sync_status")),
+  answerLapse: (card: number, choice: LapseChoice): Promise<unknown> =>
+    mock ? mock.source.answerLapse(card, choice) : invoke("dispatch", { command: { type: "answer_lapse", card, choice } }),
+  captureAsNew: (title: string): Promise<unknown> =>
+    mock ? mock.source.captureAsNew(title) : invoke("dispatch", { command: { type: "capture_as_new", title } }),
+};
+
+/** One start and one review for a parent and its children. */
+export const specRuns = {
+  start: (card: number, repo: string): Promise<unknown> =>
+    mock ? mock.specRuns.start(card) : invoke("dispatch", { command: { type: "start_spec", card, repo } }),
+  /** Pause or resume a running Spec, or one of its Tickets: work already running carries on, nothing new starts. */
+  pause: (card: number, paused: boolean): Promise<unknown> =>
+    mock ? mock.specRuns.pause(card, paused) : invoke("dispatch", { command: { type: "pause_spec", card, paused } }),
+  leaveOut: (card: number, out: boolean): Promise<unknown> =>
+    mock ? mock.specRuns.leaveOut(card, out) : invoke("dispatch", { command: { type: "leave_out", card, out } }),
+  sendBack: (card: number, children: number[], note: string): Promise<unknown> =>
+    mock ? mock.specRuns.sendBack(card, children) : invoke("dispatch", { command: { type: "send_spec_back", card, children, note } }),
+  /** The Tickets that would wait if this one were left out. */
+  waitsOn: (card: number): Promise<number[]> => (mock ? mock.specRuns.waitsOn(card) : invoke<number[]>("waits_on", { card })),
+};
 
 export const repoSync = {
   status: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("sync_status")),

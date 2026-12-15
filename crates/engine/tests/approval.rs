@@ -13,7 +13,7 @@ fn board(phase: Phase) -> Engine {
     let phase = if waiting { Phase::new("Building") } else { phase };
     let fakes = Fakes::new();
     *fakes.store.saved.lock().unwrap() = BoardState {
-        cards: vec![Card { id: 1, title: "A ticket".into(), phase, waiting, status: Status::Idle, created_at: 0, kind: Default::default() }],
+        cards: vec![Card { id: 1, title: "A ticket".into(), phase, waiting, status: Status::Idle, created_at: 0, origin: Default::default(), kind: Default::default() }],
         ..Default::default()
     };
     Engine::new(fakes.ports(100)).unwrap()

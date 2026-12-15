@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dpaperwork Factory: work done your way, with proof (beta)</title>
+<meta name="description" content="Say how you work in plain words. AI agents do the work, Factory checks it, and you are asked where you want to decide. In beta for Mac with Claude Code. Windows and other providers are coming soon.">
+<link rel="canonical" href="https://factory.dpaperwork.in/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="dpaperwork Factory">
+<meta property="og:title" content="dpaperwork Factory: work done your way, with proof (beta)">
+<meta property="og:description" content="Say how you work in plain words. Agents do the work, prove it, and stop where you want to decide.">
+<meta property="og:url" content="https://factory.dpaperwork.in/">
+<meta property="og:image" content="https://factory.dpaperwork.in/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f9f9f7">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<div class="wrap bar">
+<a class="brand" href="/"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect class="mark-tile" width="32" height="32" rx="7"/><g transform="translate(4,4)"><path class="mark-roof" d="M3 21V9l6 4V9l6 4V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1Z"/><rect class="mark-window" x="16" y="15" width="4" height="4" rx=".8"/></g></svg><span>dpaperwork Factory</span><span class="beta">Beta</span></a>
+<nav aria-label="Main"><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#questions">Questions</a>
+<details class="menu"><summary>Getting started<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div><a href="/docs/install">Install Factory</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a><a href="/docs/orchestrator">Let it run by itself</a></div></details>
+<a href="/docs">Docs</a><a href="https://github.com/samjoshuva/factory-board">GitHub</a></nav>
+<details class="menu phone"><summary>Menu<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="Main"><h3>Getting started</h3><a href="/docs/install">Install Factory</a><a href="/docs/set-up">Set up your project</a><a href="/docs/first-task">Your first task</a><a href="/docs/orchestrator">Let it run by itself</a><h3>Factory</h3><a href="/docs">All docs</a><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#questions">Questions</a><a href="https://github.com/samjoshuva/factory-board">GitHub</a><a href="#download">Download</a></nav></details>
+<a class="button small" href="#download">Download</a>
+</div>
+</header>
+
+<main id="main">
+<section class="hero wrap">
+<div class="hero-top">
+<h1>Work done your way, <span>with proof.</span></h1>
+<div>
+<p class="lead">Give it a job. It follows your steps, proves the work, and stops when the decision is yours.</p>
+<p class="actions"><a class="button" href="/download/Factory-0.1.0-beta.1.dmg" download><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Download for Mac</a><a class="button quiet" href="#app">Try it here</a></p>
+<p class="soon">On Mac with Claude Code today. Windows and other AI providers are coming soon.</p>
+</div>
+</div>
+
+<figure class="stage-wrap" id="demo">
+<div class="stage" id="stage" data-at="0" data-tone="work">
+<div class="stage-top">
+<div class="tabs" role="group" aria-label="Pick a job">
+<button type="button" data-job="bug" aria-pressed="true">Fix a bug</button>
+<button type="button" data-job="page" aria-pressed="false">Change a page</button>
+<button type="button" data-job="speed" aria-pressed="false">Speed it up</button>
+</div>
+<div class="controls">
+<label class="switch"><input type="checkbox" id="plan-first" checked><span class="track-pill"></span>Show me the plan first</label>
+<button class="pause" id="pause" type="button" aria-label="Pause the demo"><svg class="i" aria-hidden="true"><use href="#pause-icon"></use></svg></button>
+</div>
+</div>
+<div class="stage-main">
+<div class="say">
+<p class="job" id="job">A double click sends the order twice</p>
+<div id="said" tabindex="-1" aria-live="polite">
+<p class="word" id="word">Planning.</p>
+<p class="line" id="line">Reading the project and writing a short plan.</p>
+</div>
+<div class="asks" id="asks"></div>
+</div>
+<div class="evidence" id="evidence"></div>
+</div>
+<ol class="line-track" aria-label="Where the card is">
+<li>Plan</li><li>Build</li><li>Prove</li><li>Review</li><li>Merge</li>
+<li class="token" aria-hidden="true"><svg class="i"><use href="#spin"></use></svg></li>
+</ol>
+</div>
+<figcaption>A simulation with sample work. Answer it yourself, or it carries on after a few seconds. The app always waits for you.</figcaption>
+</figure>
+</section>
+
+<section class="wrap">
+<h2>Agents do the work. <span>You run the floor.</span></h2>
+<div class="three">
+<div><h3>Your steps</h3><p>Say how you work in plain words. Every job goes through the same steps, and waits where you asked it to.</p></div>
+<div><h3>Proof</h3><p>A test that failed before the change. Pictures from before and after. The numbers, side by side.</p></div>
+<div><h3>Your call</h3><p>Nothing is merged until you press the button. You see what is proved, and what is not.</p></div>
+</div>
+</section>
+
+<section class="wrap" id="app">
+<div class="heading">
+<h2>Go and do something else. <span>Come back to one list.</span></h2>
+<p>What needs you is at the top, with the reason it stopped. Approve a plan, or refuse a database change. This is the real app.</p>
+</div>
+<figure class="app">
+<div class="app-frame" id="app-frame">
+<picture>
+<source srcset="/img/morning-phone-light.webp" media="(max-width: 640px)" width="1000" height="1120">
+<img src="/img/morning-light.webp" width="2480" height="1520" loading="lazy" alt="Factory's Morning review with sample data. Six cards need an answer. The first has a plan to approve, the second stopped before changing the database.">
+</picture>
+<button class="try" id="try" type="button"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4.1 12 6"/><path d="m5.1 8-2.9-.8"/><path d="m6 12-1.9 2"/><path d="M7.2 2.2 8 5.1"/><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"/></svg>Use the app here</button>
+</div>
+<figcaption><span class="wide-only">It runs in this page with sample cards. Nothing is installed or sent. <a href="/demo" target="_blank" rel="noopener">Open it in its own tab</a></span><span class="phone-only">The real app, with sample cards. Open this page on a computer to use it.</span></figcaption>
+</figure>
+</section>
+
+<section class="wrap" id="how">
+<div class="heading">
+<h2>Say how you work. <span>It follows.</span></h2>
+<p>Turn a sentence off and watch the steps change.</p>
+</div>
+<div class="way">
+<fieldset>
+<legend>How I work</legend>
+<label><input type="checkbox" data-way="plan" checked><span>I read a short plan before anything is built.</span></label>
+<label><input type="checkbox" data-way="pictures" checked><span>Show me the screens before and after.</span></label>
+<label><input type="checkbox" data-way="second" checked><span>A second agent checks the first.</span></label>
+<label><input type="checkbox" data-way="look" checked><span>I look at it before it is merged.</span></label>
+</fieldset>
+<div class="frame">
+<ol class="steps" id="steps">
+<li data-step="plan"><b>Planning</b><em data-for="plan"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>Waits for you</em><span>An agent reads the project and plans the work.</span></li>
+<li><b>Building</b><span>An agent does the work in a separate copy.</span></li>
+<li><b>Proving</b><span>The board runs your project's checks. If one fails, the card goes back to Building.</span><span class="extra" data-for="pictures"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Pictures of the screens, before and after</span><span class="extra" data-for="second"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>A second agent reads the change</span></li>
+<li class="extra" data-for="look"><b>Review</b><em><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>Waits for you</em><span>You look at the work, then approve it or ask for changes.</span></li>
+<li><b>Merge</b><em><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Only when you say so</em><span>No setting turns this off.</span></li>
+</ol>
+</div>
+</div>
+<p class="note">In the app you write this in your own words. Factory drafts the steps, and nothing is saved until you accept them.</p>
+</section>
+
+<section class="wrap">
+<div class="heading"><h2>What is on the floor. <span>Four screens, one app.</span></h2></div>
+<div class="tiles">
+<div><figure class="t-morning"><img src="/img/morning-light.webp" width="2480" height="1520" loading="lazy" alt=""></figure><h3>Morning review</h3><p>What needs you, with the reason it stopped. Answer, and the work carries on.</p></div>
+<div><figure class="t-board"><img src="/img/board-light.webp" width="2720" height="1700" loading="lazy" alt=""></figure><h3>Board</h3><p>Every job and the step it is on, with what each one has cost.</p></div>
+<div><figure class="t-proof"><img src="/img/proof-phone-light.webp" width="800" height="1200" loading="lazy" alt=""></figure><h3>Proof</h3><p>The evidence for each job. Gaps come first, so you know where to look.</p></div>
+<div><figure class="t-steps"><img src="/img/steps-light.webp" width="1536" height="852" loading="lazy" alt=""></figure><h3>How you work</h3><p>Your steps, drafted from your own words. Change them whenever you like.</p></div>
+</div>
+</section>
+
+<section class="wrap">
+<div class="panel">
+<div class="heading">
+<h2>It can work all night. <span>It still asks first.</span></h2>
+</div>
+<ul class="stops">
+<li><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><b>Changing a real database</b><span>It stops before the change, and shows you the command.</span></li>
+<li><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><b>Publishing a release</b><span>You decide what goes out, and when.</span></li>
+<li><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><b>Sending anything to a new site</b><span>Only the sites you have allowed.</span></li>
+<li><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg><b>Failing again and again</b><span>It tries up to your limit, then comes to you.</span></li>
+</ul>
+</div>
+</section>
+
+<section class="wrap faq" id="questions">
+<h2>Good questions. <span>Straight answers.</span></h2>
+<div>
+<details><summary>What does beta mean?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>It works, and some things will break or change between versions. It does not update itself yet, so come back here for new ones.</p></details>
+<details><summary>Does it work on Windows, or with other AI providers?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Not yet. Today it runs on Macs with Apple silicon and uses Claude Code. Windows and other providers are coming soon.</p></details>
+<details><summary>Whose Claude account does it use?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Yours. Factory runs the Claude Code you already have on your Mac, signed in as you. It never resells model access.</p></details>
+<details><summary>What does a card cost?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Whatever Claude Code uses on it, through your own account. The board shows the cost of each card, and you can set a limit.</p></details>
+<details><summary>Where does my code go?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Factory runs on your computer and has no server of its own. Claude Code sends what it reads to Anthropic, as it does today. Pull requests go to your GitHub.</p></details>
+<details><summary>Can an agent do damage?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Each card works in its own copy of your project. Factory checks commands before they run, and stops for you before a migration on a real database, a release, or sending anything to a site you have not allowed. That is a fence and not a guarantee, so treat agents with the care you do now.</p></details>
+<details><summary>Does it only do code?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>No. It works on any folder, without Git or GitHub. Ask for an article, and it can check the draft against your list and save it where you choose.</p></details>
+<details><summary>Is it open source?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>Yes, under Apache 2.0. <a href="https://github.com/samjoshuva/factory-board">The code is on GitHub</a>.</p></details>
+<details><summary>Do I need dpaperwork?<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><p>No. Factory works without it. dpaperwork is where a small company keeps its clients, decisions and tasks. Taking tasks straight from it is planned.</p></details>
+</div>
+</section>
+
+<section class="wrap get" id="download">
+<div class="close">
+<div>
+<h2>Put your first job on the board</h2>
+<p>Version 0.1.0 beta 1, for Macs with Apple silicon. No sign-up. Windows is coming soon.</p>
+<p class="actions"><a class="button" href="/download/Factory-0.1.0-beta.1.dmg" download><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>Download for Mac</a></p>
+</div>
+</div>
+<div class="notes">
+<div>
+<h3>The first time you open it</h3>
+<p>macOS will say it cannot check the app, because this beta is not notarized by Apple yet. Go to System Settings, then Privacy &amp; Security, and choose Open Anyway.</p>
+</div>
+<div>
+<h3>What it needs</h3>
+<p><a href="https://code.claude.com/docs/en/setup">Claude Code</a>, installed and signed in. For GitHub repos, Git and the <a href="https://cli.github.com">GitHub CLI</a>. To run a project's checks, Node.js and this sandbox:</p>
+<pre><code>npm install -g @anthropic-ai/sandbox-runtime@0.0.83</code></pre>
+</div>
+</div>
+</section>
+</main>
+
+<footer>
+<div class="wrap">
+<div class="cols">
+<div><a class="brand" href="/"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect class="mark-tile" width="32" height="32" rx="7"/><g transform="translate(4,4)"><path class="mark-roof" d="M3 21V9l6 4V9l6 4V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1Z"/><rect class="mark-window" x="16" y="15" width="4" height="4" rx=".8"/></g></svg><span>dpaperwork Factory</span></a><p>Agents do the work. You make the call.</p></div>
+<nav aria-label="Factory"><h3>Factory</h3><a href="#how">How it works</a><a href="#download">Download</a><a href="/docs/install">Getting started</a><a href="/docs">Docs</a><a href="https://github.com/samjoshuva/factory-board">GitHub</a></nav>
+<nav aria-label="dpaperwork"><h3>dpaperwork</h3><a href="https://dpaperwork.in">The AI workspace for teams</a><a href="https://dpaperwork.in/blog">Blog</a><a href="https://dpaperwork.in/changelog">Changelog</a></nav>
+<nav aria-label="Legal"><h3>Legal</h3><a href="https://dpaperwork.in/privacy">Privacy</a><a href="https://dpaperwork.in/terms">Terms</a></nav>
+</div>
+<p class="end">&copy; 2026 dpaperwork</p>
+</div>
+</footer>
+<svg hidden><defs><symbol id="spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol><symbol id="hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="no" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="back" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="pause-icon" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol><symbol id="play-icon" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol></defs></svg>
+<script src="/menu.js" defer></script>
+<script src="/stage.js" defer></script>
+<script src="/page.js" defer></script>
+</body>
+</html>

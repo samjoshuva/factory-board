@@ -17,6 +17,9 @@ pub struct ProjectConfig {
     pub agent: AgentSection,
     #[serde(default)]
     pub worktree: WorktreeSection,
+    /// What must be running on this machine before the project's commands can work, in order.
+    #[serde(default)]
+    pub services: Vec<Service>,
     #[serde(default)]
     pub checks: Vec<Check>,
     #[serde(default)]
@@ -31,6 +34,41 @@ pub struct ProjectConfig {
     pub sandbox: SandboxSection,
     #[serde(default)]
     pub autopilot: AutopilotSection,
+    #[serde(default)]
+    pub review: ReviewSection,
+    #[serde(default)]
+    pub readiness: ReadinessSection,
+}
+
+/// Whether the board waits for the Project to be ready before a Card's first build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BeforeBuild {
+    /// Try the Project, and hold a Card whose needs are not ready. The default.
+    #[default]
+    Hold,
+    /// Show the list and hold nothing.
+    Tell,
+    /// Try nothing unless a person asks.
+    Off,
+}
+
+/// `[readiness]`: what the board does about a Project that is not ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadinessSection {
+    /// Absent: what the board's own default is (`hold` in the app).
+    #[serde(default)]
+    pub before_build: Option<BeforeBuild>,
+}
+
+/// What the reviewer of a checks phase with `review` is given besides the diff.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewSection {
+    /// The project's agentic end-to-end suite. The board runs it in the card's worktree before
+    /// the reviewer starts; its exit status alone says whether it passed. May use `{db}` and `{card}`.
+    pub e2e: Option<String>,
 }
 
 /// How far the Orchestrator goes on its own in this project. Everything is off unless the file
@@ -38,19 +76,48 @@ pub struct ProjectConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotSection {
-    /// An issue labelled `ready-for-agent` with acceptance criteria is built as written, with no
-    /// plan to approve. Labelling it is the founder's planning.
+    /// An issue or Task carrying the ready label (`ready_label`) with acceptance criteria is built
+    /// as written, with no plan to approve. Labelling it is the founder's planning.
     #[serde(default)]
     pub build_ready_issues: bool,
+    /// The label that marks work ready to build as written. Unset or empty: `ready-for-agent`.
+    /// Compared without case, on GitHub issues and dpaperwork Tasks alike.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_label: Option<String>,
     /// When Proving passes, the Orchestrator may send the card to review and open the draft pull request.
     #[serde(default)]
     pub open_pull_request: bool,
+}
+
+/// The ready label when a project file names none.
+pub const DEFAULT_READY_LABEL: &str = "ready-for-agent";
+
+impl AutopilotSection {
+    /// The label that marks work ready to build as written.
+    pub fn ready_label(&self) -> &str {
+        self.ready_label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(DEFAULT_READY_LABEL)
+    }
+}
+
+/// The sandboxes an agent run can be put in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSandbox {
+    Docker,
 }
 
 /// What the project's commands may reach beyond the sandbox's defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxSection {
+    /// Where the agent's writing runs happen. Absent: on this machine. `"docker"`: in a Docker
+    /// Sandbox (ADR 0012).
+    #[serde(default)]
+    pub agent: Option<AgentSandbox>,
+    /// Setup to run inside the agent's sandbox in place of `[worktree] setup`, for when that
+    /// needs something only this machine has, such as a database. Absent: the same commands.
+    #[serde(default)]
+    pub setup: Option<Vec<String>>,
     /// Hosts they may reach, besides localhost.
     #[serde(default)]
     pub domains: Vec<String>,
@@ -117,9 +184,9 @@ pub struct AgentSection {
     #[serde(default)]
     pub agent: AgentKind,
     pub model: Option<String>,
-    /// A skill or slash command every new build starts with, for example
-    /// "mattpocock-skills:implement". It must be installed on this machine.
-    pub build_skill: Option<String>,
+    /// Gone: a phase names the Project's skills instead (`skills` in `workflow.toml`).
+    #[serde(default, skip_serializing)]
+    pub build_skill: Option<crate::workflow::Retired>,
     /// Fall back to an API key instead of the local login. The key itself is never in the file.
     #[serde(default)]
     pub api_key_switch: bool,
@@ -135,6 +202,27 @@ pub struct WorktreeSection {
     pub setup: Vec<String>,
     #[serde(default)]
     pub teardown: Vec<String>,
+}
+
+/// Something the project's commands need running on this machine, such as a database. Shared by
+/// every Card and left running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub name: String,
+    /// Command that succeeds only when the service answers, for example `pg_isready -h localhost`.
+    pub ready: String,
+    /// Command that starts it, run in the project's folder when `ready` fails. It may return
+    /// (`docker start ...`) or stay in the foreground. It runs outside the sandbox.
+    pub start: String,
+    /// Seconds to wait for `ready` after `start` (default 120).
+    #[serde(default = "default_service_secs")]
+    pub ready_timeout_secs: u64,
+}
+
+/// Long enough for a first start that downloads an image.
+fn default_service_secs() -> u64 {
+    120
 }
 
 /// An ordered, named done-check.
@@ -219,6 +307,8 @@ pub struct LoginStep {
 
 /// Whether `url` is an http page on this machine (`localhost` or `127.0.0.1`).
 pub fn is_local_url(url: &str) -> bool {
+    // `{port}` becomes the card's own port before anything is opened.
+    let url = url.replacen(":{port}", ":1", 1);
     let Some(rest) = url.strip_prefix("http://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit_once(':').map_or(host, |(h, port)| if port.chars().all(|c| c.is_ascii_digit()) { h } else { host });
@@ -306,7 +396,7 @@ fn default_max_turns() -> Option<u32> {
 fn default_concurrency() -> u32 {
     1
 }
-fn default_retries() -> u32 {
+pub(crate) fn default_retries() -> u32 {
     2
 }
 
@@ -362,7 +452,7 @@ pub fn parse(text: &str) -> Result<ProjectConfig, Vec<ConfigProblem>> {
             problems.push(problem(
                 line,
                 format!(
-                    "{}{at}. Fix: check the spelling and type of this entry against the example in the dpaperwork Factory repo's own factory.toml.",
+                    "{}{at}. Fix: check the spelling and type of this entry against the example in the Factory repo's own factory.toml.",
                     e.message().trim_end_matches('.')
                 ),
             ));
@@ -441,6 +531,12 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
             "base_branch is empty. Fix: set it to the branch pull requests merge into, for example \"main\".",
         ));
     }
+    if c.agent.build_skill.is_some() {
+        out.push(problem(
+            locate(text, &["build_skill"]),
+            "build_skill is no longer a setting. Fix: remove the line, write or copy the skill in on the Skills page, then name it in `skills` on the phase in workflow.toml.",
+        ));
+    }
     if c.limits.concurrency == 0 {
         out.push(problem(
             locate(text, &["concurrency"]),
@@ -477,6 +573,21 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
             ));
         }
         seen.push(check.name.clone());
+    }
+    for (i, service) in c.services.iter().enumerate() {
+        let line = locate(text, &[&format!("\"{}\"", service.name)]);
+        if [&service.name, &service.ready, &service.start].iter().any(|v| v.trim().is_empty()) {
+            out.push(problem(line, "a service needs a name, a `ready` command and a `start` command. Fix: fill in all three."));
+        }
+        if c.services[..i].iter().any(|s| s.name == service.name) {
+            out.push(problem(line, format!("two services are named \"{}\". Fix: give each its own name.", service.name)));
+        }
+    }
+    if c.review.e2e.as_deref().is_some_and(|c| c.trim().is_empty()) {
+        out.push(problem(
+            locate(text, &["e2e"]),
+            "the e2e command in [review] is empty. Fix: give the command that runs your end-to-end suite, or remove the line to skip it.",
+        ));
     }
     for name in &c.agent.allowed_env {
         let ok = !name.is_empty()

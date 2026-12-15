@@ -18,6 +18,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
         status: Status::Idle,
         kind: CardKind::Ticket,
         created_at: 0,
+        origin: Default::default(),
     });
     state.github.issues.entry(id).or_default().body = BODY.into();
     state.plans.insert(
@@ -258,4 +259,65 @@ fn a_second_question_waits_until_the_first_is_answered_and_a_bad_number_is_refus
     assert_eq!(engine.card_page(1).unwrap().questions.len(), 1);
     let refused = engine.timeline(1).iter().filter(|e| matches!(e.kind, TimelineKind::ToolRefused { .. })).count();
     assert_eq!(refused, 2);
+}
+
+/// Card 1's Worker has built it, and the Orchestrator asked about it before or after.
+fn built_and_asked(fakes: &Fakes, engine: &mut Engine, asked_first: bool) {
+    let start = Attempt::board("start_worker", json!({"card": 1, "brief": "Build it."}));
+    let question = ask(1, "Which database should the tests use?");
+    if asked_first {
+        turn(fakes, engine, vec![question.clone()]);
+        // The founder starts it themself rather than answering.
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("w", &["Built it"], 0.1, 2));
+        engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
+    } else {
+        script(fakes, vec![start]);
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("w", &["Built it"], 0.1, 2));
+        wake(engine);
+        turn(fakes, engine, vec![question]);
+    }
+}
+
+/// What `read_board` answers now.
+fn board(fakes: &Fakes, engine: &mut Engine) -> String {
+    script(fakes, vec![Attempt::board("read_board", json!({}))]);
+    let events = engine.dispatch(Command::WakeOrchestrator { repo: "/repo".into() }).unwrap();
+    events
+        .into_iter()
+        .find_map(|e| match e {
+            factory_board_engine::Event::ToolAnswered { text, .. } => Some(text),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn work_that_settles_its_own_question_lets_it_run_proving_and_withdraws_the_question() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 1);
+    let mut engine = engine_on(&fakes);
+    built_and_asked(&fakes, &mut engine, true);
+    assert_eq!(engine.founder_questions().len(), 1);
+    assert!(board(&fakes, &mut engine).contains("\"recheck_your_question\":true"), "it is told to look again");
+
+    turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 1}))]);
+
+    assert!(engine.founder_questions().is_empty(), "nothing is left for the founder to answer");
+    assert!(engine.card_questions(1)[0].withdrawn);
+    assert!(engine.timeline(1).iter().any(|e| e.text.contains("withdrew its question") && e.text.contains("Which database")));
+    assert!(engine.timeline(1).iter().any(|e| e.kind == TimelineKind::ProvingStarted));
+}
+
+#[test]
+fn it_does_not_go_past_its_own_question_while_nothing_has_happened_since() {
+    let fakes = Fakes::new();
+    ready_card(&fakes, 1);
+    let mut engine = engine_on(&fakes);
+    built_and_asked(&fakes, &mut engine, false);
+    assert!(board(&fakes, &mut engine).contains("\"recheck_your_question\":false"));
+
+    turn(&fakes, &mut engine, vec![Attempt::board("run_proving", json!({"card": 1}))]);
+
+    assert_eq!(engine.founder_questions().len(), 1, "still waiting");
+    assert!(engine.timeline(1).iter().any(|e| e.text.contains("nothing has run on it since you asked")));
 }

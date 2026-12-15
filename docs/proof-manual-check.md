@@ -16,14 +16,14 @@ The engine tests use a fake browser and a fake served app. These steps check the
    ```toml
    [[proof.screenshot]]
    name = "home"
-   url = "http://localhost:1420/"
-   serve = "pnpm dev"
-   ready_url = "http://localhost:1420/"
+   url = "http://localhost:{port}/"
+   serve = "pnpm dev --port {port} --strictPort"
+   ready_url = "http://localhost:{port}/"
    ```
 
 2. Run Proving on a Card whose plan asks for UI proof. Expect four PNGs (before and after, light and dark) in the
    Card's proof folder at the phone viewport.
-3. Afterwards, `lsof -i :1420` shows nothing: the server and its children were stopped.
+3. Afterwards, `lsof -i :<42000 + card number>` shows nothing: the server and its children were stopped.
 4. Set `ready_url` to a port nothing listens on and run Proving again. The Card stops in Needs you with an
    environment failure that names the URL and a Fix, no retry is spent, and no process is left running.
 5. Rename the browser folder (or use a fresh app data folder) and run Proving: the failure says "Install the browser

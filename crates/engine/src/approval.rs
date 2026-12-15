@@ -5,7 +5,7 @@
 //! and refuses a delivery that does not come right after an approval.
 
 use crate::placement::{Dest, Stage};
-use crate::workflow::StepType;
+use crate::workflow::{PathKind, PathTo, StepType};
 use crate::{BoardState, Card, Engine, MoveOption, Mover, Phase, PlanState, Status};
 
 /// What a move needs a person for.
@@ -33,7 +33,7 @@ impl Engine {
             Some(Hold::Delivery)
         } else if to_step == Some(StepType::Approval) && matches!(from, Stage::Prove | Stage::Build) {
             Some(Hold::SendToReview)
-        } else if from == Stage::Plan && to.phase == state.next_dest(card).phase {
+        } else if from == Stage::Plan && state.next_paths(card).iter().any(|(d, _)| d.phase == to.phase) {
             Some(Hold::PlanApproval)
         } else if matches!(from, Stage::Queued | Stage::Build) && state.leaves_waiting(card) && !to.phase.is_inbox() {
             Some(Hold::Approval)
@@ -53,9 +53,13 @@ impl Engine {
         }
         let hold = self.hold_between(state, card, dest);
         let has_pr = crate::pr::pull_request_of(state, card.id).is_some();
-        // A test Card delivers nothing, so there is nothing to protect.
-        if hold == Some(Hold::Delivery) && state.test_cards.contains_key(&card.id) {
-            return None;
+        // Any approval can be the one a card is delivered from, so the delivery itself is held to
+        // the checks, not only the way into the approval written last.
+        let delivers = state.flow_of(card).is_some_and(|f| f.phases.iter().any(|p| p.step == StepType::Deliver));
+        if hold == Some(Hold::Delivery) && delivers {
+            if let Some(reason) = self.not_checked_refusal(state, card) {
+                return Some(reason);
+            }
         }
         if hold == Some(Hold::Delivery) && self.saves_to_folder(state, card) {
             return Some("This delivery saves to a folder. Fix: use Save to folder on the card, so you choose where.".to_string());
@@ -70,6 +74,9 @@ impl Engine {
                 self.phase_label(&dest.phase)
             ));
         }
+        if let Some(reason) = self.unchecked_refusal(state, card, dest) {
+            return Some(reason);
+        }
         let unproved = crate::proving::unproved_criteria(state, card.id);
         if hold == Some(Hold::SendToReview) && !unproved.is_empty() {
             return Some(format!(
@@ -78,6 +85,46 @@ impl Engine {
             ));
         }
         None
+    }
+
+    /// Why the founder may not put the card in the approval before delivery: the Workflow has a
+    /// checks phase and they have not passed since an agent last worked on the card.
+    pub(crate) fn unchecked_refusal(&self, state: &BoardState, card: &Card, to: &Dest) -> Option<String> {
+        if to.phase == card.phase.as_str() {
+            return None;
+        }
+        let flow = state.flow_of(card)?;
+        let at = flow.index_of(to.phase.as_str())?;
+        if flow.phases[at].step != StepType::Approval || flow.path_of(at, PathKind::Next)?.to != PathTo::Done {
+            return None;
+        }
+        self.not_checked_refusal(state, card)
+    }
+
+    /// [`Engine::not_checked_refusal`] for the first of these tickets that has one.
+    pub(crate) fn not_checked_any(&self, state: &BoardState, tickets: &[crate::CardId]) -> Option<String> {
+        state.cards.iter().filter(|c| tickets.contains(&c.id)).find_map(|c| self.not_checked_refusal(state, c))
+    }
+
+    /// Why the card's work may not go towards delivery: the Workflow has a checks phase and they
+    /// have not passed since an agent last worked on it, or a reviewing phase on its way has not
+    /// cleared it since then.
+    pub(crate) fn not_checked_refusal(&self, state: &BoardState, card: &Card) -> Option<String> {
+        if state.unchecked.contains(&card.id) {
+            let checks = state.flow_of(card)?.checks_phase()?;
+            return Some(format!(
+                "The checks have not passed since an agent last worked on this card. Fix: move it to {} and let the checks pass first.",
+                checks.name
+            ));
+        }
+        let owed = state.owed_reviews(card);
+        if owed.is_empty() {
+            return None;
+        }
+        let phase = owed.join(" or ");
+        Some(format!(
+            "The checks in {phase}, with their review, have not passed since an agent last worked on this card. Fix: move it to {phase} and let them pass first."
+        ))
     }
 
     /// The phases you can move this card to now, each with the phases the move would pass over.
@@ -114,16 +161,25 @@ impl Engine {
         let from = state.stage_of(card);
         let starts = to.phase == card.phase.as_str() && card.waiting;
         let to_step = state.flow_of(card).and_then(|f| f.phase(to.phase.as_str())).map(|p| p.step);
-        let next = state.next_dest(card);
-        let back = state.back_dest(card);
-        let along = (to.phase == next.phase && !to.phase.is_done()) || back.as_ref().is_some_and(|b| b.phase == to.phase);
-        let waits = matches!(from, Stage::Review | Stage::Task | Stage::Wait) || state.leaves_waiting(card) || from == Stage::Plan;
+        let along = if to.phase.is_done() {
+            // Only a path that delivers nothing, and never past a pull request still open.
+            state.may_finish(card) && crate::pr::pull_request_of(state, card.id).is_none()
+        } else {
+            state.path_dests(card).iter().any(|(_, d)| d.phase == to.phase)
+        };
+        // A planned card whose plan phase leaves a choice has passed the founder's gate already:
+        // what is left is routing.
+        let routing = from == Stage::Plan && state.has_choice(card) && state.plans.get(&card.id).is_some_and(|p| p.state == PlanState::Approved);
+        let waits = !routing && (matches!(from, Stage::Review | Stage::Task | Stage::Wait) || state.leaves_waiting(card) || from == Stage::Plan);
         let allowed = starts || (along && !card.waiting && !waits && to_step != Some(StepType::Approval));
-        if allowed {
+        if allowed && !(to.phase != card.phase.as_str() && state.question_pending(card)) {
             return None;
         }
+        if allowed {
+            return Some(format!("{} has a question for the founder that is not settled, so the card stays in it", card.phase));
+        }
         let (a, b) = (self.phase_label(&card.phase), self.phase_label(&to.phase));
-        if self.hold_between(state, card, to).is_some() || waits || to_step == Some(StepType::Approval) || to.phase.is_done() {
+        if (!routing && self.hold_between(state, card, to).is_some()) || waits || to_step == Some(StepType::Approval) || to.phase.is_done() {
             return Some(format!("{a} to {b} is a gate: only the founder can approve it"));
         }
         Some(format!(

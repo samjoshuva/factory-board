@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::Phase;
+
 pub const WORKFLOW_FILE: &str = "workflow.toml";
 
 /// The software workflow the board ships with.
@@ -21,6 +23,17 @@ pub const DEFAULT_WORKFLOW_NAME: &str = "software";
 
 const VERSION: u32 = 1;
 const MAX_RETRIES: u32 = 10;
+
+/// A setting the board no longer has. It is still read, so an older file gets a fix in words and a
+/// saved board whose Cards carry it still loads. It is never acted on and never written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retired;
+
+impl<'de> Deserialize<'de> for Retired {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| Retired)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +47,14 @@ pub struct WorkflowFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Workflow {
+    /// The status a Source's item is given while its card is here (`backlog`, `todo`,
+    /// `in_progress`, `review`, `done`), or `off` to write none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
+    /// A Spec under this Workflow has each child reviewed and delivered on its own, not one
+    /// review for the whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review_children: bool,
     #[serde(default)]
     pub agent: WorkflowAgent,
     /// A card carrying one of these labels takes this workflow.
@@ -43,8 +64,14 @@ pub struct Workflow {
     /// inherited) and changes only what `override` names. Kept after the file is read, so the app
     /// can say what differs.
     pub base: Option<String>,
-    /// Creates a Card now and then. Not inherited from a base.
-    pub schedule: Option<crate::schedule::Schedule>,
+    /// Where a Card can enter from the Inbox, in order, each with an optional condition; only the
+    /// last may have none. Absent: the first phase. A Workflow with a base takes the base's
+    /// unless it lists its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox: Vec<PhasePath>,
+    /// Gone: a Workflow no longer creates Cards on a date.
+    #[serde(default, skip_serializing)]
+    pub schedule: Option<Retired>,
     /// Per phase of the base, the settings that differ. Only read from the file; once read, the
     /// phases below already hold the result and this is empty.
     #[serde(default, rename = "override", skip_serializing_if = "BTreeMap::is_empty")]
@@ -59,20 +86,33 @@ pub struct Workflow {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseOverride {
+    pub task_status: Option<String>,
     pub step: Option<StepType>,
-    pub skill: Option<String>,
+    /// Gone; see [`WorkflowPhase::skill`].
+    #[serde(default, skip_serializing)]
+    pub skill: Option<Retired>,
+    pub skills: Option<Vec<String>>,
     pub prompt: Option<String>,
+    pub goal: Option<String>,
+    pub done_when: Option<String>,
     pub file: Option<String>,
     pub commands: Option<Vec<String>>,
     pub secrets: Option<Vec<String>>,
     pub checklist: Option<String>,
     pub project_checks: Option<bool>,
+    pub judge_criteria: Option<bool>,
+    pub review: Option<bool>,
     pub pull_request: Option<bool>,
     pub save_to_folder: Option<bool>,
     pub tools: Option<Vec<String>>,
     pub proof: Option<Vec<String>>,
     pub wait: Option<bool>,
     pub on_fail: Option<OnFail>,
+    pub max_returns: Option<u32>,
+    pub paths: Option<Vec<PhasePath>>,
+    pub approved: Option<String>,
+    pub changes: Option<String>,
+    pub question: Option<PhaseQuestion>,
 }
 
 impl PhaseOverride {
@@ -83,23 +123,45 @@ impl PhaseOverride {
             }
         }
         set(&mut phase.step, &self.step);
+        set(&mut phase.skills, &self.skills);
         set(&mut phase.commands, &self.commands);
         set(&mut phase.secrets, &self.secrets);
         set(&mut phase.project_checks, &self.project_checks);
+        set(&mut phase.judge_criteria, &self.judge_criteria);
+        set(&mut phase.review, &self.review);
         set(&mut phase.pull_request, &self.pull_request);
         set(&mut phase.save_to_folder, &self.save_to_folder);
         set(&mut phase.tools, &self.tools);
         set(&mut phase.proof, &self.proof);
-        for (to, from) in [(&mut phase.skill, &self.skill), (&mut phase.prompt, &self.prompt), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
+        set(&mut phase.paths, &self.paths);
+        for (to, from) in [(&mut phase.prompt, &self.prompt), (&mut phase.goal, &self.goal), (&mut phase.done_when, &self.done_when), (&mut phase.file, &self.file), (&mut phase.checklist, &self.checklist)] {
             if from.is_some() {
                 *to = from.clone();
             }
+        }
+        if self.skill.is_some() {
+            phase.skill = self.skill;
         }
         if self.wait.is_some() {
             phase.wait = self.wait;
         }
         if self.on_fail.is_some() {
             phase.on_fail = self.on_fail.clone();
+        }
+        if self.max_returns.is_some() {
+            phase.max_returns = self.max_returns;
+        }
+        if self.approved.is_some() {
+            phase.approved = self.approved.clone();
+        }
+        if self.changes.is_some() {
+            phase.changes = self.changes.clone();
+        }
+        if self.question.is_some() {
+            phase.question = self.question.clone();
+        }
+        if self.task_status.is_some() {
+            phase.task_status = self.task_status.clone();
         }
     }
 }
@@ -114,19 +176,29 @@ impl WorkflowPhase {
             }
         };
         check("step", self.step != base.step);
-        check("skill", self.skill != base.skill);
+        check("skills", self.skills != base.skills);
         check("prompt", self.prompt != base.prompt);
+        check("goal", self.goal != base.goal);
+        check("done_when", self.done_when != base.done_when);
         check("file", self.file != base.file);
         check("commands", self.commands != base.commands);
         check("secrets", self.secrets != base.secrets);
         check("checklist", self.checklist != base.checklist);
         check("project_checks", self.project_checks != base.project_checks);
+        check("judge_criteria", self.judge_criteria != base.judge_criteria);
+        check("review", self.review != base.review);
         check("pull_request", self.pull_request != base.pull_request);
         check("save_to_folder", self.save_to_folder != base.save_to_folder);
         check("tools", self.tools != base.tools);
         check("proof", self.proof != base.proof);
         check("wait", self.wait != base.wait);
         check("on_fail", self.on_fail != base.on_fail);
+        check("max_returns", self.max_returns != base.max_returns);
+        check("paths", self.paths != base.paths);
+        check("approved", self.approved != base.approved);
+        check("changes", self.changes != base.changes);
+        check("question", self.question != base.question);
+        check("task_status", self.task_status != base.task_status);
         out
     }
 }
@@ -159,12 +231,28 @@ pub enum StepType {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowPhase {
+    /// The status a Source's item is given while its card is here (`backlog`, `todo`,
+    /// `in_progress`, `review`, `done`), or `off` to write none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
     pub name: String,
     pub step: StepType,
-    /// Agent: the skill or slash command the run starts with.
-    pub skill: Option<String>,
-    /// Agent: instructions added to the card's own text. Task: what the person is to do.
+    /// Gone: one line naming a skill installed on the machine. `skills` names the Project's own.
+    #[serde(default, skip_serializing)]
+    pub skill: Option<Retired>,
+    /// Agent: skills of the Project (`.claude/skills/<name>`) whose full text the run is given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    /// Agent: the older name for the goal, still read and shown as the goal; the file is only
+    /// rewritten when the goal is saved. Task, wait, approval: what the person is to do or asked.
     pub prompt: Option<String>,
+    /// Agent: what this phase is for, added to the card's own text. Replaces `prompt`.
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// Agent: how to tell the phase is done. Given to the Worker and used by the Orchestrator to
+    /// judge the result. It is never a Check: it passes nothing and changes no approval.
+    #[serde(default)]
+    pub done_when: Option<String>,
     /// Wait: a file whose appearance in the Card's folder ends the wait. Absent: only a person ends it.
     pub file: Option<String>,
     /// Checks or deliver: shell commands, run in order.
@@ -179,6 +267,14 @@ pub struct WorkflowPhase {
     /// Checks: also run the checks and proof in the project's `factory.toml`.
     #[serde(default)]
     pub project_checks: bool,
+    /// Checks: after Checks and Proof pass, a fresh read-only agent judges whether the evidence
+    /// claimed for each acceptance criterion shows it. False when absent.
+    #[serde(default)]
+    pub judge_criteria: bool,
+    /// Checks: after Checks, Proof and the criteria judge pass, a fresh read-only agent reads the
+    /// diff against what was asked. False when absent.
+    #[serde(default)]
+    pub review: bool,
     /// Deliver: open and merge a pull request.
     #[serde(default)]
     pub pull_request: bool,
@@ -194,6 +290,48 @@ pub struct WorkflowPhase {
     /// Whether a person must say so before the card leaves. Approval and deliver always do.
     pub wait: Option<bool>,
     pub on_fail: Option<OnFail>,
+    /// How often a card may come back into this phase (a failed check, or a path back to a phase
+    /// it has been in) before it waits for the founder. Absent: the project's `[limits] retries`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_returns: Option<u32>,
+    /// Agent, checks, task or wait: where a card may go next, in order, each with an optional
+    /// condition in plain words. Only the last may have none. Absent: the next phase. A checks
+    /// phase's destinations apply after a pass; `on_fail` is still its way back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PhasePath>,
+    /// Approval: the phase (or `Done`) a card goes to when approved. Absent: the next phase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved: Option<String>,
+    /// Approval: the phase a card goes to when changes are requested. Absent: the nearest agent
+    /// phase before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<String>,
+    /// Agent or checks: a question for the founder when the phase's work is done. The card stays
+    /// in the phase until it is answered. It only ever adds a stop: it is not an approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<PhaseQuestion>,
+}
+
+/// A phase's question, as written in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseQuestion {
+    /// What the founder is asked.
+    pub ask: String,
+    /// When to ask, in plain words. Absent: always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+}
+
+/// One destination in a phase's `paths`, as written in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhasePath {
+    /// A phase of the Workflow, or `Done`.
+    pub to: String,
+    /// When this destination is the one, in plain words. Absent: always (so only the last may).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
 }
 
 impl Workflow {
@@ -203,6 +341,21 @@ impl Workflow {
 }
 
 impl WorkflowPhase {
+    /// Whether a reviewer reads the work in this phase.
+    pub(crate) fn reviews(&self) -> bool {
+        self.step == StepType::Checks && self.review
+    }
+
+    /// An agent phase's goal: `goal`, or the older `prompt` when there is no goal. Blank is none.
+    pub fn goal_text(&self) -> Option<&str> {
+        self.goal.as_deref().or(self.prompt.as_deref()).map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// An agent phase's done-when. Blank is none.
+    pub fn done_when_text(&self) -> Option<&str> {
+        self.done_when.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
     pub fn waits(&self) -> bool {
         matches!(self.step, StepType::Approval | StepType::Deliver | StepType::Task | StepType::Wait) || self.wait.unwrap_or(false)
     }
@@ -311,7 +464,11 @@ fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
             open.remove(&name);
             let base_name = file.workflows[&name].base.clone().unwrap_or_default();
             let mut phases = file.workflows[&base_name].phases.clone();
+            let inbox = file.workflows[&base_name].inbox.clone();
             let w = file.workflows.get_mut(&name).expect("listed above");
+            if w.inbox.is_empty() {
+                w.inbox = inbox;
+            }
             for (phase_name, over) in std::mem::take(&mut w.overrides) {
                 match phases.iter_mut().find(|p| p.name == phase_name) {
                     Some(phase) => over.apply(phase),
@@ -349,8 +506,8 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
                 out.push(format!("workflows \"{other}\" and \"{name}\" both claim the label \"{label}\". Fix: give it to one."));
             }
         }
-        if let Some(why) = workflow.schedule.as_ref().and_then(|s| s.problem()) {
-            out.push(format!("workflow \"{name}\", schedule: {why}"));
+        if workflow.schedule.is_some() {
+            out.push(format!("workflow \"{name}\" has a schedule, which the board no longer has. Fix: remove the [workflows.{name}.schedule] table."));
         }
         if workflow.phases.is_empty() {
             out.push(format!("workflow \"{name}\" has no phases."));
@@ -362,8 +519,131 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
                 out.push(format!("workflow \"{name}\" has two phases called \"{}\".", phase.name));
             }
         }
+        path_problems(name, workflow, &mut out);
+        let phases = workflow.phases.iter().map(|p| (format!(", phase \"{}\"", p.name), &p.task_status));
+        for (at, status) in std::iter::once((String::new(), &workflow.task_status)).chain(phases) {
+            if let Some(status) = status {
+                if status != "off" && crate::source::WorkStatus::parse(status).is_none() {
+                    let known = crate::source::WorkStatus::ALL.map(|s| s.key()).join(", ");
+                    out.push(format!("workflow \"{name}\"{at}: task_status \"{status}\" is not a status. Fix: use one of {known}, or off."));
+                }
+            }
+        }
     }
     out
+}
+
+/// What is wrong with the paths in a Workflow: a destination that does not exist, a condition
+/// out of place, a phase nothing leads to, phases with no way to Done.
+fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
+    for phase in &workflow.phases {
+        let at = format!("workflow \"{name}\", phase \"{}\"", phase.name);
+        let mut no = |what: String| out.push(format!("{at}: {what}"));
+        let approval = phase.step == StepType::Approval;
+        if !phase.paths.is_empty() && approval {
+            no("an approval declares approved and changes, not paths. Fix: use approved = \"...\" and changes = \"...\".".into());
+        }
+        if !phase.paths.is_empty() && phase.step == StepType::Deliver {
+            no("a delivery has no paths: the card is done once it is delivered.".into());
+        }
+        if (phase.approved.is_some() || phase.changes.is_some()) && !approval {
+            no("approved and changes belong to an approval step.".into());
+        }
+        let exists = |to: &str| to == Phase::DONE || workflow.index_of(to).is_some();
+        let named = phase.paths.iter().map(|p| p.to.as_str()).chain(phase.approved.as_deref()).chain(phase.changes.as_deref());
+        for to in named {
+            if !exists(to) {
+                no(format!("the destination \"{to}\" is not a phase of this workflow. Fix: name one of its phases, or Done."));
+            }
+            if to == phase.name {
+                no(format!("the path to \"{to}\" leads back to the phase itself. Fix: name another phase."));
+            }
+        }
+        list_problems(&phase.paths, &mut no);
+    }
+    let at = format!("workflow \"{name}\", the Inbox");
+    let mut no = |what: String| out.push(format!("{at}: {what}"));
+    for declared in &workflow.inbox {
+        if declared.to != Phase::DONE && workflow.index_of(&declared.to).is_none() {
+            no(format!("the destination \"{}\" is not a phase of this workflow. Fix: name one of its phases, or Done.", declared.to));
+        }
+    }
+    list_problems(&workflow.inbox, &mut no);
+    if workflow.phases.is_empty() {
+        return;
+    }
+    let count = workflow.phases.len();
+    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| workflow.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
+    let mut seen = vec![false; count];
+    let mut todo: Vec<usize> = workflow.inbox_paths().into_iter().filter_map(|p| match p.to {
+        PathTo::Phase(i) => Some(i),
+        PathTo::Done | PathTo::Finished => None,
+    }).collect();
+    while let Some(i) = todo.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        todo.extend(edges[i].iter().filter_map(|to| if let PathTo::Phase(j) = to { Some(*j) } else { None }));
+    }
+    // Phases after a delivery are already refused for being there.
+    let line = workflow.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
+    for (i, phase) in workflow.phases.iter().enumerate().take(line) {
+        if !seen[i] {
+            out.push(format!(
+                "workflow \"{name}\", phase \"{}\": nothing leads to it. Fix: add it to another phase's paths, or remove it.",
+                phase.name
+            ));
+        }
+    }
+    let stuck: Vec<String> = stuck_phases(workflow).into_iter().map(|i| format!("\"{}\"", workflow.phases[i].name)).collect();
+    if !stuck.is_empty() {
+        out.push(format!(
+            "workflow \"{name}\": {} {} no way to Done. Fix: give one of them a path that leads on.",
+            stuck.join(", "),
+            if stuck.len() == 1 { "has" } else { "have" }
+        ));
+    }
+}
+
+/// What is wrong with one list of destinations: a condition that is empty, out of place or holds a
+/// secret, and a destination listed twice.
+fn list_problems(list: &[PhasePath], no: &mut impl FnMut(String)) {
+    for (i, declared) in list.iter().enumerate() {
+        if declared.when.as_deref().is_some_and(|w| w.trim().is_empty()) {
+            no(format!("the condition on the path to \"{}\" is empty. Fix: say in words when it applies, or leave it out.", declared.to));
+        }
+        if declared.when.as_deref().is_some_and(text_holds_secret) {
+            no(format!("the condition on the path to \"{}\" looks like it holds a password or key. Fix: keep credentials out of this file.", declared.to));
+        }
+        if declared.when.is_none() && i + 1 < list.len() {
+            no(format!("only the last destination may have no condition, but the path to \"{}\" comes before others. Fix: add when = \"...\" to it, or move it last.", declared.to));
+        }
+        if list[..i].iter().any(|p| p.to == declared.to) {
+            no(format!("the destination \"{}\" is listed twice.", declared.to));
+        }
+    }
+}
+
+/// The positions of the phases with no way to Done: every path from them only leads round.
+pub(crate) fn stuck_phases(workflow: &Workflow) -> Vec<usize> {
+    let count = workflow.phases.len();
+    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| workflow.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
+    let mut done = vec![false; count];
+    loop {
+        let before = done.iter().filter(|d| **d).count();
+        for i in 0..count {
+            done[i] = done[i] || edges[i].iter().any(|to| match to {
+                PathTo::Done | PathTo::Finished => true,
+                PathTo::Phase(j) => done[*j],
+            });
+        }
+        if done.iter().filter(|d| **d).count() == before {
+            break;
+        }
+    }
+    // Phases after a delivery are already refused for being there.
+    let line = workflow.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
+    (0..line).filter(|i| !done[*i]).collect()
 }
 
 /// Why a proof file name cannot be named, when it cannot: it must stay inside the Card's folder.
@@ -383,7 +663,7 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
     if phase.name.trim().is_empty() {
         no("the name is empty.");
     }
-    if phase.name == "Inbox" || phase.name == "Done" {
+    if phase.name == Phase::INBOX || phase.name == Phase::DONE {
         no("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
     }
 
@@ -400,12 +680,34 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no(&why);
         }
     }
-    let texts = phase.prompt.iter().chain(phase.checklist.iter()).chain(phase.commands.iter());
+    if phase.skill.is_some() {
+        no("skill = \"...\" is no longer a setting. Fix: write or copy the skill in on the Skills page, then name it in skills = [\"...\"].");
+    }
+    for skill in &phase.skills {
+        if !crate::skills::valid_name(skill) {
+            no(&format!("\"{skill}\" is not a usable skill name. Fix: pick one of the Project's skills."));
+        }
+    }
+    if let Some(question) = &phase.question {
+        if !matches!(phase.step, StepType::Agent | StepType::Checks) {
+            no("question belongs to an agent or checks step. The other steps already stop for a person: put it in prompt, or move the question to the phase before.");
+        }
+        if question.ask.trim().is_empty() {
+            no("the question is empty. Fix: write what to ask in ask, or remove question.");
+        }
+        if question.when.as_deref().is_some_and(|w| w.trim().is_empty()) {
+            no("the condition on the question is empty. Fix: say in words when to ask, or leave when out.");
+        }
+        if text_holds_secret(&question.ask) || question.when.as_deref().is_some_and(text_holds_secret) {
+            no("the question looks like it holds a password or key. Fix: keep credentials out of this file.");
+        }
+    }
+    let texts = phase.prompt.iter().chain(phase.goal.iter()).chain(phase.done_when.iter()).chain(phase.checklist.iter()).chain(phase.commands.iter());
     if texts.into_iter().any(|t| text_holds_secret(t)) {
         no("this text looks like it holds a password or key. Fix: keep credentials out of this file; name a secret in `secrets` on a deliver step, or leave it in the connection's own settings.");
     }
-    if !agent && (phase.skill.is_some() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
-        no("skill, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
+    if !agent && (phase.goal.is_some() || phase.done_when.is_some() || !phase.skills.is_empty() || !phase.tools.is_empty() || (phase.prompt.is_some() && !matches!(phase.step, StepType::Task | StepType::Wait | StepType::Approval))) {
+        no("skills, goal, done_when, prompt and tools belong to an agent step (a task, wait or approval step takes a prompt as its instructions or question).");
     }
     if phase.step != StepType::Wait && phase.file.is_some() {
         no("file belongs to a wait step.");
@@ -416,8 +718,8 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
             no("file must be a name inside the Card's folder, such as statement.pdf. Fix: remove any drive, leading slash or \"..\".");
         }
     }
-    if !checks && (phase.checklist.is_some() || phase.project_checks) {
-        no("checklist and project_checks belong to a checks step.");
+    if !checks && (phase.checklist.is_some() || phase.project_checks || phase.judge_criteria || phase.review) {
+        no("checklist, project_checks, judge_criteria and review belong to a checks step.");
     }
     if !checks && !deliver && !phase.commands.is_empty() {
         no("commands belong to a checks or deliver step.");
@@ -455,6 +757,12 @@ fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str
         if on_fail.retries.is_some_and(|r| !(1..=MAX_RETRIES).contains(&r)) {
             no("on_fail.retries must be between 1 and 10.");
         }
+    }
+    if phase.max_returns.is_some() && deliver {
+        no("max_returns does not belong to a deliver step: no card returns to a delivery.");
+    }
+    if phase.max_returns.is_some_and(|r| !(1..=MAX_RETRIES).contains(&r)) {
+        no("max_returns must be between 1 and 10.");
     }
 }
 
@@ -504,6 +812,67 @@ impl Workflow {
         self.phases.iter().enumerate().find(|(i, p)| p.step == StepType::Agent && !self.is_plan(*i)).map(|(_, p)| p)
     }
 
+    /// Where a Card can enter from the Inbox: the declared destinations in the order of the file,
+    /// else the first phase.
+    pub fn inbox_paths(&self) -> Vec<Path> {
+        let path = |to, when| Path { kind: PathKind::Next, to, when };
+        let out: Vec<Path> = self.inbox.iter().filter_map(|p| Some(path(self.destination_of(&p.to)?, p.when.clone()))).collect();
+        if !out.is_empty() {
+            return out;
+        }
+        vec![path(if self.phases.is_empty() { PathTo::Done } else { PathTo::Phase(0) }, None)]
+    }
+
+    /// Whether the file says where a card goes (`inbox`, `paths`, `approved` or `changes`), rather than
+    /// leaving the Workflow as one line in file order.
+    pub fn declares_paths(&self) -> bool {
+        !self.inbox.is_empty() || self.phases.iter().any(|p| !p.paths.is_empty() || p.approved.is_some() || p.changes.is_some())
+    }
+
+    /// Whether an agent's work in the phase at `at` has to pass the checks before delivery. It
+    /// does in every Workflow that declares a path. In a plain line, an agent phase placed after
+    /// the last checks phase keeps its meaning: its work goes to the person who approves.
+    pub fn checks_apply_after(&self, at: usize) -> bool {
+        let checks = |p: &WorkflowPhase| p.step == StepType::Checks;
+        if self.declares_paths() {
+            self.phases.iter().any(checks)
+        } else {
+            self.phases.iter().skip(at + 1).any(checks)
+        }
+    }
+
+    /// What delivery asks of the reviewing checks phases after an agent's work in the phase at
+    /// `from`: those every route to it goes through, and whether every route goes through one of
+    /// them, though none may be on all. Routes are followed from `from` and from the Inbox, so
+    /// that moving a card past a review does not excuse it.
+    pub(crate) fn reviews_after(&self, from: usize) -> (BTreeSet<String>, bool) {
+        let ways = |paths: Vec<Path>| paths.into_iter().filter(|p| p.kind == PathKind::Next).map(|p| p.to).collect::<Vec<_>>();
+        // Whether any of these starts gets to the end of the Workflow without entering a phase
+        // that `wall` names.
+        let delivers = |start: &[PathTo], wall: &dyn Fn(usize) -> bool| {
+            let (mut seen, mut todo) = (BTreeSet::new(), start.to_vec());
+            while let Some(to) = todo.pop() {
+                match to {
+                    PathTo::Done => return true,
+                    PathTo::Phase(at) if !wall(at) && seen.insert(at) => todo.extend(ways(self.paths_from(at))),
+                    _ => {}
+                }
+            }
+            false
+        };
+        let reviewing: Vec<usize> = (0..self.phases.len()).filter(|i| self.phases[*i].reviews()).collect();
+        let mut required = BTreeSet::new();
+        let mut some = false;
+        for start in [ways(self.paths_from(from)), ways(self.inbox_paths())] {
+            if !delivers(&start, &|_| false) {
+                continue;
+            }
+            required.extend(reviewing.iter().filter(|i| !delivers(&start, &|at| at == **i)).map(|i| self.phases[*i].name.clone()));
+            some |= !delivers(&start, &|at| self.phases[at].reviews());
+        }
+        (required, some)
+    }
+
     /// The first checks phase.
     pub fn checks_phase(&self) -> Option<&WorkflowPhase> {
         self.phases.iter().find(|p| p.step == StepType::Checks)
@@ -513,6 +882,111 @@ impl Workflow {
     pub fn index_of(&self, name: &str) -> Option<usize> {
         self.phases.iter().position(|p| p.name == name)
     }
+
+    /// Where a destination in `paths` or `inbox` ends. Writing Done there finishes the card with
+    /// nothing delivered; naming the delivery phase goes through the delivery.
+    fn destination_of(&self, name: &str) -> Option<PathTo> {
+        if name == Phase::DONE {
+            Some(PathTo::Finished)
+        } else {
+            self.target_of(name)
+        }
+    }
+
+    /// Where the path an approval names ends: `Done`, or the phase called that (a delivery phase
+    /// is Done, because the board does the delivery itself).
+    pub fn target_of(&self, name: &str) -> Option<PathTo> {
+        if name == Phase::DONE {
+            return Some(PathTo::Done);
+        }
+        let at = self.index_of(name)?;
+        Some(if self.phases[at].step == StepType::Deliver { PathTo::Done } else { PathTo::Phase(at) })
+    }
+
+    /// The paths out of the phase at `at`: where a card there may go on its own. Declared in the
+    /// file (`paths`, or `approved` and `changes` on an approval), else the next phase (Done after
+    /// the last, and in place of a delivery, which the board does itself), then the way back: the
+    /// phase `on_fail` or `changes` names, else the nearest agent phase before. Moves, holds,
+    /// placement and agent moves all work from this list. Several `Next` paths are in the order of
+    /// the file; the last has no condition.
+    pub fn paths_from(&self, at: usize) -> Vec<Path> {
+        let Some(phase) = self.phases.get(at) else { return vec![] };
+        let next = match self.phases.get(at + 1) {
+            Some(p) if p.step != StepType::Deliver => PathTo::Phase(at + 1),
+            _ => PathTo::Done,
+        };
+        let approval = phase.step == StepType::Approval;
+        let mut out: Vec<Path> = vec![];
+        if approval {
+            let to = phase.approved.as_deref().and_then(|n| self.target_of(n)).unwrap_or(next);
+            out.push(Path { kind: PathKind::Next, to, when: None });
+        } else {
+            for declared in &phase.paths {
+                if let Some(to) = self.destination_of(&declared.to) {
+                    out.push(Path { kind: PathKind::Next, to, when: declared.when.clone() });
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push(Path { kind: PathKind::Next, to: next, when: None });
+        }
+        let named = if approval { phase.changes.as_deref().and_then(|n| self.target_of(n)) } else { phase.on_fail.as_ref().and_then(|f| self.index_of(&f.back_to)).map(PathTo::Phase) };
+        let back = named.or_else(|| (0..at).rev().find(|i| self.phases[*i].step == StepType::Agent && !self.is_plan(*i)).map(PathTo::Phase));
+        // Only checks that can fail and an approval that can ask for changes send a card back.
+        if let Some(to) = back.filter(|_| matches!(phase.step, StepType::Checks | StepType::Approval)) {
+            out.push(Path { kind: PathKind::Fail, to, when: None });
+        }
+        out
+    }
+
+    /// The name the file gives the end of the `kind` path from the phase at `at` that reaches Done:
+    /// as written, else the delivery phase next in line.
+    fn written_to_done(&self, at: usize, kind: PathKind) -> String {
+        let Some(phase) = self.phases.get(at) else { return Phase::DONE.into() };
+        let written = match (kind, phase.step == StepType::Approval) {
+            (PathKind::Next, true) => phase.approved.as_deref(),
+            (PathKind::Next, false) => phase.paths.iter().map(|p| p.to.as_str()).find(|to| self.destination_of(to) == Some(PathTo::Done)),
+            (PathKind::Fail, true) => phase.changes.as_deref(),
+            (PathKind::Fail, false) => None,
+        };
+        written.or_else(|| self.phases.get(at + 1).map(|p| p.name.as_str())).unwrap_or(Phase::DONE).to_string()
+    }
+
+    /// The path of `kind` out of the phase at `at`, if it has one.
+    pub fn path_of(&self, at: usize, kind: PathKind) -> Option<Path> {
+        self.paths_from(at).into_iter().find(|p| p.kind == kind)
+    }
+}
+
+/// Why a card may take a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathKind {
+    /// On to the next phase, or Done.
+    Next,
+    /// Back, after a failed check or changes asked for: to the phase `on_fail` names, else the
+    /// nearest agent phase before.
+    Fail,
+}
+
+/// Where a path ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathTo {
+    /// The phase at this position in the Workflow.
+    Phase(usize),
+    /// The end of the Workflow, through its delivery when it has one.
+    Done,
+    /// The end of the Workflow with nothing delivered: Done written in `paths` or `inbox`.
+    Finished,
+}
+
+/// A way from one phase to another (or to Done).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path {
+    pub kind: PathKind,
+    pub to: PathTo,
+    /// When a card takes this path, in plain words. `None`: whenever nothing before it fits.
+    pub when: Option<String>,
 }
 
 /// Whether one Workflow, kept from an earlier read of the file, still holds the safety floor and
@@ -564,7 +1038,75 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
                     fault("a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.");
                 }
             }
+            let to_plan = phase.paths.iter().map(|p| p.to.as_str()).chain(phase.approved.as_deref()).chain(phase.changes.as_deref());
+            if to_plan.into_iter().any(|to| workflow.index_of(to).is_some_and(|at| at != i && workflow.is_plan(at))) {
+                out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot go back to the phase that plans yet.", phase.name));
+            }
         }
+        delivery_problems(name, workflow, &mut out);
     }
     out
+}
+
+/// The safety floor for paths, when the Workflow delivers: no route reaches delivery without an
+/// approval after the last agent phase on it, nor, when the Workflow has a checks phase and
+/// declares paths, without the checks passing after it. Every route is followed, loops included, by keeping for each phase
+/// every combination of "approved" and "checked" a card can arrive with.
+fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
+    if !workflow.phases.iter().any(|p| p.step == StepType::Deliver) {
+        return;
+    }
+    let has_checks = workflow.declares_paths() && workflow.checks_phase().is_some();
+    let mut seen = BTreeSet::new();
+    let mut unapproved = BTreeMap::new();
+    let mut unchecked = BTreeMap::new();
+    let mut todo = vec![];
+    for path in workflow.inbox_paths() {
+        match path.to {
+            PathTo::Phase(to) => todo.push((to, false, false)),
+            PathTo::Finished => {}
+            // Straight from the Inbox into the delivery: nothing has approved or checked it.
+            PathTo::Done => {
+                let named = workflow.inbox.iter().find(|p| workflow.destination_of(&p.to) == Some(PathTo::Done)).map_or(Phase::DONE, |p| p.to.as_str());
+                out.push(format!(
+                    "workflow \"{name}\", the Inbox: its path to delivery can be taken without an approval after the last agent phase (the path to \"{named}\"). Fix: send it through an approval first."
+                ));
+            }
+        }
+    }
+    while let Some((at, approved, checked)) = todo.pop() {
+        let Some(phase) = workflow.phases.get(at) else { continue };
+        if !seen.insert((at, approved, checked)) {
+            continue;
+        }
+        for path in workflow.paths_from(at) {
+            let passed = path.kind == PathKind::Next;
+            let approved = approved || (passed && phase.step == StepType::Approval);
+            let checked = checked || (passed && phase.step == StepType::Checks);
+            match path.to {
+                PathTo::Done => {
+                    let named = || workflow.written_to_done(at, path.kind);
+                    if !approved {
+                        unapproved.entry(at).or_insert_with(named);
+                    }
+                    if has_checks && !checked {
+                        unchecked.entry(at).or_insert_with(named);
+                    }
+                }
+                PathTo::Finished => {}
+                PathTo::Phase(to) => {
+                    let agent = workflow.phases[to].step == StepType::Agent;
+                    todo.push((to, approved && !agent, checked && !agent));
+                }
+            }
+        }
+    }
+    for (found, missing) in [(unapproved, "an approval"), (unchecked, "the checks")] {
+        for (at, to) in found {
+            out.push(format!(
+                "workflow \"{name}\", phase \"{}\": its path to delivery can be taken without {missing} after the last agent phase (the path to \"{to}\"). Fix: send it through {missing} first.",
+                workflow.phases[at].name
+            ));
+        }
+    }
 }

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest};
 use crate::runs::{card_env, database_name, gate_policy};
 use crate::{
-    BoardState, Card, CardGates, CardId, CardKind, Engine, EngineError, Event, IssueMirror, Mover, Phase, Plan,
+    BoardState, Card, CardGates, CardId, CardKind, Engine, EngineError, Event, Mover, Phase, Plan,
     PlanState, ProofKind, Status, TimelineEntry, TimelineKind, Write,
 };
 
@@ -303,7 +303,7 @@ pub struct RetroRecord {
 // The records digest
 
 fn counted(state: &BoardState) -> impl Iterator<Item = &Card> {
-    state.cards.iter().filter(|c| !matches!(c.kind, CardKind::Spec | CardKind::Retro) && !state.test_cards.contains_key(&c.id))
+    state.cards.iter().filter(|c| !matches!(c.kind, CardKind::Spec | CardKind::Retro))
 }
 
 fn in_window(at: u64, since: Option<u64>, until: u64) -> bool {
@@ -402,6 +402,10 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
                 TimelineKind::PullRequestMerged if card.kind == CardKind::Review => {
                     merged += 1;
                     lines.push("pull request merged".into());
+                }
+                TimelineKind::MergedLocally => {
+                    merged += 1;
+                    lines.push("merged into the base branch".into());
                 }
                 TimelineKind::PullRequestUpdated if card.kind == CardKind::Review => {
                     reworks += 1;
@@ -510,12 +514,17 @@ fn severe_incident(state: &BoardState, card: CardId) -> bool {
 }
 
 /// Turn a draft into a proposal, or say why it cannot be created.
-fn admit(state: &BoardState, d: &ProposalDraft, default_project: &str) -> Result<Proposal, String> {
+fn admit(state: &BoardState, d: &ProposalDraft, default_project: &str, skills: &[String]) -> Result<Proposal, String> {
     if d.summary.trim().is_empty() {
         return Err("it has no summary".into());
     }
     if d.target.is_blank() {
         return Err("it does not name exactly one target".into());
+    }
+    if let ProposalTarget::Skill { name } = &d.target {
+        if !skills.iter().any(|s| s == name.trim()) {
+            return Err(format!("the project has no skill \"{}\". Fix: name one of its skills", name.trim()));
+        }
     }
     let mut evidence: Vec<CardId> = vec![];
     for id in &d.evidence {
@@ -589,7 +598,8 @@ impl Intake {
 
 /// A Retro run that has been checked and recorded as running, ready to execute.
 pub struct PreparedRetro {
-    card: CardId,
+    pub(crate) card: CardId,
+    repo: String,
     request: RunRequest,
     agent: Arc<dyn AgentRunner>,
 }
@@ -599,13 +609,15 @@ pub struct PreparedRetro {
 pub struct RetroReport {
     draft: Option<RetroDraft>,
     failure: Option<String>,
+    /// Set when the account's usage limit ended it: it goes on after the reset.
+    limited: Option<crate::ports::UsageLimit>,
 }
 
 impl PreparedRetro {
     /// Run the Retro agent. Never fails: problems are in the report.
     pub fn execute(&self, emit: &mut dyn FnMut(Event)) -> RetroReport {
         let card = self.card;
-        let mut report = RetroReport { draft: None, failure: None };
+        let mut report = RetroReport { draft: None, failure: None, limited: None };
         match self.agent.gate_canary(&self.request) {
             Ok(true) => {}
             other => {
@@ -639,6 +651,7 @@ impl PreparedRetro {
             }
             _ => true,
         });
+        report.limited = result.as_ref().ok().and_then(|r| r.outcome.usage_limit());
         report.failure = match (&result, &blocked) {
             (Err(e), _) => Some(format!("The Retro agent could not run: {e}")),
             (_, Some(action)) => Some(format!(
@@ -687,26 +700,26 @@ impl Engine {
 
     /// Create the Retro card and mark it running. With `only_if_due`, returns `None` unless a
     /// Retro is due and none is running. Saves state.
-    pub fn prepare_retro(&mut self, repo: &str, only_if_due: bool) -> Result<Option<PreparedRetro>, EngineError> {
-        let running = self.state.cards.iter().any(|c| c.kind == CardKind::Retro && c.status == Status::Running);
+    pub(crate) fn prepare_retro(&mut self, repo: &str, only_if_due: bool) -> Result<Option<PreparedRetro>, EngineError> {
+        let running = self.state.cards.iter().any(|c| c.kind == CardKind::Retro && (c.status == Status::Running || self.state.usage.held.contains_key(&c.id)));
         if running {
             if only_if_due {
                 return Ok(None);
             }
             return Err(EngineError::Invalid("a Retro is already running".into()));
         }
-        if only_if_due && !self.retro_due() {
+        if only_if_due && (!self.retro_due() || self.usage_paused()) {
             return Ok(None);
         }
+        self.refuse_if_paused("Run the Retro after that.")?;
         let config = self.project_config(repo)?;
         let now = self.ports.clock.now_unix();
         let since = self.state.last_retro_at;
         let mut next = self.state.clone();
-        self.ensure_connected(&next)?;
         let title = format!("Retro {}", iso_date(now));
-        let id = self.ports.github.create_issue(&title)?;
+        let (id, origin) = self.new_card_key(&mut next, &title)?;
         let digest = digest(&next, since, now);
-        let prompt = retro_prompt(&digest.text);
+        let text = digest.text.clone();
         let mut retro_card = Card {
             id,
             title,
@@ -715,12 +728,10 @@ impl Engine {
             status: Status::Running,
             kind: CardKind::Retro,
             created_at: now,
+            origin,
         };
         next.put_in_review(&mut retro_card);
         next.cards.push(retro_card);
-        if next.github.repo.is_some() {
-            next.github.issues.insert(id, IssueMirror::default());
-        }
         next.last_retro_at = Some(now);
         next.retros.insert(
             id,
@@ -735,9 +746,26 @@ impl Engine {
         );
         self.record(&mut next, id, TimelineKind::RunStarted, "Retro started");
         self.commit(next)?;
+        Ok(Some(self.retro_job(id, repo, &config, &text)))
+    }
+
+    /// The Retro the usage limit stopped, on the same card and the same figures.
+    pub(crate) fn prepare_held_retro(&mut self, card: CardId, repo: &str) -> Result<PreparedRetro, EngineError> {
+        let config = self.project_config(repo)?;
+        let digest = self.state.retros.get(&card).map(|r| r.digest.clone()).ok_or_else(|| EngineError::Invalid(format!("card #{card} is not a Retro")))?;
+        let mut next = self.state.clone();
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Running;
+        }
+        self.record(&mut next, card, TimelineKind::RunStarted, "Retro started again");
+        self.commit(next)?;
+        Ok(self.retro_job(card, repo, &config, &digest))
+    }
+
+    fn retro_job(&self, id: CardId, repo: &str, config: &crate::config::ProjectConfig, digest: &str) -> PreparedRetro {
         let request = RunRequest {
             card: id,
-            prompt,
+            prompt: retro_prompt(digest),
             cwd: repo.to_string(),
             resume_session: None,
             model: config.agent.model.clone(),
@@ -746,18 +774,27 @@ impl Engine {
             use_api_key: config.agent.api_key_switch,
             allowed_env: config.agent.allowed_env.clone(),
             env: card_env(id, &database_name(id)),
-            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, &config, &CardGates::default()) },
+            gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, format!("factory/card-{id}"), config, &CardGates::default()) },
             tools: vec![],
+            sandbox: false,
+            setup: vec![],
         };
-        Ok(Some(PreparedRetro { card: id, request, agent: self.ports.agent.clone() }))
+        PreparedRetro { card: id, repo: repo.to_string(), request, agent: self.ports.agent.clone() }
     }
 
     /// Record how a Retro run ended: validate and rank the proposals, re-measure every accepted
     /// change that shipped, and hand the card to the founder.
-    pub fn finish_retro(&mut self, prepared: &PreparedRetro, report: RetroReport) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn finish_retro(&mut self, prepared: &PreparedRetro, report: RetroReport) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
         let mut next = self.state.clone();
         let mut events = vec![];
+        if let Some(limit) = report.limited {
+            let paused = self.pause_for_usage(&mut next, limit);
+            self.hold_work(&mut next, card, &prepared.repo, crate::HeldKind::Retro);
+            self.record(&mut next, card, TimelineKind::UsageLimit, "Claude's usage limit stopped the Retro. It runs again by itself when the limit resets.");
+            self.commit(next)?;
+            return Ok(paused.into_iter().collect());
+        }
         let failure = match (&report.failure, &report.draft) {
             (Some(f), _) => Some(f.clone()),
             (None, None) => Some("The agent finished without a Retro block. Fix: run the Retro again.".to_string()),
@@ -767,12 +804,13 @@ impl Engine {
             (None, Some(draft)) => {
                 let repo = next.retros.get(&card).map(|r| r.repo.clone()).unwrap_or_default();
                 let now = self.ports.clock.now_unix();
+                let skill_names = self.project_skill_names(&repo);
                 let mut intake = Intake::default();
 
                 // Earlier accepted changes that shipped are measured first; a revert is a proposal.
                 let (mut remeasured, reverts) = remeasure(&mut next, now);
                 for (d, pref) in &reverts {
-                    let result = admit(&next, d, &repo).map(|mut p| {
+                    let result = admit(&next, d, &repo, &skill_names).map(|mut p| {
                         p.revert_of = Some(*pref);
                         p
                     });
@@ -794,7 +832,7 @@ impl Engine {
                     }
                 }
                 for d in &draft.proposals {
-                    let result = admit(&next, d, &repo);
+                    let result = admit(&next, d, &repo, &skill_names);
                     intake.take(result, &d.summary);
                 }
                 let Intake { mut admitted, mut refused } = intake;
@@ -867,16 +905,7 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         let Some(prepared) = self.prepare_retro(repo, only_if_due)? else { return Ok(vec![]) };
-        let mut events = vec![];
-        let report = prepared.execute(&mut |e| {
-            emit(&e);
-            events.push(e);
-        });
-        for e in self.finish_retro(&prepared, report)? {
-            emit(&e);
-            events.push(e);
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 
     fn retro_open(next: &mut BoardState, retro: CardId) -> Result<&mut RetroRecord, EngineError> {
@@ -897,7 +926,8 @@ impl Engine {
         if count >= MAX_PROPOSALS {
             return Err(EngineError::Invalid(format!("a Retro keeps at most {MAX_PROPOSALS} proposals")));
         }
-        let mut p = admit(next, &draft, &repo).map_err(|why| {
+        let skill_names = self.project_skill_names(&repo);
+        let mut p = admit(next, &draft, &repo, &skill_names).map_err(|why| {
             EngineError::Invalid(format!("proposal \"{}\" cannot be created: {why}.", draft.summary.trim()))
         })?;
         let r = Self::retro_open(next, retro)?;
@@ -931,11 +961,7 @@ impl Engine {
         let mut events = vec![Event::ProposalDecided { retro, number, approved: true }];
         let mut text = format!("You approved proposal {number}");
         if let ProposalTarget::FollowUpIdea { title } = target {
-            self.ensure_connected(next)?;
-            let id = self.ports.github.create_issue(title.trim())?;
-            if next.github.repo.is_some() {
-                next.github.issues.insert(id, IssueMirror::default());
-            }
+            let (id, origin) = self.new_card_key(next, title.trim())?;
             let card = Card {
                 id,
                 title: title.trim().to_string(),
@@ -944,6 +970,7 @@ impl Engine {
                 status: Status::Idle,
                 kind: CardKind::Idea,
                 created_at: now,
+                origin,
             };
             next.cards.push(card.clone());
             self.record(next, id, TimelineKind::Captured, format!("Captured from Retro #{retro}, proposal {number}"));
@@ -1035,7 +1062,7 @@ impl Engine {
     /// Three steps like a build run, so a client need not hold the engine during the agent run:
     /// this creates the card and prepares its run; then [`crate::PreparedRun::execute`] and
     /// [`Engine::finish_run`].
-    pub fn prepare_ship(&mut self, retro: CardId, repo: &str) -> Result<(CardId, crate::PreparedRun), EngineError> {
+    pub(crate) fn prepare_ship(&mut self, retro: CardId, repo: &str) -> Result<(CardId, crate::PreparedRun), EngineError> {
         let pending: Vec<Proposal> = self
             .state
             .retros
@@ -1058,7 +1085,7 @@ impl Engine {
         let mut next = self.state.clone();
         self.ensure_connected(&next)?;
         let title = format!("Retro #{retro}: apply {} approved change(s)", pending.len());
-        let id = self.ports.github.create_issue(&title)?;
+        let (id, origin) = self.new_card_key(&mut next, &title)?;
         let criteria: Vec<String> = pending
             .iter()
             .enumerate()
@@ -1074,6 +1101,7 @@ impl Engine {
             status: Status::Idle,
             kind: CardKind::Ticket,
             created_at: now,
+            origin,
         };
         let queued = next.after_plan_dest(&change);
         change.phase = queued.phase.clone();
@@ -1082,7 +1110,7 @@ impl Engine {
             next.join_waiting(id);
         }
         next.cards.push(change);
-        next.github.issues.insert(id, IssueMirror { body: body.clone(), ..Default::default() });
+        next.github.issues.entry(id).or_default().body = body.clone();
         next.github.outbox.push(Write::SetBody { issue: id, body });
         next.plans.insert(
             id,
@@ -1148,14 +1176,7 @@ impl Engine {
         let started = Event::RetroChangesStarted { retro, ticket };
         emit(&started);
         let mut events = vec![started];
-        let report = prepared.execute(&mut |e| {
-            emit(&e);
-            events.push(e);
-        });
-        for e in self.finish_run(&prepared, report)? {
-            emit(&e);
-            events.push(e);
-        }
+        events.extend(self.drive(crate::job::Job::new(prepared, repo), false, emit)?);
         Ok(events)
     }
 }
@@ -1220,7 +1241,7 @@ fn remeasure(next: &mut BoardState, now: u64) -> (Vec<Remeasured>, Vec<(Proposal
         let since = next
             .timelines
             .get(&change)
-            .and_then(|t| t.iter().rev().find(|e| e.kind == TimelineKind::PullRequestMerged))
+            .and_then(|t| t.iter().rev().find(|e| matches!(e.kind, TimelineKind::PullRequestMerged | TimelineKind::MergedLocally)))
             .map(|e| e.at)
             .unwrap_or(p.decided_at.unwrap_or(now));
         if now <= since {

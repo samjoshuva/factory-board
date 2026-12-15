@@ -2,10 +2,11 @@
 name = "factory-board-engine"
 version.workspace = true
 edition.workspace = true
-description = "Factory Board engine: all board behaviour behind one command-in, state-and-events-out interface."
+description = "Factory engine: all board behaviour behind one command-in, state-and-events-out interface."
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 serde_json = "1"
 toml = "1"
+toml_edit = "0.25"

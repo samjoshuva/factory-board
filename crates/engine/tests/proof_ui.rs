@@ -18,14 +18,14 @@ fn card(fakes: &Fakes, toml: &str) -> Engine {
     fakes.repo.put("factory.toml", toml);
     {
         let mut state = fakes.store.saved.lock().unwrap();
-        state.cards.push(Card { id: 7, title: "Look".into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 });
+        state.cards.push(Card { id: 7, title: "Look".into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 , origin: Default::default()});
         state.github.issues.entry(7).or_default().body = "Body\n\n## Acceptance criteria\n\n1. Looks right\n".into();
         state.plans.insert(
             7,
             factory_board_engine::Plan {
                 summary: "x".into(),
                 proof_kinds: vec![ProofKind::Ui],
-                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: None }],
+                criteria: vec![factory_board_engine::CriterionPlan { number: 1, proof: ProofKind::Ui, recipe: None, page: None }],
                 split: Default::default(),
                 pr_group: vec![],
                 state: PlanState::Approved,
@@ -35,6 +35,8 @@ fn card(fakes: &Fakes, toml: &str) -> Engine {
         );
     }
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 1));
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();

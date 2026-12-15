@@ -23,6 +23,7 @@ const REPO: &str = "/repo";
 fn connected() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
+    fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     (fakes, engine)
@@ -83,7 +84,7 @@ fn the_phase_follows_the_card_through_every_move() {
         "plan",
         PlanDraft {
             summary: "Write it".into(),
-            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None }],
+            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
             ..Default::default()
         },
     ));

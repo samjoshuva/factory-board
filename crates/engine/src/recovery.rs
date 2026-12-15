@@ -37,8 +37,13 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
     if let Some(p) = state.gates.get(&id).and_then(|g| g.pending.as_ref()) {
         return format!("Needs your approval: {}", p.explanation);
     }
-    if let Some(e) = state.timelines.get(&id).and_then(|t| t.last()).filter(|e| e.kind == TimelineKind::Recovered) {
+    if let Some(e) = state.timelines.get(&id).and_then(|t| t.last()).filter(|e| matches!(e.kind, TimelineKind::Recovered | TimelineKind::EnvironmentProblem)) {
         return e.text.clone();
+    }
+    if state.stage_of(card) == Stage::Review {
+        if let Some(pr) = crate::pr::pull_request_of(state, id).filter(|p| p.followed == crate::ports::PullState::Closed) {
+            return format!("Its pull request #{} was closed on GitHub without merging. Reopen it there, or move the card back to a build phase.", pr.number);
+        }
     }
     let run_reason = state.runs.get(&id).and_then(|r| r.reason.clone());
     match (card.status, state.stage_of(card)) {
@@ -52,7 +57,7 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
                 return stopped;
             }
             let passed = record.and_then(|p| p.runs.last()).is_some_and(|r| {
-                r.passed && r.checks.iter().all(|c| c.status == ResultStatus::Passed)
+                r.passed && !r.superseded && r.checks.iter().all(|c| c.status == ResultStatus::Passed)
             });
             let open = crate::proving::unproved_criteria(state, id);
             if passed && open.is_empty() {
@@ -89,12 +94,20 @@ impl Engine {
             .map(|c| c.id)
             .collect();
         let turn_lost = next.orchestrator.working;
-        if lost.is_empty() && !turn_lost {
+        let setup_lost = Self::recover_setup(&mut next);
+        let limited = self.recover_limited(&mut next);
+        if lost.is_empty() && !turn_lost && !setup_lost && !limited {
             return Ok(());
         }
         if turn_lost {
             next.orchestrator.return_batch();
             next.orchestrator.working = false;
+            // Counted like a failed turn, so it tries again by itself but not for ever.
+            next.orchestrator.failures += 1;
+            next.orchestrator.last_turn_at = Some(self.ports.clock.now_unix());
+            if next.orchestrator.wakes.is_empty() {
+                self.wake_for(&mut next, "The app closed during your last turn. Look at the board and carry on.".into(), false);
+            }
             next.orchestrator.failure = Some("The app closed while the Orchestrator was working. Fix: wake it again.".into());
         }
         for card in lost {

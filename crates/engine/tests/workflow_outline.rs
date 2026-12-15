@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::workflow::StepType;
-use factory_board_engine::Engine;
+use factory_board_engine::{Command, Engine};
 
 const TWO: &str = r#"
 version = 1
@@ -118,4 +118,37 @@ fn opening_it_writes_nothing() {
     let bare = Fakes::new();
     let _ = engine(&bare).workflow_outline("/repo");
     assert!(bare.repo.get("workflow.toml").is_none());
+}
+
+#[test]
+fn a_problem_is_listed_beside_the_phase_it_is_about() {
+    let out = engine(&Fakes::new()).workflow_outline_of(&TWO.replace("retries = 2", "retries = 99"));
+    let software = out.workflows.iter().find(|w| w.name == "software").unwrap();
+    assert_eq!(software.phases[2].problems.len(), 1);
+    assert!(software.phases[2].problems[0].contains("between 1 and 10"));
+    assert!(software.phases[1].problems.is_empty() && out.file_problems.is_empty() && !out.problems.is_empty());
+}
+
+#[test]
+fn a_workflow_with_problems_cannot_be_saved_and_a_good_one_is_written_to_the_same_file() {
+    let fakes = Fakes::new();
+    fakes.repo.put("workflow.toml", TWO);
+    let mut e = engine(&fakes);
+    let mut save = |text: &str| e.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: text.into(), previous: Some(TWO.into()) });
+    assert!(save(&TWO.replace("retries = 2", "retries = 99")).is_err());
+    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(TWO));
+    let good = TWO.replace("retries = 2", "retries = 3");
+    save(&good).unwrap();
+    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(good.as_str()));
+}
+
+#[test]
+fn a_file_changed_on_disk_since_it_was_opened_is_not_overwritten() {
+    let fakes = Fakes::new();
+    let theirs = format!("{TWO}\n# someone else\n");
+    fakes.repo.put("workflow.toml", &theirs);
+    let mine = TWO.replace("retries = 2", "retries = 3");
+    let r = engine(&fakes).dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: mine, previous: Some(TWO.into()) });
+    assert!(r.is_err());
+    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(theirs.as_str()));
 }

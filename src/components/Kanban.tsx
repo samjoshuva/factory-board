@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { useMemo, useState } from "react";
 import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
@@ -40,8 +41,11 @@ const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string;
   terminal: { label: "Terminal", icon: CheckCheck, column: "border-status-success-border bg-status-success-muted", head: "text-status-success-fg" },
 };
 
-/** `waitingAt` is the 1-based place in the start order of a card waiting for its turn. */
-function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: number; compact: boolean; waitingAt?: number }) {
+/**
+ * `waitingAt` is the 1-based place in the start order of a card waiting for its turn. `held` is a card
+ * Claude's usage limit stopped: it carries on by itself.
+ */
+function KanbanCard({ card, since, compact, waitingAt, held }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -65,7 +69,7 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
     >
       <Button
         variant="ghost"
-        aria-label={`Open #${card.id}: ${card.title}`}
+        aria-label={`Open ${cardRef(card.id)}: ${card.title}`}
         onClick={() => openCard(card.id)}
         className={cn(
           "h-auto w-full justify-start rounded-md p-2 text-left font-normal hover:bg-accent/50",
@@ -76,7 +80,7 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
           <>
             <CardNumber id={card.id} />
             <span className="min-w-0 flex-1 truncate">{card.title}</span>
-            {waitingAt ? <Hourglass className="!size-3.5 shrink-0 text-muted-foreground" aria-label={`Waiting, number ${waitingAt} to start`} /> : null}
+            {held ? <Hourglass className="!size-3.5 shrink-0 text-status-info-fg" aria-label="Paused, carries on by itself" /> : waitingAt ? <Hourglass className="!size-3.5 shrink-0 text-muted-foreground" aria-label={`Waiting, number ${waitingAt} to start`} /> : null}
             <Icon className={cn("!size-3.5 shrink-0", s.text)} aria-label={s.label} />
           </>
         ) : (
@@ -91,7 +95,12 @@ function KanbanCard({ card, since, compact, waitingAt }: { card: Card; since?: n
             <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
               {attention || card.status === "failed" ? <Icon className="!size-3" aria-hidden /> : null}
               {attention || card.status === "failed" ? s.label : <StatusDot status={card.status} />}
-              {waitingAt ? (
+              {held ? (
+                <span className="ml-auto flex items-center gap-1 font-mono text-status-info-fg" title="Claude's usage limit stopped this. It carries on by itself.">
+                  <Hourglass className="!size-3" aria-hidden />
+                  Paused
+                </span>
+              ) : waitingAt ? (
                 <span className="ml-auto flex items-center gap-1 font-mono text-muted-foreground">
                   <Hourglass className="!size-3" aria-hidden />
                   Waiting, {waitingAt === 1 ? "next" : `number ${waitingAt}`}
@@ -144,7 +153,7 @@ export function Kanban() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
-        <h1 className="text-xl font-semibold">Kanban</h1>
+        <h1 className="text-xl font-semibold">Board</h1>
         {kanban && kanban.workflows.length > 1 && (
           <Select value={kanban.workflow} onValueChange={chooseWorkflow}>
             <SelectTrigger aria-label="Workflow" className="h-8 w-36 lg:w-44">
@@ -276,9 +285,9 @@ export function Kanban() {
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
           <div className="flex flex-col gap-1">
             <h2 className="font-medium">No cards yet</h2>
-            <p className="max-w-[45ch] text-sm text-muted-foreground">Capture an idea in one line. It starts in the Inbox, and you promote it when it is worth building.</p>
+            <p className="max-w-[45ch] text-sm text-muted-foreground">Press c, say what needs doing and press Enter. Work starts, and it comes back to you to check.</p>
           </div>
-          <Button onClick={focusCapture}>Capture an idea</Button>
+          <Button onClick={focusCapture}>Add work</Button>
           <ImportHint />
         </div>
       ) : (
@@ -339,7 +348,7 @@ export function Kanban() {
                     ) : (
                       <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
                         {col.cards.map((c) => (
-                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} />
+                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} />
                         ))}
                       </ul>
                     )}

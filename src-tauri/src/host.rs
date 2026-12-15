@@ -20,10 +20,14 @@ impl AppEngine {
 }
 
 /// Raise a native notification for a `needs_you` event (the engine says it once per card
-/// entering Needs you or Failed).
+/// entering Needs you or Failed) and for a pause at Claude's usage limit (once a pause).
 pub fn notify(app: &AppHandle, event: &Event) {
     if let Event::NeedsYou { card, reason } = event {
         let _ = app.notification().builder().title(format!("Card #{card} needs you")).body(reason).show();
+    }
+    if let Event::UsagePaused { .. } = event {
+        let body = "Nothing is lost. Work carries on by itself when the limit resets.";
+        let _ = app.notification().builder().title("Claude's usage limit is reached").body(body).show();
     }
 }
 

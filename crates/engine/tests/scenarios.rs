@@ -9,7 +9,7 @@ fn card(id: u64, title: &str, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
     let phase = if waiting { Phase::new("Building") } else { phase };
-    Card { id, title: title.into(), phase, waiting, status, created_at: 0, kind: Default::default() }
+    Card { id, title: title.into(), phase, waiting, status, created_at: 0, origin: Default::default(), kind: Default::default() }
 }
 
 fn titles(cards: &[Card]) -> Vec<&str> {
@@ -49,7 +49,7 @@ fn the_morning_review_groups_cards_by_status_then_phase() {
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
     let mut engine = Engine::new(fakes.ports(0)).unwrap();
     // A card found Running at start-up would be recovered as lost, so start a real run.
-    let _going = engine.prepare_run(5, "/repo", None, false).unwrap();
+    let _going = engine.start_build(5, "/repo", None, false).unwrap();
 
     let review = engine.morning_review();
 

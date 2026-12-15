@@ -11,7 +11,7 @@ fn card(id: CardId, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
     let phase = if waiting { Phase::new("Building") } else { phase };
-    Card { id, title: format!("Card {id}"), phase, waiting, status, kind: Default::default(), created_at: 0 }
+    Card { id, title: format!("Card {id}"), phase, waiting, status, kind: Default::default(), created_at: 0, origin: Default::default() }
 }
 
 fn board(workflow: Option<&str>, cards: Vec<Card>) -> Engine {

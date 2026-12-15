@@ -1,8 +1,9 @@
+import { cardRef } from "@/lib/engine";
 import { useState } from "react";
 import { FolderDown, GitMerge, GitPullRequestDraft, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MergeConfirm, NoteDecision, SaveToFolderConfirm } from "@/components/Decisions";
+import { LocalMergeConfirm, MergeConfirm, NoteDecision, SaveToFolderConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import type { CardPage } from "@/lib/engine";
@@ -12,6 +13,8 @@ import type { CardPage } from "@/lib/engine";
  * that is in Review with no pull request yet gets one button, so the board opens the draft.
  */
 export function PullRequestPanel({ page }: { page: CardPage }) {
+  // A Ticket of a running Spec ships with it, not by itself.
+  const inSpec = useBoard().specs?.some((s) => s.running && s.children.some((c) => c.id === page.card.id));
   const { card, pull_request: pr } = page;
   const actions = useActions();
   const stage = useBoard().stage(card);
@@ -30,7 +33,8 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
 
   // A folder delivery never opens a pull request; it is saved instead, as on the row.
   if (!pr && stage === "review" && page.save_delivery) return <SaveDeliveryPanel page={page} />;
-  if (!pr && !(card.kind === "ticket" && stage === "review")) return null;
+  if (!pr && stage === "review" && page.local_merge) return <LocalMergePanel page={page} />;
+  if (!pr && (inSpec || !(card.kind === "ticket" && stage === "review"))) return null;
   return (
     <section aria-label="Pull request" className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3 shadow-card">
       <h3 className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
@@ -44,7 +48,7 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
           </a>
           <Badge variant="outline">{pr.draft ? "Draft" : "Ready"}</Badge>
           <span className="text-muted-foreground">
-            {pr.branch} into {pr.base}, carries {pr.tickets.map((t) => `#${t}`).join(", ")}
+            {pr.branch} into {pr.base}, carries {pr.tickets.map(cardRef).join(", ")}
             {pr.updates > 0 ? `, reworked ${pr.updates}x` : ""}
           </span>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.updatePullRequest(card.id))}>
@@ -113,6 +117,88 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
   );
 }
 
+function LocalMergePanel({ page }: { page: CardPage }) {
+  const actions = useActions();
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const gated = page.gated_paths.length > 0 && !page.merge_gate_approved;
+  return (
+    <section aria-label="Delivery" className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-card">
+      <h3 className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
+        <GitMerge className="size-4" aria-hidden />
+        Delivery
+      </h3>
+      <p className="text-sm text-muted-foreground">
+        No GitHub repo is connected, so approving merges this card's branch into the base branch in your project folder.
+      </p>
+      {gated && (
+        <div className="flex flex-col gap-1 text-sm">
+          <p className="flex items-center gap-2 text-status-warning-fg">
+            <ShieldAlert className="size-4" aria-hidden />
+            Touches gated paths: needs your approval before it can merge.
+          </p>
+          <ul className="break-all font-mono text-xs text-muted-foreground">
+            {page.gated_paths.map((g) => (
+              <li key={g.path}>{g.path}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="flex flex-wrap items-start gap-2">
+        {gated ? (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await actions.approveMergeGate(page.card.id);
+              setBusy(false);
+            }}
+          >
+            Approve gated paths
+          </Button>
+        ) : (
+          <Button size="sm" onClick={() => setOpen(true)}>
+            <GitMerge aria-hidden />
+            Merge
+          </Button>
+        )}
+        <AskForChanges cardId={page.card.id} />
+      </div>
+      <LocalMergeConfirm open={open} onOpenChange={setOpen} page={page} />
+    </section>
+  );
+}
+
+/** Send the work back with a note; the agent starts on it at once. */
+function AskForChanges({ cardId }: { cardId: number }) {
+  const actions = useActions();
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        Ask for changes
+      </Button>
+    );
+  }
+  return (
+    <div className="w-full">
+      <NoteDecision
+        id={`changes-${cardId}`}
+        label="What should change?"
+        placeholder="For example: make it shorter and friendlier"
+        confirm="Send back"
+        onSubmit={async (note) => {
+          const ok = await actions.requestChanges(cardId, note);
+          if (ok) setOpen(false);
+          return ok;
+        }}
+        onCancel={() => setOpen(false)}
+      />
+    </div>
+  );
+}
+
 function SaveDeliveryPanel({ page }: { page: CardPage }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
@@ -141,7 +227,7 @@ function SaveDeliveryPanel({ page }: { page: CardPage }) {
           </ul>
         </div>
       )}
-      <div>
+      <div className="flex flex-wrap items-start gap-2">
         {gated ? (
           <Button
             size="sm"
@@ -160,6 +246,7 @@ function SaveDeliveryPanel({ page }: { page: CardPage }) {
             Save to folder
           </Button>
         )}
+        <AskForChanges cardId={page.card.id} />
       </div>
       <SaveToFolderConfirm open={open} onOpenChange={setOpen} page={page} />
     </section>

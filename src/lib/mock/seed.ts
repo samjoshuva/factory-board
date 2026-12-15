@@ -33,7 +33,6 @@ export interface Rec {
   /** Set when the Workflow file changed under a started card. */
   workflowUpdate?: WorkflowUpdate | null;
   /** Set on a test Card: the Workflow it tries. */
-  testWorkflow?: string | null;
   /** Its delivery saves to a folder; `saveFolder` is the one a person chose, if any. */
   savesToFolder?: boolean;
   saveFolder?: string | null;
@@ -43,6 +42,8 @@ export interface Rec {
   versions?: { id: string; at: number; label: string }[];
   carries: number[];
   parent: number | null;
+  /** The Tickets this one waits for. */
+  blockedBy?: number[];
   /** The issue's text, for the demo. */
   body?: string;
   /** The card's agent run, for the demo's resume and restart. */
@@ -71,6 +72,7 @@ export function seedBoard(now: number): Seed {
     status,
     kind,
     created_at: createdAt,
+    origin: issueOrigin(id),
   });
   const entry = (at: number, kind: TimelineKind, text: string, delivered = true): TimelineEntry => ({
     at,
@@ -156,6 +158,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(6, "ticket", "ready", "idle", "Persist onboarding progress between launches", ago(3, 4)), {
       parent: 3,
+      blockedBy: [5],
       criteria: [crit(1, "Closing the app mid-flow and reopening resumes at the same step"), crit(2, "Finishing the flow clears the saved step")],
       plan: {
         summary: "Store the current step in local storage behind a guarded read. Clear it on the last step.",
@@ -197,6 +200,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(7, "ticket", "building", "running", "Skip-for-now handling in the onboarding steps", ago(2, 5)), {
       parent: 3,
+      blockedBy: [4],
       criteria: [crit(1, "Skipping step 2 never blocks step 3"), crit(2, "A skipped step shows as Skipped on the summary")],
       plan: {
         summary: "Add Skip to steps 2 and 3 and show skipped steps on the summary.",
@@ -265,6 +269,7 @@ export function seedBoard(now: number): Seed {
             ],
             proofs: [],
             checklist: [],
+            verdicts: [],
             passed: false,
             explanation: "The sort test still fails on the third run.",
           },
@@ -276,6 +281,7 @@ export function seedBoard(now: number): Seed {
             ],
             proofs: [],
             checklist: [],
+            verdicts: [],
             passed: false,
             explanation: "Same failure after the retry.",
           },
@@ -287,6 +293,10 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(5, 6), { type: "captured" }, "Captured: Fix the flaky timeline sort test"),
         entry(ago(4, 20), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
+        entry(ago(4, 19), { type: "moved", from: "Planning", to: "Building", by: "founder" }, "Moved from Planning to Building by you."),
+        entry(ago(1, 5), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(1, 4) + 1, { type: "moved", from: "Proving", to: "Building", by: "agent" }, "Moved from Proving to Building by the agent."),
+        entry(ago(1, 2) + 900, { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
         entry(ago(1, 4) - 180, { type: "proving_started" }, "Proving run 1 started"),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "cargo test" failed'),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "lint" passed'),
@@ -307,7 +317,7 @@ export function seedBoard(now: number): Seed {
     rec(card(11, "ticket", "proving", "needs_you", "Keyboard shortcut sheet", ago(3, 2)), {
       criteria: [
         crit(1, "Pressing ? opens a sheet listing every shortcut", "proved", "https://example.com/proof/11/sheet.png"),
-        crit(2, "Esc closes it and returns focus", "proved"),
+        crit(2, "Esc closes it and returns focus", "unproved", "proof/11/run-2/ui/sheet.png"),
         crit(3, "The sheet is reachable from the command palette", "unproved"),
       ],
       plan: {
@@ -335,6 +345,7 @@ export function seedBoard(now: number): Seed {
               },
             ],
             checklist: [],
+            verdicts: [],
             passed: false,
             explanation: "UI proof could not run: the capture command could not be started. No retry was spent.",
             failure: "environment",
@@ -348,6 +359,16 @@ export function seedBoard(now: number): Seed {
               { number: 1, item: "Names the shortcut that opens the sheet", status: "passed", reason: "The sheet says it opens on ?.", overridden: null },
               { number: 2, item: "Uses plain words", status: "failed", reason: "The heading says \"affordance\".", overridden: { note: "Our own word for it; fine here.", at: ago(0, 4) } },
             ],
+            verdicts: [
+              { number: 1, verdict: "shows", reason: "The screenshot shows the sheet open with nine shortcuts in three groups after pressing ?.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
+              { number: 2, verdict: "cannot_tell", reason: "The evidence is one still image; it does not show where focus went after Esc.", evidence: "proof/11/run-2/ui/sheet.png", overridden: null },
+            ],
+            review: {
+              status: "passed",
+              reason: "Nothing found.",
+              findings: [],
+              e2e: { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in factory.toml)." },
+            },
             passed: true,
             explanation: null,
           },
@@ -360,13 +381,120 @@ export function seedBoard(now: number): Seed {
         entry(ago(3, 2), { type: "captured" }, "Captured: Keyboard shortcut sheet"),
         entry(ago(0, 6), { type: "proving_failed" }, "Proving run 1 failed: UI proof could not run: the capture command could not be started."),
         entry(ago(0, 6), { type: "environment_problem" }, "Environment problem, no retry spent: install node so the capture command can start, then run Proving again."),
-        entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. 2 of 3 criteria are proved; criterion 3 has no evidence yet."),
+        entry(ago(0, 5), { type: "check_finished" }, "Criteria judge: criterion 1 shows. The screenshot shows the sheet open with nine shortcuts in three groups after pressing ?."),
+        entry(ago(0, 5), { type: "check_finished" }, "Criteria judge: cannot tell on criterion 2. The evidence is one still image; it does not show where focus went after Esc."),
+        entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. Criterion 1 is proved; criterion 2 stays unproved (the judge cannot tell) and criterion 3 has no evidence yet."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(22, "ticket", "building", "idle", "Show the sync time in the sidebar", ago(1, 5)), {
+      criteria: [
+        crit(1, "The sidebar shows when the board last synced", "unproved", "proof/22/run-1/ui/sidebar.png"),
+        crit(2, "A failed sync says so in plain words", "proved", "proof/22/run-1/ui/failed.png"),
+      ],
+      plan: { summary: "A row under the repo name with the last success time.", proof_kinds: ["ui"], pr_group: [22], state: "approved", notes: [], approved_at: ago(1, 4) },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 8),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [{ kind: "ui", name: "Sidebar screenshot", status: "passed", summary: "Captured the sidebar and the failed state.", files: [] }],
+            checklist: [],
+            verdicts: [
+              { number: 1, verdict: "does_not_show", reason: "The sidebar in the screenshot shows the repo name only; no sync time is visible.", evidence: "proof/22/run-1/ui/sidebar.png", overridden: null },
+              { number: 2, verdict: "shows", reason: "The failed state reads \"Sync failed: no network\" in plain words.", evidence: "proof/22/run-1/ui/failed.png", overridden: null },
+            ],
+            review: { status: "skipped", reason: "An earlier step failed.", findings: [] },
+            passed: false,
+            explanation: "The criteria judge rejected criterion 1: The sidebar in the screenshot shows the repo name only; no sync time is visible.",
+          },
+        ],
+        retries_used: 0,
+        stopped: null,
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(1, 5), { type: "captured" }, "Captured: Show the sync time in the sidebar"),
+        entry(ago(0, 8), { type: "check_finished" }, "Criteria judge: criterion 1 does not show. The sidebar in the screenshot shows the repo name only; no sync time is visible."),
+        entry(ago(0, 8), { type: "check_finished" }, "Criteria judge: criterion 2 shows. The failed state reads \"Sync failed: no network\" in plain words."),
+        entry(ago(0, 8), { type: "proving_failed" }, "Proving run 1 failed: the criteria judge rejected criterion 1. Sent back to Building with the reason."),
+      ],
+    }),
+  );
+  recs.push(
+    rec(card(23, "ticket", "proving", "needs_you", "Label the empty Specs state", ago(1, 3)), {
+      criteria: [crit(1, "The empty Specs page has a heading", "pending", "proof/23/run-1/ui/specs.png")],
+      plan: { summary: "A heading and one line of help.", proof_kinds: ["ui"], pr_group: [23], state: "approved", notes: [], approved_at: ago(1, 2) },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 7),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [{ kind: "ui", name: "Specs screenshot", status: "passed", summary: "Captured the empty Specs page.", files: [] }],
+            checklist: [],
+            verdicts: [],
+            review: { status: "skipped", reason: "An earlier step failed.", findings: [] },
+            passed: false,
+            explanation: "The criteria judge could not run: the agent is not signed in. Fix: sign in to the agent, then run Proving again.",
+            failure: "environment",
+          },
+        ],
+        retries_used: 0,
+        stopped: "The criteria judge could not run, so no criterion was judged. No retry was spent.",
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(1, 3), { type: "captured" }, "Captured: Label the empty Specs state"),
+        entry(ago(0, 7), { type: "environment_problem" }, "The criteria judge could not run: the agent is not signed in. No retry spent."),
+      ],
+    }),
+  );
+  const finding = "src/lib/age.ts:12";
+  recs.push(
+    rec(card(24, "ticket", "proving", "needs_you", "Show each card's age on the board", ago(2, 1)), {
+      criteria: [crit(1, "Each card shows how long it has been in its phase", "pending", "proof/24/run-1/ui/board.png")],
+      plan: { summary: "An age label in the card footer.", proof_kinds: ["ui"], pr_group: [24], state: "approved", notes: [], approved_at: ago(2) },
+      proving: {
+        runs: [
+          {
+            number: 1,
+            at: ago(0, 3),
+            checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
+            proofs: [{ kind: "ui", name: "Board screenshot", status: "passed", summary: "Captured the board with ages.", files: [] }],
+            checklist: [],
+            verdicts: [{ number: 1, verdict: "shows", reason: "Each card in the screenshot has an age in its footer.", evidence: "proof/24/run-1/ui/board.png", overridden: null }],
+            review: {
+              status: "failed",
+              reason: "Problems found.",
+              findings: [
+                { where: finding, tried: "Read a card moved less than a minute ago", happened: "The footer reads \"0 days\" instead of the time in minutes." },
+                { where: "src/lib/age.test.ts", tried: "Looked for a test of a card that just moved", happened: "The only test compares the function with a copy of itself." },
+              ],
+              e2e: { name: "End-to-end suite", command: "pnpm e2e", status: "passed", log: "", log_tail: "12 passed" },
+              held: [[1, "proof/24/run-1/ui/board.png"]],
+            },
+            passed: false,
+            explanation: `The reviewer found problems, the first in ${finding}.`,
+            failure: "wrong",
+          },
+        ],
+        retries_used: 2,
+        stopped: "The reviewer found problems and the retry limit is reached.",
+        approved_unproved: [],
+      },
+      timeline: [
+        entry(ago(2, 1), { type: "captured" }, "Captured: Show each card's age on the board"),
+        entry(ago(0, 3), { type: "proving_failed" }, "Proving run 1 failed: the reviewer found problems."),
       ],
     }),
   );
   recs.push(
     rec(card(13, "ticket", "review", "idle", "Empty-state copy for the Specs page", ago(2, 8)), {
       parent: 3,
+      blockedBy: [4],
       proving: {
         runs: [
           {
@@ -394,6 +522,7 @@ export function seedBoard(now: number): Seed {
               },
             ],
             checklist: [],
+            verdicts: [],
             passed: true,
             explanation: null,
           },
@@ -443,6 +572,7 @@ export function seedBoard(now: number): Seed {
   recs.push(
     rec(card(17, "ticket", "building", "failed", "Update the proof folder path after the rename", ago(6, 1)), {
       parent: 19,
+      blockedBy: [8],
       run: { state: "failed", resumable: true, has_worktree: true, discardable: true, reason: "The agent failed: the test command was not found.", brief: null },
       criteria: [crit(1, "Proof is written under proof/<card>/run-<n>/")],
       plan: {
@@ -617,12 +747,17 @@ export function seedBoard(now: number): Seed {
     }),
   );
 
-  return { recs, readyOrder: [6, 10], nextId: 22 };
+  return { recs, readyOrder: [6, 10], nextId: 25 };
 }
 
 /** The shape a card page needs, built from one record. */
 /** The demo's stand-in for when a card entered its status: its latest timeline entry. */
 export const sinceOf = (r: Rec) => r.timeline.reduce((at, e) => (e.kind.type === "comment" ? at : Math.max(at, e.at)), 0) || r.card.created_at;
+
+/** The demo's cards are issues of its made-up repo. */
+export function issueOrigin(id: number) {
+  return { source: "github", key: String(id), label: `#${id}`, url: `https://github.com/acme/factory-demo/issues/${id}` };
+}
 
 export function pageOf(r: Rec): CardPage {
   return {
@@ -631,7 +766,7 @@ export function pageOf(r: Rec): CardPage {
     // The demo board fills these in; it knows the phases.
     moves: [],
     body: r.body ?? "",
-    issue_url: r.card.id > 0 && r.card.kind !== "review" ? `https://github.com/acme/factory-demo/issues/${r.card.id}` : null,
+    issue_url: r.card.kind !== "review" ? r.card.origin.url : null,
     criteria: r.criteria,
     timeline: r.timeline,
     pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),
@@ -651,7 +786,10 @@ export function pageOf(r: Rec): CardPage {
     task: null,
     approval_question: null,
     waiting_for: null,
-    test_workflow: r.testWorkflow ?? null,
+    // `?demo=local`: no GitHub repo, so a Ticket in Review is merged here.
+    local_merge:
+      new URLSearchParams(globalThis.location?.search).get("demo") === "local" &&
+      r.card.kind === "ticket" && r.card.phase === "Review" && !r.pr,
     save_delivery: r.savesToFolder && r.card.phase === "Review" ? { phase: "Save", folder: r.saveFolder ?? null } : null,
     proof_files: r.proofFiles ?? [],
     versions: [...(r.versions ?? [])].reverse(),

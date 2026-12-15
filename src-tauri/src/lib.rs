@@ -1,25 +1,28 @@
 //! Thin Tauri shell. It owns no behaviour: it holds one `Engine`, plugs the real adapters into
 //! it, exposes it to the UI (`commands`) and runs its clocks (`sync`, the Orchestrator's wakes).
 
+pub mod agent_sandbox;
 pub mod board_mcp;
 mod browser;
-mod claude_runner;
+pub mod claude_runner;
 mod clone;
 mod commands;
+mod dpaperwork;
 mod file_store;
 pub mod gate_hook;
 mod gh_cli;
-mod card_folders;
-mod git_worktrees;
+pub mod card_folders;
+pub mod git_worktrees;
 mod host;
 mod jobs;
 mod keychain;
 mod local_repos;
+mod login_path;
 mod oauth_http;
 mod orchestrator;
 mod proof_folder;
-mod repo_files;
-mod schedules;
+mod installed_skills;
+pub mod repo_files;
 mod sync;
 
 use std::sync::Arc;
@@ -48,6 +51,9 @@ pub(crate) fn github_slug(url: &str) -> Option<String> {
 }
 
 pub fn run() {
+    // Before any thread: an app opened from Finder cannot find `claude`, `gh` or `bun` without it.
+    #[cfg(unix)]
+    login_path::adopt();
     // In dev, read the repo-root `.env` (see `.env.example`). Missing is fine, and variables
     // already set in the real environment win. An empty value counts as not set.
     if cfg!(debug_assertions) {
@@ -61,6 +67,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
+            ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
             // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
             // An expiring token is renewed as it is read.
             ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());
@@ -73,14 +80,16 @@ pub fn run() {
             ports.tokens = tokens.clone();
             // Delivery secrets live only in the Keychain too.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
+            ports.sources = Arc::new(dpaperwork::Dpaperwork::default());
             ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
             let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
             ports.github = gh.clone();
             app.manage(gh);
             app.manage(Arc::new(clone::CloneJob::default()));
             ports.repo = Arc::new(repo_files::FsRepoFiles);
+            ports.installed = Arc::new(installed_skills::FsInstalledSkills::new());
             ports.clock = Arc::new(SystemClock);
-            let runner = Arc::new(ClaudeRunner::default());
+            let runner = Arc::new(ClaudeRunner::with_sandbox(agent_sandbox::DockerSandbox::from_env(dir.join("sandboxes"))));
             ports.agent = runner.clone();
             ports.worktrees = Arc::new(GitWorktrees);
             // Downloaded once into the app data folder; Settings shows and installs it.
@@ -103,7 +112,7 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(60));
-                run_sync_pass(&handle);
+                run_sync_pass(&handle, false);
             });
             // Every 30 seconds (the first a few seconds after start): announce Cards the engine has
             // newly put in Needs you or Failed (a crash recovery, for one), then wake the
@@ -116,23 +125,18 @@ pub fn run() {
                     for e in &notices {
                         publish(&handle, e);
                     }
-                    // Wakes the app kept from before it closed, or that a turn left behind.
-                    orchestrator::wake_if_wanted(&handle);
+                    // Work the usage limit held, a Spec's next child, and the Orchestrator: wakes
+                    // the app kept from before it closed, or that a turn left behind.
+                    jobs::settle(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
                 }
-            });
-            // Schedule clock: once a minute, make the Cards that are due. The behaviour is the
-            // engine's; a schedule missed while the app was closed is caught on the first tick.
-            let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                schedules::tick(&handle);
-                std::thread::sleep(std::time::Duration::from_secs(60));
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::board::dispatch,
             commands::board::board_state,
+            commands::board::waits_on,
             commands::board::morning_review,
             commands::board::specs,
             commands::board::as_written_candidates,
@@ -146,17 +150,20 @@ pub fn run() {
             commands::project::inspect_repo,
             commands::project::read_config,
             commands::project::check_config,
+            commands::project::config_outline_of,
+            commands::project::edit_config_text,
             commands::project::check_workflow,
             commands::project::read_workflow,
             commands::project::check_workflow_text,
             commands::project::workflow_outline,
             commands::project::workflow_outline_of,
-            commands::project::edit_workflow_text,
-            commands::project::edit_workflow_shape,
+            commands::project::step_change,
+            commands::project::step_reshape,
             commands::project::workflow_templates,
-            commands::project::add_workflow_from_template,
             commands::project::command_approvals,
             commands::project::skills,
+            commands::project::orchestrator_instructions,
+            commands::project::installed_skills,
             commands::project::open_skill_folder,
             commands::project::secrets,
             commands::project::export_workflow,
@@ -177,6 +184,16 @@ pub fn run() {
             commands::github::set_github_client_id,
             commands::browser::browser_status,
             commands::browser::install_browser,
+            commands::readiness::project_readiness,
+            commands::readiness::try_project,
+            commands::readiness::stop_try,
+            commands::readiness::start_anyway,
+            commands::readiness::ask_for_fix,
+            commands::readiness::make_repair_ticket,
+            commands::setup::setup_view,
+            commands::setup::way_of_working,
+            commands::setup::draft_setup,
+            commands::setup::stop_setup,
             commands::runs::start_run,
             commands::runs::plan_card,
             commands::runs::run_retro,
@@ -192,11 +209,13 @@ pub fn run() {
             orchestrator::orchestrator_agents,
             sync::sync_status,
             sync::sync_now,
+            sync::source_projects,
+            sync::refresh_sync_status,
             sync::repo_labels,
             sync::import_preview,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running dpaperwork Factory");
+        .expect("error while running Factory");
 }
 
 struct SystemClock;

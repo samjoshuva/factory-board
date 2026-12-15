@@ -142,7 +142,7 @@ fn deleting_a_skill_a_phase_uses_is_refused_naming_the_phase_unless_confirmed() 
     f.repo.put(".claude/skills/review/SKILL.md", REVIEW);
     f.repo.put(
         "workflow.toml",
-        "version = 1\ndefault = \"w\"\n[workflows.w]\n[[workflows.w.phases]]\nname = \"Build\"\nstep = \"agent\"\nskill = \"review\"\n",
+        "version = 1\ndefault = \"w\"\n[workflows.w]\n[[workflows.w.phases]]\nname = \"Build\"\nstep = \"agent\"\nskills = [\"review\"]\n",
     );
     let skills = engine.skills(REPO).unwrap();
     assert_eq!(skills[0].used_by, vec!["w / Build"]);
@@ -163,4 +163,21 @@ fn the_folder_to_open_in_an_editor_is_the_skills_folder() {
     assert_eq!(engine.skill_folder(REPO, "review").unwrap(), "/repo/.claude/skills/review");
     assert!(engine.skill_folder(REPO, "nope").unwrap_err().to_string().contains("Fix"));
     assert!(engine.skill_folder(REPO, "../x").is_err());
+}
+
+#[test]
+fn a_line_that_reads_a_value_from_the_environment_is_not_a_credential() {
+    let (f, engine) = engine();
+    f.repo.put(".claude/skills/env/SKILL.md", "---\nname: env\ndescription: d\n---\ntoken = process.env.X1234567890\npassword: os.getenv(PASS12345678)\n");
+    let skills = engine.skills(REPO).unwrap();
+    assert!(skills[0].problems.is_empty(), "{:?}", skills[0].problems);
+}
+
+#[test]
+fn a_literal_secret_value_is_still_a_credential_and_never_repeated() {
+    let (f, engine) = engine();
+    let secret = "hunter2hunter2x9";
+    f.repo.put(".claude/skills/lit/SKILL.md", &format!("---\nname: lit\ndescription: d\n---\ntoken = {secret}\n"));
+    let all = engine.skills(REPO).unwrap()[0].problems.join(" | ");
+    assert!(all.contains("credential") && !all.contains(secret) && !all.contains("hunter2"), "{all}");
 }

@@ -1,4 +1,6 @@
+import { cardRef } from "@/lib/engine";
 import { PromoteForm } from "@/components/PromoteForm";
+import { StartButton } from "@/components/StartButton";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, FolderDown, GitMerge, GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +13,7 @@ import { RowEvidence } from "@/components/RowEvidence";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { ActionError } from "@/components/ActionError";
 import { Age, CardNumber, KindChip } from "@/components/card-bits";
-import { GateNotice, MergeConfirm, NoteDecision, SaveToFolderConfirm, SendAnywayConfirm } from "@/components/Decisions";
+import { GateNotice, LocalMergeConfirm, MergeConfirm, NoteDecision, SaveToFolderConfirm, SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { useBoard, type Stage } from "@/lib/board";
 import { openCard } from "@/lib/route";
@@ -30,8 +32,8 @@ const DECIDES: BandKey[] = ["needs_you", "failed", "in_review"];
 const ACTIONS_WIDTH: Record<BandKey, string> = {
   needs_you: "w-full lg:w-[22.5rem]",
   failed: "md:w-[10rem]",
-  inbox_ideas: "md:w-[10rem]",
-  ready: "md:w-[4.5rem]",
+  inbox_ideas: "md:w-[14rem]",
+  ready: "md:w-[11rem]",
   in_review: "md:w-[17rem]",
   running: "md:w-[4.5rem]",
 };
@@ -44,12 +46,14 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
     return `The agent stopped for your approval${gate}.`;
   }
   if (page.plan?.state === "proposed" && stage === "planning") return "Plan waiting for your approval.";
+  if (page.questions_for_founder.length > 0) return `A question for you: ${page.questions_for_founder[0].text}`;
   if (page.task) return page.task.instructions || `A task for you in ${page.task.phase}.`;
   if (page.retro) {
     const open = page.retro.proposals.filter((p) => p.state === "proposed").length;
     return open > 0 ? `${open} ${open === 1 ? "proposal" : "proposals"} waiting for your decision.` : "Report ready.";
   }
   if (stage === "proving" && card.status === "needs_you") {
+    if (page.proving?.stopped) return page.proving.stopped;
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved").length;
     return unproved > 0 ? `Proving passed. ${unproved} ${unproved === 1 ? "criterion is" : "criteria are"} not proved.` : "Proving passed. Ready to send to Review.";
   }
@@ -88,13 +92,13 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (page.pending_approval) {
     return (
       <>
-        <Button size="sm" variant="outline" data-key="approve" aria-label={`Approve once for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_once" }))}>
+        <Button size="sm" variant="outline" data-key="approve" aria-label={`Approve once for ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_once" }))}>
           Approve once
         </Button>
-        <Button size="sm" variant="ghost" aria-label={`Approve #${card.id} for this card`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_for_card" }))}>
+        <Button size="sm" variant="ghost" aria-label={`Approve ${cardRef(card.id)} for this card`} disabled={busy} onClick={() => void run(() => actions.decideGate(card.id, { type: "approve_for_card" }))}>
           For this card
         </Button>
-        <Button size="sm" variant="ghost" data-key="deny" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
+        <Button size="sm" variant="ghost" data-key="deny" aria-label={`Deny with a note, ${cardRef(card.id)}`} onClick={onDeny}>
           Deny with a note
         </Button>
       </>
@@ -103,10 +107,10 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (page.plan?.state === "proposed" && stage === "planning") {
     return (
       <>
-        <Button size="sm" variant="outline" data-key="approve" aria-label={page.plan.split?.length ? `Create these tickets for #${card.id}` : `Approve plan for #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
+        <Button size="sm" variant="outline" data-key="approve" aria-label={page.plan.split?.length ? `Create these tickets for ${cardRef(card.id)}` : `Approve plan for ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.approvePlan(card.id))}>
           {page.plan.split?.length ? "Create these tickets" : "Approve plan"}
         </Button>
-        <Button size="sm" variant="ghost" data-key="deny" aria-label={`Deny with a note, #${card.id}`} onClick={onDeny}>
+        <Button size="sm" variant="ghost" data-key="deny" aria-label={`Deny with a note, ${cardRef(card.id)}`} onClick={onDeny}>
           Deny with a note
         </Button>
       </>
@@ -114,14 +118,14 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (page.task) {
     return (
-      <Button size="sm" variant="outline" aria-label={`Mark done, #${card.id}`} disabled={busy} onClick={() => void run(() => actions.completeTask(card.id))}>
+      <Button size="sm" variant="outline" aria-label={`Mark done, ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.completeTask(card.id))}>
         Mark done
       </Button>
     );
   }
   if (card.kind === "retro" && card.status === "needs_you") {
     return (
-      <Button size="sm" variant="outline" aria-label={`Review proposals on #${card.id}`} onClick={() => openCard(card.id)}>
+      <Button size="sm" variant="outline" aria-label={`Review proposals on ${cardRef(card.id)}`} onClick={() => openCard(card.id)}>
         Review proposals
       </Button>
     );
@@ -130,7 +134,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved");
     return (
       <>
-        <Button size="sm" variant="outline" aria-label={`${unproved.length > 0 ? "Send to review anyway" : "Send to review"}, #${card.id}`} disabled={busy} onClick={() => (unproved.length > 0 ? setSendOpen(true) : void run(() => actions.sendToReview(card.id, false)))}>
+        <Button size="sm" variant="outline" aria-label={`${unproved.length > 0 ? "Send to review anyway" : "Send to review"}, ${cardRef(card.id)}`} disabled={busy} onClick={() => (unproved.length > 0 ? setSendOpen(true) : void run(() => actions.sendToReview(card.id, false)))}>
           {unproved.length > 0 ? "Send to review anyway" : "Send to review"}
         </Button>
         <SendAnywayConfirm open={sendOpen} onOpenChange={setSendOpen} cardId={card.id} unproved={unproved} />
@@ -139,7 +143,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (stage === "proving" && card.status === "failed") {
     return (
-      <Button size="sm" variant="outline" aria-label={`Run Proving again on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
+      <Button size="sm" variant="outline" aria-label={`Run Proving again on ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
         Run Proving again
       </Button>
     );
@@ -147,7 +151,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (card.kind === "review" && stage === "review" && page.pull_request) {
     const gated = page.gated_paths.length > 0 && !page.merge_gate_approved;
     return gated ? (
-      <Button size="sm" variant="outline" aria-label={`Approve gated paths on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+      <Button size="sm" variant="outline" aria-label={`Approve gated paths on ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
         Approve gated paths
       </Button>
     ) : (
@@ -163,9 +167,20 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   if (stage === "review" && !page.pull_request && page.gated_paths.length > 0 && !page.merge_gate_approved) {
     // A folder save or a delivery's commands wait for the same approval as a merge.
     return (
-      <Button size="sm" variant="outline" aria-label={`Approve gated paths on #${card.id}`} disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+      <Button size="sm" variant="outline" aria-label={`Approve gated paths on ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
         Approve gated paths
       </Button>
+    );
+  }
+  if (stage === "review" && page.local_merge) {
+    return (
+      <>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setMergeOpen(true)}>
+          <GitMerge aria-hidden />
+          Merge
+        </Button>
+        <LocalMergeConfirm open={mergeOpen} onOpenChange={setMergeOpen} page={page} />
+      </>
     );
   }
   if (stage === "review" && page.save_delivery) {
@@ -186,7 +201,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (card.status === "failed" && stage === "planning") {
     return (
-      <Button size="sm" variant="outline" aria-label={`Plan again, #${card.id}`} disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
+      <Button size="sm" variant="outline" aria-label={`Plan again, ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.planCard(card.id))}>
         Plan again
       </Button>
     );
@@ -200,7 +215,7 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (card.status === "failed") {
     return (
-      <Button size="sm" variant="outline" aria-label={`Open #${card.id} to see why it failed`} onClick={() => openCard(card.id)}>
+      <Button size="sm" variant="outline" aria-label={`Open ${cardRef(card.id)} to see why it failed`} onClick={() => openCard(card.id)}>
         See why
       </Button>
     );
@@ -213,6 +228,8 @@ export interface ReviewRowProps {
   /** When the card entered its current phase and status. */
   since?: number;
   band: BandKey;
+  /** What the Project is missing that holds this Card, when it is held. */
+  waits?: string[];
   /** Ready only: position and reorder callbacks. */
   ready?: {
     index: number;
@@ -224,18 +241,18 @@ export interface ReviewRowProps {
 }
 
 /** One dense row: number, kind, title, status with its label, age, and the decision inline. */
-export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
+export function ReviewRow({ card, since, band, waits, ready }: ReviewRowProps) {
   const [density] = useDensity();
   const compact = density === "compact";
   const { focusedId } = useUi();
   const actions = useActions();
   const stage = useBoard().stage(card);
   const decides = DECIDES.includes(band);
-  const { page } = useCardPage(decides ? card.id : null);
+  const { page } = useCardPage(decides || band === "ready" || band === "inbox_ideas" ? card.id : null);
   const [denying, setDenying] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const focused = focusedId === card.id;
-  const reason = !compact ? reasonOf(card, page, stage) : null;
+  const reason = waits ? `Waits for the Project: ${waits.join(", ")}.` : !compact ? reasonOf(card, page, stage) : null;
   const inboxIdea = band === "inbox_ideas";
 
   return (
@@ -259,14 +276,14 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
         <Button
           variant="ghost"
           onClick={() => openCard(card.id)}
-          aria-label={`Open #${card.id}: ${card.title}`}
+          aria-label={`Open ${cardRef(card.id)}: ${card.title}`}
           className={cn(
             "h-auto min-h-6 min-w-0 flex-1 justify-start gap-3 rounded-md p-0 text-left font-normal hover:bg-transparent hover:underline",
             // A decision row keeps its title readable: its buttons wrap below before it is cut short.
             band === "needs_you" ? "basis-[34rem]" : "basis-[22rem]",
           )}
         >
-          <CardNumber id={card.id} className="w-9 shrink-0" />
+          <CardNumber id={card.id} className="min-w-9 shrink-0" />
           {!compact && <KindChip kind={card.kind} className="w-[4.5rem] shrink-0 justify-center" />}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{card.title}</span>
@@ -280,17 +297,18 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
           {decides && !page && <Skeleton className="h-8 w-36" />}
           {page && decides && <Decisions card={card} page={page} onDeny={() => setDenying(true)} />}
           {band === "running" && stage === "building" && <StopRunButton cardId={card.id} />}
+          {page && (inboxIdea || band === "ready") && <StartButton page={page} variant="outline" />}
           {inboxIdea && (
-            <Button size="sm" variant="outline" data-key="promote" aria-label={`Promote to ticket, #${card.id}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
-              Promote to ticket
+            <Button size="sm" variant="ghost" data-key="promote" aria-label={`Promote to ticket, ${cardRef(card.id)}`} onClick={() => setPromoting((p) => !p)} aria-expanded={promoting}>
+              Add criteria
             </Button>
           )}
           {ready && (
             <span className="flex">
-              <IconButton dense label="Move up" accessibleName={`Move #${card.id} up`} disabled={ready.index === 0} onClick={() => ready.onMove("up")}>
+              <IconButton dense label="Move up" accessibleName={`Move ${cardRef(card.id)} up`} disabled={ready.index === 0} onClick={() => ready.onMove("up")}>
                 <ArrowUp />
               </IconButton>
-              <IconButton dense label="Move down" accessibleName={`Move #${card.id} down`} disabled={ready.index === ready.count - 1} onClick={() => ready.onMove("down")}>
+              <IconButton dense label="Move down" accessibleName={`Move ${cardRef(card.id)} down`} disabled={ready.index === ready.count - 1} onClick={() => ready.onMove("down")}>
                 <ArrowDown />
               </IconButton>
             </span>

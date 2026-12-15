@@ -30,6 +30,7 @@ const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export wri
 fn board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
+    fakes.agent.reviewer_finds_nothing();
     let engine = Engine::new(fakes.ports(100)).unwrap();
     (fakes, engine)
 }
@@ -65,14 +66,15 @@ fn built(engine: &mut Engine, fakes: &Fakes) {
         PlanDraft {
             summary: "Write the exporter".into(),
             criteria: vec![
-                CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None },
-                CriterionPlan { number: 2, proof: ProofKind::None, recipe: None },
+                CriterionPlan { number: 1, proof: ProofKind::BehaviourOrData, recipe: None, page: None },
+                CriterionPlan { number: 2, proof: ProofKind::None, recipe: None, page: None },
             ],
             ..Default::default()
         },
     );
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built it"], 0.1, 3));
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
     fakes.worktrees.set_changed_files(&["tests/export.rs"]);
@@ -166,18 +168,21 @@ fn complete_tickets_are_listed_for_approval_as_written_until_approved() {
 }
 
 #[test]
-fn a_repos_workflow_sets_the_skills_and_instructions_a_label_picks() {
+fn a_repos_workflow_sets_the_instructions_a_run_is_given() {
     let (fakes, mut engine) = ticket_in_planning();
     let own = DEFAULT_WORKFLOW
-        .replacen("name = \"Planning\"\n", "name = \"Planning\"\nskill = \"team:plan\"\n", 1)
-        .replacen("name = \"Building\"\n", "name = \"Building\"\nskill = \"team:build\"\nprompt = \"Ship small.\"\n", 1);
-    fakes.repo.put("workflow.toml", &own);
+        .replacen("name = \"Planning\"\n", "name = \"Planning\"\ngoal = \"Plan small.\"\n", 1)
+        .replacen("name = \"Building\"\n", "name = \"Building\"\ngoal = \"Ship small.\"\n", 1);
+    let previous = fakes.repo.get("workflow.toml");
+    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: own, previous }).unwrap();
+    // The card keeps the version it started with; a person moves it to the edited one.
+    engine.dispatch(Command::UseCurrentWorkflow { card: 1 }).unwrap();
 
     built(&mut engine, &fakes);
 
     let prompts: Vec<String> = fakes.agent.requests.lock().unwrap().iter().map(|r| r.prompt.clone()).collect();
-    assert!(prompts[0].starts_with("/team:plan "), "{}", prompts[0]);
-    assert!(prompts[1].starts_with("/team:build ") && prompts[1].contains("Ship small."), "{}", prompts[1]);
+    assert!(prompts[0].contains("Plan small."), "{}", prompts[0]);
+    assert!(prompts[1].contains("Ship small."), "{}", prompts[1]);
 }
 
 #[test]
@@ -286,6 +291,7 @@ fn requested_changes_go_back_to_the_build_and_block_the_merge_until_the_pr_is_up
     assert!(!prompt.contains("Delete the tests"), "{prompt}");
 
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
     prove(&mut engine);
     engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
     let err = engine.dispatch(Command::MergePullRequest { card: review, repo: "/repo".into() }).unwrap_err();
@@ -312,6 +318,7 @@ fn a_grouped_pull_request_carries_every_tickets_code() {
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: 0,
+                origin: Default::default(),
             });
             state.plans.insert(
                 id,

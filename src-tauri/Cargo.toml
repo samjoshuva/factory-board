@@ -2,7 +2,7 @@
 name = "factory-board"
 version.workspace = true
 edition.workspace = true
-description = "Factory Board desktop shell: a thin Tauri client over factory-board-engine."
+description = "Factory desktop shell: a thin Tauri client over factory-board-engine."
 
 [lib]
 name = "factory_board_lib"
@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 factory-board-engine = { path = "../crates/engine" }
+factory-board-gate-hook = { path = "../crates/gate-hook" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,3 +24,6 @@ dotenvy = "0.15"
 tauri-plugin-dialog = "2"
 tungstenite = "0.26"
 base64 = "0.22"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

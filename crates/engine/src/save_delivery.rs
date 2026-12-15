@@ -64,6 +64,11 @@ impl Engine {
                 "card #{card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Workflow that saves to a folder."
             )));
         };
+        // A child of a running Spec is delivered with the whole, once.
+        Self::ships_on_its_own(next, card)?;
+        if let Some(reason) = self.not_checked_refusal(next, &c) {
+            return Err(EngineError::Invalid(reason));
+        }
         let unapproved = crate::merge::unapproved_gated_paths(next, card);
         if !unapproved.is_empty() {
             return Err(EngineError::Invalid(crate::merge::gated_delivery_refusal(&unapproved)));
@@ -124,10 +129,21 @@ impl Engine {
             TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder },
             format!("Moved from {from} to Done"),
         );
-        Ok(vec![
+        let mut events = vec![
             Event::SavedToFolder { card, folder: destination, files },
             Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder },
-        ])
+        ];
+        // A Spec's children were delivered inside its one folder: they finish with the whole.
+        for child in Self::group_of(next, card).into_iter().filter(|t| *t != card) {
+            let Some(from) = next.cards.iter().find(|c| c.id == child && !c.phase.is_done()).map(|c| c.phase.clone()) else { continue };
+            next.put_card(child, &Dest { phase: Phase::done(), waiting: false });
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == child) {
+                c.status = Status::Idle;
+            }
+            self.record(next, child, TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder }, format!("Moved from {from} to Done"));
+            events.push(Event::CardMoved { card: child, from, to: Phase::done(), by: Mover::Founder });
+        }
+        Ok(events)
     }
 }
 

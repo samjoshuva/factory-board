@@ -990,7 +990,9 @@ dependencies = [
  "base64 0.22.1",
  "dotenvy",
  "factory-board-engine",
+ "factory-board-gate-hook",
  "keyring",
+ "libc",
  "serde",
  "serde_json",
  "tauri",
@@ -1009,6 +1011,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "factory-board-gate-hook"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
+ "serde_json",
 ]
 
 [[package]]
@@ -4101,6 +4112,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

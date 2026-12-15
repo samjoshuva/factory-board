@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AGE_TEXT, ageOf } from "@/lib/age";
 import { cn } from "@/lib/utils";
-import { LOCAL_ID_BASE, type CardKind, type Status } from "@/lib/engine";
+import { cardRef, type CardKind, type Status } from "@/lib/engine";
 
 export const KIND_META: Record<CardKind, { label: string; icon: LucideIcon }> = {
   idea: { label: "Idea", icon: Lightbulb },
@@ -34,15 +34,11 @@ export const STATUS_META: Record<Status, { label: string; icon: LucideIcon; dot:
   later: { label: "Later", icon: Clock, dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
-/** `#12` for an issue, `L-3` for a card that exists only on this board, `new` before it has an id. */
-export function cardRef(id: number): string {
-  if (id < 0) return "new";
-  return id >= LOCAL_ID_BASE ? `L-${id - LOCAL_ID_BASE}` : `#${id}`;
-}
+export { cardRef };
 
 /** The card number as a first-class identifier. */
 export function CardNumber({ id, className }: { id: number; className?: string }) {
-  return <span className={cn("font-mono text-xs tabular-nums text-muted-foreground", className)}>{cardRef(id)}</span>;
+  return <span className={cn("whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground", className)}>{cardRef(id)}</span>;
 }
 
 export function KindChip({ kind, className }: { kind: CardKind; className?: string }) {
@@ -60,12 +56,22 @@ export function KindChip({ kind, className }: { kind: CardKind; className?: stri
   );
 }
 
+/** The dot for running work: a ring keeps growing outward from it. */
+export function RunningDot() {
+  return (
+    <span className="relative flex size-2 shrink-0" aria-hidden>
+      <span className="absolute inset-0 rounded-full border-2 border-status-info motion-safe:animate-ping" />
+      <span className="size-2 rounded-full bg-status-info" />
+    </span>
+  );
+}
+
 /** A status dot that always carries its text label. */
 export function StatusDot({ status, className }: { status: Status; className?: string }) {
   const s = STATUS_META[status];
   return (
     <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs", s.text, className)}>
-      <span className={cn("size-2 rounded-full", s.dot, status === "running" && "motion-safe:animate-pulse")} aria-hidden />
+      {status === "running" ? <RunningDot /> : <span className={cn("size-2 rounded-full", s.dot)} aria-hidden />}
       {s.label}
     </span>
   );

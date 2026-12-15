@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::ports::{
+    Created, NewItem, Sent, Source, SourceAccount, SourceConnector, SourceItem, SourceList, SourceProject, SourceWrite,
+    UsageLimit,
     CommandEnv,
-    AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, RemoteIssue, RepoFiles,
+    AgentInfo, AgentStatus, BranchState, PrComment, AgentMessage, AgentRunner, Clock, GitHub, IssueList, PrOutcome, PrSpec, ProofFolder, PullState, RemoteIssue, RemotePull, RepoFiles,
     filter_repos, RepoSummary, CommandOutput, DeviceCode, GitHubAuth, RunOutcome, StoredToken, TokenGrant, TokenPoll, TokenStore, RunRequest, RunResult, SeriesOutput, Store, WorktreeInfo, Worktrees, NOT_SIGNED_IN,
 };
 use crate::config::MergeMethod;
@@ -55,6 +57,12 @@ impl ScriptedRun {
         Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
     }
 
+    /// A run the account's usage limit ends, with the reset time Claude gave, if any.
+    pub fn at_usage_limit(session: &str, resets_at: Option<u64>) -> Self {
+        let outcome = RunOutcome::UsageLimit(UsageLimit { resets_at });
+        Self { messages: vec![AgentMessage::Session { id: session.into() }], outcome, attempts: vec![] }
+    }
+
     /// A planning run: a session, a line of progress, then the drafted plan.
     pub fn planning(session: &str, draft: crate::PlanDraft) -> Self {
         Self {
@@ -69,6 +77,17 @@ impl ScriptedRun {
         }
     }
 
+    /// A setup run that ends with this text, read the way the real runner reads it.
+    pub fn setting_up(session: &str, text: &str, cost_usd: f64) -> Self {
+        let mut messages = vec![
+            AgentMessage::Session { id: session.into() },
+            AgentMessage::Progress { text: "Reading the project".into() },
+        ];
+        messages.extend(crate::parse_setup(text).map(AgentMessage::Setup));
+        messages.push(AgentMessage::Usage { cost_usd, turns: 6 });
+        Self { messages, outcome: RunOutcome::Completed, attempts: vec![] }
+    }
+
     /// A Retro run: a session, a line of progress, then the report and proposals.
     pub fn retro(session: &str, draft: crate::RetroDraft) -> Self {
         Self {
@@ -77,6 +96,47 @@ impl ScriptedRun {
                 AgentMessage::Progress { text: "Reading the records digest".into() },
                 AgentMessage::Retro(draft),
                 AgentMessage::Usage { cost_usd: 0.1, turns: 2 },
+            ],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
+    /// A criteria judge run that answers with these verdicts, costing `cost_usd` over 2 turns.
+    pub fn judging(verdicts: &[(u32, crate::Verdict, &str)], cost_usd: f64) -> Self {
+        let list = verdicts
+            .iter()
+            .map(|(number, verdict, reason)| crate::CriterionJudgement {
+                number: *number,
+                criterion: String::new(),
+                verdict: *verdict,
+                reason: (*reason).into(),
+                evidence: None,
+                overridden: None,
+            })
+            .collect();
+        Self {
+            messages: vec![AgentMessage::Verdicts(list), AgentMessage::Usage { cost_usd, turns: 2 }],
+            outcome: RunOutcome::Completed,
+            attempts: vec![],
+        }
+    }
+
+    /// A reviewer run that answers with this result and these findings (where, tried, happened),
+    /// costing `cost_usd` over 4 turns.
+    pub fn reviewing(result: crate::ReviewResult, findings: &[(&str, &str, &str)], cost_usd: f64) -> Self {
+        let findings = findings
+            .iter()
+            .map(|(location, tried, happened)| crate::ReviewFinding {
+                location: (*location).into(),
+                tried: (*tried).into(),
+                happened: (*happened).into(),
+            })
+            .collect();
+        Self {
+            messages: vec![
+                AgentMessage::Review(Ok(crate::ReviewAnswer { result, findings })),
+                AgentMessage::Usage { cost_usd, turns: 4 },
             ],
             outcome: RunOutcome::Completed,
             attempts: vec![],
@@ -99,15 +159,29 @@ impl ScriptedRun {
 pub struct FakeAgentRunner {
     pub scripted: Mutex<Vec<ScriptedRun>>,
     pub requests: Mutex<Vec<RunRequest>>,
+    released: Mutex<Vec<CardId>>,
+    calls: Mutex<Vec<String>>,
     canary_broken: Mutex<bool>,
     canaries: Mutex<usize>,
     /// Agents offered beside "claude", and the status of every agent unless set.
     extra_agents: Mutex<Vec<AgentInfo>>,
     statuses: Mutex<BTreeMap<String, AgentStatus>>,
     replies: Mutex<Vec<ToolReply>>,
+    blind: Mutex<bool>,
+    lenient_reviewer: Mutex<bool>,
 }
 
 impl FakeAgentRunner {
+    /// Answer every review that has no scripted answer next in line with "nothing found", at no
+    /// cost and without using up a scripted run. For scenarios about something else than the
+    /// reviewer, which the shipped Workflow switches on. Without it, silence is no verdict.
+    pub fn reviewer_finds_nothing(&self) {
+        *self.lenient_reviewer.lock().unwrap() = true;
+    }
+    /// Make the agent unable to open images, as an agent whose read tool takes text only.
+    pub fn cannot_read_images(&self) {
+        *self.blind.lock().unwrap() = true;
+    }
     /// The board's answers to the scripted tool calls, in order.
     pub fn replies(&self) -> Vec<ToolReply> {
         self.replies.lock().unwrap().clone()
@@ -125,6 +199,18 @@ impl FakeAgentRunner {
     pub fn set_agent_status(&self, id: &str, installed: bool, signed_in: bool) {
         self.statuses.lock().unwrap().insert(id.into(), AgentStatus { installed, signed_in });
     }
+    /// What the engine asked of the runner around its runs, in order.
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn call(&self, what: &str, card: CardId) {
+        self.calls.lock().unwrap().push(format!("{what} {card}"));
+    }
+    /// Cards whose sandbox was freed, in order.
+    pub fn released(&self) -> Vec<CardId> {
+        self.released.lock().unwrap().clone()
+    }
+
     /// How many times the pre-run canary ran.
     pub fn canaries_run(&self) -> usize {
         *self.canaries.lock().unwrap()
@@ -142,6 +228,10 @@ fn describe_attempt(raw: &str) -> String {
 }
 
 impl AgentRunner for FakeAgentRunner {
+    fn can_read_images(&self) -> bool {
+        !*self.blind.lock().unwrap()
+    }
+
     fn agents(&self) -> Vec<AgentInfo> {
         let claude = AgentInfo { id: "claude".into(), name: "Claude".into(), models: vec!["big".into(), "small".into()] };
         std::iter::once(claude).chain(self.extra_agents.lock().unwrap().iter().cloned()).collect()
@@ -152,8 +242,21 @@ impl AgentRunner for FakeAgentRunner {
         self.statuses.lock().unwrap().get(agent).copied().unwrap_or(default)
     }
 
+    fn starting(&self, card: CardId) {
+        self.call("starting", card);
+    }
+
+    fn finished(&self, card: CardId) {
+        self.call("finished", card);
+    }
+
+    fn release(&self, card: CardId) {
+        self.released.lock().unwrap().push(card);
+    }
+
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError> {
         *self.canaries.lock().unwrap() += 1;
+        self.call("canary", request.card);
         if *self.canary_broken.lock().unwrap() {
             return Ok(false);
         }
@@ -166,9 +269,15 @@ impl AgentRunner for FakeAgentRunner {
         sink: &mut dyn FnMut(AgentMessage) -> bool,
     ) -> Result<RunResult, EngineError> {
         self.requests.lock().unwrap().push(request.clone());
+        self.call("run", request.card);
         let script = {
             let mut s = self.scripted.lock().unwrap();
-            if s.is_empty() {
+            let unscripted_review = *self.lenient_reviewer.lock().unwrap()
+                && request.prompt.starts_with("Review the change made for card #")
+                && !s.first().is_some_and(|r| r.messages.iter().any(|m| matches!(m, AgentMessage::Review(_))));
+            if unscripted_review {
+                ScriptedRun::reviewing(crate::ReviewResult::Pass, &[], 0.0)
+            } else if s.is_empty() {
                 ScriptedRun { messages: vec![], outcome: RunOutcome::Completed, attempts: vec![] }
             } else {
                 s.remove(0)
@@ -179,6 +288,7 @@ impl AgentRunner for FakeAgentRunner {
             session_id: request.resume_session.clone(),
             cost_usd: 0.0,
             turns: 0,
+            said: None,
         };
         for message in script.messages {
             match &message {
@@ -187,11 +297,15 @@ impl AgentRunner for FakeAgentRunner {
                     result.cost_usd = *cost_usd;
                     result.turns = *turns;
                 }
-                AgentMessage::Progress { .. }
-                | AgentMessage::GateBlocked { .. }
+                AgentMessage::Progress { text } => result.said = Some(text.clone()),
+                AgentMessage::GateBlocked { .. }
                 | AgentMessage::Plan(_)
                 | AgentMessage::Retro(_)
+                | AgentMessage::Setup(_)
                 | AgentMessage::Scores(_)
+                | AgentMessage::Verdicts(_)
+                | AgentMessage::Done(_)
+                | AgentMessage::Review(_)
                 | AgentMessage::ToolCall { .. }
                 | AgentMessage::ModelRejected => {}
             }
@@ -278,13 +392,22 @@ struct FakeWorktreeState {
     capture_error: Option<String>,
     never_ready: bool,
     capture_environment_error: Option<String>,
+    service_down: Option<String>,
+    capture_urls: Vec<String>,
     base_capture_error: Option<String>,
     /// What `branch_state` reports; `None` means clean, one commit ahead.
     branch_state: Option<BranchState>,
+    /// What `diff` reports; `None` means a small change to one file.
+    diff: Option<String>,
     merge_conflict: Option<String>,
+    /// The base each worktree was made from, as (card name, base branch).
+    bases: Vec<(String, String)>,
     merged: Vec<(String, String)>,
+    base_merges: Vec<String>,
     checkouts: Vec<String>,
     checkouts_made: usize,
+    main_branch: Option<String>,
+    missing_branch: bool,
 }
 
 struct ScriptedMeasure {
@@ -295,6 +418,22 @@ struct ScriptedMeasure {
 }
 
 impl FakeWorktrees {
+    /// The repo's one branch, which work starts from (none is known by default).
+    pub fn set_main_branch(&self, name: &str) {
+        self.inner.lock().unwrap().main_branch = Some(name.into());
+    }
+    /// Make every base checkout fail, as in a repo with no commits.
+    pub fn fail_checkouts(&self) {
+        self.inner.lock().unwrap().missing_branch = true;
+    }
+    /// Every command run, with the environment it ran in.
+    pub fn envs(&self) -> Vec<(String, CommandEnv)> {
+        self.inner.lock().unwrap().envs.clone()
+    }
+    /// Let commands run in this folder, as in a Project folder that is not a worktree.
+    pub fn known_folder(&self, path: &str) {
+        self.inner.lock().unwrap().worktrees.push(path.into());
+    }
     /// Throwaway checkouts made and not yet removed.
     pub fn open_checkouts(&self) -> Vec<String> {
         self.inner.lock().unwrap().checkouts.clone()
@@ -393,6 +532,10 @@ impl FakeWorktrees {
             used: 0,
         });
     }
+    /// Set the patch `diff` reports.
+    pub fn set_diff(&self, patch: &str) {
+        self.inner.lock().unwrap().diff = Some(patch.into());
+    }
     /// Set what `branch_state` reports: uncommitted files and commits beyond the base.
     pub fn set_branch_state(&self, uncommitted: &[&str], commits_ahead: u32) {
         self.inner.lock().unwrap().branch_state =
@@ -401,6 +544,14 @@ impl FakeWorktrees {
     /// Make merging this branch fail as a conflict would.
     pub fn conflict_on(&self, branch: &str) {
         self.inner.lock().unwrap().merge_conflict = Some(branch.into());
+    }
+    /// Merges into a local base branch, as `<branch> into <base> (<method>)`.
+    pub fn base_merges(&self) -> Vec<String> {
+        self.inner.lock().unwrap().base_merges.clone()
+    }
+    /// What each worktree was made from, as (card name, base branch).
+    pub fn bases(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().bases.clone()
     }
     /// Branches merged into worktrees, as (worktree, branch).
     pub fn merged(&self) -> Vec<(String, String)> {
@@ -436,15 +587,42 @@ impl FakeWorktrees {
     }
 }
 
+impl FakeWorktrees {
+    /// The whole environment each command was given, with its sandbox.
+    pub fn full_envs(&self) -> Vec<(String, CommandEnv)> {
+        self.inner.lock().unwrap().envs.clone()
+    }
+    /// The address each capture command was given.
+    pub fn capture_urls(&self) -> Vec<String> {
+        self.inner.lock().unwrap().capture_urls.clone()
+    }
+    /// Make the service with this name fail to start.
+    pub fn service_down(&self, name: &str) {
+        self.inner.lock().unwrap().service_down = Some(name.into());
+    }
+}
+
 impl Worktrees for FakeWorktrees {
-    fn create(&self, _repo: &str, card: CardId, _base: &str) -> Result<WorktreeInfo, EngineError> {
+    fn ensure_service(&self, dir: &str, service: &crate::config::Service, env: &CommandEnv) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        s.commands.push(format!("{dir}: service {}", service.name));
+        s.envs.push((service.start.clone(), env.clone()));
+        if s.service_down.as_deref() == Some(service.name.as_str()) {
+            return Err(EngineError::Environment("docker is not running. Fix: start it.".into()));
+        }
+        Ok(())
+    }
+    fn create(&self, _repo: &str, _card: CardId, card: &str, base: &str) -> Result<WorktreeInfo, EngineError> {
         let path = format!("/fake/worktrees/card-{card}");
-        self.inner.lock().unwrap().worktrees.push(path.clone());
+        let mut s = self.inner.lock().unwrap();
+        s.bases.push((card.into(), base.into()));
+        s.worktrees.push(path.clone());
+        drop(s);
         Ok(WorktreeInfo { path, branch: format!("factory/card-{card}") })
     }
     fn run_command(&self, worktree: &str, command: &str, _env: &CommandEnv) -> Result<(), EngineError> {
         let mut s = self.inner.lock().unwrap();
-        if !s.worktrees.iter().any(|w| w == worktree) {
+        if !s.worktrees.iter().chain(&s.checkouts).any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
@@ -464,7 +642,7 @@ impl Worktrees for FakeWorktrees {
     }
     fn run_check(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput, EngineError> {
         let mut s = self.inner.lock().unwrap();
-        if !s.worktrees.iter().any(|w| w == worktree) {
+        if !s.worktrees.iter().chain(&s.checkouts).any(|w| w == worktree) {
             return Err(EngineError::Invalid(format!("{worktree} does not exist")));
         }
         s.commands.push(format!("{worktree}: {command}"));
@@ -531,6 +709,11 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(SeriesOutput { build: CommandOutput { success: true, output: "ok".into() }, runs })
     }
+    fn diff(&self, _worktree: &str, _base: &str) -> Result<String, EngineError> {
+        let set = self.inner.lock().unwrap().diff.clone();
+        Ok(set.unwrap_or_else(|| "diff --git a/export.rs b/export.rs\n+fn export() {}\n".into()))
+    }
+
     fn branch_state(&self, _worktree: &str, _base: &str) -> Result<BranchState, EngineError> {
         let s = self.inner.lock().unwrap();
         Ok(s.branch_state.clone().unwrap_or(BranchState { uncommitted: vec![], commits_ahead: 1 }))
@@ -543,8 +726,33 @@ impl Worktrees for FakeWorktrees {
         s.merged.push((worktree.into(), branch.into()));
         Ok(())
     }
+    fn merge_into_base(
+        &self,
+        _repo: &str,
+        base: &str,
+        branches: &[(String, String)],
+        method: crate::config::MergeMethod,
+    ) -> Result<(), EngineError> {
+        let mut s = self.inner.lock().unwrap();
+        if let Some((b, _)) = branches.iter().find(|(b, _)| s.merge_conflict.as_deref() == Some(b.as_str())) {
+            return Err(EngineError::Invalid(format!("{b} conflicts with {base}.")));
+        }
+        for (b, _) in branches {
+            s.base_merges.push(format!("{b} into {base} ({})", method.as_str()));
+        }
+        Ok(())
+    }
+    fn main_branch(&self, _repo: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().main_branch.clone())
+    }
+    fn branches(&self, _repo: &str) -> Result<Vec<String>, EngineError> {
+        Ok(self.inner.lock().unwrap().main_branch.iter().cloned().collect())
+    }
     fn checkout_base(&self, _repo: &str, base: &str) -> Result<String, EngineError> {
         let mut s = self.inner.lock().unwrap();
+        if s.missing_branch {
+            return Err(EngineError::Environment(format!("no branch {base}")));
+        }
         s.checkouts_made += 1;
         let path = format!("/fake/checkouts/{base}-{}", s.checkouts_made);
         s.checkouts.push(path.clone());
@@ -566,6 +774,7 @@ impl Worktrees for FakeWorktrees {
         let mut s = self.inner.lock().unwrap();
         let place = base.map(|b| format!(" on {b}")).unwrap_or_default();
         s.commands.push(format!("{worktree} capture{place}: {} {} {} {}", shot.scenario, shot.theme, shot.viewport, shot.role));
+        s.capture_urls.push(shot.url.clone());
         if let Some(why) = s.capture_environment_error.clone() {
             return Err(EngineError::Environment(why));
         }
@@ -716,6 +925,8 @@ pub struct FakePr {
     /// How many times the body was replaced.
     pub edits: u32,
     pub merged: bool,
+    /// Closed without merging.
+    pub closed: bool,
     /// `squash`, `merge` or `rebase`, as the board asked for it.
     pub merge_method: Option<String>,
 }
@@ -828,8 +1039,20 @@ impl FakeGitHub {
             body: body.into(),
             labels: labels.iter().map(|l| l.to_string()).collect(),
             state: IssueState::Open,
+            not_planned: false,
         });
         number
+    }
+    /// Someone changes a pull request on GitHub's side.
+    pub fn edit_pull(&self, number: u64, f: impl FnOnce(&mut FakePr)) {
+        let mut r = self.inner.lock().unwrap();
+        r.version += 1;
+        f(r.pull_requests.iter_mut().find(|p| p.number == number).expect("no such pull request"));
+    }
+    /// A change GitHub does not report as one, such as a renamed label.
+    pub fn edit_quietly(&self, number: CardId, f: impl FnOnce(&mut RemoteIssue)) {
+        let mut r = self.inner.lock().unwrap();
+        f(r.issues.iter_mut().find(|i| i.number == number).expect("no such issue"));
     }
     /// Edit an issue on GitHub's side.
     pub fn edit(&self, number: CardId, f: impl FnOnce(&mut RemoteIssue)) {
@@ -928,7 +1151,21 @@ impl GitHub for FakeGitHub {
             return Ok(IssueList::NotModified);
         }
         r.full_fetches += 1;
-        Ok(IssueList::Modified { etag: Some(current), issues: r.issues.clone() })
+        let pulls = r
+            .pull_requests
+            .iter()
+            .map(|p| RemotePull {
+                number: p.number,
+                title: p.title.clone(),
+                draft: p.draft,
+                state: match (p.merged, p.closed) {
+                    (true, _) => PullState::Merged,
+                    (_, true) => PullState::Closed,
+                    _ => PullState::Open,
+                },
+            })
+            .collect();
+        Ok(IssueList::Modified { etag: Some(current), issues: r.issues.clone(), pulls })
     }
     fn add_label(&self, issue: CardId, label: &str) -> Result<(), EngineError> {
         let l = label.to_string();
@@ -1006,6 +1243,7 @@ impl GitHub for FakeGitHub {
             uploaded: vec![],
             edits: 0,
             merged: false,
+            closed: false,
             merge_method: None,
         });
         let url = r.pull_requests.last().unwrap().url.clone();
@@ -1044,6 +1282,9 @@ impl GitHub for FakeGitHub {
     fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError> {
         let r = self.inner.lock().unwrap();
         Ok(r.pr_comments.iter().filter(|(n, _)| *n == number).map(|(_, c)| c.clone()).collect())
+    }
+    fn reopen_issue(&self, issue: CardId) -> Result<(), EngineError> {
+        self.write(issue, format!("reopen_issue #{issue}"), |i| i.state = IssueState::Open)
     }
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError> {
         if self.inner.lock().unwrap().fail_close {
@@ -1139,9 +1380,11 @@ impl ProofFolder for InMemoryProofFolder {
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError> {
         Ok(self.files.lock().unwrap().keys().filter(|(c, _)| *c == card).map(|(_, r)| *r).collect())
     }
-    fn remove(&self, card: CardId) -> Result<(), EngineError> {
-        self.files.lock().unwrap().retain(|(c, _), _| *c != card);
-        Ok(())
+    fn local_path(&self, card: CardId, run: u32, name: &str) -> Option<String> {
+        self.files.lock().unwrap().get(&(card, run))?.contains_key(name).then(|| format!("/fake-proof/card-{card}/run-{run}/{name}"))
+    }
+    fn local_root(&self) -> Option<String> {
+        Some("/fake-proof".into())
     }
 }
 
@@ -1204,6 +1447,38 @@ impl RepoFiles for FakeRepoFiles {
         let prefix = format!("{path}/");
         self.files.lock().unwrap().retain(|k, _| !k.starts_with(&prefix));
         Ok(())
+    }
+}
+
+/// Skills "installed on this machine": `put` adds one to a place.
+#[derive(Default)]
+pub struct FakeInstalledSkills {
+    entries: Mutex<Vec<(crate::ports::InstalledEntry, BTreeMap<String, String>)>>,
+}
+impl FakeInstalledSkills {
+    /// A skill named `name` found in `source`, invoked by its name, with these files.
+    pub fn put(&self, source: &str, name: &str, files: &[(&str, &str)]) {
+        self.put_as(source, name, name, files);
+    }
+    /// The same, invoked as `invoked_as` (for example `plugin:name`).
+    pub fn put_as(&self, source: &str, name: &str, invoked_as: &str, files: &[(&str, &str)]) {
+        let mut e = self.entries.lock().unwrap();
+        let id = format!("{source}/{name}#{}", e.len());
+        e.push((
+            crate::ports::InstalledEntry { id, source: source.into(), name: name.into(), invoked_as: invoked_as.into() },
+            files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect(),
+        ));
+    }
+}
+impl crate::ports::InstalledSkills for FakeInstalledSkills {
+    fn list(&self) -> Result<Vec<crate::ports::InstalledEntry>, EngineError> {
+        Ok(self.entries.lock().unwrap().iter().map(|(e, _)| e.clone()).collect())
+    }
+    fn files(&self, id: &str) -> Result<Vec<String>, EngineError> {
+        Ok(self.entries.lock().unwrap().iter().find(|(e, _)| e.id == id).map(|(_, f)| f.keys().cloned().collect()).unwrap_or_default())
+    }
+    fn read(&self, id: &str, path: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.entries.lock().unwrap().iter().find(|(e, _)| e.id == id).and_then(|(_, f)| f.get(path).cloned()))
     }
 }
 
@@ -1338,11 +1613,14 @@ pub struct Fakes {
     pub store: Arc<InMemoryStore>,
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
+    pub installed: Arc<FakeInstalledSkills>,
     pub worktrees: Arc<FakeWorktrees>,
     pub browser: Arc<FakeBrowser>,
     pub auth: Arc<FakeGitHubAuth>,
     pub tokens: Arc<InMemoryTokenStore>,
     pub secrets: Arc<InMemorySecretStore>,
+    /// The Source that is not GitHub: what `SourceChoice::Dpaperwork` opens.
+    pub tasks: Arc<FakeSource>,
 }
 
 impl Fakes {
@@ -1354,11 +1632,13 @@ impl Fakes {
             store: Arc::default(),
             proof: Arc::default(),
             repo: Arc::default(),
+            installed: Arc::default(),
             worktrees: Arc::default(),
             browser: Arc::default(),
             auth: Arc::default(),
             tokens: Arc::default(),
             secrets: Arc::default(),
+            tasks: Arc::default(),
         }
     }
 
@@ -1370,13 +1650,16 @@ impl Fakes {
             clock: Arc::new(FixedClock(now)),
             proof: self.proof.clone(),
             repo: self.repo.clone(),
+            installed: self.installed.clone(),
             worktrees: self.worktrees.clone(),
             browser: self.browser.clone(),
             folders: self.folders.clone(),
             auth: self.auth.clone(),
             tokens: self.tokens.clone(),
             secrets: self.secrets.clone(),
+            sources: Arc::new(FakeSourceConnector(self.tasks.clone())),
             env_client_id: None,
+            before_build: crate::config::BeforeBuild::Off,
         }
     }
 }
@@ -1532,5 +1815,239 @@ impl crate::ports::SecretStore for InMemorySecretStore {
     fn remove(&self, name: &str) -> Result<(), EngineError> {
         self.inner.lock().unwrap().remove(name);
         Ok(())
+    }
+}
+
+/// One Task of the fake second Source.
+#[derive(Debug, Clone, Default)]
+pub struct FakeItem {
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub done: bool,
+    pub parent: Option<String>,
+    pub blocked_by: Vec<String>,
+    /// Gone from the list: trashed, or no longer visible to the connected person.
+    pub gone: bool,
+    pub mine: bool,
+    pub automated: bool,
+    /// Assigned to a person other than the one connected.
+    pub others: bool,
+    pub priority: u8,
+    pub order: i64,
+    pub status: Option<crate::WorkStatus>,
+    pub checklist: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct FakeSourceState {
+    items: std::collections::BTreeMap<String, FakeItem>,
+    sent: Vec<SourceWrite>,
+    created: usize,
+    refuse: Option<String>,
+    opened_with: Vec<(String, String, String)>,
+    results: std::collections::BTreeMap<String, Vec<(String, String, Option<String>)>>,
+    made: std::collections::BTreeMap<String, String>,
+}
+
+/// A second Source with keys that are not numbers, as dpaperwork's are.
+#[derive(Debug)]
+pub struct FakeSource {
+    state: Mutex<FakeSourceState>,
+    pub capabilities: Mutex<crate::Capabilities>,
+}
+
+impl Default for FakeSource {
+    fn default() -> Self {
+        Self {
+            state: Default::default(),
+            capabilities: Mutex::new(crate::Capabilities {
+                parents: true,
+                blockers: true,
+                labels: true,
+                statuses: true,
+                results: true,
+                text: true,
+                create: true,
+                links: false,
+                nested: false,
+            }),
+        }
+    }
+}
+
+impl FakeSource {
+    fn key(n: usize) -> String {
+        format!("task-{n}")
+    }
+
+    /// Add a Task and answer its key; its number is `T-n`.
+    pub fn file(&self, title: &str, body: &str, labels: &[&str]) -> String {
+        let mut s = self.state.lock().unwrap();
+        s.created += 1;
+        let key = Self::key(s.created);
+        let labels = labels.iter().map(|l| l.to_string()).collect();
+        let status = Some(crate::WorkStatus::Todo);
+        let order = s.created as i64;
+        s.items.insert(key.clone(), FakeItem { title: title.into(), body: body.into(), labels, status, order, ..Default::default() });
+        key
+    }
+
+    /// Change a Task as a person would. `done` and a Done status stay one thing.
+    pub fn edit(&self, key: &str, change: impl FnOnce(&mut FakeItem)) {
+        let mut s = self.state.lock().unwrap();
+        let item = s.items.get_mut(key).expect("a filed Task");
+        let was = (item.done, item.status);
+        change(item);
+        if item.status != was.1 {
+            item.done = item.status == Some(crate::WorkStatus::Done);
+        } else if item.done != was.0 {
+            item.status = Some(if item.done { crate::WorkStatus::Done } else { crate::WorkStatus::Todo });
+        }
+    }
+
+    /// The results posted on a Task: (once, text, link).
+    pub fn results(&self, key: &str) -> Vec<(String, String, Option<String>)> {
+        self.state.lock().unwrap().results.get(key).cloned().unwrap_or_default()
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.state.lock().unwrap().items.keys().cloned().collect()
+    }
+
+    pub fn item(&self, key: &str) -> FakeItem {
+        self.state.lock().unwrap().items[key].clone()
+    }
+
+    /// Every write sent to it, in order.
+    pub fn sent(&self) -> Vec<SourceWrite> {
+        self.state.lock().unwrap().sent.clone()
+    }
+
+    /// Answer every call with this sentence, until `None`.
+    pub fn refuse(&self, why: Option<&str>) {
+        self.state.lock().unwrap().refuse = why.map(str::to_string);
+    }
+
+    /// The address, token and project it was opened with.
+    pub fn opened_with(&self) -> Vec<(String, String, String)> {
+        self.state.lock().unwrap().opened_with.clone()
+    }
+
+    fn check(s: &FakeSourceState) -> Result<(), EngineError> {
+        s.refuse.clone().map_or(Ok(()), |why| Err(EngineError::Source(why)))
+    }
+
+    fn as_item(key: &str, i: &FakeItem) -> SourceItem {
+        let n = key.trim_start_matches("task-");
+        SourceItem {
+            key: key.to_string(),
+            label: format!("T-{n}"),
+            url: Some(format!("https://tasks.example/t/{n}")),
+            title: i.title.clone(),
+            body: i.body.clone(),
+            labels: i.labels.clone(),
+            state: if i.done { crate::IssueState::Closed } else { crate::IssueState::Open },
+            parent: i.parent.clone(),
+            blocked_by: i.blocked_by.clone(),
+            mine: i.mine,
+            automated: i.automated,
+            others: i.others,
+            priority: i.priority,
+            order: i.order,
+            status: i.status,
+            checklist: i.checklist.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+impl Source for FakeSource {
+    fn info(&self) -> crate::SourceInfo {
+        crate::SourceInfo {
+            kind: crate::TASKS_SOURCE,
+            name: "dpaperwork",
+            noun: "Task",
+            capabilities: *self.capabilities.lock().unwrap(),
+        }
+    }
+
+    fn list(&self, _cursor: Option<&str>) -> Result<SourceList, EngineError> {
+        let s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        let items = s.items.iter().filter(|(_, i)| !i.gone).map(|(k, i)| Self::as_item(k, i)).collect();
+        Ok(SourceList::Modified { cursor: None, items, pulls: vec![] })
+    }
+
+    fn create(&self, new: &NewItem) -> Result<Created, EngineError> {
+        {
+            let s = self.state.lock().unwrap();
+            Self::check(&s)?;
+            if let Some(key) = s.made.get(&new.once) {
+                return Ok(Created::Made(Self::as_item(key, &s.items[key])));
+            }
+            let same = s.items.iter().find(|(_, i)| !i.gone && !i.done && i.title.eq_ignore_ascii_case(&new.title));
+            if let Some((key, i)) = same.filter(|_| !new.even_if_same_name) {
+                return Ok(Created::SameName(Self::as_item(key, i)));
+            }
+        }
+        let labels: Vec<&str> = new.label.iter().map(String::as_str).collect();
+        let key = self.file(&new.title, &new.text, &labels);
+        self.edit(&key, |i| i.parent = new.parent.clone());
+        self.state.lock().unwrap().made.insert(new.once.clone(), key.clone());
+        Ok(Created::Made(Self::as_item(&key, &self.item(&key))))
+    }
+
+    fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError> {
+        let mut s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        s.sent.push(write.clone());
+        use crate::WorkStatus;
+        match write {
+            SourceWrite::Close { key } => s.items.get_mut(key).into_iter().for_each(|i| {
+                (i.done, i.status) = (true, Some(WorkStatus::Done));
+            }),
+            SourceWrite::Reopen { key } => s.items.get_mut(key).into_iter().for_each(|i| {
+                (i.done, i.status) = (false, Some(WorkStatus::Todo));
+            }),
+            SourceWrite::SetText { key, text } => s.items.get_mut(key).into_iter().for_each(|i| i.body = text.clone()),
+            SourceWrite::SetStatus { key, status, expected } => {
+                if let Some(i) = s.items.get_mut(key) {
+                    if let (Some(theirs), Some(expected)) = (i.status, expected) {
+                        if theirs != *expected && theirs != *status {
+                            return Ok(Sent::Kept(theirs));
+                        }
+                    }
+                    (i.done, i.status) = (*status == WorkStatus::Done, Some(*status));
+                }
+            }
+            SourceWrite::PostResult { key, text, link, once } => {
+                let posted = s.results.entry(key.clone()).or_default();
+                if !posted.iter().any(|(o, _, _)| o == once) {
+                    posted.push((once.clone(), text.clone(), link.clone()));
+                }
+            }
+            _ => {}
+        }
+        Ok(Sent::Done)
+    }
+}
+
+struct FakeSourceConnector(Arc<FakeSource>);
+
+impl SourceConnector for FakeSourceConnector {
+    fn account(&self, address: &str, token: &str) -> Result<SourceAccount, EngineError> {
+        FakeSource::check(&self.0.state.lock().unwrap())?;
+        if token == "wrong" {
+            return Err(EngineError::Source("dpaperwork did not accept the token.".into()));
+        }
+        self.0.state.lock().unwrap().opened_with.push((address.into(), token.into(), String::new()));
+        let projects = vec![SourceProject { id: "p1".into(), name: "Acme".into() }];
+        Ok(SourceAccount { workspace: "Studio".into(), you: "Founder".into(), projects })
+    }
+
+    fn open(&self, address: &str, token: &str, project_id: &str) -> Arc<dyn Source> {
+        self.0.state.lock().unwrap().opened_with.push((address.into(), token.into(), project_id.into()));
+        self.0.clone()
     }
 }

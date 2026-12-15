@@ -11,9 +11,6 @@ const CARD_DIR: &str = "/notes-cards/card-7";
 fn board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.folders.set_folder(NOTES, false);
-    let engine = Engine::new(fakes.ports(1)).unwrap();
-    let added = engine.add_workflow_from_template("", "seo-article").unwrap();
-    fakes.repo.put("workflow.toml", &added.text);
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 7,
         title: "Brief: how to choose a standing desk".into(),
@@ -21,10 +18,12 @@ fn board() -> (Fakes, Engine) {
         waiting: false,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
+    engine.dispatch(Command::StandardSetup { repo: NOTES.into(), template: "seo-article".into() }).unwrap();
+    engine.dispatch(Command::AcceptSetup { repo: NOTES.into(), number: 1 }).unwrap();
     assert_eq!(engine.workflow_problem(NOTES), None);
     engine.dispatch(Command::Tick { repo: NOTES.into() }).unwrap();
     (fakes, engine)

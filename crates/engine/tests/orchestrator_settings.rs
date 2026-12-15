@@ -88,10 +88,10 @@ fn a_change_during_a_turn_applies_from_the_next_wake() {
     let mut engine = ready(&fakes);
     pick(&mut engine, "claude", "opus");
 
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     pick(&mut engine, "claude", "sonnet");
     let report = turn.execute(&mut |_| {}, &mut |_| vec![]);
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
     wake(&mut engine);
 
     assert_eq!(models_run(&fakes), ["opus", "sonnet"].map(|m| Some(m.to_string())));
@@ -211,10 +211,10 @@ fn status_is_working_during_a_turn() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
 
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     assert_eq!(engine.orchestrator_status().state, Status::Working);
     let report = turn.execute(&mut |_| {}, &mut |_| vec![]);
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
     assert_ne!(engine.orchestrator_status().state, Status::Working);
 }
 
@@ -311,4 +311,23 @@ fn a_bad_limit_is_refused_and_no_agent_can_set_it() {
     let call = Command::ToolCall { actor: Actor::Orchestrator, tool: "set_orchestrator_limit".into(), input: "{}".into() };
     let events = engine.dispatch(call).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::ToolAnswered { is_error: true, .. })));
+}
+
+#[test]
+fn a_project_file_it_cannot_read_is_said_on_the_board_until_it_can() {
+    let fakes = Fakes::new();
+    let good = "[repo]\nbase_branch = \"main\"\n";
+    fakes.repo.put("factory.toml", good);
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+
+    fakes.repo.put("factory.toml", "not a project file");
+    engine.dispatch(Command::CheckWaits).unwrap();
+    let status = engine.orchestrator_status();
+    assert_eq!(status.state, factory_board_engine::StatusKind::Stopped);
+    assert!(status.reason.unwrap().contains("cannot read the project file"));
+
+    fakes.repo.put("factory.toml", good);
+    engine.dispatch(Command::CheckWaits).unwrap();
+    assert_eq!(engine.orchestrator_status().reason, None);
 }

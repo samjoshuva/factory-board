@@ -23,6 +23,23 @@ pub trait AgentRunner: Send + Sync {
     /// guard missing or broken) is an error or false, and the run must not start.
     fn gate_canary(&self, request: &RunRequest) -> Result<bool, EngineError>;
 
+    /// Whether the agent can open an image file with its read tool under the read-only guard. The
+    /// criteria judge answers `cannot_tell` for an image it cannot open.
+    fn can_read_images(&self) -> bool {
+        true
+    }
+
+    /// A card's build run is about to begin: from here to [`Self::finished`] a Stop for it has to
+    /// be honoured, also while there is no agent process yet.
+    fn starting(&self, _card: CardId) {}
+
+    /// The card's build run is over, however it ended.
+    fn finished(&self, _card: CardId) {}
+
+    /// Free what was kept for a card between runs, such as its sandbox. Called when the card is
+    /// torn down.
+    fn release(&self, _card: CardId) {}
+
     /// The agents this runner can start, with the models it suggests for each. Cheap.
     fn agents(&self) -> Vec<AgentInfo>;
 
@@ -67,6 +84,12 @@ pub struct RunRequest {
     pub gate: GatePolicy,
     /// The board tools this run is offered. Empty: none, and the runner starts no server for them.
     pub tools: Vec<crate::Tool>,
+    /// Run the agent in a Docker Sandbox (ADR 0012). The runner works on a copy of `cwd` and
+    /// brings the commits back; if it cannot sandbox the run, the run does not start.
+    pub sandbox: bool,
+    /// A sandboxed run's copy of the repo has nothing installed: the project's setup commands, to
+    /// run in there once before the agent. Empty for a run on the host.
+    pub setup: Vec<String>,
 }
 
 /// Something the agent did, as it happens.
@@ -86,8 +109,17 @@ pub enum AgentMessage {
     Plan(crate::PlanDraft),
     /// A Retro run's report and proposals, as the Retro agent wrote them.
     Retro(crate::RetroDraft),
+    /// A setup run's drafted files and its words on them.
+    Setup(crate::SetupAnswer),
     /// A checklist scoring run's verdict on each item.
     Scores(Vec<crate::ItemScore>),
+    /// A criteria judge run's verdict on each criterion it was given.
+    Verdicts(Vec<crate::CriterionJudgement>),
+    /// A done check's answer.
+    Done(crate::done_check::DoneAnswer),
+    /// A reviewer's `factory-review` block, or why the block it wrote cannot be read. The last
+    /// one wins, so a broken answer after a pass cancels it.
+    Review(Result<crate::ReviewAnswer, String>),
     /// The agent called a board tool. The sink leaves the answer in `reply` before returning.
     ToolCall { tool: String, input: String, reply: crate::ReplySlot },
     /// The agent would not run the model the request asked for (or its default). The run fails
@@ -104,6 +136,24 @@ pub enum RunOutcome {
     /// The command itself hit the turn or budget limit it was given.
     HitTurnCap,
     HitCostCap,
+    /// The account's usage limit stopped it. Nothing is wrong with the work: it goes on once the
+    /// limit resets.
+    UsageLimit(UsageLimit),
+}
+
+impl RunOutcome {
+    pub(crate) fn usage_limit(&self) -> Option<UsageLimit> {
+        match self {
+            Self::UsageLimit(limit) => Some(*limit),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UsageLimit {
+    /// When it resets (Unix seconds), if the agent said.
+    pub resets_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +162,8 @@ pub struct RunResult {
     pub session_id: Option<String>,
     pub cost_usd: f64,
     pub turns: u32,
+    /// The agent's closing words, in full, when it ended with any.
+    pub said: Option<String>,
 }
 
 /// The environment of one project command. The adapter starts from an empty environment, copies
@@ -147,7 +199,8 @@ pub struct Sandbox {
 /// implementation shells out to `git` and `sh`; the fake simulates both.
 pub trait Worktrees: Send + Sync {
     /// Create a worktree on a new branch off `base_branch` for the card.
-    fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
+    /// `name` is the card's number as people see it (`12`, `L-3`): the branch is `factory/card-{name}`.
+    fn create(&self, repo: &str, card: CardId, name: &str, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
     /// Run a shell command inside the worktree. Fails with a plain message naming the output.
     fn run_command(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<(), EngineError>;
     /// Remove the worktree folder (not the branch).
@@ -155,6 +208,9 @@ pub trait Worktrees: Send + Sync {
     /// Files changed on the card's branch since it left `base_branch` (committed or not),
     /// relative to the worktree root.
     fn changed_files(&self, worktree: &str, base_branch: &str) -> Result<Vec<String>, EngineError>;
+    /// The patch of what the card's branch commits since it left `base_branch`: the change the
+    /// reviewer reads. Every file is shown as text, whatever the branch's own git settings say.
+    fn diff(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError>;
     /// Run a Check or proof command inside the worktree and capture what it printed. Unlike
     /// [`Worktrees::run_command`], a non-zero exit is an answer, not an error: `Err` means the
     /// command could not be started at all.
@@ -196,6 +252,20 @@ pub trait Worktrees: Send + Sync {
     /// Merge another card's branch into this worktree's branch (a grouped pull request). On a
     /// conflict nothing changes and the error says so.
     fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
+    /// Merge each `(branch, commit message)` into the local `base_branch` of `repo` by `method`,
+    /// all or nothing: on a conflict, or a base that cannot move, nothing changes. Never pushes.
+    fn merge_into_base(
+        &self,
+        repo: &str,
+        base_branch: &str,
+        branches: &[(String, String)],
+        method: crate::config::MergeMethod,
+    ) -> Result<(), EngineError>;
+    /// The branch the repo's work starts from: its remote's default, else the one checked out.
+    /// None when it cannot be told.
+    fn main_branch(&self, repo: &str) -> Result<Option<String>, EngineError>;
+    /// Every branch work could start from, here or on the remote. Empty when it cannot be told.
+    fn branches(&self, repo: &str) -> Result<Vec<String>, EngineError>;
     /// A throwaway checkout of `base_branch` outside the repo, for a run that only reads.
     /// Returns its folder; remove it with [`Worktrees::remove_checkout`].
     fn checkout_base(&self, repo: &str, base_branch: &str) -> Result<String, EngineError>;
@@ -213,6 +283,10 @@ pub trait Worktrees: Send + Sync {
         shot: &ScreenshotRequest,
         env: &CommandEnv,
     ) -> Result<Vec<u8>, EngineError>;
+    /// Run `service.ready` in `dir`; when it fails, run `service.start` and wait until `ready`
+    /// succeeds. The service is left running. One that does not come up is
+    /// `EngineError::Environment` with what it printed.
+    fn ensure_service(&self, dir: &str, service: &crate::config::Service, env: &CommandEnv) -> Result<(), EngineError>;
     /// Start `serve` (sandboxed like any project command) in the card's worktree, or in a
     /// throwaway checkout of `base_branch`, wait until `ready_url` answers, call `run` with the
     /// folder it runs in, then stop it, on every path. A server that never answers within
@@ -381,6 +455,8 @@ pub struct RemoteIssue {
     pub body: String,
     pub labels: Vec<String>,
     pub state: IssueState,
+    /// It was closed without being done: GitHub's "not planned".
+    pub not_planned: bool,
 }
 
 /// What the signed-in founder may do in a repo.
@@ -425,7 +501,27 @@ pub fn filter_repos(repos: Vec<RepoSummary>, query: Option<&str>) -> Vec<RepoSum
 pub enum IssueList {
     /// The ETag still matches; nothing changed.
     NotModified,
-    Modified { etag: Option<String>, issues: Vec<RemoteIssue> },
+    Modified { etag: Option<String>, issues: Vec<RemoteIssue>, pulls: Vec<RemotePull> },
+}
+
+/// How a pull request stands on GitHub.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PullState {
+    #[default]
+    Open,
+    Merged,
+    /// Closed without merging.
+    Closed,
+}
+
+/// A pull request as the issue list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePull {
+    pub number: u64,
+    pub title: String,
+    pub draft: bool,
+    pub state: PullState,
 }
 
 /// The GitHub client. Issues are the source of truth for cards. It acts as the founder: with
@@ -468,6 +564,7 @@ pub trait GitHub: Send + Sync {
     /// Review comments on a pull request: review bodies, inline comments and conversation.
     fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError>;
     /// Close an issue (a Ticket that shipped).
+    fn reopen_issue(&self, issue: CardId) -> Result<(), EngineError>;
     fn close_issue(&self, issue: CardId) -> Result<(), EngineError>;
     /// The repos the founder can see (owned, collaborated on, or through an organization), most
     /// recently pushed first, filtered by `query` on name and description. Read-only. Fails
@@ -518,6 +615,31 @@ pub trait RepoFiles: Send + Sync {
     fn remove_dir(&self, repo: &str, path: &str) -> Result<(), EngineError>;
 }
 
+/// One skill installed on this machine (outside any Project), as a place found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledEntry {
+    /// Opaque; names this entry for `files` and `read`.
+    pub id: String,
+    /// Where it was found, in words for a person, for example `~/.claude/skills` or
+    /// `plugin mattpocock-skills`.
+    pub source: String,
+    /// The skill's folder name.
+    pub name: String,
+    /// How Claude Code invokes it: the name, or `plugin:name` for a plugin's.
+    pub invoked_as: String,
+}
+
+/// The skills installed on this machine: the user folder Claude Code reads, its plugins and the
+/// other places it installs to. Read only.
+pub trait InstalledSkills: Send + Sync {
+    /// Every skill found, in a stable order. Nothing found is fine.
+    fn list(&self) -> Result<Vec<InstalledEntry>, EngineError>;
+    /// Paths relative to the skill's folder of every file in it, nested ones included, `SKILL.md` among them.
+    fn files(&self, id: &str) -> Result<Vec<String>, EngineError>;
+    /// A file's text; `None` when it is missing or not text.
+    fn read(&self, id: &str, path: &str) -> Result<Option<String>, EngineError>;
+}
+
 /// Durable board state.
 pub trait Store: Send + Sync {
     fn load(&self) -> Result<BoardState, EngineError>;
@@ -543,9 +665,15 @@ pub trait ProofFolder: Send + Sync {
     fn list(&self, card: CardId, run: u32) -> Result<Vec<String>, EngineError>;
     /// The runs that have proof for this card, ascending.
     fn runs(&self, card: CardId) -> Result<Vec<u32>, EngineError>;
-    /// Delete everything stored for the card (removing a test Card). Nothing stored is fine.
-    fn remove(&self, _card: CardId) -> Result<(), EngineError> {
-        Ok(())
+    /// Where a stored file is on disk, so an agent can open one that is not text (a screenshot).
+    /// `None` when the store has no files on disk.
+    fn local_path(&self, _card: CardId, _run: u32, _name: &str) -> Option<String> {
+        None
+    }
+    /// The folder every stored file is under on disk, so the guard can keep a run that is given
+    /// some proof files from reading the rest. `None` when the store has no files on disk.
+    fn local_root(&self) -> Option<String> {
+        None
     }
 }
 
@@ -694,4 +822,129 @@ pub trait SecretStore: Send + Sync {
     fn get(&self, name: &str) -> Result<Option<String>, EngineError>;
     fn set(&self, name: &str, value: &str) -> Result<(), EngineError>;
     fn remove(&self, name: &str) -> Result<(), EngineError>;
+}
+
+/// One piece of work as a Source holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SourceItem {
+    /// The Source's own id for it, stable across renames.
+    pub key: String,
+    /// The number people see: `#12`, `ACME-12`.
+    pub label: String,
+    /// Its page at the Source.
+    pub url: Option<String>,
+    /// A second handle some Sources need for writes (GitHub's database id); 0 when there is none.
+    pub reference: u64,
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub state: crate::IssueState,
+    /// The key of the item this is part of.
+    pub parent: Option<String>,
+    /// The keys of the items that must be done first.
+    pub blocked_by: Vec<String>,
+    /// Assigned to the connected person.
+    pub mine: bool,
+    /// Another program is already doing it.
+    pub automated: bool,
+    /// Assigned to a person other than the one connected.
+    pub others: bool,
+    /// Higher goes first; 0 for a Source without priorities.
+    pub priority: u8,
+    /// Position among its siblings, lowest first.
+    pub order: i64,
+    pub status: Option<crate::WorkStatus>,
+    /// Used as criteria when the text has no list of them.
+    pub checklist: Vec<String>,
+    /// It was closed without being done.
+    pub not_planned: bool,
+}
+
+/// An item to be made at a Source.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewItem {
+    pub title: String,
+    pub text: String,
+    pub label: Option<String>,
+    /// The key of the item this is part of, for a Source that takes it at creation.
+    pub parent: Option<String>,
+    /// Sent twice, it makes one item.
+    pub once: String,
+    /// Make it although an open item of this name exists.
+    pub even_if_same_name: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Created {
+    Made(SourceItem),
+    /// Nothing was made: this open item has the same name.
+    SameName(SourceItem),
+}
+
+/// What a Source did with a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    Done,
+    /// A person changed the status since it was read; this is theirs, and it was left.
+    Kept(crate::WorkStatus),
+}
+
+/// What a Source answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceList {
+    /// Nothing changed since the cursor that was sent.
+    Unchanged,
+    Modified {
+        /// Sent back next time.
+        cursor: Option<String>,
+        /// Every item there is, not only the changed ones.
+        items: Vec<SourceItem>,
+        /// Pull requests read in the same call, when the Source is also the code host.
+        pulls: Vec<RemotePull>,
+    },
+}
+
+/// One change to send to a Source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceWrite {
+    AddLabel { key: String, label: String },
+    RemoveLabel { key: String, label: String },
+    SetText { key: String, text: String },
+    AddChild { parent: String, child: String, child_reference: u64 },
+    AddBlocker { key: String, blocker: String, blocker_reference: u64 },
+    Close { key: String },
+    Reopen { key: String },
+    SetStatus { key: String, status: crate::WorkStatus, expected: Option<crate::WorkStatus> },
+    PostResult { key: String, text: String, link: Option<String>, once: String },
+}
+
+/// Who a Source token belongs to and what it can be pointed at.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceAccount {
+    pub workspace: String,
+    pub you: String,
+    pub projects: Vec<SourceProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceProject {
+    pub id: String,
+    pub name: String,
+}
+
+/// Where work is read from and written back to. Errors are plain sentences and never carry a
+/// token.
+pub trait Source: Send + Sync {
+    fn info(&self) -> crate::SourceInfo;
+    fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError>;
+    fn create(&self, new: &NewItem) -> Result<Created, EngineError>;
+    fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError>;
+}
+
+/// Opens a Source that is not the code host: one dpaperwork Project, with the token for its
+/// address. Nothing is sent until the Source is used.
+pub trait SourceConnector: Send + Sync {
+    /// What the token opens at this address. Fails with how to fix a token that does not work.
+    fn account(&self, address: &str, token: &str) -> Result<SourceAccount, EngineError>;
+    fn open(&self, address: &str, token: &str, project_id: &str) -> std::sync::Arc<dyn Source>;
 }

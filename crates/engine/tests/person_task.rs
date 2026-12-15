@@ -64,7 +64,7 @@ fn at_the_task() -> (Fakes, Engine) {
         "plan",
         PlanDraft {
             summary: "Draft it".into(),
-            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None }],
+            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
             ..Default::default()
         },
     ));

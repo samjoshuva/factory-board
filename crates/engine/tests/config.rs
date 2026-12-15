@@ -1,9 +1,22 @@
-//! Project config and connect wizard, through the engine interface with the fakes.
+//! Project config and its first draft, through the engine interface with the fakes.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::{Command, Engine, Event};
+use factory_board_engine::{Command, ConfigChange, ConfigValue, Engine};
 
 const REPO: &str = "/work/app";
+
+struct Draft {
+    text: String,
+    notes: Vec<String>,
+}
+
+/// The project file a standard setup drafts, with the board's notes on it.
+fn drafted(engine: &mut Engine) -> Draft {
+    engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: "software".into() }).unwrap();
+    let view = engine.setup_view(REPO).unwrap();
+    let text = view.files.into_iter().find(|f| f.path == "factory.toml").expect("a drafted factory.toml").text;
+    Draft { text, notes: view.notes }
+}
 
 fn engine_with(files: &[(&str, &str)]) -> (Fakes, Engine) {
     let fakes = Fakes::new();
@@ -159,10 +172,7 @@ fn proposing_drafts_from_scripts_ci_and_rules_files_without_writing_anything() {
     }
     let mut engine = Engine::new(fakes.ports(0)).unwrap();
 
-    let events = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
-
-    let Event::ConfigProposed { draft } = &events[0] else { panic!("{events:?}") };
-    assert_eq!(engine.state().pending_configs.len(), 1);
+    let draft = drafted(&mut engine);
     assert!(fakes.repo.get("factory.toml").is_none(), "nothing is written before approval");
     assert!(draft.text.contains("pnpm install"));
     assert!(draft.text.contains("pnpm run lint") && draft.text.contains("pnpm run test"));
@@ -172,47 +182,35 @@ fn proposing_drafts_from_scripts_ci_and_rules_files_without_writing_anything() {
     assert!(!draft.text.contains("echo hello") && !draft.text.contains("abc123"));
     assert!(draft.text.contains("CLAUDE.md"));
     assert!(draft.text.contains("supabase/migrations/**"));
-    assert!(draft.notes.iter().any(|n| n.contains("base branch")));
+    assert!(draft.notes.iter().any(|n| n.contains("Work starts from main")));
     assert!(draft.notes.iter().any(|n| n.contains("TOKEN")), "skipped command explained");
 }
 
 #[test]
-fn approving_writes_the_draft_and_it_then_loads() {
-    let fakes = Fakes::new();
-    fakes.repo.put("package.json", r#"{"scripts":{"build":"vite build"}}"#);
-    let mut engine = Engine::new(fakes.ports(0)).unwrap();
-    engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
-
-    let events = engine.dispatch(Command::ApproveConfig { repo: REPO.into() }).unwrap();
-
-    assert!(matches!(events[0], Event::ConfigApproved { .. }));
+fn accepting_writes_the_draft_and_it_then_loads() {
+    let (fakes, mut engine) = engine_with(&[("package.json", r#"{"scripts":{"build":"vite build"}}"#)]);
+    drafted(&mut engine);
+    engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number: 1 }).unwrap();
     assert!(fakes.repo.get("factory.toml").is_some());
-    assert!(engine.state().pending_configs.is_empty());
-    let cfg = engine.project_config(REPO).unwrap();
-    assert_eq!(cfg.checks[0].command, "npm run build");
+    assert_eq!(engine.project_config(REPO).unwrap().checks[0].command, "npm run build");
 }
 
 #[test]
-fn approving_without_a_proposal_is_refused() {
-    let (_f, mut engine) = engine_with(&[]);
-    let err = engine.dispatch(Command::ApproveConfig { repo: REPO.into() }).unwrap_err();
-    assert!(err.to_string().contains("propose"));
-}
-
-#[test]
-fn proposing_for_a_repo_that_already_has_a_file_is_refused() {
+fn a_repo_that_already_has_a_file_keeps_it() {
     let (_f, mut engine) = engine_with(&[("factory.toml", VALID)]);
-    let err = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap_err();
-    assert!(err.to_string().contains("already"));
+    engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: "software".into() }).unwrap();
+    let view = engine.setup_view(REPO).unwrap();
+    assert!(view.files.iter().all(|f| f.path != "factory.toml") && view.notes.is_empty());
 }
 
 #[test]
-fn a_draft_from_a_bare_repo_still_loads() {
+fn a_draft_from_a_bare_repo_starts_from_its_own_branch() {
     let (fakes, mut engine) = engine_with(&[]);
-    engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
-    engine.dispatch(Command::ApproveConfig { repo: REPO.into() }).unwrap();
-    assert!(fakes.repo.get("factory.toml").is_some());
-    engine.project_config(REPO).unwrap();
+    fakes.worktrees.set_main_branch("master");
+    let draft = drafted(&mut engine);
+    assert!(draft.text.contains("base_branch = \"master\"") && draft.text.contains("\"master\" = \"squash\""), "{}", draft.text);
+    engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number: 1 }).unwrap();
+    assert_eq!(engine.project_config(REPO).unwrap().repo.base_branch, "master");
 }
 
 #[test]
@@ -294,9 +292,7 @@ fn a_bun_repo_is_drafted_with_bun_and_no_check_runs_twice() {
         ),
     ]);
 
-    let events = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
-
-    let Event::ConfigProposed { draft } = &events[0] else { panic!("expected a draft") };
+    let draft = drafted(&mut engine);
     assert!(draft.text.contains("setup = [\"bun install\"]"), "{}", draft.text);
     let commands: Vec<&str> = draft.text.lines().filter_map(|l| l.strip_prefix("command = ")).collect();
     assert_eq!(commands, ["\"bun run lint\"", "\"bun run build\"", "\"bun run --cwd apps/web build\""]);
@@ -309,13 +305,102 @@ fn a_ci_step_is_drafted_with_its_folder_and_plain_values_and_one_needing_a_servi
         "jobs:\n  site:\n    steps:\n      - run: bun run --cwd apps/site build\n        env:\n          PUBLIC_ORIGIN: https://app.example.com\n          API_KEY: abc\n      - name: Lint the api\n        working-directory: packages/api\n        run: bun run lint\n  db:\n    services:\n      postgres:\n        image: postgres\n    steps:\n      - run: bun run migrate:test\n",
     )]);
 
-    let events = engine.dispatch(Command::ProposeConfig { repo: REPO.into() }).unwrap();
-
-    let Event::ConfigProposed { draft } = &events[0] else { panic!("expected a draft") };
+    let draft = drafted(&mut engine);
     let commands: Vec<&str> = draft.text.lines().filter_map(|l| l.strip_prefix("command = ")).collect();
     assert_eq!(
         commands,
         ["\"PUBLIC_ORIGIN=https://app.example.com bun run --cwd apps/site build\"", "\"cd packages/api && bun run lint\""]
     );
     assert!(draft.notes.iter().any(|n| n.contains("migrate:test") && n.contains("service")), "{:?}", draft.notes);
+}
+
+fn change(section: &str, key: &str, value: Option<ConfigValue>) -> ConfigChange {
+    ConfigChange { section: section.into(), key: key.into(), value }
+}
+
+const COMMENTED: &str = r#"# Project file.
+[repo]
+base_branch = "main" # what pull requests merge into
+
+# Runs first.
+[[checks]]
+name = "build"
+command = "pnpm build"
+
+# Runs second.
+[[checks]]
+name = "test"
+command = "cargo test"
+
+[limits]
+retries = 2
+"#;
+
+#[test]
+fn a_form_change_rewrites_one_setting_and_keeps_the_comments() {
+    let (_f, engine) = engine_with(&[]);
+    let out = engine.edit_config_text(COMMENTED, &change("repo", "base_branch", Some(ConfigValue::Text("trunk".into())))).unwrap();
+    assert_eq!(out, COMMENTED.replace("\"main\"", "\"trunk\""));
+    let out = engine.edit_config_text(&out, &change("limits", "retries", None)).unwrap();
+    assert!(!out.contains("retries"), "{out}");
+    let out = engine.edit_config_text(&out, &change("autopilot", "open_pull_request", Some(ConfigValue::Bool(true)))).unwrap();
+    assert!(out.ends_with("\n[autopilot]\nopen_pull_request = true\n"), "{out}");
+    let seen = engine.config_outline_of(&out);
+    assert!(seen.problems.is_empty(), "{:?}", seen.problems);
+    assert!(seen.set.contains(&"autopilot.open_pull_request".to_string()));
+    assert!(!seen.set.contains(&"limits.retries".to_string()));
+}
+
+#[test]
+fn reordered_checks_take_their_comments_with_them() {
+    let (_f, engine) = engine_with(&[]);
+    let mut checks = engine.config_outline_of(COMMENTED).values.unwrap().checks;
+    checks.reverse();
+    let out = engine.edit_config_text(COMMENTED, &change("checks", "", Some(ConfigValue::Checks(checks)))).unwrap();
+    let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} missing from\n{out}"));
+    assert!(at("# Runs second.") < at("name = \"test\""));
+    assert!(at("name = \"test\"") < at("# Runs first."));
+    assert!(at("# Runs first.") < at("name = \"build\""));
+    assert!(at("name = \"build\"") < at("[limits]"));
+}
+
+#[test]
+fn the_outline_places_each_problem_in_its_section() {
+    let (_f, engine) = engine_with(&[]);
+    let seen = engine.config_outline_of("[repo]\nbase_branch = \"\"\n\n[limits]\nconcurrency = 0\n");
+    let sections: Vec<_> = seen.problems.iter().map(|p| p.section.as_deref()).collect();
+    assert_eq!(sections, vec![Some("repo"), Some("limits")]);
+    assert!(seen.values.is_some());
+    let broken = engine.config_outline_of("[repo\n");
+    assert!(broken.values.is_none() && !broken.problems.is_empty());
+    assert!(engine.edit_config_text("[repo\n", &change("limits", "retries", Some(ConfigValue::Int(1)))).is_err());
+}
+
+#[test]
+fn a_known_dev_script_is_drafted_as_a_screenshot_recipe_on_the_cards_own_port() {
+    let recipe = |script: &str, lock: &str| {
+        let pkg = format!(r#"{{"scripts":{{"dev":"{script}"}}}}"#);
+        let (_f, mut engine) = engine_with(&[("package.json", &pkg), (lock, "")]);
+        let draft = drafted(&mut engine);
+        engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number: 1 }).unwrap();
+        (engine.project_config(REPO).unwrap().proof.screenshot.first().and_then(|r| r.serve.clone()), draft)
+    };
+    assert_eq!(recipe("vite", "pnpm-lock.yaml").0.as_deref(), Some("pnpm run dev --port {port} --strictPort"));
+    assert_eq!(recipe("next dev --turbo", "package-lock.json").0.as_deref(), Some("npm run dev -- --port {port}"));
+    for unknown in ["turbo run dev", "vite --port 1420", "vite & node api.js"] {
+        let (serve, draft) = recipe(unknown, "bun.lock");
+        assert_eq!(serve, None, "{unknown}");
+        assert!(draft.text.contains("# [[proof.screenshot]]"), "an example is left to fill in");
+    }
+}
+
+#[test]
+fn a_service_needs_its_three_parts_and_a_name_of_its_own() {
+    let with = |services: &str| format!("{VALID}\n{services}");
+    let one = "[[services]]\nname = \"pg\"\nready = \"pg_isready\"\nstart = \"docker start pg\"\n";
+    let (_f, engine) = engine_with(&[("factory.toml", &with(one))]);
+    let service = engine.project_config(REPO).unwrap().services.remove(0);
+    assert_eq!((service.name.as_str(), service.ready_timeout_secs), ("pg", 120));
+    assert!(load_err(&with(&format!("{one}{one}"))).contains("two services are named"));
+    assert!(load_err(&with(&one.replace("docker start pg", ""))).contains("a `start` command"));
 }

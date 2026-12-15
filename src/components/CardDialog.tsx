@@ -1,7 +1,12 @@
+import { HeldForProject } from "@/components/ReadinessPanel";
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
+import { StartButton } from "@/components/StartButton";
+import { SpecTickets } from "@/components/SpecTickets";
+import { LapseNotice, ResultSent } from "@/components/SourceNotices";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -25,6 +30,7 @@ import { ApprovalPanel } from "@/components/ApprovalPanel";
 import { QuestionsPanel } from "@/components/QuestionsPanel";
 import { GateNotice } from "@/components/Decisions";
 import { ActionError } from "@/components/ActionError";
+import { CardText } from "@/components/CardText";
 import { IssueText } from "@/components/IssueText";
 import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanDecision, PlanPanel } from "@/components/PlanPanel";
@@ -32,9 +38,11 @@ import { ProofReview } from "@/components/ProofReview";
 import { ProvingDecision, ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
+import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
+import { clockOf } from "@/lib/age";
 import { phaseLabel, useBoard, type Stage } from "@/lib/board";
 import { closeCard, useRoute } from "@/lib/route";
 import { useActivity } from "@/lib/useActivity";
@@ -204,13 +212,27 @@ function RunBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
   const { card, run } = page;
-  const stage = useBoard().stage(card);
+  const { stage: stageOf, kanban } = useBoard();
+  const stage = stageOf(card);
+  if (kanban?.usage.held.includes(card.id)) {
+    const until = kanban.usage.pause?.until;
+    return (
+      <section aria-label="Paused at the usage limit" className="flex flex-col gap-1 rounded-lg border border-status-info-border bg-status-info-muted px-4 py-3">
+        <h3 className="text-sm font-medium">Paused at Claude's usage limit</h3>
+        <p className="text-sm">
+          {until ? `It carries on by itself at ${clockOf(until)}.` : "The limit has reset. It carries on as soon as there is room for it."} The work so far is kept, and no retry was spent.
+        </p>
+      </section>
+    );
+  }
   const stopped = stage === "building" && run?.state === "stopped" && card.status === "idle" && !card.waiting;
   const failed = card.status === "failed" && !isRecovered(page);
   if (!stopped && !failed) return null;
   const last = [...page.timeline].reverse().find((e) => !isNote(e.kind.type));
   const reason = stopped
-    ? "The work and the agent's session are kept."
+    ? run?.resumable
+      ? "The work and the agent's session are kept."
+      : "The work is kept. There is no agent session to resume."
     : ((stage === "building" ? run?.reason : page.proving?.stopped) ?? last?.text ?? "No reason was recorded. The activity has what happened.");
   return (
     <section
@@ -299,49 +321,37 @@ function awaitingRework(page: Page, stage: Stage): boolean {
   return last?.kind.type === "changes_requested";
 }
 
-function TestCardBanner({ page }: { page: Page }) {
-  const actions = useActions();
-  const [busy, setBusy] = useState(false);
-  if (!page.test_workflow) return null;
-  return (
-    <section aria-label="Test card" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-info-border bg-status-info-muted px-4 py-3">
-      <p className="text-sm">
-        <Badge variant="outline" className="mr-2">Test</Badge>
-        This Card is trying the {page.test_workflow} workflow. Nothing it does is delivered: no pull request, no merge, nothing sent. It is left out of Activity.
-      </p>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          const ok = await actions.removeTestCard(page.card.id);
-          setBusy(false);
-          if (ok) closeCard();
-        }}
-      >
-        <Trash2 /> Remove test Card
-      </Button>
-    </section>
-  );
-}
-
 function WorkflowUpdateBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
   const update = page.workflow_update;
   if (!update) return null;
   const same = update.lands_in === page.card.phase;
+  const skills = update.changed_skills;
+  const running = page.card.status === "running";
   return (
     <section aria-label="Newer workflow version" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
       <p className="text-sm">
-        The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it
+        {skills.length === 0 && update.instructions_changed ? (
+          <>
+            The Orchestrator's instructions for {update.workflow} have changed since this card started. It keeps the ones it started with until you move it
+          </>
+        ) : skills.length > 0 ? (
+          <>
+            {skills.length === 1 ? "The skill" : "The skills"} {skills.join(", ")} {skills.length === 1 ? "has" : "have"} changed since this card started
+            {" "}in {update.workflow}
+            {update.instructions_changed ? ", and so have the Orchestrator's instructions for it" : ""}. It keeps the text it started with until you move it
+          </>
+        ) : (
+          <>The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it</>
+        )}
         {same ? <> and stays in {update.lands_in}.</> : <> and lands in {update.lands_in}.</>}
+        {running && <span className="text-muted-foreground"> Wait for the run to stop first.</span>}
       </p>
       <Button
         size="sm"
         variant="outline"
-        disabled={busy}
+        disabled={busy || running}
         onClick={async () => {
           setBusy(true);
           await actions.useCurrentWorkflow(page.card.id);
@@ -434,7 +444,16 @@ function ReworkBanner({ page }: { page: Page }) {
   );
 }
 
+/** Criteria are optional, so the form stays out of the way until asked for. */
 function PromoteIdea({ page }: { page: Page }) {
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <Button size="sm" variant="ghost" className="self-start" onClick={() => setOpen(true)}>
+        Add criteria first
+      </Button>
+    );
+  }
   return (
     <PromoteForm
       cardId={page.card.id}
@@ -478,7 +497,7 @@ function PhaseField({ page }: { page: Page }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Move #{card.id} to {asking?.phase}?
+              Move {cardRef(card.id)} to {asking?.phase}?
             </AlertDialogTitle>
             <AlertDialogDescription>
               {asking && asking.skips.length > 0
@@ -519,36 +538,24 @@ function BodySkeleton() {
   );
 }
 
-/** The Spec's Tickets, with where each one is. */
-function SpecTickets({ spec, onOpenCard }: { spec: number; onOpenCard: (id: number) => void }) {
-  const progress = useBoard().specs?.find((s) => s.id === spec);
-  if (!progress) return null;
+/** The Project skills this card's run was given, so what the agent was told can be explained. */
+function RunSkills({ page }: { page: Page }) {
+  const skills = page.run?.skills ?? [];
+  if (skills.length === 0) return null;
   return (
-    <section aria-label="Tickets">
-      <h3 className={cn(heading, "mb-1")}>
-        Tickets ({progress.shipped} of {progress.total} done)
-      </h3>
-      {progress.children.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No Tickets yet. Add sub-issues on GitHub and sync.</p>
-      ) : (
-        <ul className="divide-y">
-          {progress.children.map((c) => (
-            <li key={c.id} className="flex items-center gap-3 py-2 text-sm">
-              <CardNumber id={c.id} className="w-9" />
-              <Button variant="link" onClick={() => onOpenCard(c.id)} className="h-auto min-h-6 min-w-0 flex-1 justify-start p-0 text-left font-normal text-foreground">
-                <span className="truncate">{c.title}</span>
-              </Button>
-              <span className="text-xs text-muted-foreground">{phaseLabel(c)}</span>
-              <StatusDot status={c.status} className="w-24" />
-            </li>
-          ))}
-        </ul>
-      )}
+    <section aria-label="Skills given to the run" className="flex flex-wrap items-center gap-2 text-sm">
+      <BookOpenText className="size-4 text-muted-foreground" aria-hidden />
+      <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Run was given</h3>
+      {skills.map((s) => (
+        <span key={s} className="rounded-md border bg-muted px-2 py-0.5 font-mono text-xs">
+          {s}
+        </span>
+      ))}
     </section>
   );
 }
 
-type Tab = "brief" | "plan" | "proof";
+type Tab = "brief" | "plan" | "proof" | "route";
 
 /**
  * Under the header: what waits on you, pinned; then the card itself in tabs, opening on the one
@@ -579,6 +586,9 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
   const tabs: { value: Tab; label: string }[] = [{ value: "brief", label: retro ? "Report" : "Brief" }];
   if (plan) tabs.push({ value: "plan", label: "Plan" });
   if (proof) tabs.push({ value: "proof", label: "Proof" });
+  // A Retro report and a Spec walk no Workflow of their own.
+  const drawn = retro || card.kind === "spec" ? null : page.diagram;
+  if (drawn) tabs.push({ value: "route", label: "Route" });
   const wanted: Tab = picked ?? (stage === "planning" ? "plan" : evidence || stage === "proving" || stage === "review" ? "proof" : "brief");
   const tab = tabs.some((t) => t.value === wanted) ? wanted : "brief";
 
@@ -591,8 +601,14 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
       {/* Everything waiting on you. Gone when nothing is. */}
       <div className={cn("flex shrink-0 flex-col gap-3 border-b px-5 py-3 empty:hidden", wide && "max-h-[45%] overflow-y-auto")}>
         <ActionError cardId={card.id} />
+        <LapseNotice page={page} onAnswered={() => {
+          void board.refresh();
+          void reload();
+        }} />
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
+        <HeldForProject card={page.card.id} />
+        <RunSkills page={page} />
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
@@ -602,7 +618,6 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <PlanDecision page={page} />
         <ProvingDecision page={page} />
         <PullRequestPanel page={page} />
-        <TestCardBanner page={page} />
         <WorkflowUpdateBanner page={page} />
       </div>
 
@@ -619,8 +634,9 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           )}
 
           <TabsContent value="brief" forceMount className={panel}>
-            <IssueText key={card.id} body={page.body} />
+            {card.origin.source === "board" ? <CardText key={card.id} cardId={card.id} body={page.body} /> : <IssueText key={card.id} body={page.body} />}
             {card.kind === "idea" && <PromoteIdea page={page} />}
+            <ResultSent page={page} heading={heading} />
             {retro && page.retro && (
               <section aria-label="Retro report" className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -630,7 +646,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
                 <RetroPanel page={page} onOpenCard={onOpenCard} />
               </section>
             )}
-            {card.kind === "spec" && <SpecTickets spec={card.id} onOpenCard={onOpenCard} />}
+            <SpecTickets spec={card.id} heading={heading} onOpenCard={onOpenCard} />
             {criteriaShown && (
               <section aria-label="Acceptance criteria">
                 <h3 className={cn(heading, "mb-1")}>
@@ -640,7 +656,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
                 {criteria.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     {card.kind === "idea"
-                      ? "An idea has no criteria yet. Write them above and promote it to a ticket."
+                      ? "None yet. Press Start to go without them."
                       : "No numbered criteria were found. Add an Acceptance criteria list to the issue body and sync."}
                   </p>
                 ) : (
@@ -669,6 +685,12 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
               <VersionsPanel page={page} />
             </TabsContent>
           )}
+
+          {drawn && (
+            <TabsContent value="route" className={panel}>
+              <WorkflowDiagram diagram={drawn.diagram} route={drawn.route} label={`Route of card ${card.id} through the ${drawn.workflow} workflow`} />
+            </TabsContent>
+          )}
         </Tabs>
         <div className={cn("min-w-0 border-t p-5", wide && "overflow-y-auto border-l border-t-0")}>
           <ActivityFeed key={card.id} page={page} spent={activity?.cards.find((c) => c.card === card.id)?.cost_usd} />
@@ -692,7 +714,7 @@ export function CardDialog() {
   return (
     <Dialog open={id !== null} onOpenChange={(open) => !open && closeCard()}>
       <DialogContent
-        className="flex h-[min(60rem,94vh)] max-h-[94vh] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:max-h-[94dvh]"
+        className="flex h-[min(60rem,calc(100vh-var(--titlebar)-1.5rem))] w-[96vw] max-w-[1600px] flex-col gap-0 overflow-hidden p-0 max-[768px]:max-h-[94dvh]"
         aria-describedby={undefined}
         // Not the first button: its tooltip would open and swallow the first Esc.
         onOpenAutoFocus={(e) => {
@@ -719,6 +741,7 @@ export function CardDialog() {
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <PhaseField key={shown} page={page} />
                   <StatusDot status={page.card.status} />
+                  <StartButton page={page} />
                   {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}
                   <GateNotice page={page} />
                   {page.pending_approval && (
@@ -733,7 +756,7 @@ export function CardDialog() {
                   </span>
                   {page.issue_url && (
                     <a href={page.issue_url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 rounded-md py-1 text-xs underline underline-offset-4">
-                      GitHub issue <ExternalLink className="size-3" aria-hidden />
+                      {page.card.origin.source === "github" ? "GitHub issue" : "Open in dpaperwork"} <ExternalLink className="size-3" aria-hidden />
                     </a>
                   )}
                 </div>

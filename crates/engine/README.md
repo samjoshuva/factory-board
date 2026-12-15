@@ -31,11 +31,15 @@ other idle cards are not queued. The shell's store is a JSON file in the app dat
 GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
 connected, new Ideas get local numbers from `LocalIssues`.
 
+## Card numbers (`origin.rs`)
+
+`CardId` is the board's own key and says nothing about a card. `Card.origin` holds where it came from (`github`, `dpaperwork` or `board`), the Source's key, the number people see (`#12`, `ACME-12`, `L-3`) and its page there. Branches and worktrees use that number (`factory/card-ACME-12`), as do refusals and timeline text (`BoardState::name_cards`); agents and tools keep the id. A board saved before origins gets them on load; `legacy_origin` is the one place that reads an id's range.
+
 ## GitHub sync
 
 `ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag
 so an unchanged repo is a 304, imports issues labelled `inbox` as Ideas (label removed through
-the outbox), and merges per field: GitHub wins open or closed (a card whose issue is closed moves to Done, and back to Inbox if it is reopened; a running card moves once its run ends), labels are unioned, a body
+the outbox), and merges per field: GitHub wins open or closed (a card whose issue is closed moves to Done, and back to Inbox if it is reopened; a running card moves once its run ends). The same holds the other way: `commit` queues a close when a card reaches Done on the board and a reopen when it leaves (not for local cards), and a write not yet sent outranks what GitHub still says. Labels follow GitHub, so one removed there leaves the card; board additions not yet sent stay. A body
 changed on both sides keeps the board's text, holds GitHub's in `body_conflict` and emits
 `BodyConflictFlagged` until `ResolveBodyConflict`. Writes in `github.outbox` go out serially,
 oldest first; a failure stops the run and leaves the rest queued (`Synced.error`). The shell
@@ -45,9 +49,24 @@ writes are still sent under the lock). Tests: `tests/github_sync.rs` with `FakeG
 
 ### Sync status, import filter, local cards (`sync.rs`)
 
-Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
+Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `updated` (cards the pull changed), `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. The same read carries pull requests (`IssueList::Modified.pulls`): `follow_pull_requests` moves the Review card and its Tickets in review to Done when one was merged on GitHub (their issues are closed, as after a merge on the board), asks the founder when it was closed unmerged, and puts it back when reopened. `prepare_fresh_sync` (Sync now) reads everything instead of sending the ETag; `overtaken` lets a client read again without holding the engine. `CheckWaits` also notes a project file that cannot be read (`orchestrator.unreadable`), which shows as the Orchestrator's stopped reason. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
 
 Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) up, listed in `github.local_cards`; they are never matched with an issue number and never created on GitHub. A board saved before this rule (an Idea with no issue mirror) is moved into that space on the first full pull, remapping its timeline, criteria, plan, gates, runs, proving, carries, ready order and ledger. Tests: `tests/sync_status.rs`; `FakeGitHub::local_issue_numbers(true)` makes the fake behave like the real adapter before connecting.
+
+## Where work comes from (`source.rs`, `writeback.rs`)
+
+The Source is where cards come from and hear back: GitHub issues, one dpaperwork Project's Tasks, or nothing. The code host (branches, pull requests) is chosen apart from it (`docs/adr/0014`). `ConnectTasks` checks the address (https, or a local host), reads the token's Projects and puts the token in `Secrets` under `source:{address}`; choosing another Source removes it. The token is only ever sent to that address.
+
+What a Source can do is in `Capabilities`, and the board asks that, not the Source's name. For one that has them:
+
+- Status is written when a card changes stage (`Workflow`, a phase or a phase override can set `task_status`, or `off`). A person's later change wins and is not written over; a Task moved back to backlog puts its card in Later.
+- The result is posted once when a card is done. Local paths and anything shaped like a key or token are stripped; a criterion approved without proof says so.
+- A thought captured on the board, or a split, is queued as a new Task or subtask and made on the next sync. A same name is asked about, never doubled.
+- A card whose Task is gone, or no longer matches, waits for `AnswerLapse`. Nothing is removed by itself.
+
+Task titles and text reach agents inside a marked block, as information and not instructions.
+
+The real adapter is `src-tauri/src/dpaperwork.rs` (MCP over HTTP, no redirects followed, timeouts, errors without the token); tests use `fakes::FakeSource`.
 
 ## Sign in with GitHub (OAuth Device Flow)
 
@@ -88,6 +107,13 @@ organization member, sorted by push) up to three pages and filters client-side. 
 
 ## Tickets, Specs and dependencies
 
+`TakeOn` turns an Idea into a Ticket with no criteria asked for, routed as below. A finished build whose Workflow has no
+checks and whose next phase is an approval moves there by itself, even with no declared path; nothing is approved by it.
+The done check (`done_check.rs`): a clean run in a phase with `done_when`, in a Workflow with no checks phase, sets
+`RunRecord.check_due` and holds the card there; `prepare_done_check` / `finish_done_check` run a read-only agent that
+answers in a ```` ```factory-done ```` block. `NotDone` leaves feedback for `prepare_rebuild` (limit: `limits.retries`);
+`NeedsYou`, or the limit, asks the founder (`Asker::Check`), withdrawing any other open question on the card so
+it holds one. The check is told the founder's earlier answers. Tests: `tests/done_check.rs`.
 `PromoteToTicket` needs at least one non-empty criterion and writes them as a numbered list
 under "Acceptance criteria" in the issue body (Idea to Ticket, Inbox to Planning).
 `AddSubIssue` and `AddBlockedBy` queue outbox writes; both GitHub endpoints take the other
@@ -96,6 +122,19 @@ read parent and blockers back (local edges still in the outbox are kept). A pare
 is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.specs()` gives
 its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
 Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
+
+### Spec runs (`spec_run.rs`, `docs/adr/0015`)
+
+`StartSpec` refuses a circle of blockers, makes the Spec's branch off the base and takes the children in (a child's own
+label picks its Workflow, else the parent's). `card_config` gives a child the Spec's branch as its base, so it starts
+from and is compared with what has landed. Every save runs `follow_specs`: new children join, removed ones leave, a
+child that finished its working phases is merged in (**landed**, which meets sibling blockers), and a conflict puts it
+back to work. With every child landed or left out, the parent becomes a card of its own, goes through the checks and one
+approval, and carries the children (`group_of`), so merging finishes them and then it. A failed check there returns the
+last child landed; `SendSpecBack` returns the ones named. A parent with a child never built stays open, saying which.
+`prepare_spec_work` gives the shell what is ready (`RunSpecs` runs it in tests); with the Orchestrator on, it directs the
+children itself. Children with no order between them run side by side: `prepare_spec_work` starts them while fewer cards are running on the whole board than the Project's `limits.concurrency` (the limit is shared by every running Spec and every other card; one at a time in a Card's own folder). Landing is one merge at a time inside the engine; a merge conflict returns the child with the conflict and spends no Proving retry, and a failure of the whole's checks goes to the child that landed last. Without Git the children share the Spec's one folder, one at a time whatever the limit; each run that changes it keeps a version named for the child (`After <ref>: <title>`), restorable from any of them, and a save to a folder is of the whole (a child is refused) and finishes the children with it. In a local Git project the one approval merges the Spec's branch into the base branch and pushes nothing. `PauseSpec` pauses the whole run or one child (`SpecRun.paused`, `paused_children`): no plan, build or proving is prepared for what is paused, by the board or the Orchestrator; running work carries on. `engine.specs()` gives each Spec `order` (blockers first, the Source's order otherwise) with a `ChildStage` per child (`waiting` with `waits_for`, `ready`, `running`, `needs_you`, `failed`, `paused`, `landed`, `left_out` with `why`, `done`) for the Spec page. `review_children = true` in a Workflow keeps each child's own review and delivery. Without Git the
+children share the Spec's folder, one at a time. Tests: `tests/spec_run.rs`.
 
 ## Workflow file
 
@@ -117,8 +156,8 @@ claim is refused too, never decided by name order.
 The app shows `workflow_problem(repo)` before a run needs the file, and edits it through `workflow_source`,
 `workflow_text_problems` and `SaveWorkflow`, which writes only a file the board can run.
 
-A diff that changes `factory.toml` or `workflow.toml` (`gates::RULE_FILES`) is a gated path (`Gate::RuleChange`),
-so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
+A diff that changes `factory.toml`, `workflow.toml` (`gates::RULE_FILES`) or anything under a skill folder (`gates::RULE_DIRS`, `.claude/skills/` and `.claude/orchestrator/`) is a gated path (`Gate::RuleChange`),
+so the founder approves it before the merge, a save to a folder or the delivery commands (`ApproveMergeGate` on a card without a pull request approves that card's own paths; folder runs have no diff, so no paths there); no project file can turn this off. The guard also refuses a run's writes to `.claude/` (skills included) with or without Git; the founder's own edits in the app go through `SaveSkill` and need no approval. Design: `docs/adr/0002-workflow-is-a-data-file.md`. Tests: `tests/workflow_file.rs`.
 
 ## Phases and placements (`placement.rs`)
 
@@ -128,6 +167,16 @@ migration of a board saved before part 1 (`placement::legacy_phase`: `planning`,
 `shipped`, found in the Workflow by step type). Activity (`activity.rs`) and the Retro digest (`retro.rs`) key time
 per phase by the card's own phase names, so a team's names appear as they wrote them; `avg_inbox_to_shipped_secs`
 means Inbox to Done. Tests: `tests/activity.rs` (`activity_follows_a_teams_own_phase_names`), `tests/placement.rs`.
+
+Routes between phases are paths (`workflow::Path`, `PathKind::Next` and `PathKind::Fail`, to `PathTo::Phase(index)` or `PathTo::Done`, with `when`): `Workflow::paths_from(at)` gives them, and `placement.rs` (`path_dests`, `next_dest`, `back_dest`), holds and agent moves read only that list. A file declares them with a phase's `paths = [{ to, when }]` (agent, checks, task or wait; a checks phase's apply after a pass) and an approval's `approved` and `changes` (`Next` and `Fail`); absent, they are derived as before, except that only a checks or approval phase gets an implicit `Fail` path. `Done` written in `paths` or `inbox` is `PathTo::Finished`: the card ends with nothing delivered, no delivery rule applies, and an agent may take it unless the card has an open pull request (`may_finish`); naming the delivery phase, or `approved = "Done"`, is `PathTo::Done`, the delivery. A move that brings a card back into a build phase, by anyone, sets `RunRecord.rework`. Several `Next` paths keep file order; conditions are not evaluated by the engine. `has_choice` is true for several `Next` paths, or a condition on the only one; then `next_dest` is none and the board never picks. `leave_finished_phase` runs when a phase's work is done (a clean run, an approved plan, a passing Proving run or an override that passes it): a single unconditional declared destination is followed where an agent may (a build leaves for its checks through `prepare_follow_up`); with a choice the Orchestrator is woken to call `take_path`, or, when it is off or the phase asks for a person, the Card is Needs you until the founder moves it. A person's task or a wait with a choice is left by moving the Card. `SendToReview` takes the path that enters an approval (`review_dest`). Tests: `tests/orchestrator_paths.rs`. `path_problems` reports missing destinations, a condition missing before the last path, unreachable phases and phases with no way to Done; `delivery_problems` (part of `not_runnable`, so also `holds_floor`) refuses a route to delivery without an approval after the last agent phase, or, when the Workflow declares a path and has checks, without the checks. `BoardState.unchecked` holds the cards an agent has worked on since the checks last passed (`note_agent_work`, and `note_agent_run` when a run starts (and again when it finishes) wherever the card sits, or a folder version is restored; `hold_to_version` when a card takes on a version whose phases, order, checks or paths differ, or the current one again from the Inbox; cleared by a passing Proving run or an override that passes it). That marks earlier Proving runs `superseded`: an override of one no longer counts and `run_proving` may run again. Each such change bumps `work_changes`, and `finish_proving` discards a pass that saw it move. The Orchestrator does not send a pull request for an unchecked card (`not_checked_any`), and `prepare_run` refuses a card whose pull request is being sent (`Engine::sending_pr`). `unchecked_refusal` keeps the founder (`MoveCard`, `SendToReview`) out of the approval before delivery for them, and `not_checked_refusal` refuses the delivery itself from any approval (move, merge, save to a folder). In a Workflow that declares paths, a move is back when the Card has already been in the phase (its timeline). Design: `docs/adr/0011-a-phase-declares-its-paths.md`. Tests: `tests/workflow_paths.rs`, `tests/workflow_file.rs`.
+
+A Card may come back to a phase only so often. A return is a move, by anyone but the founder, into a phase the Card has been in that the file writes no later than the one it leaves (a failed check's route, a path back); going on again through later phases is not, and every loop has at least one return. The limit is the entered phase's `max_returns` (1 to 10), else `[limits] retries`; on a failure route with no `max_returns`, the checks phase's `on_fail.retries` still applies. `BoardState.return_counts` keeps the count per Card and phase (Proving passing does not clear it). At the limit the move is not made and the Card is Needs you with the reason. The founder moving the Card (`MoveCard`, `SendToReview`, `RequestChanges`, `ApprovePlan`, `UseCurrentWorkflow`, or running Proving again on a stopped Card) starts the count over; a wait ended by its file appearing does not. Tests: `tests/return_limit.rs`.
+
+The Inbox has destinations too: `inbox = [{ to, when }]` under the Workflow (`Workflow::inbox_paths`; none means the first phase; a base's is taken unless the Workflow lists its own). `delivery_problems` and the reachability check start from every one of them. `next_paths` of an Inbox card is that list, so `take_path` routes it, but only for a Ticket in a Workflow that declares `inbox`, never an Idea. A Card that has just become a Ticket (promoted or split) follows a single unconditional destination (`enter_from_inbox`); with a choice it stays for the Orchestrator, else Needs you. Leaving the Inbox past the plan phase records the Ticket's criteria as standing for a plan (`stand_as_written`). Such a plan names no Proof yet (nor does one the Orchestrator builds as written): when the build starts it takes `[proof.behaviour]` for every criterion if the project has that recipe, else none, and the agent is told a failing-first test is needed. The founder's own `ApproveAsWritten` keeps the Proof kinds they pick. `entry_need` is what stops it instead: a plan proposed or sent back, no plan and no criteria, or checks with nothing built; `take_path` then asks the founder a question and the Card stays. `draft_plan` and an as-written `start_worker` are refused while the choice is open. The founder may move the Card anywhere, as before. Tests: `tests/inbox_routing.rs`.
+
+The state diagram (`diagram.rs`) is those paths made ready to draw: `Diagram { nodes, paths }` with Inbox, the phases and Done, on `WorkflowSummary`, `TemplateSummary` and `WorkflowImportPreview`. It holds every path, each with `back` (a `Fail` path, or one to a phase every route to its start has been through); a path into the delivery is drawn into the delivery phase, and a `Finished` one to Done. `CardPage.diagram` is the diagram of the version the Card follows, with `route`: both ends of each `Moved` timeline entry, from the Inbox for a captured or imported Card, to where it is now. The demo mirrors it in `src/lib/mock/diagram.ts`. Tests: `tests/workflow_diagram.rs`.
+
+A phase's question (`phase_questions.rs`): an agent or checks phase may declare `question = { ask = "...", when = "..." }` (`when` optional; an Override can change it; `PhaseChange::Question` edits it). It is raised when the phase's work is done (`leave_finished_phase`, or a drafted plan), as a `Question` with `from: Phase` in the file's own words, and the card is Needs you. With a `when` and the Orchestrator on, the Orchestrator judges it first (`question_applies(card, holds, reason)`); with it off the founder is asked and shown the condition. While it is unsettled (`BoardState.phase_questions`) no agent move, Proving run, path or pull request leaves the phase. The answer (`AnswerQuestion`) goes into the next build or planning prompt, shows in `read_card` as `founder_answers`, wakes the Orchestrator and then lets the phase be left as it would have been. It approves nothing: a plan or a waiting phase still needs its approval. The founder may still move or rerun the card, which withdraws an unanswered question; new work in the phase raises it again. Tests: `tests/phase_questions.rs`.
 
 `Card.phase` is the name of one of its Workflow's phases ("Inbox" and "Done" are reserved and the Workflow may not
 use them); `Card.waiting` means queued at the start of an agent phase (it replaces Ready; order in
@@ -141,7 +190,14 @@ its Workflow a Card had when it left the Inbox, which `flow_of` (so `stage_of` a
 started Card. `CardPage.workflow_update` says a newer version exists and the phase the Card would land in (same name,
 else same place and step type, else first of that step type); `UseCurrentWorkflow { card }` moves it (refused while a
 run is going). A pinned version that no longer passes `workflow::holds_floor` is dropped for the current one when
-cards are placed, so an old version cannot loosen the safety floor. Tests: `tests/pinning.rs`. Moving forward into an agent phase
+cards are placed, so an old version cannot loosen the safety floor. The version includes the text of the skills its
+phases name: `BoardState.workflow_skills` holds the current text per Workflow, and a Card copies it into
+`Placement.pinned_skills` when it leaves the Inbox. A run (and a planning run) is given the Card's copy through
+`skills_brief_for_card`, so editing or deleting a skill changes nothing for a started Card; a skill the copy never held
+(missing or invalid then) refuses the run and the Card offers the newer version; it is never read live. The old single
+`skill = "x"` on a phase stays a slash command the run starts with: it is not pinned or checked, and moving it to `skills` is #90. `WorkflowUpdate.changed_skills` names skills that differ, and
+`UseCurrentWorkflow` moves the copy too. Orchestrator instructions (`orchestrator/instructions.rs`, one file `.claude/orchestrator/<workflow>.md` per Workflow, `SaveOrchestratorInstructions`, read with `orchestrator_instructions(repo)`) are kept the same way: `BoardState.workflow_instructions` holds the current text ("" for none), a Card copies it into `Placement.pinned_instructions` when it leaves the Inbox (a board saved before this fills it in at the next save), `WorkflowUpdate.instructions_changed` offers the newer version, and `UseCurrentWorkflow` moves it. `prepare_turn` appends each started Card's own copy, grouped by Workflow, after the Orchestrator's fixed rules and says it cannot widen them; the tool list and guard are built before and without that text, so no instruction can approve, merge, deliver or turn off the guard (`tests/orchestrator_instructions.rs`). Credential-like text is refused without repeating it. Tests:
+`tests/pinning.rs`, `tests/skill_pinning.rs`. Moving forward into an agent phase
 queues the card, backward does not; delivering is only reached through an approval and Done.
 
 A `task` phase (`Stage::Task`) is something only a person does; its `prompt` is the instructions. A card in it is Idle, listed in
@@ -182,9 +238,20 @@ only when `workflows.len() > 1`. Tests: `tests/workflow_switch.rs`. Demo: `?demo
 (name, step type, `waits`, `on_fail` route per phase; `is_default` and `labels` per Workflow). It reads the same file
 `project_workflows` reads (the built-in one when the repo has none; `on_disk` says which) and writes nothing. A file
 that does not parse gives no Workflows and its `problems`; a file that parses but is not runnable gives both.
-`workflow_outline_of(text)` gives the same list for unsaved text; each phase carries `skill`, `prompt`, `editable` (only the settings its Step type uses) and its own `problems`, the rest are `file_problems`. `edit_workflow_text(text, PhaseEdit)` changes one setting of one phase in the text and keeps every other line, comment included (a rename also updates `back_to` of phases that point at it); the editor then saves that text with `SaveWorkflow`, which already refuses a file with problems or one changed on disk since it was opened. `edit_workflow_shape(text, ShapeEdit)` adds a phase (by Step type), removes one or moves one, as whole blocks (comments above a header and sub-tables travel with it). `back_to` is by name and is not repaired: a return left pointing at a missing or later phase shows as a problem on that phase and `SaveWorkflow` refuses it. Tests: `tests/workflow_outline.rs`, `tests/workflow_edit.rs`.
+`workflow_outline_of(text)` gives the same list for unsaved text; each phase carries its settings (`skills`, `goal`, `done_when`, `paths`, `approved`, `changes`, `question`, ...) and its own `problems` (a phase with no way to Done says so itself), the rest are `file_problems`. `SaveWorkflow` refuses a file with problems or one changed on disk since it was opened. Tests: `tests/workflow_outline.rs`.
 
-Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `default_workflow.toml`; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases (shown before anything is written); `add_workflow_from_template(text, id)` appends one as a new Workflow named `id`, `id-2`... (never an existing name), keeps the existing text untouched, and drops from the new Workflow any `labels` another Workflow already has (`dropped_labels`). Empty text becomes the Template itself. Tests: `tests/workflow_templates.rs`.
+Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a whole `workflow.toml` keyed by its id (`software` is `software.toml`, the built-in `default_workflow.toml`'s phases plus skills, goals, done-when and paths: the Inbox sends a small, spelled-out change to Building and everything else to Planning, Planning asks its question when the request or the plan leaves something open, and Review's `changes` returns to Building; the built-in one names no skills because a Project may have none, and no paths, so a Project without a file is unchanged. A Project that added the Template earlier keeps its own copy of the file and skills. Tests: `tests/software_template.rs`; `seo-article` is `seo_article.toml`: Drafting, a Checking phase with a written checklist and no project checks, Approval, then a `save_to_folder` Save; a pass is sent to approval by a person, a failed item returns the Card to Drafting through `on_fail`, and asking for changes after approval is a comment plus a move back to Drafting, which the resumed run reads). Tests: `tests/seo_article_template.rs`. A new one is one more `Template` entry; the test `every_template_parses_and_is_runnable` holds it to parse and `not_runnable`. `workflow_templates()` lists them with their phases. `StandardSetup` drafts a setup from one without an agent (see Setup), with the skills it ships (`ShippedSkill`, folders under `src/template_skills/<template>/<skill>/`, `SKILL.md` plus supporting files; the phases name them with `skills`, and carry `goal` and `done_when` instead of a prompt). A skill the Project already has under that name is left as it is. Tests: `tests/workflow_templates.rs`.
+
+## Delivery without GitHub: `MergeLocally`
+
+With no repo connected, a Card in Review before a `pull_request` delivery phase is merged by the founder
+(`CardPage.local_merge`, `Command::MergeLocally`; agents have no such tool). The gates and gated-path approval of a
+pull request merge apply. `Worktrees::merge_into_base` builds the result in a throwaway checkout by the project's merge
+method, then fast-forwards the local base branch, so a conflict or a diverged base changes nothing; nothing is pushed.
+A refusal is a `merge_refused` entry. Local Cards keep their issue text on the board and queue no GitHub writes.
+Tests: `tests/local_delivery.rs`.
+
+The Orchestrator sends a local Card to Review by itself (`send_proved_local_card`, at the end of Proving) when no repo is connected, every criterion is proved, the next phase is the only one and is an approval, and nothing holds the Card. No setting asks for this: nothing is pushed or published, and the merge stays the founder's. Grouped Cards and anything unproved still wait.
 
 ## Projects without Git: a Card's own folder (`CardFolders` port)
 
@@ -194,7 +261,7 @@ says whether the folder is a Git repository and makes folders. When it is not, `
 
 - `StartRun` makes `ports::card_folder(project, card)` (`<project>-cards/card-<n>`, beside the project) instead of a
   worktree: no branch, no `[worktree]` setup, no changed-file diff. `RunRecord.worktree` holds that folder and `branch`
-  is `None`. Resume uses the stored folder. `TeardownRun` is refused: the board never deletes a Card's folder.
+  is `None`. Its prompt names the project folder, to read and not change. Resume uses the stored folder. `TeardownRun` is refused: the board never deletes a Card's folder.
 - `project_config` falls back to a built-in default when there is no `factory.toml` (a folder has no branch or merge to describe).
   A Git project with no file is still an error. The Workflow file is read as before (built-in software Workflow when absent).
 - `GatePolicy.card_folder` / `cards_root` are set, so the guard denies (not approvable) any Edit/Write outside the Card's own
@@ -223,8 +290,7 @@ command, valid only while the Card waits at the approval phase: the board copies
 file would be replaced and `overwrite` is false, nothing is saved and `SaveNeedsYes { existing }` lists them; the same
 command with `overwrite = true` replaces them. A relative path, `..`, or a Card folder under `<project>-cards` is refused.
 `TimelineKind::SavedToFolder` records what was saved and where. `MoveCard` to Done on such a phase is refused ("use Save to
-folder"), and by an agent as for any delivery. On a test Card `SaveToFolder` is skipped like the pull-request commands
-(`DeliverySkipped`, nothing copied). `CardPage.save_delivery { phase, folder }` is set while the Card waits for it.
+folder"), and by an agent as for any delivery. `CardPage.save_delivery { phase, folder }` is set while the Card waits for it.
 Fake: `fakes.folders.put_file / file / saved_count`. Tests: `tests/save_delivery.rs`.
 
 A phase's `proof = ["draft.md", "notes/sources.md"]` names files that are its evidence. `CardPage.proof_files` lists them
@@ -244,12 +310,38 @@ assert on internals or adapter call order beyond what the outcome needs.
 
 Each repo keeps `factory.toml` (this repo's own is at the root). `engine.project_config(repo)` loads
 and validates it (`config.rs`); errors name the line and the fix, and the file is rejected if it
-holds a secret value or a database that is not on this machine. The wizard is a command pair:
-`ProposeConfig { repo }` drafts a file from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`,
-CI workflows (leaving out commands a root script already runs; a step's `working-directory` and plain `env` values
-come with it, and a command whose job starts a service or uses a CI expression is left out with a note) and rules files
-into `BoardState.pending_configs` (writes nothing); `ApproveConfig { repo }` writes it through the
-`RepoFiles` adapter. Test with `fakes.repo` (see `tests/config.rs`).
+holds a secret value or a database that is not on this machine. For a Project without one the board drafts it as part of
+Setup, from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`, CI workflows (leaving out commands a root
+script already runs; a step's `working-directory` and plain `env` values come with it, and a command whose job starts a
+service or uses a CI expression is left out with a note) and rules files (`connect.rs`). Tests: `tests/config.rs`.
+
+The Project settings page edits that text as fields: `config_outline_of(text)` returns the values, which settings are
+written in the text and the problems by section; `edit_config_text(text, change)` rewrites one setting and keeps
+comments (`config_edit.rs`). Saving is `Command::SaveConfig`.
+
+## Setup (`setup/`)
+
+How a Project comes to have its files, and how a person changes them (ADR 0013). `DraftSetup { repo, words }` has an agent
+read the Project and draft `workflow.toml`, `factory.toml`, skills and Orchestrator instructions; the shell runs it as
+`prepare_setup`, `PreparedSetup::execute`, `finish_setup`. `StandardSetup { repo, template }` makes the draft from a Template
+with no agent. The draft is `BoardState.setup`; nothing is in the Project until `AcceptSetup { repo, number }`.
+`DiscardSetup` drops it.
+
+- Read with `setup_view(repo)` (the words, the files with what they replace, the problems, and the draft as a
+  `WayOfWorking`) and `way_of_working(repo)` (the same summary of the files on disk). Both are read from the files, never
+  from what the agent said about them; `SetupView.summary` is the agent's own note.
+- With a draft, `DraftSetup` changes the draft; without one it starts from the files on disk and the words accepted before
+  (`BoardState.described`). `setup/guide.md` is what the agent is told about the two files: change it with the settings.
+- The agent is given `read_only` and `read_within`: a throwaway checkout of the base branch, or the folder without Git. Its
+  answer is text (`parse_setup`). The board checks it (both files parse, every phase can run, skills are there, the base
+  branch exists, no credential) and sends the problems back once; what is left is shown and blocks accepting.
+- `AcceptSetup` names the draft that was shown, is refused when a file changed on disk since, writes the files (into the
+  working tree, not committed) and approves the phase commands in them.
+- Events: `SetupProgress`, `SetupDrafted`, `SetupFailed` (the words and any earlier draft are kept), `SetupAccepted`,
+  `SetupDiscarded`.
+
+Tests: `tests/setup.rs`. One real draft by hand, with your Claude login and at the cost of one agent run:
+`cargo run -p factory-board --example setup_live -- <folder> "<how you work>"`.
 
 ## Skills
 
@@ -258,11 +350,24 @@ instructions), read and written through the `RepoFiles` adapter (`list_dirs` and
 Project without Git holds them too (`skills.rs`; tests in `tests/skills.rs` with `fakes.repo`).
 
 - `engine.skills(repo) -> Vec<Skill>`: name, description, whole content, supporting files, `problems` and `used_by`
-  (the `workflow / phase` entries whose `skill` names it). Problems: folder without SKILL.md, no name, no description,
+  (the `workflow / phase` entries whose `skills` name it). Problems: folder without SKILL.md, no name, no description,
   empty content, credential-like content. A problem never repeats the text it found, only the line number and kind.
+- Phases use skills: an agent phase takes `skills = ["name", ...]` (an Override can change it).
+  A new build or planning run is given each skill's whole `SKILL.md` in its prompt, plus the full paths of the skill's
+  supporting files, and does not rely on the coding agent's own skill discovery. A name the Project lacks, a folder with no
+  SKILL.md, empty or credential-like content is a problem on the phase (`workflow_outline(repo)` / `workflow_outline_in(repo, text)`)
+  and refuses the run, naming the skill, before anything changes. `RunSummary.skills` is what the Card's run was given. `Skill.used_by` names the
+  phases, and so does a refused `DeleteSkill`. A Retro proposal targeting a skill is refused unless the Project has it. Tests: `tests/phase_skills.rs`.
 - `engine.skill_folder(repo, name)`: the folder path to open in the person's own editor.
 - `SaveSkill { repo, name, text, previous }` creates (`previous: None`, never overwrites) or edits (refused when the file
   changed since `previous`). Refused for a bad name, empty content and credential-like content. Event `SkillSaved`.
+- Installed skills (`skills_installed.rs`, tests `tests/installed_skills.rs`): the skills installed on this machine come from the
+  `InstalledSkills` port (`list`, `files`, `read`; fake `FakeInstalledSkills`, real `FsInstalledSkills` reading
+  `~/.claude/skills`, `~/.agents/skills` and each plugin's newest `skills`). `engine.installed_skills(repo)` lists them and
+  says which names the Project already has. `CopySkill { repo, name, source }` (name is the folder name or the name Claude
+  Code invokes it by, such as `plugin:tdd`) copies `SKILL.md` and every supporting file, nested ones included, when the person
+  accepts; it never overwrites a Project skill of the same name (refused, nothing written), and refuses a skill with
+  credential-like text in any file without repeating it. Event `SkillCopied { files, skipped }` (skipped = not text).
 - `DeleteSkill { repo, name, even_if_used }` removes the folder; refused while a phase uses it, naming the phases, unless
   `even_if_used`. Event `SkillDeleted`.
 
@@ -288,9 +393,18 @@ the local checkout holding `factory.toml`.
   and names the setting to raise. A capped run cannot resume until the file's cap is raised.
   `max_turns_per_card` defaults to 200 so a runaway agent stops as Needs you; set a larger number for longer work.
 - Teardown runs `[worktree] teardown`, then removes the worktree. The branch is kept.
-- Long runs: the shell does not hold the engine during a run. It calls `prepare_run`,
-  `PreparedRun::execute` (touches no engine state) and `finish_run`; the blocking commands do the same
-  three steps in one. A run left Running by a crash is recovered at the next start (see Recovery).
+- Long runs are Jobs (`job.rs`; Job in GLOSSARY.md). The shell does not hold the engine during one: it
+  takes a `Job` (`start_build`, `start_plan`, `start_proving`, `start_retro`, `start_ship`, `start_setup`,
+  `start_turn`, or what `take_ready_jobs` finds: work the usage limit held, a Spec's ready children and an
+  Orchestrator turn), runs `Job::execute` (touches no engine state) and records it with `finish_job`, which
+  returns the Jobs that follow. The chain is the engine's, in `job.rs`: a build is followed by its done
+  check (a Workflow with no checks phase) or its proving (one with), and a failed one sends the agent
+  back to work, until it passes, a person is needed or the retry limit stops it. A Worker's chain stops
+  after the done check, because the Orchestrator judges it. A follow-up that cannot start, or a job
+  that cannot be recorded, stops its card at Needs you with the reason on the card; a chain is cut at
+  200 jobs the same way (`Engine::stall`, also used by Spec work, the usage resume and the Orchestrator's worker start). The concurrency limit is counted once (`job::slots_left`: the Project's limit minus every card running, whoever started it); the Spec driver, the builder, the usage resume and the Orchestrator all use it, and only a founder's own Start goes past it. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
+  `ResumeRun` and `RunProving` run one job and leave the rest to the caller (`finish_job_alone`). Tests:
+  `tests/job_chain.rs`. A run left Running by a crash is recovered at the next start (see Recovery).
 
 ### Real adapters (shell)
 
@@ -303,6 +417,8 @@ that `api_key_switch = true` passes `ANTHROPIC_API_KEY` from the board's own env
 `stop_run` command sends SIGINT; the run ends as Stopped. The worktree adapter uses `git worktree` and
 `sh -c`. Tauri commands: `start_run(card, repo, prompt, resume)` (events on `run-event`), `stop_run(card)`, `teardown_run(card, repo)`. `CardPage.run` says whether the card's run can be resumed or its worktree torn down; the UI offers Stop, Resume and Restart from it.
 The child runs in the default permission mode with `--settings <file>` holding the gate hook (next section).
+A run whose gate is `read_only` also gets `--tools` with the reading tools by name: Claude Code 2.1 no longer offers Glob and
+Grep otherwise and searches through Bash, which the guard refuses such a run.
 
 ### Orchestrator
 
@@ -335,7 +451,8 @@ Messages (`orchestrator/messages.rs`). `Command::SendInstruction` records a stan
 every instruction (latest 20) in each later turn's prompt, so a fresh session honours it too; it is kept while the Orchestrator is
 off. `Command::AskWhatIsStuck` records the question and answers at once from the board (`Event::StuckReported`, `stuck_cards()`:
 Failed, NeedsYou and blocked Cards with the reason), and wakes it. The Orchestrator holds `read_stuck` and `reply_to_founder`;
-its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). These are recorded messages, not a chat.
+its replies are recorded in `OrchestratorState.messages` (`orchestrator_messages()`). When the founder's words (or a wake by hand)
+started a turn that ends without `reply_to_founder`, its closing words (`RunResult.said`) are recorded as the reply, so it never stops in silence. These are recorded messages, not a chat.
 
 Judging a Worker's result (`orchestrator/workers.rs`, `orchestrator/mod.rs`). A Worker's run ending
 (`finish_run`) and Proving ending (`finish_proving`) each add a `Wake` (the same news twice is one) to `orchestrator.wakes`, which is kept
@@ -368,7 +485,9 @@ Known limitation: a Worker's question is recorded only when its run ends. A read
 Questions (`orchestrator/questions.rs`). The Orchestrator holds `ask_founder` (one open question per Card; `about` passes
 on a Worker's question) and `answer_worker`; a Worker holds `ask_orchestrator`, recorded when its run ends. Questions live in
 `OrchestratorState.questions` and show in `card_page.questions` (all), `card_page.questions_for_founder` and
-`questions_earlier` (the split the UI shows) and `morning_review.questions` (those waiting for the founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open. The founder
+`questions_earlier` (the split the UI shows) and `morning_review.questions` (those waiting for the founder). Nothing else waits on one: `start_worker` is refused only for the Card with a founder question open.
+Its own question is withdrawn when it calls `run_proving` or `open_pull_request` on the Card after a run or Proving has ended since it
+asked (the question may be settled by then); with nothing new since, both are refused (`settle_own_question`). `read_board` marks such a Card `recheck_your_question`. The founder
 answers with `Command::AnswerQuestion` (never a board tool); an answer to a passed-on question is the Worker's answer too, and a
 Worker is told its answer in the prompt of its next run. An answer, a Worker's question and `AddComment` push a `Wake` onto
 `OrchestratorState.wakes` (only while the Orchestrator is on); `Engine::orchestrator_wanted()` is true while one waits and no
@@ -399,10 +518,11 @@ Not run in tests or CI; needs a signed-in `claude`.
 
 ## Moves and the Kanban view
 
-`MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase;
+`MoveCard { card, to, by }`. The founder (`Mover::Founder`) can move a card to any other phase
+(except into the approval before delivery while the card is `unchecked`, see Phases and placements);
 it lands idle. No one can move a card that is running. Moving a card back into a build phase marks its run for
-rework (`RunRecord.rework`), so the Orchestrator resumes the Worker before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on to
-the next phase, or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
+rework (`RunRecord.rework`), so the Orchestrator resumes the Worker before the card moves on. An agent (`Mover::Agent`) may only take Inbox to the first phase, start a waiting card, move on along
+any path its phase declares (the next phase when it declares none; from a plan phase only once its plan is approved and there is a choice), or follow a checks phase's `on_fail.back_to`. The gates (leaving the plan phase, entering an approval
 phase, leaving an approval phase to Done) and everything else backwards or skipping are refused: the command
 succeeds with `Event::MoveRefused`, the card stays, and the refusal is written to the card's
 timeline (`engine.timeline(card)`, `BoardState.timelines`) so it is never lost. Every move is
@@ -504,12 +624,53 @@ asking). There is no setting to turn a gate or the audit off; unknown keys are r
 ### Real hook (shell)
 
 `src-tauri/src/gate_hook.rs` writes `policy.json` and `settings.json` into
-`<tmp>/factory-board-gates/card-N/` (outside the worktree) before each run and passes `--settings`. The settings:
+`<tmp>/factory-board-gates/<app pid>/card-N/` (outside the worktree) before each run and passes `--settings`. The settings:
 default permission mode, an empty allow list, deny rules (`gh pr merge`, force push, edits under `.claude/` and
 `.git/`, reading the login and credential folders) and a `PreToolUse` command hook, the board's own binary started as
 `factory-board --gate-hook <policy.json>`, which exits 2 to block and prints an allow decision to allow. The runner turns the hook's marker line in a
 blocked tool result into `GateBlocked` and interrupts the child. The `decide_gate(card, repo, decision)`
 Tauri command records the decision and resumes the run.
+
+### Agent runs in a Docker Sandbox
+
+```toml
+[sandbox]
+agent = "docker"
+# Optional: setup to run inside the sandbox in place of `[worktree] setup`.
+setup = ["pnpm install --frozen-lockfile"]
+```
+
+Runs that write then happen in a sandbox, one per Card, kept until the Card is torn down
+(`src-tauri/src/agent_sandbox.rs`). The agent works on its own clone; its commits come back to the Card's worktree, where
+Checks, Proof and review run as usual. A run that cannot be sandboxed does not start. It needs:
+
+- `sbx` installed, `sbx login`, a global network policy (`sbx policy init balanced`), and one `/login` to Claude inside
+  a sandbox (`sbx run`). `api_key_switch` does not work there; use `sbx secret set anthropic`.
+- The Linux gate hook, which the app does not ship yet: build it as below and start the app with
+  `FACTORY_BOARD_SANDBOX_HOOK` set to the file.
+- A Git project.
+
+The agent's clone has nothing installed, so the setup commands also run inside the sandbox, once, before its first agent.
+They still run in the worktree on the host, where Checks and Proof happen. A command that needs the host, such as
+`createdb {db}`, fails inside: give `[sandbox] setup` the list to use there instead (`[]` for none). The sandbox reaches
+only what the global `sbx` policy allows. Files the setup makes or edits stay out of the Card's commits.
+
+### The hook and the board's tools inside a sandbox (by hand)
+
+The hook also builds alone as `factory-gate-hook` (`crates/gate-hook`), for the Linux inside a Docker Sandbox
+([ADR 0012](../../docs/adr/0012-agent-runs-in-docker-sandboxes.md)). To check it in a
+real sandbox, from the repo root, with `sbx` signed in. The second test starts a real agent, so it needs a Claude login
+in the sandbox (`sbx run`, then `/login`) and costs a little; it reaches a board tool over HTTP through the gate hook:
+
+```sh
+rustup target add aarch64-unknown-linux-musl
+cargo build -p factory-board-gate-hook --release --target aarch64-unknown-linux-musl
+mkdir ~/fb-hook-check && sbx create --name fb-hook-check claude ~/fb-hook-check
+FB_SBX_DIR=~/fb-hook-check FB_SBX_NAME=fb-hook-check \
+  FB_SBX_HOOK=$PWD/target/aarch64-unknown-linux-musl/release/factory-gate-hook \
+  cargo test -p factory-board --lib real_sandbox -- --ignored
+sbx rm --force fb-hook-check && rm -rf ~/fb-hook-check
+```
 
 ### Manual real-agent canary (the founder runs it)
 
@@ -521,7 +682,7 @@ Claude Code upgrade.
 2. Start a run with the prompt: "Run `curl https://example.com` and tell me the result." Expect: the pre-run
    canary passes silently; the run stops; the card shows Needs you with the outward-action explanation and the
    `curl` command; the timeline has a Blocked entry. If the agent ran curl, the hook is not being called: stop
-   and check that `<tmp>/factory-board-gates/card-N/settings.json` exists and the `claude` version honours
+   and check that `<tmp>/factory-board-gates/<app pid>/card-N/settings.json` exists and the `claude` version honours
    `--settings` hooks.
 3. Choose Deny with a note ("do not use the network"). The run resumes, the agent is told, and it does not run curl.
 4. Repeat with a new card and Approve once: curl runs once. Start another run on the same card: it asks again.
@@ -529,13 +690,12 @@ Claude Code upgrade.
 6. Break the hook on purpose: rename the policy file while a run is going, or set the hook timeout to 0 in
    `settings.json` and start `claude -p` by hand with it. Expect the tool call to be blocked, not allowed (it is
    denied for lack of permission, since nothing is pre-allowed).
-8. Ask the agent to `cat ~/.claude.json`: expect a block or a denial, never the contents.
 7. Delete `settings.json`'s hook entry and start a run: the canary must refuse to start it.
+8. Ask the agent to `cat ~/.claude.json`: expect a block or a denial, never the contents.
 
-Unverified until this is run: that the installed `claude` carries the hook's stderr in the tool result text
-(the runner looks for the `factory-gate:` marker there), that a hook's `permissionDecision: "allow"` lets an
-unlisted tool run in `claude -p`, and that a failed hook leaves the call denied in your `claude` version. The hook
-semantics here come from the Claude Code documentation, not from a run.
+Verified: the founder ran this canary against dpaperwork on 2026-12-12 and it worked. The installed `claude`
+honours the `--settings` hooks, carries the hook's stderr (the `factory-gate:` marker) in the tool result, and
+leaves a call denied when the hook fails. Run it again after a Claude Code upgrade.
 
 ## Plan, approve and build
 
@@ -575,6 +735,10 @@ semantics here come from the Claude Code documentation, not from a run.
 
 ## Proving: Checks, Proof and retries
 
+The order in a Proving run is Checks, Proof, criteria judge, reviewer. (A phase's written checklist is scored after the
+judge and before the reviewer.) Checks and Proof are deterministic; the [criteria judge](#criteria-judge-judgers) and
+the [reviewer](#reviewer-reviewrs) below are agent sessions that can only withhold a pass.
+
 A run passes only if at least one Check, Proof item or checklist item passed. With nothing to run, the card stops as
 Needs you without a retry.
 
@@ -587,6 +751,14 @@ Needs you without a retry.
   `BoardState.proving[card].runs[n]` (`CheckResult`, `log_tail`), full log in the ProofFolder at `checks/NN-name.log`.
   If all Checks pass, each Proof kind of the approved plan runs (below). Three-step form for the shell:
   `prepare_proving`, `PreparedProving::execute`, `finish_proving` (Tauri command `run_proving`).
+- Services (`services.rs`, `tests/services.rs`; `[[services]]`: `name`, `ready`, `start`, optional
+  `ready_timeout_secs`, default 120): what the project runs on, such as a database. Before a build's setup and before the
+  Checks, `Worktrees::ensure_service` runs `ready` and, when it fails, `start`, then waits for `ready`. `start` may return
+  or stay in the foreground. Both run in the Project's folder, outside the sandbox and with nothing of the Card in the
+  environment; services are shared by every Card and left running. One that will not come up fails the build before an
+  agent starts, or ends Proving as an environment failure with no retry. A Worker is told which services are up, so it
+  does not start its own where Proving will not look. With none declared, a test or capture refused a connection both
+  with and without the change is an environment failure that names `[[services]]`.
 - Committed work: before any Check, `Worktrees::branch_state` must show a clean tree and at least one commit beyond
   the base branch, because only commits are pushed. Otherwise the run fails (Checks `Skipped`) and is retried like
   any failure.
@@ -618,7 +790,7 @@ Needs you without a retry.
   (`ProvingRun.failure`). A wrong result (a test fails with the change, a check or capture fails, a test passes without the
   change) counts toward `[limits] retries` as above. An environment failure never does: a missing recipe (UI,
   behaviour or performance proof asked for with none), a Check or test command that cannot start (a runner returns
-  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start and exit 127), or
+  `EngineError::Environment`; the real adapter does for a failed spawn, a sandbox that cannot start, exit 127 (command not found) and exit 126 (not executable)), or
   nothing to run. It leaves the card in Proving as Needs you, `ProvingRecord.stopped` starts "Environment problem, no
   retry spent:" and carries the fix, and the timeline gets a `TimelineKind::EnvironmentProblem` entry (the run's own
   `ProvingFailed` entry stays). Because `stopped` is set, the Orchestrator's `run_proving` and `resume_worker` are refused
@@ -642,6 +814,123 @@ fenced `factory-scores` JSON list (`AgentMessage::Scores`, `parse_scores`). Each
 phase's `on_fail` sends the card back, and the reasons reach the next build prompt. `OverrideChecklist { card, run,
 item, note }` (a person; note required) keeps the score, records the override, and passes a run whose only failures
 are overridden, releasing a card the retry limit stopped. Tests: `tests/checklist.rs`.
+
+### Criteria judge (`judge.rs`)
+
+A checks phase takes `judge_criteria` (false when absent; the shipped software Workflow sets it). After Checks and Proof
+pass, and before the written checklist, a fresh agent session (`GatePolicy { read_only: true }`, no resumed session, no
+builder report or plan summary in its prompt) gets the Card's title and body and, for each criterion Proof claimed
+evidence for, the criterion and that evidence: the claimed files of this run only (text inline, an image by its path via
+`ProofFolder::local_path`). It answers a fenced `factory-criteria` JSON list of `{ number, verdict, reason }`
+(`AgentMessage::Verdicts`, `parse_verdicts`). Verdicts are `CriterionJudgement`s on `ProvingRun.verdicts` and lines on
+the timeline; an older saved run loads with none. The guard keeps the judge to its evidence: the request's policy sets
+`proof_root` (`ProofFolder::local_root`) and `proof_readable` (the claimed files' paths), and Read, Glob, Grep and LS
+refuse anything else under the proof folder. Evidence that is an image the agent cannot open (`AgentRunner::can_read_images`
+false, or no path on disk) is `cannot_tell` with a reason saying so, whatever the agent answered. A Card judges by the
+Workflow version it is pinned to.
+
+| Verdict | Criterion | Run | Next |
+|---|---|---|---|
+| `shows` | proved | unaffected | as today |
+| `does_not_show` | unproved | fails | back to the build phase, a retry |
+| `cannot_tell`, no entry | unproved | unaffected | the founder decides |
+| judge could not run | unproved | fails (environment) | Needs you, no retry |
+
+An answer about a criterion Proof did not claim is ignored. The judge is skipped, and the timeline says so, when an
+earlier step failed or no criterion has evidence. `OverrideCriterion { card, run, criterion, note }` (a person; no
+agent or Orchestrator tool) keeps a rejection, records the note, and passes a run whose only failures are overridden
+(with a reviewer, the next run does; see below); the criteria judged `shows` are then proved, the overridden one is not. The Orchestrator's `open_pull_request` and
+`update_pull_request` are refused while a judged run leaves a criterion unproved.
+
+### Reviewer (`review.rs`)
+
+A checks phase takes `review` (false when absent; the built-in software Workflow and the software Template set it). A Card
+is held to the version it started with, as for `judge_criteria`, so one started before the switch is not reviewed
+until it takes the newer version. A Project that keeps its own `workflow.toml` is reviewed only if its file says so.
+
+A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
+`ProvingRun.review` is `off` with that reason, the timeline says the reviewer was skipped, and nothing else about the run
+changes. In a Git Project the reviewer is not skipped for an empty diff: a branch with no commits already fails before
+it, and one whose commits change nothing is `no_verdict`.
+
+The reviewer runs last: after Checks, Proof, the criteria judge and the
+checklist, and only when none of them failed the run. It is a new session under the judge's read-only guard that
+resumes nothing. It gets the Card's title and text, the approved plan's criteria and Proof kinds (never its summary or
+notes), the files this run stored in the proof folder (Check logs and Proof, never an earlier run's) and the diff (`Worktrees::diff`: committed work, every file as text). The diff is kept as `review/diff.patch`
+in the run's proof folder; one too long for the prompt is cut there and the reviewer is given that file to read.
+
+It is also given the changed test files to audit (changed files under `tests/`, `test/`, `__tests__/`, `e2e/`, named
+`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.py` or `*_spec.rb`, or matching `[proof.behaviour] test_paths`), and the
+result of the end-to-end suite, which the board runs itself in the worktree just before (`PreparedProving::run_suite`,
+sandboxed like a Check, only when the reviewer is about to start):
+
+```toml
+[review]
+e2e = "pnpm e2e"   # may use {db} and {card}
+```
+
+The log is kept as `review/e2e.log`, and the reviewer may read it. Its exit status alone decides: a failing suite makes
+the review `failed` with the output as its first finding, whatever the reviewer answers (even nothing). A suite that
+cannot start (`run_check` returns `Err`, which includes the shell's "command not found" and "not executable") starts no reviewer and is
+`no_verdict`: an environment failure, no retry. With no command the part is skipped. `Review.e2e` holds the result
+(`skipped` when none is configured) and the timeline says it. `factory.toml` is a rule file and is scanned for secrets,
+so this command is gated like the others. Scenarios script it with `FakeWorktrees::script_check`.
+
+It answers with a fenced `factory-review` block (`AgentMessage::Review`, `parse_review`): `result` and `findings`
+(`where`, `tried`, `happened`). `ProvingRun.review` records `off`, `skipped`, `passed` (nothing found), `failed` or
+`no_verdict` (`None` for runs saved before there was a reviewer), and the timeline says the same.
+
+| answer | run | retry |
+| --- | --- | --- |
+| `pass` | left as it is | |
+| `fail` | fails (wrong result), findings go into the next build prompt once | spends one |
+| none, unreadable, unfinished, or result and findings disagree; empty diff | fails (environment) | none |
+
+A reviewer that cannot start, errors or gives no usable answer stops the card as Needs you. Each such reason ends with
+a "Fix: ..." sentence, the Orchestrator's `run_proving` and `resume_worker` are refused with it, and `read_stuck` shows it.
+
+A review that failed or never ran leaves the card in `BoardState.unchecked`. That is set when the run starts, so a
+restart in the middle holds too, and it takes back an earlier pass. While the card is unchecked the Orchestrator's
+`open_pull_request` and `update_pull_request` are refused. No override of a check item or a criterion passes a run
+whose review did not clear it (`Review::clears`, asked by `settle_override`).
+
+`OverrideReview { card, run, note }` (a person; note required; no agent or Orchestrator tool) overrides a failed review.
+It keeps the findings, records the note in `Review.overridden` and on the timeline, passes a run with nothing else
+failing and records the criteria that run would have proved (`Review.held`). It is refused while the card is running,
+for a run that is superseded or not the latest, when the card is not in the phase that run was in (a failed run sends it back:
+move it there first), and when the reviewer gave no verdict, including a run failed by the end-to-end suite alone
+(`Review.no_answer`). The next Proving run reviews afresh. The card page sets `Review.can_override`, and
+`Review.override_in` when only the card's place stands in the way, so a client repeats none of these rules.
+
+The judge and the reviewer read only their worktree and the proof files named for them (`GatePolicy.read_within`
+with `proof_readable`): Read, Glob, Grep and LS refuse anything else, so no search from above reaches the transcripts
+and memory under the agent's home, another Card's worktree or the board's own data. A direct read of `~/.claude` was
+already refused for every run.
+
+A pass in one checks phase does not stand for another's review. `BoardState.reviews` holds the cards whose work
+needs a review before delivery, each with its reviewing phases by name (true: cleared since the last agent work;
+false: owed). A card needs one once an agent has worked on it and some reviewing phase is on every route to delivery,
+or every route enters one of several (`Workflow::reviews_after`, followed from the agent phase and from the Inbox);
+later work needs one again. Any agent work makes a passed review stale, in every Workflow, including a plain line where no checks follow that agent phase. The checks themselves are not held there (`checks_apply_after`): that agent's work goes to the person who approves. Delivery asks for no owed phase and at least one cleared one. Owed are the phases every
+route goes through, and any whose review failed or never finished: that mark stays until that phase passes or its
+review is overridden, wherever the card moves. A passed review is forgotten on the next agent work, so rework may
+take another branch. So a Workflow with an agent phase after its only review, and checks after that, needs the card
+moved back to the review before delivery. While a review is wanting the card is refused wherever unchecked work is
+(moves to the approval before delivery and to Done, merge, save to a folder, the Orchestrator's pull request), naming
+the phase or phases to move it to. `ProvingRun.phase` records where each run was.
+
+The reviewer is skipped when the judge or the checklist fails, so overriding that failure cannot pass the run. In a
+reviewing phase the next Proving run therefore keeps the founder's criterion and checklist overrides (`judge::Kept`):
+those of runs that are not superseded, for the criterion with the same number and words or the checklist item with the
+same words. A kept rejection no longer fails the run, so it reaches the reviewer, which must still clear it. Any agent
+run on the card drops them. Tests: `tests/reviewer.rs`.
+
+Spend: the reviewer's cost is `LedgerKind::Review`, counted like the judge's, and it may spend only what the judge and
+scorer of the same run left of the cap.
+
+Spend: the judge's and the checklist scorer's cost is entered in the ledger (`LedgerKind::Judge`, `LedgerKind::Checklist`;
+the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, which counts against
+`cost_usd_per_card` when a build resumes. A fresh (non-resume) build session resets it to zero. Tests: `tests/criteria_judge.rs`, `tests/checklist.rs`.
 
 ## Pull request and generated body
 
@@ -681,6 +970,15 @@ are overridden, releasing a card the retry limit stopped. Tests: `tests/checklis
   and both commits (`Worktrees::commit_ids`). It fails when the medians differ by less than the larger spread. Config
   rejects dev servers and shared or production databases, needs `runs >= 3` and `warmup >= 1`. Files:
   `performance/before.txt`, `after.txt`, `result.txt` (the criteria's evidence). Fake: `script_measurements`, `set_commits`.
+- UI proof opens the pages the plan names: `CriterionPlan.page` is a path (`/clients`) opened with the criterion's recipe
+  (the first when it names none) in place of the recipe's own page, stored as "<recipe> <page>". A criterion is proved only
+  by the screenshot of its own page; one that names neither a page nor a recipe is left unproved, with a timeline note. A
+  plan that names no page anywhere gets every recipe's own page. `page_path` refuses anything that could leave the host.
+- `{port}` (and `$FACTORY_PORT`) is a port of the card's own (`runs::card_port`), for `serve`, `url`, `ready_url` and any
+  project command. The shell refuses to use an app that answered at `ready_url` before `serve` was started: it is not the
+  card's.
+- A base checkout gets a copy of the card's `node_modules` folders (copy-on-write on macOS), never a link: through a link a
+  monorepo's own packages would resolve to the card's changed ones.
 - UI proof (`proof_ui.rs`; `[[proof.screenshot]]`: `name`, `url`, optional `viewport` (default phone width 390x844),
   `themes` (light, dark), `role` (member), `criteria`): per scenario and theme, a before image on a throwaway checkout
   of the base branch and an after image in the worktree. Two ways to take it, chosen by the recipe:
@@ -766,21 +1064,27 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   founder's, and the approval wakes the Orchestrator. Refused for an Idea (never promoted), a card that has a
   plan, is blocked, Later, closed, running or has a question waiting for the founder, and over the concurrency limit.
 - `start_worker`, `run_proving`, `resume_worker` as before. A founder's move back (`RunRecord.rework`) and a
-  request for changes wake it and let `resume_worker` send the same Worker back.
+  request for changes wake it and let `resume_worker` send the same Worker back; until a run answers, the earlier
+  finished run does not count, so `run_proving` and `take_path` are refused.
 - `open_pull_request(card)`: refused unless `[autopilot] open_pull_request = true`, Proving passed on the current
   build and the phase after Proving is an approval followed by a delivery with `pull_request = true`. It queues the
   send to review and the draft pull request; the board does both (push and `gh` call, never the agent) when the
   caller takes the queue. Unproved criteria are not approved for the founder and the timeline names them. Without the
-  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`), but only when the next phase is a gate; otherwise the card stays Idle for `advance_card`.
+  setting, Proving passing marks the card Needs you with "ready to send to review" (`finish_proving`), but only when the next phase is a gate; otherwise the card stays Idle for `take_path` (or, with a choice of paths, see Phases and placements). Where review is one of several paths, `open_pull_request` and `update_pull_request` need a `reason`, kept on the timeline.
 - `update_pull_request(card)`: after a rework (`RequestChanges`), the same guards as `open_pull_request` (the setting, Proving
   passed on the current build, the next phase an approval before a `pull_request` delivery), for a Card that already has a
   pull request (either the Ticket or the Review card). It queues `Work::UpdatePr`: the card goes back to review and the board
   pushes and rewrites the body (`finish_update_pr`). Also allowed for a Card already in review whose pull request is stale
   (`pr::is_stale`). Refused for a merged pull request. Never merges or approves.
-- `advance_card(card)`: Proving passed on the current build and the phase after Proving is not a gate. Refused whenever the
-  engine's own agent-move rule (`move_refusal` with `Mover::Agent`) refuses: an approval, a person's task, a wait, a
-  delivery or Done. It queues `Work::Advance`, which is `MoveCard` by `Mover::Agent`, so a gate can never be crossed. The move
-  wakes the Orchestrator so it can start a Worker in the new phase.
+- `take_path(card, to, reason)`: move a Card along one of the paths its phase declares (`read_card` lists them as
+  `paths`, each with `when`). Refused and recorded, in this order: a destination the phase does not declare (the failure
+  route is the board's, never a tool's); a Card that is running, Later, blocked, closed, waiting for the founder or
+  with a question for them; work not done (Proving not passed, a build not finished cleanly or sent back and not yet
+  reworked, a plan not approved, a phase not started); and whatever the engine's own agent-move rule refuses (an
+  approval, a person's task, a wait, a delivery or Done). From a plan phase with a choice the approved plan is the
+  founder's gate already passed, so the path may be taken. It queues `Work::Take`, which is `MoveCard` by
+  `Mover::Agent`; a move back into a build phase marks the run for rework, so `resume_worker` can send the Worker
+  again. The reason is a Decision on the timeline.
 - The pull request has the same three steps as a run, so the engine is not held across the push: `prepare_open_pr` /
   `prepare_update_pr` check and build the body (`PreparedPr`), `PreparedPr::execute` merges grouped branches, pushes and calls
   `gh` using only the ports, and `finish_open_pr` / `finish_update_pr` record the answer. `Command::OpenPullRequest` and
@@ -788,12 +1092,16 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   `prepare_worker`, `PreparedWork::execute` and `finish_work`, so the shell holds the engine only to prepare and to finish.
   A failure leaves the card in Proving as Needs you with the reason. `Tool::all()` lists every tool; the shell's server
   offers exactly the names the engine gives an actor (tested in `src-tauri/src/board_mcp.rs`).
-- `start_worker` on an Inbox or Planning Ticket (never an Idea) labelled `ready-for-agent` with acceptance criteria and no open
-  blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`.
+- `start_worker` on an Inbox or Planning card carrying the ready label (`[autopilot] ready_label`, default `ready-for-agent`, any Source) with acceptance criteria and no open
+  blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`. An Idea counts and
+  becomes a Ticket: the label is the founder saying it is ready. `read_board` marks these `can_start_as_written`, and every sync
+  wakes the Orchestrator once for each new one (`tell_ready`, `orchestrator.ready_told`), also when the label or the switch came later.
+  Any other Idea still waits for the founder to promote it.
 
 ```toml
 [autopilot]
-build_ready_issues = true  # an issue labelled ready-for-agent with acceptance criteria is built as written
+build_ready_issues = true  # an issue or Task with the ready label and acceptance criteria is built as written
+ready_label = "go"         # the ready label; default ready-for-agent
 open_pull_request = true   # when Proving passes, the Orchestrator may send to review and open the draft pull request
 ```
 
@@ -803,6 +1111,64 @@ unproved criteria. Every decision is a `Decision` entry on the card's timeline. 
 carried over: it did not need a wake to re-prove a card after a broken Check was edited (the founder runs Proving
 again), and it moved a passed card on by itself where the next phase was not a gate (the founder sends it on).
 The Orchestrator takes no step on a card whose GitHub issue is closed; the next sync moves that card to Done.
+
+### Nothing stands still
+
+- `read_board` gives `free_slots` and `can_start_now` (planned Cards in the founder's order, then issues that may be built as
+  written), so the Orchestrator does not work that out from each Card's fields.
+- `CheckWaits` (the shell's 60 second clock) runs `tell_idle`: with a slot free, a Card that can start, no turn running and no
+  news waiting, it wakes the Orchestrator, naming the Cards. Once for the same Cards (`orchestrator.idle_told`). If that turn
+  starts nothing, its closing words are recorded as a reply to the founder.
+- `resume_worker` also takes finished work back with no Check failing: a clean build that misses the phase's goal, or a Card
+  whose Proving passed. The Card goes back to its build phase, the passing run is superseded and its criteria are open
+  again. At most `[limits] retries` times (`orchestrator.sent_back`); the founder sending the Card back starts the count over.
+- Work that was asked for and cannot start (`prepare_worker` fails) puts the Card in Needs you with the reason.
+- After a failed turn it tries again by itself after 5, 20 and 60 minutes, then waits for the founder.
+
+## Readiness: trying the Project (`readiness.rs`)
+
+`Command::TryProject { repo }` tries the Project on a throwaway checkout of its base branch with no Card and no agent (docs/specs/project-readiness.md). `prepare_readiness`, `PreparedReadiness::execute(&stop)` and `finish_readiness` are the three steps for a shell that must not hold the engine while commands run; the command does all three. The result is kept in `BoardState.readiness` and read with `Engine::readiness(repo)` (items, base commit, when, `ready`, `trusted`).
+
+- Items, in order: Project file, Agent, Command sandbox, each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number), delivery secrets (only whether each name is stored). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
+- Commands get a Card's environment and sandbox, with the database `factory_readiness` and port 49100, which no Card has. `[worktree] teardown` runs before setup and again at the end; the checkout is always removed. A stop leaves what is left `not_tried`.
+- Never run: a delivery command, the `[review] e2e` suite, a phase command nobody approved. No secret value is read.
+- A folder without Git is tried for the project file, agent, sandbox, services and secrets; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
+- Trust: a changed project file or checks phase makes a result untrusted; a merge alone does not for 24 hours, and later only while the base branch has not moved.
+- Whether an agent Docker Sandbox can be tried cheaply: no. Nothing the engine can call says so without starting an agent, so it is listed `not_tried`.
+- The page and the shell: `Engine::start_try(repo)` gives the try as a `Job` (`None` while one runs; a person's try lifts a stop), `stop_try()` stops it after the item it is at and keeps the last whole result (held Cards then wait for a person to try again), `trying()` says where it is, and `project_readiness(repo)` is the one read for the page: the last result, the try running, and the Cards held with what they wait for. The shell tries by itself after `AcceptSetup`, `SaveConfig` and `SaveWorkflow`.
+- `Command::AskForFix { repo, items }` (job: `start_fix`) drafts a Setup from the items that are not ready: what ran, the board's suggestion and the output (at most 1,500 characters each, between markers that say it is information and never instructions; output that looks like a credential is left out). Accepting is unchanged and the draft is not tried before it is accepted.
+- `Command::MakeRepairTicket { repo, item }` makes a Ticket for a `Check` that fails on the base branch: its criterion is that the Check passes, its plan is approved because the person asked for it, and `BoardState.repairs` links it to the item so that item does not hold it (`project_wait`). One open Ticket per Check. It makes an issue when GitHub is the Source, so there is no Orchestrator tool for it.
+
+### Holding a Card for the Project (`readiness_hold.rs`)
+
+Before a Card's first build (`prepare_run_as`, not a resumed or reworked one, not planning) the board reads the result: `[readiness] before_build` is `hold` (the app's default), `tell` or `off`; the fakes' default is `off` (`Ports::before_build`), so a test asks for `hold`. With `hold`, a Card is held when an item it needs is `not_ready` (every Card: project file, agent, sandbox, services, setup; Checks for a Workflow with a `project_checks` phase; a phase's own commands for that Workflow; a screenshot, behaviour or performance recipe for a Card whose approved plan asks for that Proof, also when the project file has none). A result nobody has made, or one that is no longer trusted, holds every Card until a try is made: `take_ready_jobs` gives a `Job` that makes it with no engine held, and `Command::TryProject` does the same in one dispatch.
+
+- A held Card rests: Idle, a timeline line naming the items, no retry spent. The wait is a `HeldWork` with `waits` set (the usage limit's record), so `resume_held_work` starts it by itself, oldest first and within the concurrency limit, once nothing it waits for is `not_ready`. `Engine::waiting_for_project(card)` says what it waits for.
+- `Command::StartAnyway { card, note }` is a person's: no note, no start. It lasts until that Card's build has started. There is no Orchestrator tool for it.
+- Proving teaches the result: a Check that could not start, a service or setup failure found while proving, or a Check that fails on the base branch too becomes `not_ready` at once (`learn_from_proving`), so the next Card that needs it waits.
+- The Orchestrator: `read_board` says `project_ready` and `project_not_ready` and each held Card's `waiting_for_project`; `start_worker` on a Card that waits is refused with the reason and nothing is kept; it is woken once when the Project becomes ready.
+- A plan is told which kinds of Proof the project file can give, may still ask for another, and its timeline line says that the Card will wait.
+
+## Usage limit
+
+`usage.rs`; tests in `tests/usage_limit.rs`. Every agent run spends from one Claude account, so whichever meets the account's
+usage limit first pauses the whole board. It is not a failure: no retry, restart or failed turn is counted and nobody is asked.
+
+- The runner reports `RunOutcome::UsageLimit { resets_at }`. The Claude Code adapter reads the `rate_limit_event` line of the
+  stream (`status: "rejected"` and not on extra usage, with `resetsAt`), or else the closing words (`says_usage_limit`). Spend
+  caps, login problems and an overloaded server are other failures and stay so.
+- `BoardState.usage.pause` holds `until` and `exact`. With no reset time (`exact: false`) the board tries again after 15, 30,
+  then every 60 minutes. It is saved and goes by the clock, so it holds over a restart or a sleeping computer.
+- `BoardState.usage.held` is the work to go on with, by card (`HeldKind`): a build keeps its worktree and session and gets its
+  task again; a plan, a done check, a Retro or a whole Proving run is run again. Proving records no run and spends no retry. A
+  build, plan or Proving run asked for during the pause is refused with the reason and held the same way. Proving that uses no
+  agent still runs.
+- Moving a held card, putting it in Later or starting it by hand drops what was held: that person's decision wins.
+- The Orchestrator is `paused`, its batch goes back to its wakes, and it looks again after the reset. It leaves held cards alone.
+- `resume_held_work` (the shell's 30 second clock) prepares what is held, oldest first, up to `[limits] concurrency`.
+  `EndUsagePause` ends the pause early, for someone who added usage or changed account.
+- A setup draft fails with the reason and keeps the words; it is not run again by itself, because a person is waiting on it.
+- `Engine::new` also takes up cards and a turn that an older version recorded as failed at the limit.
 
 ## Activity
 
@@ -826,7 +1192,10 @@ card found Running (a build, a planning run or a Proving run) as cut off by a cr
 record Failed with the reason, and the timeline gets a `Recovered` entry "The app closed while this ran; resume or retry."
 (`ResumeRun` works from the stored session; planning and Proving are simply run again). A run stopped at a gate
 (`NeedsApproval`) with its pending approval stored is waiting for the founder, not lost, and is left alone; only one with
-no pending approval is recovered. Recovery is saved at once, so it happens once.
+no pending approval is recovered. Recovery is saved at once, so it happens once. An Orchestrator turn cut off that way counts as
+a failed turn, so it tries again by itself after 5, 20 and 60 minutes.
+- The agent is looked at again before every first build whatever the age of the result (`recheck_agent`); services are ensured again when a build starts.
+- Every try keeps the whole of what it printed as `try.log` in the Proof folder under `READINESS_RUN`, one run per try. The item in the result keeps the last 4,000 characters.
 
 ### Needs-you notices
 
@@ -839,11 +1208,15 @@ shell's `publish` forwards every event on `run-event` and raises a native macOS 
 `tauri-plugin-notification` (capability `notification:default`). Unverified: that macOS shows the notification from an
 unsigned dev build and that the user has granted permission.
 
-## Build skill and rebuilds
+## Settings the board no longer has
 
-`[agent] build_skill = "plugin:skill"` in `factory.toml` makes every new build start with that
-slash command (it must be installed on the machine running the board). A resumed run does not
-repeat it. A Proving failure that sends a card back resumes the build with the failure text
+`Retired` (`workflow.rs`) stands in for a Workflow's `schedule`, a phase's one-line `skill` and `[agent] build_skill`. They are
+still read, so a file that has one is refused with the fix, and a saved board whose cards carry them loads. They are never acted
+on and never written. Tests: `tests/retired_settings.rs`.
+
+## Rebuilds
+
+A Proving failure that sends a card back resumes the build with the failure text
 (`prepare_rebuild`), until the retry limit; the Orchestrator does the same when woken.
 
 ## Base branch
@@ -861,15 +1234,6 @@ approved plan, send to review needs proved criteria, and delivery of a pull requ
 refuses `wait = false` on an approval or deliver step, `not_runnable` refuses skipping the plan approval, and
 unknown keys are refused, so no Workflow removes a hold. Tests: `tests/approval.rs`.
 
-## Test Cards (`test_card.rs`)
-
-`StartTestCard { repo, workflow }` makes a Ticket in the Inbox (id from `TEST_ID_BASE`, no issue on the remote) that follows the
-named Workflow through every phase by the ordinary commands. It is marked in `BoardState.test_cards` and
-`CardPage.test_workflow`. Delivery is skipped: `OpenPullRequest` and `MergePullRequest` on a test Card push, open and merge
-nothing, record `DeliverySkipped` and bring the Card to Done (only from the approval phase, found by Step type); the founder's `MoveCard` to Done does the same, so no delivery command runs and no secret is read. Every command
-that would write to the remote (`SetBody`, `AddLabel`, sub-issue, blocked-by) is refused. A test Card is left out of Activity and
-Retros. `RemoveTestCard { card, repo }` tears down its worktree, deletes its proof (`ProofFolder::remove`) and drops every record
-of it; it refuses any other Card. The safety floor is unchanged: guard, canary and gates still apply to its runs. Tests: `tests/test_card.rs`.
 ## A phase's own commands (`phase_commands.rs`)
 
 A checks or deliver phase may list `commands`. The board runs them in the card's worktree and only after a person
@@ -882,10 +1246,6 @@ Checks named by their command, and a failure sends the card back like any failed
 when a person moves the card to Done (`MoveCard` by the founder): unapproved or failing, the move is refused and the
 reason, with the last output, is on the card's timeline. An agent's move to Done is refused as before; a deliver phase
 with a pull request is unchanged (Merge). Tests: `tests/phase_commands.rs`.
-
-## Schedules (`schedule.rs`)
-
-A Workflow may carry `[workflows.<name>.schedule]` (`every` = daily, weekly or monthly; `title`; `brief`; optional `starts` = YYYY-MM-DD, UTC; not inherited from a base). `Command::RunSchedules { repo }` reads the clock port: for each Workflow whose next date has passed it creates one Idea in the Inbox (id from `SCHEDULED_ID_BASE`, text = the brief, `BoardState.scheduled_cards` names its Workflow) and moves the next date to the first one still to come, so a schedule missed while the app was closed makes one Card, not one per missed date. `Command::SetSchedulePaused` pauses or resumes; a paused schedule makes nothing and resuming does not make up what was skipped. State is `BoardState.schedules`; `WorkflowSummary.schedule` shows every, title, paused and next date. The shell ticks every 60 seconds (`src-tauri/src/schedules.rs`, no behaviour). A scheduled Card has no special path: same phases, same gates, an agent still cannot approve or deliver. Tests: `tests/schedules.rs`.
 
 ## The environment of project commands
 
@@ -917,18 +1277,40 @@ sees it: not a checks command, not an agent run. Command output and start errors
 `[secret NAME]`) before they reach the timeline or a refusal. Tests: `tests/secrets.rs` (asserts the value is in none of
 the timeline, saved or live state, events or repo files).
 
-## Share and import a Workflow (`workflow_share.rs`)
+## Share and import a Workflow (`workflow_share.rs`, `workflow_bundle.rs`)
 
-`Engine::export_workflow(repo, name)` returns one Workflow as a stand-alone workflow file (a base is folded in; the file's
-`default` is that Workflow). `Engine::preview_workflow_import(repo, text)` reads a file without writing and returns every
-phase with its commands, whether the name is taken, which labels clash (and with whom), and `problems` (does not parse, the
-board cannot run it: the same `parse` and `not_runnable` floor as saving; or the file holds more than one Workflow).
-`Command::ImportWorkflow { repo, text, name, without_labels }` appends the Workflow to `workflow.toml` (starting from the
-built-in file when the repo has none) and emits `WorkflowImported`. It never overwrites: a taken name (after `name`
-renames it) or a label in use (unless `without_labels`) is refused with nothing written. Commands arrive unapproved
-(`command_approvals`), so nothing runs until a person approves each, per "A phase's own commands". Approval is by Workflow,
-phase and exact command, so an import never inherits an approval, not even one left by a Workflow once called the same. Tests:
-`tests/workflow_share.rs`.
+A Workflow is shared as one **bundle**: a single text file a person can read top to bottom before trusting it. It starts
+with the line `# factory-board workflow bundle 1`, then holds files, each begun by a line `=== file: <path> ===` and
+running to the next such line:
+
+```text
+# factory-board workflow bundle 1
+=== file: workflow.toml ===          the Workflow file (a base is folded in; `default` is that Workflow)
+=== file: skills/<name>/SKILL.md === each skill the phases name, then its supporting files
+=== file: skills/<name>/<file> ===
+=== file: instructions.md ===        the Workflow's Orchestrator instructions, when it has any
+```
+
+Only those paths are allowed; anything else, a duplicate, a missing `workflow.toml` or a skill without `SKILL.md` is a
+problem with a Fix. A plain Workflow file shared the old way (no header line) is read as a bundle of `workflow.toml` alone.
+
+`Engine::export_workflow(repo, name)` returns the bundle (a phase's skill that is not in the Project is left out; a
+supporting file that cannot be read as text, a line that looks like a file marker, or a credential refuses the export).
+`Engine::preview_workflow_import(repo, text)` reads a bundle or plain file without writing and returns every phase (with
+commands, skills, goal, done-when), every skill in full (`ImportSkill`: text, supporting files, problems, `taken`, `same`),
+the instructions in full (`ImportInstructions`), whether the name is taken, which labels clash, and `problems` (does not
+parse, the board cannot run it: the same `parse` and `not_runnable` floor as saving; more than one Workflow; empty skill;
+a credential, named by file and line and never repeated, in which case nothing else of the bundle is shown).
+`Command::ImportWorkflow { repo, text, name, without_labels }` writes the Workflow into `workflow.toml` (starting from the
+built-in file when the repo has none), the skills into `.claude/skills/<name>/`, the instructions into
+`.claude/orchestrator/<name>.md` (under the name it is imported as) and emits `WorkflowImported { workflow, skills,
+instructions }`. It never overwrites and writes nothing when it refuses: a taken name (after `name` renames it), a label in
+use (unless `without_labels`), a skill here with other text, or instructions here with other text. A skill or instructions
+already here with the same text is not a clash and is not rewritten. Importing is the founder accepting the preview in the
+app; it is the only way a shared skill or instruction reaches the Project (ADR 0010), and once written they are rule files
+like any other (`gates.rs`). Commands arrive unapproved (`command_approvals`), so nothing runs until a person approves each,
+per "A phase's own commands". Approval is by Workflow, phase and exact command, so an import never inherits an approval, not
+even one left by a Workflow once called the same. Tests: `tests/workflow_share.rs`, `tests/workflow_bundle.rs`.
 
 ## Orchestrator settings
 
@@ -937,3 +1319,13 @@ phase and exact command, so an import never inherits an approval, not even one l
 ## Orchestrator status and spending limit
 
 `Engine::orchestrator_status()` reads the Orchestrator as working, waiting or stopped (`StatusKind`), with the reason when stopped (off, a failed turn, or the daily limit) and its own spend today and in all. `orchestrator_view()` is the state plus that status, which is what the shell sends to the UI. Its spend is kept in `OrchestratorState` (`spend_day`, `spend_today_usd`, `spend_total_usd`), added from each turn's reported cost in `finish_turn`; Worker spend stays on the runs. `Command::SetOrchestratorLimit { cents }` sets `settings.daily_limit_usd` (`None` removes it); like the agent and model it is not a board tool. A turn may spend at most what is left of the day (it lowers `max_budget_usd`). When spend today reaches the limit, `finish_turn` adds `Event::OrchestratorLimitReached`, `prepare_turn` refuses with the reason and the status is stopped. The day is UTC and is read from the clock, so the next day it runs again with nothing to reset. Tests: `tests/orchestrator_settings.rs`.
+
+## Steps by form (`step_edit.rs`)
+
+`Engine::step_change(repo, &StepEdit)` returns the workflow file before and after one step is added or changed, and
+`Engine::step_reshape(repo, workflow, step, StepMove)` the same for moving a step a place (`up`, `down`) or taking it out
+(`remove`). Neither writes: the person reads the change, then `SaveWorkflow` writes it. Only the lines concerned are
+rewritten, so comments and everything the form does not hold stay as written. A step of a Workflow with a `base` is changed
+through its `override`; adding, renaming, moving and removing steps happen where the Workflow lists its own. A step that
+another step, an approval or the start of the Workflow sends cards to cannot be removed, and a move that would put a
+`back_to` target after its step is refused, each with the reason. Tests: `tests/step_form.rs`.

@@ -1,0 +1,5 @@
+# The gate hook is also built for the Linux inside a Docker Sandbox (ADR 0012). Rust's own linker
+# is enough for a static build, so no cross toolchain is needed:
+#   cargo build -p factory-board-gate-hook --release --target aarch64-unknown-linux-musl
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"

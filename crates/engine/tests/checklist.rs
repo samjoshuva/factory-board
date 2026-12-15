@@ -70,7 +70,7 @@ fn scoring_card() -> (Fakes, Engine) {
         "plan",
         PlanDraft {
             summary: "Write".into(),
-            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None }],
+            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
             ..Default::default()
         },
     ));
@@ -172,4 +172,21 @@ fn a_person_overrides_a_failed_item_with_a_note_and_it_is_recorded() {
     assert!(record.runs[1].passed && record.stopped.is_none());
     assert_eq!(engine.state().cards[0].status, Status::Idle);
     assert!(engine.timeline(1).iter().any(|e| matches!(e.kind, TimelineKind::ProofRecorded) && e.text.contains(note)));
+    // The override passed the run, so the checks count as passed and the card may be sent on.
+    engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
+    assert_eq!(engine.state().cards[0].phase, Phase::new("Sign off"));
+}
+
+#[test]
+fn the_scorers_cost_is_entered_in_the_ledger() {
+    let (fakes, mut engine) = scoring_card();
+    let mut run = scores(&[(1, true, "ok"), (2, true, "ok"), (3, true, "ok")]);
+    run.messages.push(AgentMessage::Usage { cost_usd: 0.4, turns: 3 });
+    fakes.agent.scripted.lock().unwrap().push(run);
+
+    score(&mut engine);
+
+    let card = engine.activity().cards.into_iter().find(|c| c.card == 1).unwrap();
+    assert!((card.cost_usd - 0.6).abs() < 1e-9, "plan 0.1, build 0.1 and scorer 0.4, got {}", card.cost_usd);
+    assert_eq!(card.agent_runs, 3);
 }

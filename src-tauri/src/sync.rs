@@ -4,7 +4,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use factory_board_engine::{Engine, ImportFilter, RepoLabel, SyncStatus};
+use factory_board_engine::ports::SourceAccount;
+use factory_board_engine::{Engine, ImportFilter, RepoLabel, SourceChoice, SyncStatus};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::host::{publish_all, AppEngine};
@@ -18,6 +19,10 @@ pub struct SyncSnapshot {
     /// The connected repo, or none (the sidebar then says Not connected).
     repo: Option<String>,
     filter: ImportFilter,
+    /// Where the work comes from, and what is written back to it. Never a token.
+    source: SourceChoice,
+    status_writes: bool,
+    results: bool,
 }
 
 #[derive(Default)]
@@ -38,6 +43,9 @@ pub fn snapshot_of(engine: &Engine, syncing: bool) -> SyncSnapshot {
         syncing,
         repo: github.repo.clone(),
         filter: github.import_filter.clone(),
+        source: github.source.clone(),
+        status_writes: !github.status_writes_off,
+        results: !github.results_off,
     }
 }
 
@@ -49,7 +57,7 @@ fn announce_sync(app: &AppHandle, snapshot: SyncSnapshot) {
 /// One pull through the same path as the `Sync` command (failures are recorded in the board by
 /// the engine), then tell the UI. The background loop and `sync_now` both come here. A pass
 /// already running is not doubled; its snapshot comes back instead.
-pub fn run_sync_pass(app: &AppHandle) -> SyncSnapshot {
+pub fn run_sync_pass(app: &AppHandle, fresh: bool) -> SyncSnapshot {
     let shared = app.state::<SyncShared>();
     if SYNC_BUSY.swap(true, Ordering::SeqCst) {
         let current = shared.0.lock().unwrap().clone();
@@ -60,29 +68,40 @@ pub fn run_sync_pass(app: &AppHandle) -> SyncSnapshot {
         s.syncing = true;
         announce_sync(app, s);
     }
-    let snapshot = pull(app);
+    let snapshot = pull(app, fresh);
     SYNC_BUSY.store(false, Ordering::SeqCst);
     announce_sync(app, snapshot.clone());
     snapshot
 }
 
+/// How often a read the board overtook is done again before it is finished as it is.
+const READS: u32 = 3;
+
 /// Prepare under the lock, read GitHub without it, record under it again. A failure is
-/// recorded in the board by the engine.
-fn pull(app: &AppHandle) -> SyncSnapshot {
+/// recorded in the board by the engine. `fresh` reads everything, not only what changed.
+fn pull(app: &AppHandle, fresh: bool) -> SyncSnapshot {
     let engine = app.state::<AppEngine>();
-    let prepared = {
-        let mut engine = engine.lock();
-        match engine.state().github.repo {
-            Some(_) => engine.prepare_sync().ok(),
-            None => None,
-        }
-    };
-    if let Some(prepared) = prepared {
+    for read in 1..=READS {
+        let prepared = {
+            let mut engine = engine.lock();
+            match engine.can_sync() {
+                true if fresh => engine.prepare_fresh_sync().ok(),
+                true => engine.prepare_sync().ok(),
+                false => None,
+            }
+        };
+        let Some(prepared) = prepared else { break };
         let fetched = prepared.execute();
-        let finished = engine.lock().finish_sync(prepared, fetched);
+        let mut held = engine.lock();
+        if read < READS && held.overtaken(&prepared) {
+            continue;
+        }
+        let finished = held.finish_sync(prepared, fetched);
+        drop(held);
         if let Ok(events) = finished {
             publish_all(app, &events);
         }
+        break;
     }
     let mut engine = engine.lock();
     // Cards waiting for a file move on once it is in their folder: a quick look, no network.
@@ -100,10 +119,34 @@ pub fn sync_status(engine: State<AppEngine>, shared: State<SyncShared>) -> SyncS
     snapshot_of(&engine.lock(), false)
 }
 
-/// Run one pull now, off the UI thread, and return how it went.
+/// Run one pull now, off the UI thread, and return how it went. It reads everything from GitHub
+/// again. A pass already running may not, so it is waited for first.
 #[tauri::command]
 pub async fn sync_now(app: AppHandle) -> Result<SyncSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || run_sync_pass(&app)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        while SYNC_BUSY.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        run_sync_pass(&app, true)
+    })
+    .await.map_err(|e| e.to_string())
+}
+
+/// The Projects a dpaperwork token can open, before it is saved. The engine is not held while
+/// the address answers.
+#[tauri::command(async)]
+pub fn source_projects(engine: State<AppEngine>, address: String, token: String) -> Result<SourceAccount, String> {
+    let address = factory_board_engine::check_address(&address).map_err(|e| e.to_string())?;
+    let sources = engine.lock().sources();
+    sources.account(&address, token.trim()).map_err(|e| e.to_string())
+}
+
+/// Read the sync status again after a choice about the Source changed it.
+#[tauri::command(async)]
+pub fn refresh_sync_status(app: AppHandle) -> SyncSnapshot {
+    let snapshot = snapshot_of(&app.state::<AppEngine>().lock(), SYNC_BUSY.load(Ordering::SeqCst));
+    announce_sync(&app, snapshot.clone());
+    snapshot
 }
 
 /// Labels of the repo with open issue counts, from the last full pull (no network).

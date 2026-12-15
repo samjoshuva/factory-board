@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "board-demo", "runtimeExecutable": "pnpm", "runtimeArgs": ["vite", "--port", "1431", "--strictPort"], "port": 1431 },
+    { "name": "site", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "1440", "--bind", "127.0.0.1", "--directory", "site"], "port": 1440 }
+  ]
+}

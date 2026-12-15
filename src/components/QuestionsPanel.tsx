@@ -1,3 +1,4 @@
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { MessageCircleQuestion } from "lucide-react";
@@ -8,7 +9,10 @@ import { agoOf } from "@/lib/age";
 import { openCard } from "@/lib/route";
 import type { Question } from "@/lib/engine";
 
-/** The answer box for one question the Orchestrator asked you. */
+/** Who asked, in the words the card shows. */
+const askedBy = (q: Question) => (q.from === "phase" ? `${q.phase} asks you` : q.from === "check" ? "Needed to finish this" : "The Orchestrator asks you");
+
+/** The answer box for one question waiting for you. */
 function AnswerForm({ question }: { question: Question }) {
   const actions = useActions();
   const [text, setText] = useState("");
@@ -29,7 +33,7 @@ function AnswerForm({ question }: { question: Question }) {
       <label htmlFor={id} className="sr-only">
         Your answer
       </label>
-      <Textarea id={id} rows={2} placeholder="Your answer. The Orchestrator wakes and carries on from it." value={text} onChange={(e) => setText(e.target.value)} />
+      <Textarea id={id} rows={2} placeholder={question.from === "check" ? "Your answer. The agent carries on with it at once." : question.from === "phase" ? "Your answer. The next run gets it, and it decides where the card goes." : "Your answer. The Orchestrator wakes and carries on from it."} value={text} onChange={(e) => setText(e.target.value)} />
       <div>
         <Button type="submit" size="sm" disabled={busy || !text.trim()}>
           Send answer
@@ -52,9 +56,10 @@ export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Quest
         <div key={q.id} className="flex flex-col gap-3 rounded-lg border-2 border-status-warning-border bg-status-warning-muted p-4">
           <div className="flex items-center gap-2 text-status-warning-fg">
             <MessageCircleQuestion className="size-4" aria-hidden />
-            <h3 className="font-mono text-xs uppercase tracking-widest">The Orchestrator asks you</h3>
+            <h3 className="font-mono text-xs uppercase tracking-widest">{askedBy(q)}</h3>
           </div>
           <Markdown text={q.text} className="text-foreground" />
+          {q.when && <p className="text-sm text-muted-foreground">Asked when: {q.when}</p>}
           <AnswerForm question={q} />
         </div>
       ))}
@@ -63,8 +68,8 @@ export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Quest
           {others.map((q) => (
             <li key={q.id} className="rounded-md border bg-card p-3">
               <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-                {q.from === "worker" ? "Worker to Orchestrator" : "Orchestrator to you"}
-                {q.answered_at ? `, answered ${agoOf(q.answered_at)}` : ", waiting"}
+                {q.from === "worker" ? "Worker to Orchestrator" : q.from === "check" ? "The check to you" : q.from === "phase" ? `${q.phase} to you` : "Orchestrator to you"}
+                {q.answered_at ? `, answered ${agoOf(q.answered_at)}` : q.withdrawn ? ", replaced by a newer question" : ", waiting"}
               </p>
               <Markdown text={q.text} className="mt-1" />
               {q.answer && <Markdown text={`**Answer:** ${q.answer}`} className="mt-1 text-muted-foreground" />}
@@ -91,12 +96,15 @@ export function QuestionsBand({ questions: questionsIn, title }: { questions: Qu
           <li key={q.id} className="flex flex-col gap-2 px-3 py-3">
             <div className="flex flex-wrap items-baseline gap-2 text-sm">
               <Button type="button" variant="link" size="sm" className="h-auto p-0 font-mono text-xs text-muted-foreground" onClick={() => openCard(q.card)}>
-                #{q.card}
+                {cardRef(q.card)}
               </Button>
               <span className="font-medium">{title(q.card)}</span>
-              <span className="text-xs text-muted-foreground">asked {agoOf(q.asked_at)}</span>
+              <span className="text-xs text-muted-foreground">
+                {q.from === "phase" ? `${q.phase} asked` : "asked"} {agoOf(q.asked_at)}
+              </span>
             </div>
             <Markdown text={q.text} />
+            {q.when && <p className="text-sm text-muted-foreground">Asked when: {q.when}</p>}
             <AnswerForm question={q} />
           </li>
         ))}

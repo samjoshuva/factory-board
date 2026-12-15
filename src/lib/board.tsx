@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from "sonner";
 import { useRawPref, writePref } from "@/lib/prefs";
 import { askForDeliverySecrets, DeliverySecretsDialog } from "@/components/DeliverySecrets";
-import { engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
+import { cardRef, engine, onRunEvent, source, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
 /**
  * What a card is doing, by its phase's step type: the Workflow names the phases, the board decides
@@ -52,8 +52,8 @@ interface BoardState {
   /** What a card is doing, by its phase's step type. */
   stage: (card: Card) => Stage;
   refresh: (force?: boolean) => Promise<void>;
-  /** Optimistic: the idea shows at once. Resolves false (and restores the caller's text) on failure. */
-  capture: (title: string) => Promise<boolean>;
+  /** Optimistic: the idea shows at once. Resolves with the new card's number, or null when the engine refused it. */
+  capture: (title: string) => Promise<number | null>;
   /** Optimistic move with an Undo toast that moves the card back. */
   move: (id: number, to: Phase) => Promise<boolean>;
   /** Move to a Kanban column by its position, with an Undo toast. A card dropped on the build column from Planning waits there. */
@@ -186,9 +186,10 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   const capture = useCallback(
     async (title: string) => {
       const text = title.trim();
-      if (!text) return false;
-      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 };
+      if (!text) return null;
+      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 , origin: { source: "board", key: "", label: "", url: null }};
       let added: number | undefined;
+      let same: { key: string; label: string } | undefined;
       const result = await optimistic(
         () => {
           setReview((r) => (r ? { ...r, inbox_ideas: [...r.inbox_ideas, temp] } : r));
@@ -199,8 +200,23 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         async () => {
           const events = await engine.captureIdea(text);
           added = events?.find((e) => e.type === "card_captured")?.card?.id;
+          const found = events?.find((e) => e.type === "same_name_found");
+          same = found && { key: found.key ?? "", label: found.label ?? "That Task" };
         },
       );
+      if (result.ok && same) {
+        // Nothing was made: the founder chooses.
+        void refresh();
+        toast.warning(`${same.label} already has this name`, {
+          description: `Nothing was added. Sync to work on ${same.label}, or make a second Task.`,
+          duration: 12000,
+          action: {
+            label: "Make a second",
+            onClick: () => void source.captureAsNew(text).then(() => refresh(), (e) => toast.error("Could not make the Task", { description: String(e) })),
+          },
+        });
+        return null;
+      }
       if (result.ok) {
         const id = added;
         toast.success("Idea captured", {
@@ -209,9 +225,9 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         });
         if (id !== undefined) pointOut(id);
       } else toast.error("Could not capture the idea", { description: `${result.error} Your text is back in the box; try again.` });
-      return result.ok;
+      return result.ok ? (added ?? null) : null;
     },
-    [optimistic],
+    [optimistic, refresh],
   );
 
   const moveOnce = useCallback(
@@ -243,19 +259,19 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
       if (to === "Done") await askForDeliverySecrets();
       const result = await moveOnce(id, to);
       if (!result.ok) {
-        toast.error(`Could not move #${id} to ${to}`, {
+        toast.error(`Could not move ${cardRef(id)} to ${to}`, {
           description: `${result.error} The card stays in ${from}.`,
         });
         return false;
       }
-      toast.success(`#${id} moved to ${to}`, {
+      toast.success(`${cardRef(id)} moved to ${to}`, {
         action: {
           label: "Undo",
           onClick: () => {
             void moveOnce(id, from).then((r) =>
               r.ok
-                ? toast.success(`#${id} is back in ${from}`)
-                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${to}.` }),
+                ? toast.success(`${cardRef(id)} is back in ${from}`)
+                : toast.error(`Could not undo the move of ${cardRef(id)}`, { description: `${r.error} The card is still in ${to}.` }),
             );
           },
         },
@@ -289,17 +305,17 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         () => engine.moveToColumn(id, column),
       );
       if (!result.ok) {
-        toast.error(`Could not move #${id} to ${target.name}`, { description: `${result.error} The card stays in ${fromColumn.name}.` });
+        toast.error(`Could not move ${cardRef(id)} to ${target.name}`, { description: `${result.error} The card stays in ${fromColumn.name}.` });
         return false;
       }
-      toast.success(`#${id} moved to ${target.name}`, {
+      toast.success(`${cardRef(id)} moved to ${target.name}`, {
         action: {
           label: "Undo",
           onClick: () => {
             void moveOnce(id, card.phase).then((r) =>
               r.ok
-                ? toast.success(`#${id} is back in ${fromColumn.name}`)
-                : toast.error(`Could not undo the move of #${id}`, { description: `${r.error} The card is still in ${target.name}.` }),
+                ? toast.success(`${cardRef(id)} is back in ${fromColumn.name}`)
+                : toast.error(`Could not undo the move of ${cardRef(id)}`, { description: `${r.error} The card is still in ${target.name}.` }),
             );
           },
         },
@@ -342,8 +358,8 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
           for (let i = 0; i < steps; i += 1) await engine.moveInReady(id, direction);
         },
       );
-      if (result.ok) toast.success(`#${id} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in the build queue`);
-      else toast.error(`Could not reorder #${id}`, { description: `${result.error} The order is unchanged.` });
+      if (result.ok) toast.success(`${cardRef(id)} is now ${toIndex === 0 ? "first" : `number ${toIndex + 1}`} in the build queue`);
+      else toast.error(`Could not reorder ${cardRef(id)}`, { description: `${result.error} The order is unchanged.` });
       return result.ok;
     },
     [review, optimistic],

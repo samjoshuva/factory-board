@@ -20,11 +20,11 @@ use serde::{Deserialize, Serialize};
 
 use std::sync::Arc;
 
-use crate::ports::{GitHub, PrAttachment, PrComment, PrOutcome, PrSpec, Worktrees};
+use crate::ports::{GitHub, PrAttachment, PrComment, PrOutcome, PrSpec, PullState, Worktrees};
 use crate::placement::Stage;
 use crate::{
     BoardState, Card, CardId, CardKind, CriterionState, Engine, EngineError, Event, Mover, Phase, PlanState,
-    ProofKind, ProvingRun, ResultStatus, Status, TimelineKind,
+    ProofKind, ProvingRun, ResultStatus, Status, TimelineKind, Verdict,
 };
 
 /// Environment variable names that carry the board's GitHub login. They are never passed to
@@ -67,6 +67,12 @@ pub struct PullRequest {
     /// Ids of the review comments already handed to the agent.
     #[serde(default)]
     pub delivered_comments: Vec<String>,
+    /// How GitHub last showed it.
+    #[serde(default)]
+    pub on_github: PullState,
+    /// The state on GitHub the board's cards have been moved for.
+    #[serde(default)]
+    pub followed: PullState,
 }
 
 /// A pull request that has been checked and written, ready to push and send to GitHub without
@@ -273,6 +279,21 @@ fn run_line(t: &TicketFacts, run: &ProvingRun) -> String {
     line
 }
 
+/// What the criteria judge said about one criterion, and a person's override of it.
+fn judgement_line(j: &crate::CriterionJudgement) -> String {
+    let word = match j.verdict {
+        Verdict::Shows => "shows",
+        Verdict::DoesNotShow => "does not show",
+        Verdict::CannotTell => "cannot tell",
+    };
+    let reason = j.reason.trim().trim_end_matches('.');
+    let mut line = format!("Criteria judge: {word}. {reason}.");
+    if let Some(o) = &j.overridden {
+        line.push_str(&format!(" Overridden by the founder: {}", o.note.trim()));
+    }
+    line
+}
+
 /// The generated body. Pure: the same records give the same text.
 fn render_body(tickets: &[TicketFacts], images: &[(CardId, Vec<(String, String, String)>)]) -> String {
     let many = tickets.len() > 1;
@@ -313,6 +334,9 @@ fn render_body(tickets: &[TicketFacts], images: &[(CardId, Vec<(String, String, 
             };
             out.push_str(&line);
             out.push('\n');
+            if let Some(j) = t.runs.last().and_then(|r| r.verdicts.iter().find(|j| j.number == *n)) {
+                out.push_str(&format!("  - {}\n", judgement_line(j)));
+            }
         }
         out.push('\n');
     }
@@ -445,6 +469,10 @@ impl Engine {
 
     /// The Tickets that ship in the PR opened for `card`: its plan's group, or the card alone.
     pub(crate) fn group_of(state: &BoardState, card: CardId) -> Vec<CardId> {
+        // A Spec's children come first and its parent last, the order they are written and closed in.
+        if let Some(run) = state.spec_runs.get(&card).filter(|r| r.ending) {
+            return run.landed.iter().copied().chain([card]).collect();
+        }
         let mut group: Vec<CardId> = vec![card];
         if let Some(plan) = state.plans.get(&card).filter(|p| p.state == PlanState::Approved) {
             for t in &plan.pr_group {
@@ -454,6 +482,17 @@ impl Engine {
             }
         }
         group
+    }
+
+    /// Nothing of a running Spec reaches the base branch before the whole does.
+    pub(crate) fn ships_on_its_own(state: &BoardState, card: CardId) -> Result<(), EngineError> {
+        match state.spec_of(card) {
+            Some((spec, _)) if !state.reviews_children(spec) => Err(EngineError::Invalid(format!(
+                "this ships with its Spec, {}. Fix: review and deliver from there.",
+                state.ref_of(spec)
+            ))),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn require_in_review(state: &BoardState, tickets: &[CardId]) -> Result<(), EngineError> {
@@ -537,6 +576,7 @@ impl Engine {
                 pr.number
             )));
         }
+        Self::ships_on_its_own(next, card)?;
         let tickets = Self::group_of(next, card);
         Self::require_in_review(next, &tickets)?;
         for t in &tickets {
@@ -637,6 +677,7 @@ impl Engine {
             status: Status::Idle,
             kind: CardKind::Review,
             created_at: at,
+            origin: crate::origin::pull_origin(review, &outcome.url),
         });
         // A ticket the autopilot gave up on waits as Needs you; a pull request settles that.
         for c in next.cards.iter_mut().filter(|c| tickets.contains(&c.id) && c.status == Status::NeedsYou) {
@@ -656,6 +697,8 @@ impl Engine {
                 updates: 0,
                 shown_run: Some(latest_passed_run(next, card)),
                 delivered_comments: vec![],
+                on_github: PullState::Open,
+                followed: PullState::Open,
             },
         );
         let text = format!("Draft pull request opened: {}", outcome.url);
@@ -694,15 +737,46 @@ impl Engine {
     /// The founder asks for changes: the new review comments and the note go to the lead
     /// Ticket, which moves back to Building and resumes its session. Comments from people
     /// without write access to the repo are left out, as they would steer the agent.
+    /// Changes asked for at an approval with no pull request (a folder or local delivery): the
+    /// card goes back to the phase that reworks it and the founder's note is what the agent reads.
+    fn send_back(&mut self, next: &mut BoardState, card: CardId, note: &str) -> Result<Vec<Event>, EngineError> {
+        let note = note.trim();
+        if note.is_empty() {
+            return Err(EngineError::Invalid("there is nothing to change. Fix: write what to change.".into()));
+        }
+        Self::require_in_review(next, &[card])?;
+        let found = next.cards.iter().find(|c| c.id == card).cloned().expect("checked above");
+        let Some(rework) = next.rework_dest(&found) else {
+            return Err(EngineError::Invalid("this workflow has no agent phase before the approval to send the card back to.".into()));
+        };
+        let record = next.proving.entry(card).or_default();
+        record.feedback = Some(format!("The founder asked for changes to your work. Make them:\n- {note}"));
+        record.retries_used = 0;
+        record.stopped = None;
+        next.return_counts.remove(&card);
+        next.orchestrator.sent_back.remove(&card);
+        next.put_card(card, &rework);
+        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+            c.status = Status::Idle;
+        }
+        let text = format!("You asked for changes: {note}");
+        self.record(next, card, TimelineKind::ChangesRequested, text.clone());
+        self.wake_for(next, format!("The founder asked for changes on card #{card}: {text}"), true);
+        let (from, to) = (found.phase, rework.phase);
+        self.record(next, card, TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder }, format!("Moved from {from} to {to}"));
+        Ok(vec![Event::CardMoved { card, from, to, by: Mover::Founder }])
+    }
+
     pub(crate) fn request_changes(
         &mut self,
         next: &mut BoardState,
         card: CardId,
         note: &str,
     ) -> Result<Vec<Event>, EngineError> {
-        let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
-            EngineError::Invalid(format!("card #{card} has no pull request to change"))
-        })?;
+        if next.spec_runs.get(&card).is_some_and(|r| r.ending) && !next.pull_requests.values().any(|p| p.lead == card) {
+            return Err(EngineError::Invalid("this is a whole Spec. Fix: choose which of its children the note is for.".into()));
+        }
+        let Some(pr) = pull_request_of(next, card).cloned() else { return self.send_back(next, card, note) };
         if next.cards.iter().any(|c| c.id == pr.number && c.phase.is_done()) {
             return Err(EngineError::Invalid(format!("pull request #{} is already merged", pr.number)));
         }
@@ -751,6 +825,8 @@ impl Engine {
         record.feedback = Some(feedback);
         record.retries_used = 0;
         record.stopped = None;
+        next.return_counts.remove(&pr.lead);
+        next.orchestrator.sent_back.remove(&pr.lead);
         next.put_card(pr.lead, &rework);
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == pr.lead) {
             c.status = Status::Idle;

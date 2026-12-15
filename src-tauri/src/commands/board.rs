@@ -9,13 +9,24 @@ use crate::host::{notify, AppEngine};
 
 #[tauri::command(async)]
 pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> Result<Vec<Event>, String> {
+    // Accepting how you work or saving the project file changes what the Project needs: try it again.
+    let retry = match &command {
+        Command::SaveConfig { repo, .. } | Command::SaveWorkflow { repo, .. } | Command::AcceptSetup { repo, .. } => Some(repo.clone()),
+        _ => None,
+    };
     let events = engine.lock().dispatch(command).map_err(|e| e.to_string())?;
+    if let Some(job) = retry.and_then(|repo| engine.lock().start_try(&repo)) {
+        crate::jobs::spawn(app.clone(), job);
+    }
     // The UI gets the events as the return value; the notice is the shell's alone.
     for e in &events {
         notify(&app, e);
+        if let Event::QuestionAnswered { card, .. } = e {
+            crate::jobs::after_answer(&app, *card);
+        }
     }
     // An answer or a comment may be what the Orchestrator was waiting for.
-    crate::orchestrator::wake_if_wanted(&app);
+    crate::jobs::settle(&app);
     Ok(events)
 }
 
@@ -76,4 +87,10 @@ pub fn proof_text(engine: State<AppEngine>, card: u64, run: u32, name: String) -
 #[tauri::command(async)]
 pub fn proof_bytes(engine: State<AppEngine>, card: u64, run: u32, name: String) -> Result<Option<Vec<u8>>, String> {
     engine.lock().proof_file(card, run, &name).map_err(|e| e.to_string())
+}
+
+/// The Spec children that would wait if `card` were left out.
+#[tauri::command(async)]
+pub fn waits_on(engine: State<AppEngine>, card: u64) -> Vec<u64> {
+    engine.lock().waits_on(card)
 }

@@ -65,7 +65,7 @@ fn scripted_plan(fakes: &Fakes) {
         "plan",
         PlanDraft {
             summary: "Write it".into(),
-            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None }],
+            criteria: vec![CriterionPlan { number: 1, proof: ProofKind::None, recipe: None, page: None }],
             ..Default::default()
         },
     ));
@@ -291,13 +291,13 @@ fn an_agent_never_delivers_or_approves_whatever_the_phases() {
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
-    for to in ["Review", "Done"] {
-        let events = engine
-            .dispatch(Command::MoveCard { card: 1, to: factory_board_engine::Phase::new(to), by: Mover::Agent })
-            .unwrap();
-        assert!(matches!(events[0], Event::MoveRefused { .. }), "{to}: {events:?}");
-    }
-    assert_eq!(here(&engine).0, "Building");
+    // Nothing checks the work, so the board put it in front of the founder, and there it stays.
+    assert_eq!(here(&engine).0, "Review");
+    let events = engine
+        .dispatch(Command::MoveCard { card: 1, to: factory_board_engine::Phase::new("Done"), by: Mover::Agent })
+        .unwrap();
+    assert!(matches!(events[0], Event::MoveRefused { .. }), "{events:?}");
+    assert_eq!(here(&engine).0, "Review");
 }
 
 #[test]

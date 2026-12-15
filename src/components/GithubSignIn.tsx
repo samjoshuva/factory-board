@@ -32,7 +32,7 @@ function StatusLine({ status }: { status: GithubAuthStatus }) {
   );
 }
 
-/** Step 1 of the connect dialog: sign in to GitHub with OAuth (Device Flow), or keep the gh login. */
+/** Sign in to GitHub with OAuth (Device Flow), or keep the gh login. */
 export function GithubSignIn({ active }: { active: boolean }) {
   const { status, loading, refresh } = useGithubAuth();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });

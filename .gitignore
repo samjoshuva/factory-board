@@ -5,3 +5,7 @@ src-tauri/gen
 .DS_Store
 
 .env
+
+# The Mac download is built and placed here before a deploy
+site/download
+/site/demo

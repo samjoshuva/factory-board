@@ -17,7 +17,7 @@ fn board(phase: Phase, status: Status) -> Engine {
             phase,
             waiting,
             status,
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
             kind: Default::default(),
         }],
         ..Default::default()

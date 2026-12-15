@@ -18,7 +18,7 @@ fn card(id: CardId, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
     let phase = if waiting { Phase::new("Building") } else { phase };
-    Card { id, title: format!("Card {id}"), phase, waiting, status, kind: Default::default(), created_at: 0 }
+    Card { id, title: format!("Card {id}"), phase, waiting, status, kind: Default::default(), created_at: 0, origin: Default::default() }
 }
 
 fn board(cards: Vec<Card>) -> (Fakes, Engine) {
@@ -285,7 +285,7 @@ fn the_builder_counts_runs_already_going_against_the_limit() {
         card(3, Phase::new("Ready"), Status::Idle),
     ]);
     // Card 1's run is going (a card found Running at start-up would be recovered as lost).
-    let _going = engine.prepare_run(1, "/repo", None, false).unwrap();
+    let _going = engine.start_build(1, "/repo", None, false).unwrap();
 
     let events = engine.dispatch(build()).unwrap();
 
@@ -298,7 +298,7 @@ fn the_builder_counts_runs_already_going_against_the_limit() {
         card(2, Phase::new("Building"), Status::Idle),
         card(3, Phase::new("Ready"), Status::Idle),
     ]);
-    let _going = (full.prepare_run(1, "/repo", None, false).unwrap(), full.prepare_run(2, "/repo", None, false).unwrap());
+    let _going = (full.start_build(1, "/repo", None, false).unwrap(), full.start_build(2, "/repo", None, false).unwrap());
     assert!(started(&full.dispatch(build()).unwrap()).is_empty());
     assert_eq!(phase_of(&full, 3), Phase::new("Ready"));
 }
