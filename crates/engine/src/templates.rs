@@ -38,6 +38,13 @@ pub const ALL: &[Template] = &[
         skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "build-ticket", "SKILL.md")],
     },
     Template {
+        id: "bug-fix",
+        name: "Bug fix",
+        summary: "Triage a reported bug, plan the fix, fix it, prove it with checks and a fresh reviewer, and merge the pull request.",
+        text: include_str!("bug_fix.toml"),
+        skills: &[skill!("bug-fix", "triage-bug", "SKILL.md"), skill!("bug-fix", "plan-fix", "SKILL.md"), skill!("bug-fix", "fix-bug", "SKILL.md")],
+    },
+    Template {
         id: "seo-article",
         name: "SEO article",
         summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.",

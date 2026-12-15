@@ -29,7 +29,7 @@ Write it the way you would tell a new colleague. For example:
 
 Press **Draft my setup**. An agent reads your project and writes the steps. It takes about a minute, counts as one agent run on your Claude account, and changes nothing.
 
-To skip this, start from a ready-made way of working. **Software** and **SEO article** are included, and using one costs nothing.
+To skip this, start from a ready-made way of working. **Software**, **Bug fix** (triage, plan, fix, prove, review, merge, for cards labelled `bug`) and **SEO article** are included, and using one costs nothing.
 
 ## Read it back
 

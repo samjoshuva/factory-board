@@ -18,8 +18,10 @@ Press **Start** on a card, or **Run builder** in Morning review to work through 
 A card with smaller tickets under it can be started once. Open **Specs**, pick it, and press **Start the Spec**.
 
 - The tickets run in the order their **blocked by** links give. Each one starts with the work of those finished before it.
+- Tickets with no order between them run at the same time, up to the limit of cards that may run at once. That limit is shared with the rest of your board.
 - A finished ticket shows **Landed**. Its work is on the parent's own branch, and nothing has reached your main branch.
 - If one fails or waits for you, only the tickets that depend on it wait. The rest carry on.
+- If a finished ticket clashes with the ones already landed, it goes back to its agent with the clash to settle, then lands again. That does not use up a retry.
 - **Leave out** drops a ticket from this round. The parent then stays open after delivery.
 - **Pause the Spec** stops anything new from starting. Work already running carries on. **Pause** on one ticket holds just that one. **Go on** lets it start again.
 

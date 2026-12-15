@@ -202,7 +202,7 @@ fn a_pinned_version_with_an_unsafe_path_is_never_followed() {
 
 #[test]
 fn existing_files_keep_their_meaning() {
-    for text in [DEFAULT_WORKFLOW, include_str!("../src/seo_article.toml"), include_str!("../src/software.toml")] {
+    for text in [DEFAULT_WORKFLOW, include_str!("../src/seo_article.toml"), include_str!("../src/software.toml"), include_str!("../src/bug_fix.toml")] {
         let file = parse(text).unwrap();
         assert!(not_runnable(&file).is_empty());
     }

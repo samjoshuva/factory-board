@@ -1,0 +1,52 @@
+# Bug fix: a reported bug is triaged, planned, fixed, proved with checks and a fresh reviewer, reviewed
+# and merged as a pull request. Bugs reported in GitHub, dpaperwork or any other source take this path
+# when they carry the label below. Change the phases, add one (a security check, a release note) or take
+# one out: this file is yours.
+
+version = 1
+default = "bug-fix"
+
+[workflows.bug-fix]
+agent = "claude"
+labels = ["bug"]
+
+[[workflows.bug-fix.phases]]
+name = "Triage"
+step = "agent"
+skills = ["triage-bug"]
+goal = "Reproduce the bug from the report, find the cause in the code and say how serious it is and who it affects. Write a failing test that shows it where the project can hold one."
+done_when = "The cause is named with the file and line, the bug is reproduced or the card says why it could not be, and a failing test exists where one can."
+question = { ask = "The report is not enough to reproduce the bug. Say what you did and what you saw.", when = "the report does not say how to make the bug happen and it cannot be found from the code" }
+
+[[workflows.bug-fix.phases]]
+name = "Planning"
+step = "agent"
+wait = true
+skills = ["plan-fix"]
+goal = "Write a short plan for the fix for approval: the cause, the smallest change that removes it, the files it touches and the test that proves it."
+done_when = "The plan names every file to change, the test that fails now and passes after, and lists any open question."
+
+[[workflows.bug-fix.phases]]
+name = "Fixing"
+step = "agent"
+skills = ["fix-bug"]
+goal = "Make the approved fix in small tested steps and commit them on this branch. Fix anything a failed check or the review sent back."
+done_when = "The failing test passes, the project checks pass and the diff holds only the fix."
+
+[[workflows.bug-fix.phases]]
+name = "Proving"
+step = "checks"
+project_checks = true
+judge_criteria = true
+review = true
+on_fail = { back_to = "Fixing" }
+
+[[workflows.bug-fix.phases]]
+name = "Review"
+step = "approval"
+changes = "Fixing"
+
+[[workflows.bug-fix.phases]]
+name = "Merge"
+step = "deliver"
+pull_request = true
