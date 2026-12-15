@@ -2,9 +2,8 @@ import { useEffect } from "react";
 import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
 import { CommandPalette } from "@/components/CommandPalette";
-import { ConnectRepo } from "@/components/ConnectRepo";
 import { HowYouWorkView } from "@/components/HowYouWorkView";
-import { ProjectSettingsView } from "@/components/ProjectSettingsView";
+import { SettingsView } from "@/components/settings/SettingsView";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
@@ -15,7 +14,6 @@ import { TitleBar } from "@/components/TitleBar";
 import { SyncBanner } from "@/components/SyncBanner";
 import { UsageBanner } from "@/components/UsageBanner";
 import { SpecsView } from "@/components/SpecsView";
-import { SkillsView } from "@/components/SkillsView";
 import { WorkflowProblem } from "@/components/WorkflowProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -70,8 +68,7 @@ function Shell() {
             {view === "specs" && <SpecsView />}
             {view === "activity" && <ActivityView />}
             {view === "retro" && <RetroView />}
-            {view === "skills" && <SkillsView />}
-            {view === "project" && <ProjectSettingsView />}
+            {view === "settings" && <SettingsView />}
             {view === "workflows" && <HowYouWorkView />}
           </main>
           {activityOpen && <RunActivity />}
@@ -80,7 +77,6 @@ function Shell() {
       <CardDialog />
       <CommandPalette />
       <ShortcutSheet />
-      <ConnectRepo />
       <Toaster theme={theme.resolved} />
     </div>
   );
