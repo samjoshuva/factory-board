@@ -67,6 +67,10 @@ pub struct Engine {
     pub(crate) sending_pr: std::collections::BTreeSet<CardId>,
     /// A try of the Project is running as a Job, so no second one is made.
     pub(crate) readiness_running: bool,
+    /// A person stopped the try: held Cards do not start another by themselves.
+    pub(crate) readiness_stopped: bool,
+    /// The try that is running: when it began, its stop flag and where it is at.
+    pub(crate) trying: Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::Arc<crate::readiness::TryProgress>)>,
     auth: Arc<crate::auth::GithubAuthService>,
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
@@ -94,7 +98,7 @@ impl Engine {
         // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, readiness_stopped: false, trying: None, opened: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();

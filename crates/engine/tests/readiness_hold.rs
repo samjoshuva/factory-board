@@ -259,3 +259,53 @@ fn a_plan_is_told_what_proof_the_project_can_give_and_says_when_the_card_will_wa
     let note = engine.timeline(1).into_iter().find(|t| matches!(t.kind, TimelineKind::PlanDrafted)).unwrap();
     assert!(note.text.contains("will wait to be built"), "{}", note.text);
 }
+
+#[test]
+fn a_try_the_person_starts_runs_as_a_job_one_at_a_time_and_says_where_it_is() {
+    let (_, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    assert!(engine.trying().is_none());
+
+    let job = engine.start_try(DIR).expect("a try starts");
+    assert!(engine.start_try(DIR).is_none(), "one at a time");
+    assert!(engine.trying().is_some(), "it is running");
+    let report = job.execute(&mut |_| {}, &mut |_| vec![]);
+    engine.finish_job(&job, report).unwrap();
+
+    assert!(engine.trying().is_none());
+    let page = engine.project_readiness(DIR);
+    assert!(page.view.is_some_and(|v| v.ready && !v.items.is_empty()));
+    assert!(page.waiting.is_empty());
+}
+
+#[test]
+fn the_page_lists_the_cards_that_wait_with_what_for() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None]), (8, &[ProofKind::None])]);
+    fakes.worktrees.script_check("cargo build", false, "broken");
+    try_it(&mut engine);
+    assert!(start(&mut engine, 8).is_err());
+    assert!(start(&mut engine, 7).is_err());
+
+    let waiting = engine.project_readiness(DIR).waiting;
+
+    assert_eq!(waiting.iter().map(|w| w.card).collect::<Vec<_>>(), vec![7, 8], "held at the same moment: by number");
+    assert!(waiting.iter().all(|w| w.waits == ["Check build"]));
+}
+
+#[test]
+fn a_stopped_try_keeps_the_last_result_and_held_cards_do_not_start_another_by_themselves() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    fakes.worktrees.script_check("cargo build", false, "broken");
+    try_it(&mut engine);
+    let before = engine.readiness(DIR).unwrap();
+    assert!(start(&mut engine, 7).is_err());
+
+    let job = engine.start_try(DIR).unwrap();
+    assert!(engine.stop_try());
+    let report = job.execute(&mut |_| {}, &mut |_| vec![]);
+    engine.finish_job(&job, report).unwrap();
+
+    assert_eq!(engine.readiness(DIR).unwrap(), before, "a part of a try is not a result");
+    assert!(engine.trying().is_none());
+    assert!(engine.take_ready_jobs().jobs.is_empty(), "no new try without a person");
+    assert!(engine.start_try(DIR).is_some(), "a person can try again");
+}

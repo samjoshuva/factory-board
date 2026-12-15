@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { BuildAsWritten } from "@/components/BuildAsWritten";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Hammer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
@@ -12,6 +12,9 @@ import { QuestionsBand } from "@/components/QuestionsPanel";
 import { ErrorState, RunningDot } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
 import { ImportHint } from "@/components/SyncRow";
+import { ProjectNotReadyRow } from "@/components/ReadinessPanel";
+import { navigate } from "@/lib/route";
+import { useReadiness } from "@/lib/useReadiness";
 import { GettingStarted, useGettingStarted } from "@/components/GettingStarted";
 import { useActions } from "@/lib/actions";
 import { ageOf } from "@/lib/age";
@@ -77,6 +80,14 @@ export function MorningReview() {
   useRepoFolder();
   const folder = repoForRun();
   const setup = useSetup(folder);
+  const readiness = useReadiness(folder);
+  const held = readiness.data?.waiting;
+  // The board moved (a Card started, a try ended): who waits may have changed.
+  const reloadReadiness = readiness.reload;
+  const waiting = useMemo(() => new Map((held ?? []).map((w) => [w.card, w.waits])), [held]);
+  useEffect(() => {
+    void reloadReadiness();
+  }, [review, reloadReadiness]);
   const [dragId, setDragId] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
 
@@ -161,6 +172,7 @@ export function MorningReview() {
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
             {starting && <GettingStarted folder={folder} hasWork />}
             <OrchestratorPanel />
+            <ProjectNotReadyRow onOpen={() => navigate("workflows")} />
             <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card ${cardRef(id)}`} />
             {BANDS.map((band) => {
               const cards = review[band.key];
@@ -196,6 +208,7 @@ export function MorningReview() {
                           card={c}
                           since={review.since[c.id]}
                           band={band.key}
+                          waits={waiting.get(c.id)}
                           ready={
                             isReady
                               ? {

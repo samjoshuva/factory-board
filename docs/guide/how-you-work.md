@@ -8,6 +8,20 @@ Open **How you work** in the sidebar. It shows your steps as a summary, a diagra
 
 ![How you work, showing the steps as a diagram.](/img/steps-light.webp)
 
+## Try the Project
+
+At the top of the Summary, **The Project** lists what a card needs from your project to be built and proved: the project file, the agent, the command sandbox, services, setup, each check, the screenshot recipes and the secrets a delivery step names. Each item says whether it works, what was run, what it printed and what to do about it.
+
+Factory tries all of it by itself after you accept how you work and after you save the project file. Press **Try the Project** (or **Try again**) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. **Stop work** ends it after the item it is at and keeps the last whole result.
+
+It starts no agent and spends nothing. It checks out your base branch to a temporary folder, runs your checks there, and removes the folder.
+
+A card waits when something it needs does not work, for example a check that already fails on the base branch. It is neither failed nor waiting for you, and no retry is spent. The card says what it waits for and starts by itself once that works. To go ahead anyway, press **Start anyway** on the card and write why. The note stays on the card.
+
+The morning review shows one row when the project is not ready, with how many cards wait. If the screenshot browser is missing, press **Install browser** on its item.
+
+Set `before_build` under `[readiness]` in `factory.toml` to `tell` to be told and hold nothing, or `off` to say nothing. The default is `hold`.
+
 ## Change it in words
 
 Write what should be different, such as "Add a step where I check the wording before it is merged". An agent drafts the change, you read it back, and nothing is saved until you press **Use this**. Each draft is one agent run.

@@ -7,12 +7,12 @@
 //! works during a usage limit pause.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::{ProjectConfig, ScreenshotRecipe};
-use crate::ports::{AgentRunner, Browser, BrowserShot, CardFolders, CommandEnv, LoginRequest, ScreenshotRequest, Worktrees};
+use crate::ports::{AgentRunner, Clock, Browser, BrowserShot, CardFolders, CommandEnv, LoginRequest, ScreenshotRequest, Worktrees};
 use crate::workflow::StepType;
 use crate::{Engine, EngineError, Event};
 
@@ -114,6 +114,10 @@ pub struct PreparedReadiness {
     secrets: Vec<(String, bool)>,
     made_at: u64,
     fingerprint: String,
+    /// Set to stop the try between items.
+    pub stop: Arc<AtomicBool>,
+    progress: Arc<TryProgress>,
+    clock: Arc<dyn Clock>,
 }
 
 fn fnv(text: &str) -> String {
@@ -127,6 +131,29 @@ fn fnv(text: &str) -> String {
 
 fn expand(command: &str) -> String {
     command.replace("{db}", TRY_DATABASE).replace("{card}", "readiness").replace("{port}", &TRY_PORT.to_string())
+}
+
+/// What a try in progress is at, shared between the job and whoever asks. Read with no engine held.
+#[derive(Debug, Default)]
+pub struct TryProgress {
+    now: Mutex<Option<(String, u64)>>,
+}
+
+impl TryProgress {
+    fn at(&self, item: &str, since: u64) {
+        *self.now.lock().unwrap() = Some((item.to_string(), since));
+    }
+    fn get(&self) -> Option<(String, u64)> {
+        self.now.lock().unwrap().clone()
+    }
+}
+
+/// A try that is running: when it began, and the item it is at with when that began.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TryingView {
+    pub started_at: u64,
+    pub item: Option<String>,
+    pub item_since: Option<u64>,
 }
 
 /// The environment a Card's commands get, with a database and a port no Card can have.
@@ -160,6 +187,7 @@ fn kept(output: &str) -> String {
 struct Builder {
     items: Vec<ReadinessItem>,
     stop: bool,
+    progress: Option<(Arc<TryProgress>, Arc<dyn Clock>)>,
 }
 
 impl Builder {
@@ -186,6 +214,9 @@ impl Builder {
     }
     /// Not tried because the try was stopped, or because `waits_for` did not work.
     fn held_back(&mut self, name: &str, waits_for: Option<&str>) -> bool {
+        if let Some((progress, clock)) = &self.progress {
+            progress.at(name, clock.now_unix());
+        }
         if self.stop {
             self.not_tried(name, None, "The try was stopped before this.");
             return true;
@@ -203,7 +234,7 @@ impl PreparedReadiness {
     /// `stop` is read between items; what is left then is `not_tried`. The checkout is removed
     /// and teardown has run on every path.
     pub fn execute(&self, stop: &AtomicBool) -> ReadinessReport {
-        let mut b = Builder { items: vec![], stop: false };
+        let mut b = Builder { items: vec![], stop: false, progress: Some((self.progress.clone(), self.clock.clone())) };
         let mut base_commit = None;
         let mut blocker: Option<String> = None;
         let mut checkout: Option<String> = None;
@@ -563,7 +594,39 @@ impl Engine {
             secrets: self.secrets(repo).into_iter().map(|s| (s.name, s.stored)).collect(),
             made_at: self.ports.clock.now_unix(),
             fingerprint: self.readiness_fingerprint(repo),
+            stop: Arc::new(AtomicBool::new(false)),
+            progress: Arc::new(TryProgress::default()),
+            clock: self.ports.clock.clone(),
         }
+    }
+
+    /// Begin a try as a job, for the shell and the board's own tries. `None` while one runs. A
+    /// person's try also lifts a stop, so held Cards are tried again by themselves.
+    pub fn start_try(&mut self, repo: &str) -> Option<crate::Job> {
+        if self.readiness_running {
+            return None;
+        }
+        let prepared = self.prepare_readiness(repo);
+        self.readiness_running = true;
+        self.readiness_stopped = false;
+        self.trying = Some((prepared.made_at, prepared.stop.clone(), prepared.progress.clone()));
+        Some(crate::Job::new(prepared, repo))
+    }
+
+    /// Ask the try that is running to stop after the item it is at. What is left is not tried and
+    /// the result is not kept, so the last one stands. Held Cards wait for a person to try again.
+    pub fn stop_try(&mut self) -> bool {
+        let Some((_, stop, _)) = &self.trying else { return false };
+        stop.store(true, Ordering::SeqCst);
+        self.readiness_stopped = true;
+        true
+    }
+
+    /// The try that is running, if one is.
+    pub fn trying(&self) -> Option<TryingView> {
+        let (started_at, _, progress) = self.trying.as_ref()?;
+        let at = progress.get();
+        Some(TryingView { started_at: *started_at, item: at.as_ref().map(|a| a.0.clone()), item_since: at.map(|a| a.1) })
     }
 
     /// What a result depends on: the project file's text and the checks phases of the Workflows.
@@ -582,6 +645,13 @@ impl Engine {
 
     /// Keep what a try found with the board's state.
     pub fn finish_readiness(&mut self, report: ReadinessReport) -> Result<Vec<Event>, EngineError> {
+        let stopped = self.trying.as_ref().is_some_and(|(_, stop, _)| stop.load(Ordering::SeqCst));
+        self.trying = None;
+        if stopped {
+            // A try that was stopped is a part of one: the last whole result stands.
+            self.readiness_running = false;
+            return Ok(vec![]);
+        }
         let readiness = Readiness {
             repo: report.repo,
             items: report.items,

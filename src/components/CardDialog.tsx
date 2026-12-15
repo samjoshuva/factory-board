@@ -1,3 +1,4 @@
+import { HeldForProject } from "@/components/ReadinessPanel";
 import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
@@ -606,6 +607,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         }} />
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
+        <HeldForProject card={page.card.id} />
         <RunSkills page={page} />
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}

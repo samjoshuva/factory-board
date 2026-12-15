@@ -54,6 +54,7 @@ import { createSetup } from "./setup";
 import { writePref } from "@/lib/prefs";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
+import { createReadiness } from "./readiness";
 import { createRepos, demoFolderSlug } from "./repos";
 import { issueOrigin, pageOf, seedBoard, sinceOf, type Rec } from "./seed";
 
@@ -1045,10 +1046,26 @@ export function createMock() {
     defaultConfig: demoConfig,
   });
 
+  // `?demo=notready`: a Check fails on the base branch and the screenshot browser is missing, so two Ready Cards wait.
+  const readinessDemo = createReadiness({
+    broken: new URLSearchParams(location.search).get("demo") === "notready",
+    holdable: () => [...readyOrder],
+    browserInstalled: () => browserInfo.installed,
+    start: async (card, note) => {
+      log(get(card), { type: "decision" }, `Started anyway by the founder, though the Project is not ready: ${note}`);
+      await engine.startRun(card, "", null, false);
+    },
+  });
+
   const engine: Engine = {
     ...setup.engine,
     startRun: async (card, _repo, _prompt, resume) => {
       const r = get(card);
+      const waits = resume ? null : readinessDemo.holds(card);
+      if (waits) {
+        log(r, { type: "decision" }, `Waits for the Project: ${waits.join(", ")}. It starts by itself once they are ready.`);
+        throw new Error(`card #${card} waits for the Project: ${waits.join(", ")}. It starts by itself once they are ready, or a person can start it anyway with a note.`);
+      }
       // The phase's skills: a missing or invalid one stops the run before it starts, saying which.
       const here = outlineOf(workflowFile ?? defaultWorkflowFull()).workflows.find((w) => w.is_default)?.phases.find((p) => p.name === r.card.phase);
       const given = resume ? (r.run?.skills ?? []) : (here?.skills ?? []);
@@ -2346,6 +2363,7 @@ export function createMock() {
     engine,
     onSetup: setup.subscribe,
     browser,
+    readiness: readinessDemo,
     sync,
     source,
     specRuns,
