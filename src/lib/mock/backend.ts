@@ -1,4 +1,5 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
+import { applyStep } from "@/lib/mock/stepEdit";
 import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
@@ -7,6 +8,7 @@ import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-arti
 import type {
   Activity,
   Question,
+  UsageView,
   Card,
   CardPage,
   CriterionState,
@@ -124,6 +126,17 @@ export function createMock() {
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
   /** Null when the Project has no factory.toml: a first visit (`?demo=empty`). */
   let projectFile: string | null = empty ? null : demoConfig;
+
+  // `?demo=usagelimit`: Claude's usage limit stopped the agents for another two hours.
+  let usage: UsageView = { pause: null, held: [] };
+  if (new URLSearchParams(location.search).get("demo") === "usagelimit") {
+    const stopped = [...recs.values()].filter((r) => (r.card.phase === "Building" && !readyOrder.includes(r.card.id)) || r.card.phase === "Proving").slice(0, 2);
+    for (const r of stopped) {
+      r.card.status = "idle";
+      r.timeline.push({ delivered: false, at: nowSec() - 900, kind: { type: "usage_limit" }, text: "Paused: Claude's usage limit was reached. It carries on by itself when the limit resets." });
+    }
+    usage = { pause: { since: nowSec() - 900, until: nowSec() + 7200, exact: true }, held: stopped.map((r) => r.card.id) };
+  }
 
   /** Null until the demo saves one: the board then uses its built-in workflow. */
   let workflowFile: string | null = null;
@@ -390,7 +403,7 @@ export function createMock() {
         over = null;
       } else if (phaseHead) {
         owner = found.get(phaseHead[1]) ?? null;
-        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skills: [], prompt: null, goal: null, done_when: null, review: false, commands: [], problems: [] };
+        phase = { name: "", step: "agent", waits: false, on_fail: null, changed: [], skills: [], tools: [], prompt: null, goal: null, done_when: null, review: false, commands: [], problems: [] };
         owner?.phases.push(phase);
       } else if (phase) {
         const kv = /^(\w+)\s*=\s*(.*)$/.exec(line);
@@ -409,6 +422,7 @@ export function createMock() {
         if (kv[1] === "save_to_folder") phase.save_to_folder = kv[2].startsWith("true");
         if (kv[1] === "checklist") phase.checklist = /checklist\s*=\s*"""\n?([\s\S]*?)"""/.exec(text.slice(text.indexOf(raw)))?.[1].trim() ?? kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "skills") phase.skills = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+        if (kv[1] === "tools") phase.tools = [...kv[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
         if (kv[1] === "prompt") phase.prompt = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "goal") phase.goal = kv[2].replace(/^"|"$/g, "");
         if (kv[1] === "done_when") phase.done_when = kv[2].replace(/^"|"$/g, "");
@@ -1773,6 +1787,11 @@ export function createMock() {
       return delay([{ type: "skill_copied", repo: _repo, name: found.name, files: found.files, skipped: [] }], 80);
     },
     openSkillFolder: async () => delay(undefined, 40),
+    stepChange: async (_folder, edit) => {
+      const before = workflowFile;
+      const after = applyStep(before ?? defaultWorkflowFull(), edit, outlineOf(before ?? defaultWorkflowFull()).workflows.find((w) => w.name === edit.workflow));
+      return delay({ before, after }, 60);
+    },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),
     saveWorkflow: async (_repo, text) => {
       // A card that has started keeps the version it started with: it holds its old phase name and
@@ -1815,6 +1834,7 @@ export function createMock() {
             })),
             need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
             conflicts,
+            usage,
           } satisfies Kanban),
           120,
         );
@@ -1839,6 +1859,7 @@ export function createMock() {
         }),
         need_you: all.filter((c) => c.status === "needs_you").length,
         conflicts,
+        usage,
       };
       return delay(clone(k), 120);
     },
@@ -1951,6 +1972,10 @@ export function createMock() {
       return delay({ github, has_config: folder.includes("billing"), config_error: null });
     },
     sync: async () => delay(undefined),
+    endUsagePause: async () => {
+      usage = { pause: null, held: [] };
+      return delay(undefined);
+    },
   };
   // `?demo=error` makes every read fail, to see the error states.
   const broken = new URLSearchParams(location.search).get("demo") === "error";
@@ -2139,7 +2164,7 @@ export function createMock() {
       .map((r) => {
         const last = [...r.timeline].reverse()[0]?.text ?? "See its timeline.";
         return `#${r.card.id} ${r.card.title}: ${r.card.status === "failed" ? "It failed." : "It needs you."} ${last}`;
-      }));
+      }), () => usage.pause !== null);
 
   // The browser the demo "downloads": two seconds, then installed.
   let browserInfo = { installed: false, version: null as string | null, path: null as string | null, installing: false, error: null as string | null };

@@ -2,18 +2,18 @@ import { useEffect } from "react";
 import { ActivityView } from "@/components/ActivityView";
 import { CardDialog } from "@/components/CardDialog";
 import { CommandPalette } from "@/components/CommandPalette";
-import { ConnectRepo } from "@/components/ConnectRepo";
 import { HowYouWorkView } from "@/components/HowYouWorkView";
-import { ProjectSettingsView } from "@/components/ProjectSettingsView";
+import { SettingsView } from "@/components/settings/SettingsView";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
+import { ImportFilterPanel } from "@/components/ImportFilterPanel";
 import { RunActivity } from "@/components/RunActivity";
 import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
 import { SyncBanner } from "@/components/SyncBanner";
+import { UsageBanner } from "@/components/UsageBanner";
 import { SpecsView } from "@/components/SpecsView";
-import { SkillsView } from "@/components/SkillsView";
 import { WorkflowProblem } from "@/components/WorkflowProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -59,14 +59,14 @@ function Shell() {
       <div className="flex min-w-0 flex-1 gap-2 py-2 pr-2">
         <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
           <SyncBanner />
+          <UsageBanner />
           <WorkflowProblem />
           {view === "review" && <MorningReview />}
           {view === "kanban" && <Kanban />}
           {view === "specs" && <SpecsView />}
           {view === "activity" && <ActivityView />}
           {view === "retro" && <RetroView />}
-          {view === "skills" && <SkillsView />}
-          {view === "project" && <ProjectSettingsView />}
+          {view === "settings" && <SettingsView />}
           {view === "workflows" && <HowYouWorkView />}
         </main>
         {activityOpen && <RunActivity />}
@@ -74,7 +74,7 @@ function Shell() {
       <CardDialog />
       <CommandPalette />
       <ShortcutSheet />
-      <ConnectRepo />
+      <ImportFilterPanel />
       <Toaster theme={theme.resolved} />
     </div>
   );

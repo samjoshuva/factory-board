@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
-import { ImportFilterPanel } from "@/components/ImportFilterPanel";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBoard } from "@/lib/board";
 import { agoOf } from "@/lib/age";
-import { useUi } from "@/lib/ui";
 import {
   describeSync,
   onSyncSettled,
@@ -17,6 +15,7 @@ import {
   type SyncTone,
 } from "@/lib/syncStatus";
 import { cn } from "@/lib/utils";
+import { openSettings } from "@/lib/route";
 
 const DOT: Record<SyncTone, string> = {
   ok: "bg-status-success",
@@ -65,7 +64,6 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
   const snap = useSyncSnapshot();
   const now = useNow();
   const { refresh } = useBoard();
-  const { setConnectOpen } = useUi();
   const [open, setOpen] = useState(false);
   useEffect(() => onSyncSettled(() => void refresh()), [refresh]);
 
@@ -105,7 +103,7 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
                 size="sm"
                 onClick={() => {
                   setOpen(false);
-                  setConnectOpen(true);
+                  openSettings("project");
                 }}
               >
                 Sign in again
@@ -167,7 +165,6 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
         )}
         {details}
       </Popover>
-      <ImportFilterPanel />
     </>
   );
 }

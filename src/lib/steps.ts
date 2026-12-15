@@ -1,12 +1,12 @@
 import type { Diagram, PhaseSummary, StepType } from "@/lib/engine";
 
 export const STEP_LABEL: Record<StepType, string> = {
-  agent: "Agent run",
-  checks: "Checks and proof",
-  approval: "Approval",
-  task: "A person's task",
-  wait: "Wait",
-  deliver: "Deliver",
+  agent: "Claude Code works",
+  checks: "The board checks",
+  approval: "You approve",
+  task: "Your task",
+  wait: "Waits",
+  deliver: "Delivers",
 };
 
 const list = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
@@ -20,8 +20,8 @@ export function phaseSentence(p: PhaseSummary, first = false): string {
     case "checks": {
       const does = [
         p.project_checks && "runs the project's checks",
-        p.commands?.length && "runs the commands below",
-        p.checklist && "scores the work against the checklist below",
+        p.commands?.length && "runs its own commands",
+        p.checklist && "scores the work against its checklist",
         p.judge_criteria && "judges whether the evidence shows each acceptance criterion",
         p.review && "has a second agent review the change",
       ].filter((x): x is string => !!x);
@@ -36,7 +36,7 @@ export function phaseSentence(p: PhaseSummary, first = false): string {
     case "deliver":
       if (p.pull_request) return "The finished work is delivered as a pull request, or merged on this computer when no GitHub repo is connected.";
       if (p.save_to_folder) return "The finished files are saved to a folder you choose.";
-      return "The commands below deliver the finished work.";
+      return "Its commands deliver the finished work.";
   }
 }
 

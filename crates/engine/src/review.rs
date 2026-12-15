@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use crate::gates::glob_match;
-use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest, Worktrees};
+use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest, UsageLimit, Worktrees};
 use crate::{CardId, CheckResult, Plan, PlanState, ProofKind, ResultStatus, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus};
 
 const FENCE: &str = "```factory-review";
@@ -181,6 +181,8 @@ pub(crate) struct Reviewed {
     /// Plain lines about what the guard refused the reviewer.
     pub guard_notes: Vec<String>,
     pub store_note: Option<String>,
+    /// Set when the account's usage limit ended it: run again after the reset.
+    pub limited: Option<UsageLimit>,
 }
 
 impl ReviewJob {
@@ -223,7 +225,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
                 suite.result.command,
                 suite.output.trim()
             );
-            Reviewed { review: not_run(ReviewStatus::NoVerdict, &reason), spent: None, guard_notes: vec![], store_note: None }
+            Reviewed { review: not_run(ReviewStatus::NoVerdict, &reason), spent: None, guard_notes: vec![], store_note: None, limited: None }
         } else {
             let mut done = self.ask(already, &suite, evidence);
             if suite.result.status == ResultStatus::Failed {
@@ -262,6 +264,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
             spent: None,
             guard_notes: vec![],
             store_note: None,
+            limited: None,
         };
         let diff = match self.worktrees.diff(&self.request.cwd, &self.base_branch) {
             Ok(d) if d.trim().is_empty() => {
@@ -307,6 +310,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
             }
             true
         });
+        let limited = outcome.as_ref().ok().and_then(|r| r.outcome.usage_limit());
         let mut spent = None;
         let answer = match outcome {
             Err(e) => Err(format!("The reviewer could not run: {}. Fix: check that the agent is installed and signed in.", e.to_string().trim_end_matches('.'))),
@@ -318,6 +322,7 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
                         None => Err(format!("The reviewer finished without a factory-review block. {UNUSABLE}")),
                     },
                     RunOutcome::Failed { reason } => Err(format!("The reviewer failed: {}. Fix: check that the agent is signed in and has usage left.", reason.trim_end_matches('.'))),
+                    RunOutcome::UsageLimit(_) => Err("Claude's usage limit stopped the reviewer.".into()),
                     RunOutcome::HitTurnCap => Err("The reviewer hit the turn limit before it finished. Fix: raise max_turns_per_card in factory.toml.".into()),
                     RunOutcome::HitCostCap => Err("The reviewer hit the cost limit before it finished. Fix: raise cost_usd_per_card in factory.toml.".into()),
                     RunOutcome::Stopped => Err("The reviewer was stopped before it finished. Fix: let it run until it answers.".into()),
@@ -329,6 +334,6 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
             Ok(a) => Review { findings: a.findings, ..not_run(ReviewStatus::Failed, "Problems found.") },
             Err(reason) => not_run(ReviewStatus::NoVerdict, &reason),
         };
-        Reviewed { review, spent, guard_notes, store_note }
+        Reviewed { review, spent, guard_notes, store_note, limited }
     }
 }

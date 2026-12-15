@@ -5,31 +5,25 @@ import {
   Columns3,
   Inbox,
   Layers,
-  Monitor,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
- 
-  BookOpenText,
   Repeat2,
   Search,
-  FileCog,
+  Settings,
   Workflow,
-  Sun,
   type LucideIcon,
 } from "lucide-react";
 import { LogoMark } from "@/components/LogoMark";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Kbd } from "@/components/ui/kbd";
-import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RepoCard } from "@/components/RepoCard";
 import { useBoard } from "@/lib/board";
 import { usePref } from "@/lib/prefs";
 import { isDemo } from "@/lib/engine";
-import { navigate, useRoute, type View } from "@/lib/route";
-import { useTheme, type ThemeChoice } from "@/lib/theme";
+import { navigate, openSettings, useRoute, type View } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 
@@ -52,8 +46,6 @@ const MORE: NavItem[] = [
   { view: "activity", label: "Activity", icon: ChartColumnBig, shortcut: "g a" },
   { view: "specs", label: "Specs", icon: Layers, shortcut: "g s" },
   { view: "retro", label: "Retro", icon: Repeat2, shortcut: "g t" },
-  { view: "skills", label: "Skills", icon: BookOpenText, shortcut: "g l" },
-  { view: "project", label: "Project settings", icon: FileCog, shortcut: "g p" },
 ];
 
 function NeedPill({ n, className }: { n: number; className?: string }) {
@@ -68,27 +60,17 @@ function NeedPill({ n, className }: { n: number; className?: string }) {
   );
 }
 
-const THEME_OPTIONS = [
-  { value: "light" as ThemeChoice, label: "Light", icon: <Sun className="size-3.5" />, iconOnly: true },
-  { value: "dark" as ThemeChoice, label: "Dark", icon: <Moon className="size-3.5" />, iconOnly: true },
-  { value: "system" as ThemeChoice, label: "System", icon: <Monitor className="size-3.5" />, iconOnly: true },
-];
-
 export function Sidebar() {
   // Specs come from parent issues: a project with none has no use for the page.
   const hasSpecs = (useBoard().specs?.length ?? 0) > 0;
   const { view } = useRoute();
   const { review, specs } = useBoard();
   const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setSheetOpen } = useUi();
-  const theme = useTheme();
   const [more, setMore] = usePref<"open" | "closed">("sidebar.more", "closed", ["open", "closed"]);
   // The page you are on is never hidden.
   const showMore = more === "open" || MORE.some((item) => item.view === view);
   const need = review?.needs_you.length ?? 0;
   const counts: Partial<Record<View, number>> = { specs: specs?.length };
-
-  const ThemeIcon = theme.choice === "light" ? Sun : theme.choice === "dark" ? Moon : Monitor;
-  const nextThemeLabel = theme.choice === "light" ? "Switch to dark theme" : theme.choice === "dark" ? "Switch to system theme" : "Switch to light theme";
 
   return (
     <nav
@@ -99,7 +81,14 @@ export function Sidebar() {
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
           <LogoMark />
         </span>
-        {!collapsed && <span className="flex-1 truncate text-sm font-semibold">Factory</span>}
+        {!collapsed && (
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="truncate text-sm font-semibold">Factory</span>
+            <Badge variant="outline" className="px-2 font-medium text-muted-foreground">
+              Beta
+            </Badge>
+          </span>
+        )}
         <IconButton dense label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar}>
           {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
         </IconButton>
@@ -191,6 +180,21 @@ export function Sidebar() {
         )}
         <RepoCard collapsed={collapsed} />
         {collapsed ? (
+          <IconButton label="Settings" shortcut="g ," tooltipSide="right" aria-current={view === "settings" ? "page" : undefined} onClick={() => openSettings()}>
+            <Settings />
+          </IconButton>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn("justify-start px-2", view === "settings" ? "bg-card text-foreground shadow-card" : "text-muted-foreground")}
+            aria-current={view === "settings" ? "page" : undefined}
+            onClick={() => openSettings()}
+          >
+            <Settings aria-hidden /> Settings
+          </Button>
+        )}
+        {collapsed ? (
           <IconButton label="Help" shortcut="?" tooltipSide="right" onClick={() => setSheetOpen(true)}>
             <CircleHelp />
           </IconButton>
@@ -198,20 +202,6 @@ export function Sidebar() {
           <Button variant="ghost" size="sm" className="justify-start px-2 text-muted-foreground" onClick={() => setSheetOpen(true)}>
             <CircleHelp aria-hidden /> Help
           </Button>
-        )}
-        {collapsed ? (
-          <>
-            <IconButton label={nextThemeLabel} tooltipSide="right" onClick={theme.next}>
-              <ThemeIcon />
-            </IconButton>
-          </>
-        ) : (
-          <>
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Theme</span>
-              <SegmentedControl<ThemeChoice> label="Theme" value={theme.choice} onChange={theme.setChoice} options={THEME_OPTIONS} />
-            </div>
-          </>
         )}
       </div>
     </nav>

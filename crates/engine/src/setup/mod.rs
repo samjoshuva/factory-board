@@ -22,7 +22,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::phase_commands::CommandApproval;
-use crate::ports::{AgentMessage, AgentRunner, RepoFiles, RunOutcome, RunRequest, Worktrees};
+use crate::ports::{AgentMessage, AgentRunner, RepoFiles, RunOutcome, RunRequest, UsageLimit, Worktrees};
 use crate::runs::gate_policy;
 use crate::workflow::{self, WorkflowFile};
 use crate::{config, connect, skills, BoardState, CardGates, CardId, Engine, EngineError, Event};
@@ -331,6 +331,8 @@ pub struct SetupReport {
     answer: Option<SetupAnswer>,
     failure: Option<String>,
     cost_usd: f64,
+    /// Set when the account's usage limit ended a turn.
+    limited: Option<UsageLimit>,
 }
 
 const RETRY: &str = "Fix: check that Claude Code is installed and signed in (run `claude` once in a terminal), then try again. What you wrote is kept.";
@@ -360,6 +362,7 @@ impl PreparedSetup {
                         answer: None,
                         failure: Some(format!("Your project could not be read: the branch \"{branch}\" could not be checked out ({e}). Fix: make sure the repo has that branch with at least one commit, then try again.")),
                         cost_usd: 0.0,
+                        limited: None,
                     }
                 }
             },
@@ -378,15 +381,16 @@ impl PreparedSetup {
 
     fn draft(&self, request: RunRequest, emit: &mut dyn FnMut(Event)) -> SetupReport {
         let mut cost_usd = 0.0;
-        let failed = |failure: String, cost_usd: f64| SetupReport { answer: None, failure: Some(failure), cost_usd };
+        let failed = |failure: String, cost_usd: f64| SetupReport { answer: None, failure: Some(failure), cost_usd, limited: None };
         match self.agent.gate_canary(&request) {
             Ok(true) => {}
             Ok(false) => return failed(format!("The agent did not start: the guard let the test action through. {RETRY}"), cost_usd),
             Err(e) => return failed(format!("The agent did not start: {e}. {RETRY}"), cost_usd),
         }
-        let first = match self.turn(&request, emit) {
+        let mut limited = None;
+        let first = match self.turn(&request, &mut limited, emit) {
             Ok(t) => t,
-            Err((why, cost)) => return failed(why, cost),
+            Err((why, cost)) => return SetupReport { limited, ..failed(why, cost) },
         };
         cost_usd += first.cost_usd;
         let wrong = match &first.answer {
@@ -394,7 +398,7 @@ impl PreparedSetup {
             None => vec!["the answer had no complete setup block, from its first line to its last.".into()],
         };
         if wrong.is_empty() {
-            return SetupReport { answer: first.answer, failure: None, cost_usd };
+            return SetupReport { answer: first.answer, failure: None, cost_usd, limited };
         }
         emit(Event::SetupProgress { text: "Fixing what the board could not use".into() });
         let list: Vec<String> = wrong.iter().map(|p| format!("- {p}")).collect();
@@ -406,15 +410,15 @@ impl PreparedSetup {
             resume_session: first.session.clone(),
             ..request
         };
-        match self.turn(&again, emit) {
+        match self.turn(&again, &mut limited, emit) {
             Ok(second) => {
                 // A resumed session reports what the whole session cost.
                 cost_usd = cost_usd.max(second.cost_usd);
-                SetupReport { answer: second.answer.or(first.answer), failure: None, cost_usd }
+                SetupReport { answer: second.answer.or(first.answer), failure: None, cost_usd, limited }
             }
             // The first answer, with its problems listed, is worth more than nothing.
-            Err(_) if first.answer.is_some() => SetupReport { answer: first.answer, failure: None, cost_usd },
-            Err((why, cost)) => failed(why, cost_usd.max(cost)),
+            Err(_) if first.answer.is_some() => SetupReport { answer: first.answer, failure: None, cost_usd, limited },
+            Err((why, cost)) => SetupReport { limited, ..failed(why, cost_usd.max(cost)) },
         }
     }
 
@@ -424,7 +428,7 @@ impl PreparedSetup {
         self.place.settle(files)
     }
 
-    fn turn(&self, request: &RunRequest, emit: &mut dyn FnMut(Event)) -> Result<Turn, (String, f64)> {
+    fn turn(&self, request: &RunRequest, limited: &mut Option<UsageLimit>, emit: &mut dyn FnMut(Event)) -> Result<Turn, (String, f64)> {
         let mut turn = Turn { answer: None, session: request.resume_session.clone(), cost_usd: 0.0 };
         let mut blocked = None;
         let result = self.agent.run(request, &mut |message| match message {
@@ -460,10 +464,12 @@ impl PreparedSetup {
         if let Some(action) = blocked {
             return Err((format!("The agent tried to do something other than read ({action}), so it was stopped. Fix: try again. What you wrote is kept."), turn.cost_usd));
         }
+        *limited = outcome.usage_limit();
         match outcome {
             _ if turn.answer.is_some() => Ok(turn),
             RunOutcome::Completed => Ok(turn),
             RunOutcome::Stopped => Err(("You stopped it. What you wrote is kept.".into(), turn.cost_usd)),
+            RunOutcome::UsageLimit(_) => Err(("Claude's usage limit is reached, so this was not finished. What you wrote is kept. Fix: try again when the limit resets.".into(), turn.cost_usd)),
             RunOutcome::Failed { reason } => Err((format!("The agent stopped with an error: {reason}. {RETRY}"), turn.cost_usd)),
             RunOutcome::HitTurnCap | RunOutcome::HitCostCap => {
                 Err(("The agent ran out of turns before it finished. Fix: try again with a shorter description, then add to it.".into(), turn.cost_usd))
@@ -550,6 +556,7 @@ impl Engine {
         if skills::credential_problems(words).first().is_some() {
             return Err(EngineError::Invalid("what you wrote holds something that looks like a credential. Fix: take it out; a delivery asks for its secrets later and keeps them in the keychain.".into()));
         }
+        self.refuse_if_paused("Try again after that.")?;
         let mut draft = self.open_draft(repo)?;
         let place = self.place(repo);
         let start = self.starting_config(&place)?;
@@ -698,6 +705,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
     /// Record how a draft ended. A draft the person discarded meanwhile is dropped.
     pub fn finish_setup(&mut self, prepared: &PreparedSetup, report: SetupReport) -> Result<Vec<Event>, EngineError> {
         let mut next = self.state.clone();
+        let paused = report.limited.and_then(|limit| self.pause_for_usage(&mut next, limit));
         let Some(draft) = next.setup.as_mut().filter(|d| d.number == prepared.number && d.state == SetupState::Drafting) else {
             return Ok(vec![]);
         };
@@ -718,7 +726,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
             }
         };
         self.commit(next)?;
-        Ok(vec![event])
+        Ok(paused.into_iter().chain([event]).collect())
     }
 
     /// Note what is on disk now, so accepting can tell when it changed.

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { navigate, openCard, useRoute, type View } from "@/lib/route";
+import { navigate, openCard, openSettings, useRoute, type SettingsSection, type View } from "@/lib/route";
 import { usePref } from "@/lib/prefs";
 
 // The capture box registers itself so `c` and the palette can focus it from anywhere.
@@ -29,8 +29,6 @@ interface UiState {
   setPaletteOpen: (open: boolean) => void;
   sheetOpen: boolean;
   setSheetOpen: (open: boolean) => void;
-  connectOpen: boolean;
-  setConnectOpen: (open: boolean) => void;
   activityOpen: boolean;
   toggleActivity: () => void;
   sidebarCollapsed: boolean;
@@ -60,18 +58,17 @@ export function useQueue(ids: number[]) {
   }, [key, setQueue]);
 }
 
-const typing = (t: EventTarget | null) => {
+export const typing = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   if (!el) return false;
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.getAttribute?.("role") === "combobox";
 };
 
-const overlayOpen = () => document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') !== null;
+export const overlayOpen = () => document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') !== null;
 
 export function UiProvider({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [connectOpen, setConnectOpen] = useState(false);
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const queue = useRef<number[]>([]);
   const focused = useRef<number | null>(null);
@@ -116,10 +113,14 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       const key = e.key === "/" && e.shiftKey ? "?" : e.key;
       if (chord && Date.now() - chord < 1200) {
         chord = 0;
-        const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", a: "activity", t: "retro", l: "skills", p: "project", w: "workflows" };
+        const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", a: "activity", t: "retro", w: "workflows" };
+        const section: Record<string, SettingsSection> = { ",": "project", p: "file", l: "skills", o: "orchestrator" };
         if (target[key]) {
           e.preventDefault();
           navigate(target[key]);
+        } else if (section[key]) {
+          e.preventDefault();
+          openSettings(section[key]);
         }
         return;
       }
@@ -187,8 +188,6 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setPaletteOpen,
       sheetOpen,
       setSheetOpen,
-      connectOpen,
-      setConnectOpen,
       activityOpen: activity === "open",
       toggleActivity,
       sidebarCollapsed: sidebar === "collapsed",
@@ -197,7 +196,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setFocusedId,
       setQueue,
     }),
-    [paletteOpen, sheetOpen, connectOpen, activity, toggleActivity, sidebar, toggleSidebar, focusedId, setQueue],
+    [paletteOpen, sheetOpen, activity, toggleActivity, sidebar, toggleSidebar, focusedId, setQueue],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

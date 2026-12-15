@@ -29,6 +29,14 @@ export function agoOf(at: number, nowMs = Date.now()): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+/** A moment to come, by the clock: "6:40 PM" today, "Thu, 18 Dec, 6:40 PM" on another day. */
+export function clockOf(at: number, nowMs = Date.now()): string {
+  const when = new Date(at * 1000);
+  const time = { hour: "numeric", minute: "2-digit" } as const;
+  if (when.toDateString() === new Date(nowMs).toDateString()) return when.toLocaleTimeString(undefined, time);
+  return when.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", ...time });
+}
+
 /** A length of time as short text: "<1m", "14m", "3h 12m", "2d 4h". */
 export function spanOf(secs: number): string {
   if (secs < 60) return "<1m";

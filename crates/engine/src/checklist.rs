@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest};
+use crate::ports::{AgentMessage, AgentRunner, RunOutcome, RunRequest, UsageLimit};
 use crate::{
     BoardState, CardId, ChecklistOverride, ChecklistResult, Engine, EngineError, Event, ItemScore, ResultStatus,
 };
@@ -61,6 +61,8 @@ pub(crate) struct Scored {
     /// What the scorer spent, for the ledger and the card's cap.
     pub cost_usd: f64,
     pub turns: u32,
+    /// Set when the account's usage limit ended it: run again after the reset.
+    pub limited: Option<UsageLimit>,
 }
 
 pub(crate) fn prompt(card: CardId, title: &str, body: &str, items: &[String]) -> String {
@@ -93,6 +95,7 @@ impl ChecklistJob {
             }
             true
         });
+        let limited = outcome.as_ref().ok().and_then(|r| r.outcome.usage_limit());
         let (mut cost_usd, mut turns) = (0.0, 0);
         let failure = match outcome {
             Err(e) => Some(format!("The scoring agent could not run: {e}.")),
@@ -121,7 +124,7 @@ impl ChecklistJob {
                 ChecklistResult { number, item: item.clone(), status, reason, overridden: None }
             })
             .collect();
-        Scored { results, failure, notes, cost_usd, turns }
+        Scored { results, failure, notes, cost_usd, turns, limited }
     }
 }
 

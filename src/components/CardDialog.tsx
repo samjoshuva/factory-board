@@ -39,6 +39,7 @@ import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
+import { clockOf } from "@/lib/age";
 import { phaseLabel, useBoard, type Stage } from "@/lib/board";
 import { closeCard, useRoute } from "@/lib/route";
 import { useActivity } from "@/lib/useActivity";
@@ -208,7 +209,19 @@ function RunBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
   const { card, run } = page;
-  const stage = useBoard().stage(card);
+  const { stage: stageOf, kanban } = useBoard();
+  const stage = stageOf(card);
+  if (kanban?.usage.held.includes(card.id)) {
+    const until = kanban.usage.pause?.until;
+    return (
+      <section aria-label="Paused at the usage limit" className="flex flex-col gap-1 rounded-lg border border-status-info-border bg-status-info-muted px-4 py-3">
+        <h3 className="text-sm font-medium">Paused at Claude's usage limit</h3>
+        <p className="text-sm">
+          {until ? `It carries on by itself at ${clockOf(until)}.` : "The limit has reset. It carries on as soon as there is room for it."} The work so far is kept, and no retry was spent.
+        </p>
+      </section>
+    );
+  }
   const stopped = stage === "building" && run?.state === "stopped" && card.status === "idle" && !card.waiting;
   const failed = card.status === "failed" && !isRecovered(page);
   if (!stopped && !failed) return null;

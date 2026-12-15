@@ -122,6 +122,8 @@ pub fn run() {
                     for e in &notices {
                         publish(&handle, e);
                     }
+                    // Before the Orchestrator looks, so it finds that work running.
+                    jobs::resume_held_work(&handle);
                     // Wakes the app kept from before it closed, or that a turn left behind.
                     orchestrator::wake_if_wanted(&handle);
                     std::thread::sleep(std::time::Duration::from_secs(30));
@@ -152,6 +154,7 @@ pub fn run() {
             commands::project::check_workflow_text,
             commands::project::workflow_outline,
             commands::project::workflow_outline_of,
+            commands::project::step_change,
             commands::project::workflow_templates,
             commands::project::command_approvals,
             commands::project::skills,

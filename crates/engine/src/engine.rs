@@ -226,6 +226,7 @@ impl Engine {
                             waits: p.waits(),
                             on_fail: p.on_fail.as_ref().map(|f| FailRoute { back_to: f.back_to.clone(), retries: f.retries }),
                             skills: p.skills.clone(),
+                            tools: p.tools.clone(),
                             prompt: p.prompt.clone(),
                             goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
                             done_when: p.done_when.clone(),
@@ -279,6 +280,18 @@ impl Engine {
             Some(text) => ConfigFile { text, on_disk: true },
             None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false },
         })
+    }
+
+    /// The workflow file as it would be with one step added or changed, to read before it is
+    /// saved with `SaveWorkflow`. Refused, with the reason, when the board could not run it.
+    pub fn step_change(&self, repo: &str, edit: &crate::StepEdit) -> Result<crate::StepChange, EngineError> {
+        let before = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let after = crate::step_edit::apply(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), edit).map_err(EngineError::Invalid)?;
+        let problems = self.workflow_text_problems(&after);
+        if !problems.is_empty() {
+            return Err(EngineError::Invalid(problems.join("\n")));
+        }
+        Ok(crate::StepChange { before, after })
     }
 
     /// Everything that would stop this text running as a workflow file; empty when it can be saved.
@@ -371,7 +384,7 @@ impl Engine {
             .collect();
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
         let since = all().map(|c| (c.id, self.since_of(c))).collect();
-        Kanban { since, workflow: name, workflows, columns, need_you, conflicts }
+        Kanban { since, workflow: name, workflows, columns, need_you, conflicts, usage: self.usage_view() }
     }
 
     /// A card's timeline, oldest first.
@@ -498,6 +511,7 @@ impl Engine {
     pub(crate) fn commit(&mut self, mut next: BoardState) -> Result<(), EngineError> {
         self.drop_stale_questions(&mut next);
         self.place_cards(&mut next);
+        next.drop_stale_holds();
         self.stamp_since(&mut next);
         self.push_issue_states(&mut next);
         crate::sync::drop_local_writes(&mut next);
@@ -1054,6 +1068,7 @@ impl Engine {
                 };
                 self.end_wait(next, &c, None)
             }
+            Command::EndUsagePause => Ok(self.end_usage_pause(next)),
             Command::CheckWaits => {
                 let mut events = vec![];
                 self.check_project_file(next);

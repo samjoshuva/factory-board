@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { useState } from "react";
-import { FileCog, Workflow,
+import { Workflow,
   Activity,
   Bot,
   ChartColumnBig,
@@ -13,9 +13,7 @@ import { FileCog, Workflow,
   Lightbulb,
   Palette,
   Play,
-  Plug,
   RefreshCw,
-  BookOpenText,
   Repeat2,
   Rows3,
   type LucideIcon,
@@ -31,11 +29,12 @@ import {
 } from "@/components/ui/command";
 import { CardNumber } from "@/components/card-bits";
 import { KIND_META } from "@/components/card-bits";
+import { SETTINGS_GROUPS } from "@/components/settings/SettingsView";
 import { useActions } from "@/lib/actions";
 import { useOrchestrator } from "@/lib/orchestrator";
 import { phaseLabel, useBoard } from "@/lib/board";
 import { useDensity } from "@/lib/prefs";
-import { navigate, openCard, type View } from "@/lib/route";
+import { navigate, openCard, type View, openSettings, type SettingsSection } from "@/lib/route";
 import { setImportPanelOpen, syncNow } from "@/lib/syncStatus";
 import { useTheme } from "@/lib/theme";
 import { focusCapture, useUi } from "@/lib/ui";
@@ -46,14 +45,14 @@ const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "specs", label: "Specs", icon: Layers, keys: "g s" },
   { view: "activity", label: "Activity", icon: ChartColumnBig, keys: "g a" },
   { view: "retro", label: "Retro", icon: Repeat2, keys: "g t" },
-  { view: "skills", label: "Skills", icon: BookOpenText, keys: "g l" },
-  { view: "project", label: "Project settings", icon: FileCog, keys: "g p" },
   { view: "workflows", label: "How you work", icon: Workflow, keys: "g w" },
 ];
 
+const KEYS: Partial<Record<SettingsSection, string>> = { project: "g ,", file: "g p", skills: "g l", orchestrator: "g o" };
+
 /** Cmd+K: search cards by number or title, jump to views, run quick actions. */
 export function CommandPalette() {
-  const { paletteOpen, setPaletteOpen, setConnectOpen, setSheetOpen, toggleActivity } = useUi();
+  const { paletteOpen, setPaletteOpen, setSheetOpen, toggleActivity } = useUi();
   const { cards, capture } = useBoard();
   const actions = useActions();
   const orchestrator = useOrchestrator();
@@ -99,10 +98,19 @@ export function CommandPalette() {
         </CommandGroup>
         <CommandGroup heading="Go to">
           {GO.map((g) => (
-            <CommandItem key={g.view} value={`go to ${g.label}${g.view === "project" ? " factory.toml checks agent limits" : g.view === "workflows" ? " workflow.toml phases" : ""}`} onSelect={done(() => navigate(g.view))}>
+            <CommandItem key={g.view} value={`go to ${g.label}${g.view === "workflows" ? " workflow.toml phases" : ""}`} onSelect={done(() => navigate(g.view))}>
               <g.icon aria-hidden />
               {g.label}
               <CommandShortcut>{g.keys}</CommandShortcut>
+            </CommandItem>
+          ))}
+        </CommandGroup>
+        <CommandGroup heading="Settings">
+          {SETTINGS_GROUPS.flatMap((g) => g.items).map((item) => (
+            <CommandItem key={item.id} value={`settings ${item.label} ${item.words}`} onSelect={done(() => openSettings(item.id))}>
+              <item.icon aria-hidden />
+              {item.label}
+              {KEYS[item.id] && <CommandShortcut>{KEYS[item.id]}</CommandShortcut>}
             </CommandItem>
           ))}
         </CommandGroup>
@@ -139,10 +147,6 @@ export function CommandPalette() {
           <CommandItem value="run retro now" onSelect={done(() => void actions.runRetro())}>
             <Play aria-hidden />
             Run retro now
-          </CommandItem>
-          <CommandItem value="connect project repo folder" onSelect={done(() => setConnectOpen(true))}>
-            <Plug aria-hidden />
-            Connect a project
           </CommandItem>
           <CommandItem value="choose which github issues to import filter labels" onSelect={done(() => setImportPanelOpen(true))}>
             <Download aria-hidden />

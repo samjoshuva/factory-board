@@ -121,7 +121,7 @@ impl Engine {
         let o = &self.state.orchestrator;
         // A failure is often the agent's service being away for a while: it tries again later.
         let may = o.failure.is_none() || o.tries_again_at().is_some_and(|at| self.ports.clock.now_unix() >= at);
-        o.enabled && !o.working && may && !o.wakes.is_empty()
+        o.enabled && !o.working && !self.usage_paused() && may && !o.wakes.is_empty()
     }
 
     pub(crate) fn wake_for(&self, next: &mut BoardState, text: String, founder: bool) {

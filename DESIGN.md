@@ -15,8 +15,8 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 | Specs | How far along is each Spec? |
 | Activity | What ran, and what did it cost? |
 | Retro | What should change? |
-| Project settings | How does the board work on this repo? |
 | How you work | What happens to a piece of work? |
+| Settings | What is set, and where do I change it? |
 
 ## Principles
 
@@ -38,7 +38,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 ## Shell
 
-- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, search, the project and its sync state, and theme. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
+- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, search, the project and its sync state, Settings and Help. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
 - **Content:** one rounded panel. Pages swap at once, with no transition.
 - **Run activity:** a second panel beside the content from 1200px; below that it lies over the page.
 - **Card:** a large dialog over the page, linkable with `?card=`. Esc closes it.
@@ -56,9 +56,17 @@ A row shows the number, kind, title, one line saying why it is here, how long it
 
 Columns are the Workflow's phases between Inbox and Done. They share the width (144px to 256px), so a usual Workflow fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
 
-### Project settings
+### Settings
 
-`factory.toml` as a form with instructions, or as text; both edit the same file. A section index on the left (hidden below 1024px) jumps to each section and counts its problems. Every setting shows its name, the key it writes, one line of help and its control, stacked. Placeholders show a default, or an example starting "For example:". Proof recipes and sandbox are written as text. Save is off while the file has a problem; unsaved edits stay when you leave the page.
+Every setting is on this one page; do not add a settings dialog elsewhere. A list on the left groups sections by what they apply to: Project (Project and GitHub, Project file, Skills, Secrets), Board (Orchestrator), This computer (Claude Code and browser, Appearance). A button elsewhere that means "change this" opens the section.
+
+### First run
+
+With no working Project the Morning review is titled "Set up", shows three numbered steps and hides the capture box. After the setup is accepted a Getting started list names what is still worth setting; each line opens its section, and the list can be closed and reopened from Settings.
+
+### Project file
+
+`factory.toml` as a form with instructions, or as text; both edit the same file. A section index on the left (hidden below 1280px) jumps to each section and counts its problems. Every setting shows its name, the key it writes, one line of help and its control, stacked. Placeholders show a default, or an example starting "For example:". Proof recipes and sandbox are written as text. Save is off while the file has a problem; unsaved edits stay when you leave the page.
 
 ### How you work
 
@@ -103,7 +111,7 @@ shadcn components in `src/components/ui`; add new ones in the same style (Radix,
 
 - The box that asks what needs doing: Enter makes the card and starts it, Shift+Enter is a new line, a long or many-lined text becomes the card's text, and the clock button keeps it for later. A card nothing has started on shows one Start button, on its row and at the top of its page. Criteria are optional.
 - The Orchestrator is one switch until it is turned on or has messages.
-- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Board and How you work, with the other pages under More; Project settings shows Checks and Limits, with the rest under More settings (a search or a problem shows the section anyway); How you work shows the summary, with the diagram, file and sharing under one button.
+- Show what a day's work needs and keep the rest one press away: the sidebar lists Morning review, Board and How you work, with the other pages under More; Settings lists every section, and the Project file shows all of its own; How you work shows the summary, with the diagram, file and sharing under one button.
 - `g` then `r`, `k`, `s`, `a`, `t` to move between pages; `Cmd+K` to search; `c` to capture; `a` for Run activity; `?` for the list.
 - `j` and `k` move the selection and focus together; Enter opens; `y` approves, `d` denies, `p` promotes the selected row. Decision keys act only on a selected row and ignore key repeat. Nothing merges from a single key.
 - Text contrast at least 4.5:1 in both themes. Targets at least 24px. Every control shows a focus ring.

@@ -2,13 +2,13 @@ import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { NotebookPen, Settings } from "lucide-react";
 import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
-import { OrchestratorSettingsDialog } from "@/components/OrchestratorSettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agoOf } from "@/lib/age";
 import { useOrchestrator } from "@/lib/orchestrator";
+import { openSettings } from "@/lib/route";
 import { cn } from "@/lib/utils";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -21,10 +21,11 @@ export function OrchestratorPanel() {
   const on = status?.enabled ?? false;
   const quiet = !on && (status?.messages ?? []).length === 0;
   const stopped = status?.status.state === "stopped";
-  const reason = on && stopped ? (status?.status.reason ?? null) : null;
-  const state = status?.status.state === "working" ? "Working" : stopped ? "Stopped" : status?.last_turn_at ? `Waiting, looked ${agoOf(status.last_turn_at)}` : "Waiting";
+  const paused = status?.status.state === "paused";
+  const reason = on && (stopped || paused) ? (status?.status.reason ?? null) : null;
+  const state = status?.status.state === "working" ? "Working" : paused ? "Paused" : stopped ? "Stopped" : status?.last_turn_at ? `Waiting, looked ${agoOf(status.last_turn_at)}` : "Waiting";
   return (
-    <section aria-label="Orchestrator" className={cn("flex flex-col gap-2 rounded-xl border px-4 py-3", reason && "border-status-danger-border bg-status-danger-muted")}>
+    <section aria-label="Orchestrator" className={cn("flex flex-col gap-2 rounded-xl border px-4 py-3", reason && (paused ? "border-status-info-border bg-status-info-muted" : "border-status-danger-border bg-status-danger-muted"))}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -53,12 +54,10 @@ export function OrchestratorPanel() {
             Instructions
           </Button>
         </OrchestratorInstructionsDialog>}
-        <OrchestratorSettingsDialog>
-          <Button size="sm" variant="ghost" className={cn(quiet && "ml-auto")} aria-label="Orchestrator settings">
-            <Settings className="h-4 w-4" aria-hidden />
-            Settings
-          </Button>
-        </OrchestratorSettingsDialog>
+        <Button size="sm" variant="ghost" className={cn(quiet && "ml-auto")} aria-label="Orchestrator settings" onClick={() => openSettings("orchestrator")}>
+          <Settings className="h-4 w-4" aria-hidden />
+          Settings
+        </Button>
         {on && (
           <Button size="sm" variant="outline" disabled={busy || !status?.status.can_wake} onClick={wake}>
             Wake

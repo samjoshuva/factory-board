@@ -26,7 +26,7 @@ import { DiffLines } from "@/components/DiffLines";
 import { lineDiff } from "@/lib/lineDiff";
 import { cn } from "@/lib/utils";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
-import { useUi } from "@/lib/ui";
+import { openSettings } from "@/lib/route";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -46,8 +46,14 @@ const SECTIONS = [
   { id: "proof", title: "Proof and sandbox" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
-/** What a person usually changes. The rest waits behind "More settings". */
-const MAIN: readonly SectionId[] = ["checks", "limits"];
+
+/** A section another page asked for, shown once the file has loaded. */
+let wanted: SectionId | null = null;
+
+export function openProjectFileAt(section: SectionId) {
+  wanted = section;
+  openSettings("file");
+}
 
 type Apply = (section: string, key: string, value: ConfigValue | null) => void;
 
@@ -76,8 +82,6 @@ interface SettingsContext {
   saved: ConfigOutline | null;
   current: ConfigOutline;
   query: string;
-  /** Every section, not only the usual ones. */
-  all: boolean;
 }
 const SettingsCtx = createContext<SettingsContext | null>(null);
 
@@ -293,14 +297,12 @@ function ChecksEditor({ checks, onChange }: { checks: ConfigCheck[]; onChange: (
 }
 
 function Section({ id, title, intro, problems, children }: { id: SectionId; title: string; intro: string; problems: string[]; children?: React.ReactNode }) {
-  const { query, all } = useContext(SettingsCtx)!;
+  const { query } = useContext(SettingsCtx)!;
   const searching = query.trim() !== "";
-  // A search looks everywhere, and a problem is never tucked away.
-  const tucked = !all && !searching && problems.length === 0 && !MAIN.includes(id);
   return (
-    <section hidden={tucked} id={`settings-${id}`} aria-labelledby={`settings-${id}-title`} tabIndex={-1} className={cn(!tucked && "flex", "scroll-mt-4 flex-col gap-5 border-t pt-8 focus:outline-none", searching && "[&:not(:has([data-setting]))]:hidden")}>
+    <section id={`settings-${id}`} aria-labelledby={`settings-${id}-title`} tabIndex={-1} className={cn("flex scroll-mt-4 flex-col gap-5 border-t pt-8 focus:outline-none", searching && "[&:not(:has([data-setting]))]:hidden")}>
       <div className="flex flex-col gap-1">
-        <h2 id={`settings-${id}-title`} className="text-base font-semibold">{title}</h2>
+        <h3 id={`settings-${id}-title`} className="text-base font-semibold">{title}</h3>
         <p className="max-w-[65ch] text-sm text-muted-foreground">{intro}</p>
       </div>
       {problems.length > 0 && <Problems problems={problems} />}
@@ -414,7 +416,6 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
 export function ProjectSettingsView() {
   useRepoFolder();
   const folder = repoForRun();
-  const { setConnectOpen } = useUi();
   const [view, setView] = useState<"form" | "text">("form");
   const [text, setText] = useState("");
   /** What is on disk; `null` when the repo has no file yet, `undefined` until loaded. */
@@ -425,7 +426,6 @@ export function ProjectSettingsView() {
   const [confirm, setConfirm] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [query, setQuery] = useState("");
-  const [all, setAll] = useState(false);
   /** The saved file as fields, so a changed setting can be marked. */
   const [savedOutline, setSavedOutline] = useState<ConfigOutline | null>(null);
   const [shown, setShown] = useState(0);
@@ -540,6 +540,12 @@ export function ProjectSettingsView() {
   };
 
   const readable = outline?.values ? { ...outline, values: outline.values } : null;
+  const ready = !!readable && view === "form";
+  useEffect(() => {
+    if (!ready || !wanted) return;
+    jump(wanted);
+    wanted = null;
+  }, [ready]);
   const diff = loaded ? lineDiff(saved ?? "", text) : null;
   const sectionChanged = (id: SectionId) => !!savedOutline?.values && !!readable && JSON.stringify(at(savedOutline.values, id)) !== JSON.stringify(at(readable.values, id));
   const state = !loaded
@@ -568,7 +574,7 @@ export function ProjectSettingsView() {
       }}
     >
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
-        <h1 className="text-xl font-semibold">Project settings</h1>
+        <h2 className="text-xl font-semibold">Project file</h2>
         <span className="font-mono text-xs text-muted-foreground">{folder ? `${repoName(folder)}/factory.toml` : ""}</span>
         <span className="flex-1" />
         {folder && (
@@ -602,13 +608,13 @@ export function ProjectSettingsView() {
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-20 text-center">
           <p className="text-base font-medium">No project yet.</p>
           <p className="text-sm text-muted-foreground">Connect a project to change its settings.</p>
-          <Button onClick={() => setConnectOpen(true)}>Connect a project</Button>
+          <Button onClick={() => openSettings("project")}>Connect a project</Button>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
           {view === "form" && readable && (
-            <nav aria-label="Sections" className="hidden w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-3 lg:flex">
-              {SECTIONS.filter((s) => all || MAIN.includes(s.id) || problems.some((p) => p.section === s.id)).map((s) => {
+            <nav aria-label="Sections" className="hidden w-48 shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-3 xl:flex">
+              {SECTIONS.map((s) => {
                 const n = problems.filter((p) => p.section === s.id || (s.id === "proof" && p.section === "sandbox")).length;
                 return (
                   <Button key={s.id} variant="ghost" size="sm" className="justify-between px-2 text-muted-foreground" onClick={() => jump(s.id)}>
@@ -671,7 +677,7 @@ export function ProjectSettingsView() {
                       />
                     </div>
                   ) : readable ? (
-                    <SettingsCtx.Provider value={{ apply, saved: savedOutline, current: readable, query, all }}>
+                    <SettingsCtx.Provider value={{ apply, saved: savedOutline, current: readable, query }}>
                       <div className="relative">
                         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
                         <Input
@@ -689,11 +695,6 @@ export function ProjectSettingsView() {
                         </p>
                       )}
                       <Fields key={version} outline={readable} apply={apply} openText={() => setView("text")} />
-                      {query.trim() === "" && (
-                        <Button variant="outline" className="w-fit" aria-expanded={all} onClick={() => setAll(!all)}>
-                          {all ? "Fewer settings" : "More settings"}
-                        </Button>
-                      )}
                     </SettingsCtx.Provider>
                   ) : (
                     <div className="flex flex-col gap-3">

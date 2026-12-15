@@ -19,9 +19,9 @@ name = "Planning"
 step = "agent"
 wait = true
 skills = ["plan-ticket"]
-goal = "Write a short plan for the ticket that the founder can approve: the steps, the files they touch and how each acceptance criterion will be proved."
-done_when = "The plan names every file to change, gives a proof kind for each acceptance criterion and lists any open question for the founder."
-question = { ask = "The request leaves something open. Answer the plan's open questions before it is built.", when = "the request does not say clearly what to change or how to tell it is done, or the plan lists an open question for the founder" }
+goal = "Write a short plan for the ticket for approval: the steps, the files they touch and how each acceptance criterion will be proved."
+done_when = "The plan names every file to change, gives a proof kind for each acceptance criterion and lists any open question."
+question = { ask = "The request leaves something open. Answer the plan's open questions before it is built.", when = "the request does not say clearly what to change or how to tell it is done, or the plan lists an open question" }
 
 [[workflows.software.phases]]
 name = "Building"
