@@ -37,7 +37,7 @@ fn board() -> (Fakes, Engine) {
         waiting: false,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Drafting"], 0.1, 2));
     let mut engine = Engine::new(fakes.ports(1)).unwrap();

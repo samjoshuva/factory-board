@@ -36,7 +36,7 @@ fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine) {
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         state.github.issues.entry(7).or_default().body = BODY.into();
         state.plans.insert(

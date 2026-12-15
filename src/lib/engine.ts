@@ -15,9 +15,47 @@ export interface SpecProgress {
   total: number;
   /** The Spec's Tickets, in board order. */
   children: Card[];
+  /** The parent's own card, checked and approved once every Ticket has landed. */
+  parent: Card;
+  /** It was started and has not been delivered. */
+  running: boolean;
+  landed: number[];
+  /** Why each Ticket that is not moving is not, by card id. */
+  held: Record<number, string>;
+}
+
+/** Where a card came from, and how that place names it. */
+export interface CardOrigin {
+  /** The Source's kind (`github`, `dpaperwork`), or `board` for a card made here. */
+  source: string;
+  key: string;
+  /** The number people see: `#12`, `ACME-12`, `L-3`. */
+  label: string;
+  url: string | null;
+}
+
+export type SourceChoice =
+  | { kind: "github" }
+  | { kind: "dpaperwork"; address: string; project_id: string; project_name: string }
+  | { kind: "none" };
+
+export interface SourceAccount {
+  workspace: string;
+  you: string;
+  projects: { id: string; name: string }[];
+}
+
+/** Why a card is waiting to be told what happens to it. */
+export type Lapse = { kind: "gone" } | { kind: "unmatched" } | { kind: "same_name"; key: string; label: string };
+export type LapseChoice = "keep" | "make_anyway" | "use_existing";
+
+export interface SentResult {
+  text: string;
+  link: string | null;
 }
 
 export interface Card {
+  /** The board's own key. Show `cardRef(id)`, never this. */
   id: number;
   title: string;
   phase: Phase;
@@ -26,6 +64,7 @@ export interface Card {
   status: Status;
   kind: CardKind;
   created_at: number;
+  origin: CardOrigin;
 }
 
 export interface MorningReview {
@@ -62,7 +101,7 @@ export interface Question {
 
 export type Mover = "founder" | "agent";
 
-type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean };
+type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean; key?: string; label?: string };
 
 /** The engine answers a refused move with an event, not an error: say why in plain words. */
 function refusal(events: EngineEvent[]): void {
@@ -477,6 +516,7 @@ export type TimelineKind =
   | { type: "save_held" }
   | { type: "merge_refused" }
   | { type: "changes_requested" }
+  | { type: "landed" }
   | { type: "caps_changed" }
   | { type: "teardown_failed" }
   | { type: "autopilot" }
@@ -777,6 +817,10 @@ export interface CardPage {
   /** The issue's text; empty when the card has no issue yet. */
   body: string;
   issue_url: string | null;
+  /** Why this card is waiting to be told what happens to it. */
+  lapse?: Lapse | null;
+  /** What was, or is waiting to be, posted on the card's Task. */
+  result?: SentResult | null;
   criteria: Criterion[];
   timeline: TimelineEntry[];
   pending_comments: TimelineEntry[];
@@ -1090,7 +1134,17 @@ export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" i
 
 const mock = isDemo ? createMock() : null;
 
-export const engine: Engine = mock ? mock.engine : tauriEngine;
+/** Every command and read goes through here, so `cardRef` knows the number of each card it has seen. */
+export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {
+  get(target, key, receiver) {
+    const member = Reflect.get(target, key, receiver);
+    if (typeof member !== "function") return member;
+    return (...args: unknown[]) => {
+      const result = (member as (...a: unknown[]) => unknown).apply(target, args);
+      return result instanceof Promise ? result.then(learnCards) : learnCards(result);
+    };
+  },
+});
 
 // --- Activity and needs-you notices (additive) ---
 
@@ -1308,13 +1362,23 @@ export const githubAuth = {
 
 // --- GitHub sync status and import filter (additive) ---
 
-/** Cards at or above this id are local only (captured before a repo was connected). The UI shows `L-n`. */
-export const LOCAL_ID_BASE = 1_000_000_000_000;
+/** The number people see, by card id, for places that hold only the id. */
+const cardNumbers = new Map<number, string>();
 
-/** `#12` for an issue, `L-3` for a card that exists only on this board, `new` before it has an id. */
+function learnCards<T>(value: T): T {
+  if (Array.isArray(value)) value.forEach(learnCards);
+  else if (value && typeof value === "object") {
+    const card = value as { id?: unknown; origin?: { label?: string } };
+    if (typeof card.id === "number" && card.origin?.label) cardNumbers.set(card.id, card.origin.label);
+    Object.values(value).forEach(learnCards);
+  }
+  return value;
+}
+
+/** `#12` for an issue, `ACME-12` for a Task, `L-3` for a card made on the board, `new` before it has an id. */
 export function cardRef(id: number): string {
   if (id < 0) return "new";
-  return id >= LOCAL_ID_BASE ? `L-${id - LOCAL_ID_BASE}` : `#${id}`;
+  return cardNumbers.get(id) ?? `#${id}`;
 }
 
 export type SyncResult = "unchanged" | { imported: number } | { error: string };
@@ -1330,9 +1394,11 @@ export interface SyncStatus {
   /** Cards already on the board that the last pull changed. */
   updated?: number;
   pending_writes: number;
+  /** Matching Tasks another program is already doing. */
+  skipped_automated?: number;
 }
 
-export type ImportMode = "inbox" | "all_open" | { labels: string[] };
+export type ImportMode = "inbox" | "all_open" | "assigned" | { labels: string[] };
 
 export interface ImportFilter {
   mode: ImportMode;
@@ -1346,6 +1412,9 @@ export interface SyncSnapshot {
   /** The connected repo as owner/name, or null (Not connected). */
   repo: string | null;
   filter: ImportFilter;
+  source: SourceChoice;
+  status_writes: boolean;
+  results: boolean;
 }
 
 export interface RepoLabel {
@@ -1375,6 +1444,38 @@ export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   const pending = listen<BrowserInfo>("browser-status", (e) => cb(e.payload));
   return () => void pending.then((off) => off());
 }
+
+/** Where the Project's work comes from. */
+export const source = {
+  projects: (address: string, token: string): Promise<SourceAccount> =>
+    mock ? mock.source.projects(address, token) : invoke<SourceAccount>("source_projects", { address, token }),
+  connect: (address: string, token: string, project: { id: string; name: string }): Promise<unknown> =>
+    mock
+      ? mock.source.connect(address, token, project)
+      : invoke("dispatch", { command: { type: "connect_tasks", address, token, project_id: project.id, project_name: project.name } }),
+  choose: (choice: SourceChoice): Promise<unknown> =>
+    mock ? mock.source.choose(choice) : invoke("dispatch", { command: { type: "set_source", source: choice } }),
+  writes: (status: boolean, results: boolean): Promise<unknown> =>
+    mock ? mock.source.writes(status, results) : invoke("dispatch", { command: { type: "set_source_writes", status, results } }),
+  /** Push the new choice to everything that shows sync. */
+  refresh: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("refresh_sync_status")),
+  answerLapse: (card: number, choice: LapseChoice): Promise<unknown> =>
+    mock ? mock.source.answerLapse(card, choice) : invoke("dispatch", { command: { type: "answer_lapse", card, choice } }),
+  captureAsNew: (title: string): Promise<unknown> =>
+    mock ? mock.source.captureAsNew(title) : invoke("dispatch", { command: { type: "capture_as_new", title } }),
+};
+
+/** One start and one review for a parent and its children. */
+export const specRuns = {
+  start: (card: number, repo: string): Promise<unknown> =>
+    mock ? mock.specRuns.start(card) : invoke("dispatch", { command: { type: "start_spec", card, repo } }),
+  leaveOut: (card: number, out: boolean): Promise<unknown> =>
+    mock ? mock.specRuns.leaveOut(card, out) : invoke("dispatch", { command: { type: "leave_out", card, out } }),
+  sendBack: (card: number, children: number[], note: string): Promise<unknown> =>
+    mock ? mock.specRuns.sendBack(card, children) : invoke("dispatch", { command: { type: "send_spec_back", card, children, note } }),
+  /** The Tickets that would wait if this one were left out. */
+  waitsOn: (card: number): Promise<number[]> => (mock ? mock.specRuns.waitsOn(card) : invoke<number[]>("waits_on", { card })),
+};
 
 export const repoSync = {
   status: (): Promise<SyncSnapshot> => (mock ? mock.sync.status() : invoke<SyncSnapshot>("sync_status")),

@@ -223,7 +223,7 @@ fn card_in(phase: &str, waiting: bool, text: &str) -> (Fakes, Engine) {
         waiting,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 3));
     fakes.agent.reviewer_finds_nothing();

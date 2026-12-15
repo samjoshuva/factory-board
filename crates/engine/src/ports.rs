@@ -199,7 +199,8 @@ pub struct Sandbox {
 /// implementation shells out to `git` and `sh`; the fake simulates both.
 pub trait Worktrees: Send + Sync {
     /// Create a worktree on a new branch off `base_branch` for the card.
-    fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
+    /// `name` is the card's number as people see it (`12`, `L-3`): the branch is `factory/card-{name}`.
+    fn create(&self, repo: &str, card: CardId, name: &str, base_branch: &str) -> Result<WorktreeInfo, EngineError>;
     /// Run a shell command inside the worktree. Fails with a plain message naming the output.
     fn run_command(&self, worktree: &str, command: &str, env: &CommandEnv) -> Result<(), EngineError>;
     /// Remove the worktree folder (not the branch).
@@ -454,6 +455,8 @@ pub struct RemoteIssue {
     pub body: String,
     pub labels: Vec<String>,
     pub state: IssueState,
+    /// It was closed without being done: GitHub's "not planned".
+    pub not_planned: bool,
 }
 
 /// What the signed-in founder may do in a repo.
@@ -819,4 +822,129 @@ pub trait SecretStore: Send + Sync {
     fn get(&self, name: &str) -> Result<Option<String>, EngineError>;
     fn set(&self, name: &str, value: &str) -> Result<(), EngineError>;
     fn remove(&self, name: &str) -> Result<(), EngineError>;
+}
+
+/// One piece of work as a Source holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SourceItem {
+    /// The Source's own id for it, stable across renames.
+    pub key: String,
+    /// The number people see: `#12`, `ACME-12`.
+    pub label: String,
+    /// Its page at the Source.
+    pub url: Option<String>,
+    /// A second handle some Sources need for writes (GitHub's database id); 0 when there is none.
+    pub reference: u64,
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub state: crate::IssueState,
+    /// The key of the item this is part of.
+    pub parent: Option<String>,
+    /// The keys of the items that must be done first.
+    pub blocked_by: Vec<String>,
+    /// Assigned to the connected person.
+    pub mine: bool,
+    /// Another program is already doing it.
+    pub automated: bool,
+    /// Assigned to a person other than the one connected.
+    pub others: bool,
+    /// Higher goes first; 0 for a Source without priorities.
+    pub priority: u8,
+    /// Position among its siblings, lowest first.
+    pub order: i64,
+    pub status: Option<crate::WorkStatus>,
+    /// Used as criteria when the text has no list of them.
+    pub checklist: Vec<String>,
+    /// It was closed without being done.
+    pub not_planned: bool,
+}
+
+/// An item to be made at a Source.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewItem {
+    pub title: String,
+    pub text: String,
+    pub label: Option<String>,
+    /// The key of the item this is part of, for a Source that takes it at creation.
+    pub parent: Option<String>,
+    /// Sent twice, it makes one item.
+    pub once: String,
+    /// Make it although an open item of this name exists.
+    pub even_if_same_name: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Created {
+    Made(SourceItem),
+    /// Nothing was made: this open item has the same name.
+    SameName(SourceItem),
+}
+
+/// What a Source did with a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    Done,
+    /// A person changed the status since it was read; this is theirs, and it was left.
+    Kept(crate::WorkStatus),
+}
+
+/// What a Source answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceList {
+    /// Nothing changed since the cursor that was sent.
+    Unchanged,
+    Modified {
+        /// Sent back next time.
+        cursor: Option<String>,
+        /// Every item there is, not only the changed ones.
+        items: Vec<SourceItem>,
+        /// Pull requests read in the same call, when the Source is also the code host.
+        pulls: Vec<RemotePull>,
+    },
+}
+
+/// One change to send to a Source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceWrite {
+    AddLabel { key: String, label: String },
+    RemoveLabel { key: String, label: String },
+    SetText { key: String, text: String },
+    AddChild { parent: String, child: String, child_reference: u64 },
+    AddBlocker { key: String, blocker: String, blocker_reference: u64 },
+    Close { key: String },
+    Reopen { key: String },
+    SetStatus { key: String, status: crate::WorkStatus, expected: Option<crate::WorkStatus> },
+    PostResult { key: String, text: String, link: Option<String>, once: String },
+}
+
+/// Who a Source token belongs to and what it can be pointed at.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceAccount {
+    pub workspace: String,
+    pub you: String,
+    pub projects: Vec<SourceProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct SourceProject {
+    pub id: String,
+    pub name: String,
+}
+
+/// Where work is read from and written back to. Errors are plain sentences and never carry a
+/// token.
+pub trait Source: Send + Sync {
+    fn info(&self) -> crate::SourceInfo;
+    fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError>;
+    fn create(&self, new: &NewItem) -> Result<Created, EngineError>;
+    fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError>;
+}
+
+/// Opens a Source that is not the code host: one dpaperwork Project, with the token for its
+/// address. Nothing is sent until the Source is used.
+pub trait SourceConnector: Send + Sync {
+    /// What the token opens at this address. Fails with how to fix a token that does not work.
+    fn account(&self, address: &str, token: &str) -> Result<SourceAccount, EngineError>;
+    fn open(&self, address: &str, token: &str, project_id: &str) -> std::sync::Arc<dyn Source>;
 }

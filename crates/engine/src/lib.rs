@@ -24,6 +24,7 @@ mod secrets;
 pub mod setup;
 mod skills;
 mod skills_installed;
+mod origin;
 mod placement;
 mod plans;
 pub mod pr;
@@ -51,6 +52,17 @@ mod types;
 mod usage;
 
 pub use engine::{Engine, Ports};
+/// The `source` of a card made on the board, and of one that is a GitHub issue.
+pub const BOARD_SOURCE: &str = "board";
+pub const GITHUB_SOURCE: &str = "github";
+/// `Card.origin.source` of a card read from dpaperwork.
+pub const TASKS_SOURCE: &str = "dpaperwork";
+mod source;
+mod spec_run;
+pub use source::{
+    check_address, Capabilities, ItemMeta, Lapse, LapseChoice, SentResult, SourceChoice, SourceInfo, WorkStatus, KEYED_ID_BASE,
+};
+mod writeback;
 pub use usage::{says_usage_limit, HeldKind, HeldWork, ResumedJob, ResumedWork, UsagePause, UsageState, UsageView};
 pub use diagram::{CardDiagram, Diagram, DiagramNode, DiagramPath};
 pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
@@ -81,7 +93,7 @@ pub use skills_installed::{InstalledSkill};
 pub use workflow_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, WorkflowImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use types::{
-    FolderVersion,
+    CardOrigin, FolderVersion,
     BoardState, BodyChoice, Card, CardGates, CardId, CardKind, CardPage, Command, ConfigFile, Criterion,
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, RunSummary, SpecProgress, Status,
@@ -89,3 +101,5 @@ pub use types::{
     ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };
+
+pub use spec_run::{SpecRun, SpecWork};

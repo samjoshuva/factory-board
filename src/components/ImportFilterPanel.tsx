@@ -8,17 +8,19 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { repoSync, type ImportFilter, type RepoLabel } from "@/lib/engine";
-import { syncNow, toastResult, useImportPanel, useSyncSnapshot } from "@/lib/syncStatus";
+import { sourceNames, syncNow, toastResult, useImportPanel, useSyncSnapshot } from "@/lib/syncStatus";
 import { cn } from "@/lib/utils";
 
-type Mode = "inbox" | "labels" | "all_open";
+type Mode = "inbox" | "labels" | "all_open" | "assigned";
 
-const modeOf = (f: ImportFilter): Mode => (f.mode === "inbox" ? "inbox" : f.mode === "all_open" ? "all_open" : "labels");
+const modeOf = (f: ImportFilter): Mode => (typeof f.mode === "string" ? f.mode : "labels");
 
 /** Which of the repo's issues become cards. Opens from the sync popover, the palette and the empty-board hint. */
 export function ImportFilterPanel() {
   const [open, setOpen] = useImportPanel();
   const snap = useSyncSnapshot();
+  const tasks = snap?.source.kind === "dpaperwork";
+  const names = sourceNames(snap);
   const [mode, setMode] = useState<Mode>("inbox");
   const [picked, setPicked] = useState<string[]>([]);
   const [includeClosed, setIncludeClosed] = useState(false);
@@ -60,7 +62,8 @@ export function ImportFilterPanel() {
     };
   }, [open, draft, mode, picked.length]);
 
-  const shown = (labels ?? []).filter((l) => l.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const listed = [...(labels ?? []), ...picked.filter((p) => labels && !labels.some((l) => l.name === p)).map((name) => ({ name, count: 0 }))];
+  const shown = listed.filter((l) => l.name.toLowerCase().includes(search.trim().toLowerCase()));
   const needsLabel = mode === "labels" && picked.length === 0;
   const toggle = (name: string) => setPicked((p) => (p.includes(name) ? p.filter((x) => x !== name) : [...p, name]));
 
@@ -79,31 +82,36 @@ export function ImportFilterPanel() {
   };
 
   const previewText =
-    needsLabel ? "Pick at least one label." : preview === null ? null : preview === 0 ? "No new issues would be imported." : `About ${preview} ${preview === 1 ? "issue" : "issues"} will be imported.`;
+    needsLabel ? "Pick at least one label." : preview === null ? null : preview === 0 ? `No new ${names.many} would be imported.` : `About ${preview} ${preview === 1 ? names.one : names.many} will be imported.`;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Choose which issues to import</DialogTitle>
+          <DialogTitle>Choose which {names.many} to take</DialogTitle>
           <DialogDescription>
-            Imported issues become Ideas in Inbox and keep their GitHub number. Cards already on the board are never removed or duplicated.
+            {tasks
+              ? "A Task with acceptance criteria or a checklist comes in as a Ticket, the rest as Ideas. Tasks assigned to Automation are never taken."
+              : "Imported issues become Ideas in Inbox and keep their GitHub number."}{" "}
+            Cards already on the board are never removed or duplicated.
           </DialogDescription>
         </DialogHeader>
 
-        <RadioGroup value={mode} onValueChange={(v) => setMode(v as Mode)} aria-label="Which issues to import" className="gap-3">
-          <div className="flex items-start gap-3">
-            <RadioGroupItem value="inbox" id="imp-inbox" />
-            <Label htmlFor="imp-inbox" className="flex flex-col gap-0.5 font-normal">
-              <span className="font-medium">Only issues labelled inbox (default)</span>
-              <span className="text-xs text-muted-foreground">The label is removed from each issue once it is imported.</span>
-            </Label>
-          </div>
+        <RadioGroup value={mode} onValueChange={(v) => setMode(v as Mode)} aria-label={`Which ${names.many} to take`} className="gap-3">
+          {!tasks && (
+            <div className="flex items-start gap-3">
+              <RadioGroupItem value="inbox" id="imp-inbox" />
+              <Label htmlFor="imp-inbox" className="flex flex-col gap-0.5 font-normal">
+                <span className="font-medium">Only issues labelled inbox (default)</span>
+                <span className="text-xs text-muted-foreground">The label is removed from each issue once it is imported.</span>
+              </Label>
+            </div>
+          )}
           <div className="flex items-start gap-3">
             <RadioGroupItem value="labels" id="imp-labels" />
             <Label htmlFor="imp-labels" className="flex flex-col gap-0.5 font-normal">
-              <span className="font-medium">Issues with these labels</span>
-              <span className="text-xs text-muted-foreground">Nothing is changed on GitHub.</span>
+              <span className="font-medium">{tasks ? "Tasks with these labels (factory by default)" : "Issues with these labels"}</span>
+              <span className="text-xs text-muted-foreground">{tasks ? "Set the label on a Task in dpaperwork." : "Nothing is changed on GitHub."}</span>
             </Label>
           </div>
           {mode === "labels" && (
@@ -120,7 +128,7 @@ export function ImportFilterPanel() {
                 <p role="status" className="flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground">
                   <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> Loading labels
                 </p>
-              ) : labels.length === 0 ? (
+              ) : listed.length === 0 ? (
                 <p className="px-1 py-2 text-xs text-muted-foreground">No labels yet. They appear after the first sync.</p>
               ) : (
                 <ul role="group" aria-label="Labels" className="flex max-h-44 flex-col gap-0.5 overflow-y-auto">
@@ -149,18 +157,27 @@ export function ImportFilterPanel() {
               )}
             </div>
           )}
+          {tasks && (
+            <div className="flex items-start gap-3">
+              <RadioGroupItem value="assigned" id="imp-mine" />
+              <Label htmlFor="imp-mine" className="flex flex-col gap-0.5 font-normal">
+                <span className="font-medium">Tasks assigned to me</span>
+                <span className="text-xs text-muted-foreground">To the person the token belongs to.</span>
+              </Label>
+            </div>
+          )}
           <div className="flex items-start gap-3">
             <RadioGroupItem value="all_open" id="imp-all" />
             <Label htmlFor="imp-all" className="flex flex-col gap-0.5 font-normal">
-              <span className="font-medium">All open issues</span>
-              <span className="text-xs text-muted-foreground">Nothing is changed on GitHub.</span>
+              <span className="font-medium">All open {names.many}</span>
+              <span className="text-xs text-muted-foreground">{tasks ? "Except those assigned to Automation." : "Nothing is changed on GitHub."}</span>
             </Label>
           </div>
         </RadioGroup>
 
         <div className="flex items-center justify-between gap-3 border-t pt-3">
           <Label htmlFor="imp-closed" className="flex flex-col gap-0.5 font-normal">
-            <span className="font-medium">Include closed issues</span>
+            <span className="font-medium">Include {tasks ? "done Tasks" : "closed issues"}</span>
             <span className="text-xs text-muted-foreground">They arrive as Done.</span>
           </Label>
           <Switch id="imp-closed" checked={includeClosed} onCheckedChange={setIncludeClosed} />

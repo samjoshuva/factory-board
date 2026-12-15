@@ -61,7 +61,7 @@ impl ProofRunner for UiShots {
 
 fn ticket(id: u64, title: &str, body: &str, group: &[u64]) -> (Card, String, Plan) {
     (
-        Card { id, title: title.into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: CardKind::Ticket, created_at: 0 },
+        Card { id, title: title.into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: CardKind::Ticket, created_at: 0 , origin: Default::default()},
         body.to_string(),
         Plan {
             summary: format!("Plan for {title}"),

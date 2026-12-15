@@ -450,7 +450,7 @@ impl Engine {
             )));
         };
         let tools = Actor::Orchestrator.tools();
-        let mut gate = gate_policy(ORCHESTRATOR_RUN, &config, &CardGates::default());
+        let mut gate = gate_policy(ORCHESTRATOR_RUN, format!("factory/card-{ORCHESTRATOR_RUN}"), &config, &CardGates::default());
         gate.read_only = true;
         gate.board_tools = tools.iter().map(|t| t.full_name()).collect();
         let request = RunRequest {

@@ -31,11 +31,15 @@ Install the screenshot browser from the Orchestrator's settings in Morning revie
 
 ## My GitHub issues do not appear
 
-Only issues labelled `inbox` are imported at first. Press **Choose which issues to import** to change that. The sync row in the sidebar shows when it last worked, and the reason if it failed.
+Only issues labelled `inbox` are imported at first. Press **Choose which issues to take** to change that. The sync row in the sidebar shows when it last worked, and the reason if it failed.
+
+## My dpaperwork Tasks do not appear
+
+Only Tasks labelled `factory` are taken at first. Press **Choose which Tasks to take** to change that. If the sync row says the token was refused, create a new one in dpaperwork and paste it in **Where work comes from**.
 
 ## A card says Blocked
 
-On GitHub, its issue is blocked by another one that is still open. It can start when that one is closed.
+Its issue or Task is blocked by another one that is still open. It can start when that one is closed.
 
 ## Everything is paused
 

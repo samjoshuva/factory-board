@@ -22,6 +22,7 @@ fn board(fakes: &Fakes, bodies: &[(u64, &str)]) {
             status: Status::Idle,
             kind: CardKind::Ticket,
             created_at: 0,
+            origin: Default::default(),
         });
         state.github.issues.entry(*id).or_default().body = (*body).into();
     }

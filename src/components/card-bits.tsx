@@ -38,7 +38,7 @@ export { cardRef };
 
 /** The card number as a first-class identifier. */
 export function CardNumber({ id, className }: { id: number; className?: string }) {
-  return <span className={cn("font-mono text-xs tabular-nums text-muted-foreground", className)}>{cardRef(id)}</span>;
+  return <span className={cn("whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground", className)}>{cardRef(id)}</span>;
 }
 
 export function KindChip({ kind, className }: { kind: CardKind; className?: string }) {

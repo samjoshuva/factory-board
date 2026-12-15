@@ -18,14 +18,14 @@ fn err(msg: impl Into<String>) -> EngineError {
     EngineError::Invalid(msg.into())
 }
 
-fn worktree_path(repo: &str, card: CardId) -> Result<PathBuf, EngineError> {
+fn worktree_path(repo: &str, name_of_card: &str) -> Result<PathBuf, EngineError> {
     let repo = Path::new(repo);
     let name = repo
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| err(format!("{} is not a repo folder", repo.display())))?;
     let parent = repo.parent().ok_or_else(|| err("the repo folder has no parent folder"))?;
-    Ok(parent.join(format!("{name}-worktrees")).join(format!("card-{card}")))
+    Ok(parent.join(format!("{name}-worktrees")).join(format!("card-{name_of_card}")))
 }
 
 fn git(repo: &str, args: &[&str]) -> Result<std::process::Output, EngineError> {
@@ -479,9 +479,9 @@ fn sh_output(dir: &str, command: &str, env: &CommandEnv) -> Result<CommandOutput
 }
 
 impl Worktrees for GitWorktrees {
-    fn create(&self, repo: &str, card: CardId, base_branch: &str) -> Result<WorktreeInfo, EngineError> {
-        let path = worktree_path(repo, card)?;
-        let branch = format!("factory/card-{card}");
+    fn create(&self, repo: &str, _card: CardId, name: &str, base_branch: &str) -> Result<WorktreeInfo, EngineError> {
+        let path = worktree_path(repo, name)?;
+        let branch = format!("factory/card-{name}");
         std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
             .map_err(|e| err(format!("could not create the worktrees folder: {e}")))?;
         let path_s = path.to_string_lossy().to_string();
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn worktrees_live_beside_the_repo_not_inside_it() {
-        let p = worktree_path("/home/me/code/app", 12).unwrap();
+        let p = worktree_path("/home/me/code/app", "12").unwrap();
         assert_eq!(p, PathBuf::from("/home/me/code/app-worktrees/card-12"));
     }
 
@@ -986,13 +986,13 @@ mod tests {
         run(&at(""), &["clone", "-q", &upstream, &repo]);
         run(&upstream, &["commit", "-q", "--allow-empty", "-m", "two"]);
 
-        let info = GitWorktrees.create(&repo, 1, "develop").unwrap();
+        let info = GitWorktrees.create(&repo, 1, "1", "develop").unwrap();
         assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "two");
 
         // Unpushed work on the local base is kept.
         run(&repo, &["merge", "-q", "--ff-only", "origin/develop"]);
         run(&repo, &["commit", "-q", "--allow-empty", "-m", "unpushed"]);
-        let info = GitWorktrees.create(&repo, 2, "develop").unwrap();
+        let info = GitWorktrees.create(&repo, 2, "2", "develop").unwrap();
         assert_eq!(run(&info.path, &["log", "-1", "--format=%s"]), "unpushed");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1006,15 +1006,15 @@ mod tests {
         let run = |c: &str| assert!(shell(&repo, c, &test_env()).unwrap().status.success(), "{c}");
         run("git init -q -b main && git config user.email t@t.test && git config user.name t && git commit -q --allow-empty -m a");
 
-        let first = GitWorktrees.create(&repo, 5, "main").unwrap();
+        let first = GitWorktrees.create(&repo, 5, "5", "main").unwrap();
         std::fs::write(Path::new(&first.path).join("wip"), "half done").unwrap();
         // The app closed before recording it: the folder and its work are still there.
-        assert_eq!(GitWorktrees.create(&repo, 5, "main").unwrap().path, first.path);
+        assert_eq!(GitWorktrees.create(&repo, 5, "5", "main").unwrap().path, first.path);
         assert!(Path::new(&first.path).join("wip").exists());
 
         // Someone deleted the folder by hand: git still lists it, which must not block.
         std::fs::remove_dir_all(&first.path).unwrap();
-        assert!(Path::new(&GitWorktrees.create(&repo, 5, "main").unwrap().path).join(".git").exists());
+        assert!(Path::new(&GitWorktrees.create(&repo, 5, "5", "main").unwrap().path).join(".git").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

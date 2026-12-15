@@ -155,7 +155,7 @@ fn a_route_out_of_an_approval_to_done_passes_the_delivery() {
             waiting: false,
             status: Status::Idle,
             kind: Default::default(),
-            created_at: 0,
+            created_at: 0, origin: Default::default(),
         });
         saved.timelines.insert(7, vec![at("Building", "Proving"), at("Proving", "Review"), at("Review", "Done")]);
     }

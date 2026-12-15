@@ -31,6 +31,10 @@ other idle cards are not queued. The shell's store is a JSON file in the app dat
 GitHub adapter is `GhCli` (`src-tauri/src/gh_cli.rs`), which uses the `gh` login; before a repo is
 connected, new Ideas get local numbers from `LocalIssues`.
 
+## Card numbers (`origin.rs`)
+
+`CardId` is the board's own key and says nothing about a card. `Card.origin` holds where it came from (`github`, `dpaperwork` or `board`), the Source's key, the number people see (`#12`, `ACME-12`, `L-3`) and its page there. Branches and worktrees use that number (`factory/card-ACME-12`), as do refusals and timeline text (`BoardState::name_cards`); agents and tools keep the id. A board saved before origins gets them on load; `legacy_origin` is the one place that reads an id's range.
+
 ## GitHub sync
 
 `ConnectRepo` checks the `gh` login and saves the repo; `Sync` is one pull. It sends an ETag
@@ -48,6 +52,21 @@ writes are still sent under the lock). Tests: `tests/github_sync.rs` with `FakeG
 Every `Sync` leaves a `SyncStatus` in `BoardState.github.sync_status` (`last_attempt_at`, `last_success_at`, `last_result` = `unchanged` | `imported(n)` | `error(message)`, `issues_seen`, `imported_total`, `updated` (cards the pull changed), `pending_writes`), read with `Engine::sync_status()`. A 304 is `unchanged`; a failed pull returns `Err` but still saves the error (other state untouched); writes that could not be sent make the result an error while the pull's changes stay. `SetImportFilter { filter }` stores `ImportFilter { mode: Inbox | Labels(..) | AllOpen, include_closed }` and clears the ETag so the next pull starts over. `Inbox` is the original rule (label polled, removed through the outbox); `Labels` and `AllOpen` change nothing on GitHub. Closed issues import as Shipped only with `include_closed` (an `inbox` one without it keeps the old Inbox behaviour). Cards already on the board are never duplicated or removed by a filter change. The same read carries pull requests (`IssueList::Modified.pulls`): `follow_pull_requests` moves the Review card and its Tickets in review to Done when one was merged on GitHub (their issues are closed, as after a merge on the board), asks the founder when it was closed unmerged, and puts it back when reopened. `prepare_fresh_sync` (Sync now) reads everything instead of sending the ETag; `overtaken` lets a client read again without holding the engine. `CheckWaits` also notes a project file that cannot be read (`orchestrator.unreadable`), which shows as the Orchestrator's stopped reason. `Engine::repo_labels()` (open-issue counts) and `Engine::import_preview(&filter)` read the last full pull, no network.
 
 Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) up, listed in `github.local_cards`; they are never matched with an issue number and never created on GitHub. A board saved before this rule (an Idea with no issue mirror) is moved into that space on the first full pull, remapping its timeline, criteria, plan, gates, runs, proving, carries, ready order and ledger. Tests: `tests/sync_status.rs`; `FakeGitHub::local_issue_numbers(true)` makes the fake behave like the real adapter before connecting.
+
+## Where work comes from (`source.rs`, `writeback.rs`)
+
+The Source is where cards come from and hear back: GitHub issues, one dpaperwork Project's Tasks, or nothing. The code host (branches, pull requests) is chosen apart from it (`docs/adr/0014`). `ConnectTasks` checks the address (https, or a local host), reads the token's Projects and puts the token in `Secrets` under `source:{address}`; choosing another Source removes it. The token is only ever sent to that address.
+
+What a Source can do is in `Capabilities`, and the board asks that, not the Source's name. For one that has them:
+
+- Status is written when a card changes stage (`Workflow`, a phase or a phase override can set `task_status`, or `off`). A person's later change wins and is not written over; a Task moved back to backlog puts its card in Later.
+- The result is posted once when a card is done. Local paths and anything shaped like a key or token are stripped; a criterion approved without proof says so.
+- A thought captured on the board, or a split, is queued as a new Task or subtask and made on the next sync. A same name is asked about, never doubled.
+- A card whose Task is gone, or no longer matches, waits for `AnswerLapse`. Nothing is removed by itself.
+
+Task titles and text reach agents inside a marked block, as information and not instructions.
+
+The real adapter is `src-tauri/src/dpaperwork.rs` (MCP over HTTP, no redirects followed, timeouts, errors without the token); tests use `fakes::FakeSource`.
 
 ## Sign in with GitHub (OAuth Device Flow)
 
@@ -103,6 +122,19 @@ read parent and blockers back (local edges still in the outbox are kept). A pare
 is a Spec (`CardKind::Spec`): it stays out of the Morning review and `engine.specs()` gives
 its shipped-of-total rollup (child closed or in Shipped). An idle card with an open blocker is
 Blocked; it returns to Idle once every blocker is closed. Tests: `tests/tickets.rs`.
+
+### Spec runs (`spec_run.rs`, `docs/adr/0015`)
+
+`StartSpec` refuses a circle of blockers, makes the Spec's branch off the base and takes the children in (a child's own
+label picks its Workflow, else the parent's). `card_config` gives a child the Spec's branch as its base, so it starts
+from and is compared with what has landed. Every save runs `follow_specs`: new children join, removed ones leave, a
+child that finished its working phases is merged in (**landed**, which meets sibling blockers), and a conflict puts it
+back to work. With every child landed or left out, the parent becomes a card of its own, goes through the checks and one
+approval, and carries the children (`group_of`), so merging finishes them and then it. A failed check there returns the
+last child landed; `SendSpecBack` returns the ones named. A parent with a child never built stays open, saying which.
+`prepare_spec_work` gives the shell what is ready (`RunSpecs` runs it in tests); with the Orchestrator on, it directs the
+children itself. `review_children = true` in a Workflow keeps each child's own review and delivery. Without Git the
+children share the Spec's folder, one at a time. Tests: `tests/spec_run.rs`.
 
 ## Workflow file
 

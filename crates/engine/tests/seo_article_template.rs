@@ -18,7 +18,7 @@ fn board() -> (Fakes, Engine) {
         waiting: false,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();

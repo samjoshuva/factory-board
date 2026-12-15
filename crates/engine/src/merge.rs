@@ -76,6 +76,7 @@ impl Engine {
                 "this card is not waiting to be merged here. Fix: build it, send it to review, and merge with no GitHub repo connected (with one, merge its pull request).".into(),
             ));
         }
+        Self::ships_on_its_own(next, card)?;
         let tickets = Self::group_of(next, card);
         Self::require_in_review(next, &tickets)?;
         if let Some(reason) = self.not_checked_any(next, &tickets) {
@@ -85,7 +86,9 @@ impl Engine {
         if !unapproved.is_empty() {
             return Err(EngineError::Invalid(gated_delivery_refusal(&unapproved)));
         }
-        let branches = tickets
+        // A Spec's branch already holds its children.
+        let carriers: Vec<CardId> = if next.spec_runs.contains_key(&card) { vec![card] } else { tickets.clone() };
+        let branches = carriers
             .iter()
             .map(|t| {
                 let branch = next.runs.get(t).and_then(|r| r.branch.clone()).ok_or_else(|| {
@@ -257,8 +260,27 @@ impl Engine {
             });
             events.push(Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder });
         }
-        for t in pr.tickets.iter().filter(|t| **t < crate::LOCAL_ID_BASE) {
-            let closed = self.ports.github.close_issue(*t);
+        // Cards are finished at their Source; a card made on the board, or of a Source the
+        // Project has left, has nowhere to finish.
+        let source = self.source().ok().flatten();
+        let held: Vec<CardId> = pr
+            .tickets
+            .iter()
+            .copied()
+            .filter(|t| !next.stays_open(*t))
+            .filter(|t| {
+                next.cards.iter().any(|c| {
+                    c.id == *t
+                        && !crate::sync::is_local(&next, c)
+                        && source.as_ref().is_some_and(|s| crate::source::held_by(c, s.info().kind))
+                })
+            })
+            .collect();
+        // A Source with statuses is told when the board is saved, so a person's change can win.
+        let by_status = source.as_ref().is_some_and(|s| s.info().capabilities.statuses);
+        for t in held.iter().filter(|_| !by_status) {
+            let write = next.source_write(&Write::CloseIssue { issue: *t });
+            let closed = write.and_then(|w| source.as_ref().map_or(Ok(()), |s| s.send(&w).map(|_| ())));
             if closed.is_err() && !next.github.outbox.iter().any(|w| matches!(w, Write::CloseIssue { issue } if issue == t)) {
                 next.github.outbox.push(Write::CloseIssue { issue: *t });
             }

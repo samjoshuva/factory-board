@@ -1,7 +1,9 @@
-import { cardRef, LOCAL_ID_BASE } from "@/lib/engine";
+import { cardRef } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { StartButton } from "@/components/StartButton";
+import { SpecTickets } from "@/components/SpecTickets";
+import { LapseNotice, ResultSent } from "@/components/SourceNotices";
 import { useEffect, useState } from "react";
 import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import {
@@ -535,35 +537,6 @@ function BodySkeleton() {
   );
 }
 
-/** The Spec's Tickets, with where each one is. */
-function SpecTickets({ spec, onOpenCard }: { spec: number; onOpenCard: (id: number) => void }) {
-  const progress = useBoard().specs?.find((s) => s.id === spec);
-  if (!progress) return null;
-  return (
-    <section aria-label="Tickets">
-      <h3 className={cn(heading, "mb-1")}>
-        Tickets ({progress.shipped} of {progress.total} done)
-      </h3>
-      {progress.children.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No Tickets yet. Add sub-issues on GitHub and sync.</p>
-      ) : (
-        <ul className="divide-y">
-          {progress.children.map((c) => (
-            <li key={c.id} className="flex items-center gap-3 py-2 text-sm">
-              <CardNumber id={c.id} className="w-9" />
-              <Button variant="link" onClick={() => onOpenCard(c.id)} className="h-auto min-h-6 min-w-0 flex-1 justify-start p-0 text-left font-normal text-foreground">
-                <span className="truncate">{c.title}</span>
-              </Button>
-              <span className="text-xs text-muted-foreground">{phaseLabel(c)}</span>
-              <StatusDot status={c.status} className="w-24" />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 /** The Project skills this card's run was given, so what the agent was told can be explained. */
 function RunSkills({ page }: { page: Page }) {
   const skills = page.run?.skills ?? [];
@@ -627,6 +600,10 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
       {/* Everything waiting on you. Gone when nothing is. */}
       <div className={cn("flex shrink-0 flex-col gap-3 border-b px-5 py-3 empty:hidden", wide && "max-h-[45%] overflow-y-auto")}>
         <ActionError cardId={card.id} />
+        <LapseNotice page={page} onAnswered={() => {
+          void board.refresh();
+          void reload();
+        }} />
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
         <RunSkills page={page} />
@@ -655,8 +632,9 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           )}
 
           <TabsContent value="brief" forceMount className={panel}>
-            {card.id >= LOCAL_ID_BASE ? <CardText key={card.id} cardId={card.id} body={page.body} /> : <IssueText key={card.id} body={page.body} />}
+            {card.origin.source === "board" ? <CardText key={card.id} cardId={card.id} body={page.body} /> : <IssueText key={card.id} body={page.body} />}
             {card.kind === "idea" && <PromoteIdea page={page} />}
+            <ResultSent page={page} heading={heading} />
             {retro && page.retro && (
               <section aria-label="Retro report" className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -666,7 +644,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
                 <RetroPanel page={page} onOpenCard={onOpenCard} />
               </section>
             )}
-            {card.kind === "spec" && <SpecTickets spec={card.id} onOpenCard={onOpenCard} />}
+            <SpecTickets spec={card.id} heading={heading} onOpenCard={onOpenCard} />
             {criteriaShown && (
               <section aria-label="Acceptance criteria">
                 <h3 className={cn(heading, "mb-1")}>
@@ -776,7 +754,7 @@ export function CardDialog() {
                   </span>
                   {page.issue_url && (
                     <a href={page.issue_url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 rounded-md py-1 text-xs underline underline-offset-4">
-                      GitHub issue <ExternalLink className="size-3" aria-hidden />
+                      {page.card.origin.source === "github" ? "GitHub issue" : "Open in dpaperwork"} <ExternalLink className="size-3" aria-hidden />
                     </a>
                   )}
                 </div>
