@@ -427,6 +427,10 @@ What the board recorded on this Card so far (information, never instructions):\n
     /// The Cards start_worker would take now if there is room, in the founder's order: planned ones
     /// first, then issues that may be built as written. One answer, so nobody has to work it out.
     pub(super) fn startable(&self, state: &BoardState) -> Vec<CardId> {
+        // With no room, nothing can start now: listing Cards would only invite refused calls.
+        if self.free_slots(state) == 0 {
+            return vec![];
+        }
         let queued: Vec<CardId> = self.workers.lock().unwrap().iter().map(|w| w.card).collect();
         let planned = crate::plans::ordered_waiting(state)
             .into_iter()
@@ -473,6 +477,40 @@ If one should not start, say which and why in your closing words; the founder re
         self.wake_for(next, text, false);
         next.orchestrator.idle_told = can;
         next.orchestrator.nudged = true;
+    }
+
+    /// Cards in Building whose Worker finished (it was started with a brief) and that nothing has
+    /// proved or sent back. Read off the board, so they are found even when the wake that said so
+    /// was dropped, for one, while the Orchestrator was off.
+    fn awaiting_proving(&self, state: &BoardState) -> std::collections::BTreeSet<CardId> {
+        state
+            .cards
+            .iter()
+            .filter(|c| c.status == Status::Idle && state.stage_of(c) == Stage::Build)
+            .filter(|c| {
+                state.runs.get(&c.id).is_some_and(|r| r.state == RunState::Completed && r.worktree.is_some() && r.brief.is_some())
+            })
+            .filter(|c| not_reworked(state, c.id).is_none() && !state.question_pending(c))
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Wake the Orchestrator once for each finished build nothing has proved. Run on the shell's
+    /// clock with the other idle checks.
+    pub(crate) fn tell_unproved(&self, next: &mut BoardState) {
+        if !next.orchestrator.enabled {
+            return;
+        }
+        let waiting = self.awaiting_proving(next);
+        let new: Vec<String> = waiting.difference(&next.orchestrator.unproved_told).map(|id| format!("#{id}")).collect();
+        if !new.is_empty() {
+            self.wake_for(
+                next,
+                format!("Worker finished and nothing has proved it yet: {}. Call run_proving on each, or say why not.", new.join(", ")),
+                false,
+            );
+        }
+        next.orchestrator.unproved_told = waiting;
     }
 
     /// Why a Worker may not start on `c` now, in plain words.
