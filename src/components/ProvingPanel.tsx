@@ -1,6 +1,6 @@
 import { ImageViewer } from "@/components/ImageViewer";
 import { Markdown } from "@/components/Markdown";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { CheckCircle2, CircleSlash, HelpCircle, SearchCheck, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { SendAnywayConfirm } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
-import { Textarea } from "@/components/ui/textarea";
+import { Composer } from "@/components/ui/composer";
 import { engine, type CardPage, type CheckResult, type ChecklistResult, type CriterionJudgement, type ChecklistOverride, type FailureClass, type ResultStatus, type CriterionVerdict, type Review } from "@/lib/engine";
 
 const TONE: Record<ResultStatus, string> = {
@@ -129,6 +129,7 @@ function Overridable({
   noteLabel: string;
   onOverride: (note: string) => Promise<boolean>;
 }) {
+  const boxId = useId();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -155,17 +156,18 @@ function Overridable({
         </p>
       )}
       {open && canOverride && (
-        <div className="flex flex-col gap-2">
-          <Textarea rows={2} placeholder={placeholder} value={note} onChange={(e) => setNote(e.target.value)} aria-label={noteLabel} />
-          <div className="flex gap-2">
-            <Button size="sm" disabled={busy || note.trim() === ""} onClick={() => void save()}>
-              Override with note
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+        <Composer
+          id={`${boxId}-override`}
+          label={noteLabel}
+          placeholder={placeholder}
+          value={note}
+          onChange={setNote}
+          busy={busy}
+          sendLabel="Override with note"
+          sendIcon={null}
+          onCancel={() => setOpen(false)}
+          onSend={() => void save()}
+        />
       )}
     </li>
   );

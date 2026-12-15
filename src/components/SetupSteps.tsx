@@ -12,11 +12,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayHeader } from "@/components/ui/card";
+import { Composer } from "@/components/ui/composer";
 import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Composer } from "@/components/ui/composer";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
 import { ConnectProject } from "@/components/ConnectProject";
@@ -526,46 +526,41 @@ export const ChangeBox = forwardRef<
           </ul>
         )}
         <div className="flex items-end gap-2">
-          <div className="relative min-w-0 flex-1">
-            <Textarea
-              id="setup-change"
-              ref={box}
-              className={open ? "min-h-20 resize-y" : "h-9 min-h-9 resize-none overflow-hidden pr-10"}
-              rows={open ? 3 : 1}
-              placeholder={open ? "What should be different?" : label}
-              value={words}
-              onFocus={() => setFocused(true)}
-              onChange={(e) => setWords(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  void change();
-                } else if (e.key === "Escape") e.currentTarget.blur();
-              }}
-            />
-            {!open && <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2">/</Kbd>}
-          </div>
+          <Composer
+            id="setup-change"
+            ref={box}
+            className="min-w-0 flex-1"
+            label={label}
+            collapsed={!open}
+            keepFocus
+            rows={3}
+            placeholder={open ? "What should be different?" : label}
+            value={words}
+            onFocus={() => setFocused(true)}
+            onChange={setWords}
+            onEscape={() => box.current?.blur()}
+            trailing={<Kbd>/</Kbd>}
+            onSend={() => void change()}
+            sendLabel="Draft the change"
+            sendIcon={null}
+            busy={busy}
+            disabled={!!agentProblem}
+            hint={note}
+            actions={
+              <>
+                {changing && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => { setWords(""); typed.delete(folder); box.current?.focus(); }}>
+                    Clear
+                  </Button>
+                )}
+                {actions?.(changing)}
+              </>
+            }
+          />
           {!open && actions?.(changing)}
         </div>
         {agentProblem && changing && <p role="status" className="text-sm text-status-warning-fg">{agentProblem}</p>}
         {(error || refused) && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{refused || error}</p>}
-        {(open || actions) && (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="min-w-0 flex-1 basis-60 text-sm text-muted-foreground">{note}</p>
-            {open && changing && (
-              <Button type="button" variant="ghost" onMouseDown={(e) => e.preventDefault()} onClick={() => { setWords(""); typed.delete(folder); box.current?.focus(); }}>
-                Clear
-              </Button>
-            )}
-            {open && (
-              <Button type="submit" variant={changing ? "default" : "outline"} disabled={!changing || busy || !!agentProblem} onMouseDown={(e) => e.preventDefault()}>
-                Draft the change
-              </Button>
-            )}
-            {/* A press here must not close the box first, or the button moves from under the pointer. */}
-            {open && <span className="contents" onMouseDown={(e) => e.preventDefault()}>{actions?.(changing)}</span>}
-          </div>
-        )}
       </div>
     </form>
   );
