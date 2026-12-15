@@ -588,10 +588,10 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             c.status = Status::Idle;
         }
         let approved = match by {
-            Mover::Founder => "You approved the ticket as written, with no plan",
-            Mover::Agent => "Taken as written, with no plan: the issue is labelled ready-for-agent",
+            Mover::Founder => "You approved the ticket as written, with no plan".to_string(),
+            Mover::Agent => format!("Taken as written, with no plan: it is labelled {}", self.ready_label(next)),
         };
-        self.record(next, card, TimelineKind::PlanApproved, approved);
+        self.record(next, card, TimelineKind::PlanApproved, &approved);
         let mut events = vec![Event::PlanApproved { card }];
         if to.phase == from.as_str() {
             events.extend(self.leave_finished_phase(next, card));

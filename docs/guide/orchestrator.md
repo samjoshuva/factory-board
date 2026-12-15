@@ -29,7 +29,7 @@ It cannot approve a plan, merge, deliver work or mark your own tasks as done. No
 
 Two options in [Project settings](/docs/project-settings#the-orchestrator) are off by default:
 
-- **Build ready issues as written.** An issue labelled `ready-for-agent` that has acceptance criteria is built without a plan for you to approve.
+- **Build ready issues as written.** An issue or dpaperwork Task with the ready label and acceptance criteria is built without a plan for you to approve. The label is `ready-for-agent` unless you set **Ready label** to another one.
 - **Open pull requests.** It opens the draft pull request when the proof passes. Merging is still yours.
 
 ## What it costs

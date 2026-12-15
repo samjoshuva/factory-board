@@ -1082,7 +1082,7 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
   `prepare_worker`, `PreparedWork::execute` and `finish_work`, so the shell holds the engine only to prepare and to finish.
   A failure leaves the card in Proving as Needs you with the reason. `Tool::all()` lists every tool; the shell's server
   offers exactly the names the engine gives an actor (tested in `src-tauri/src/board_mcp.rs`).
-- `start_worker` on an Inbox or Planning card labelled `ready-for-agent` with acceptance criteria and no open
+- `start_worker` on an Inbox or Planning card carrying the ready label (`[autopilot] ready_label`, default `ready-for-agent`, any Source) with acceptance criteria and no open
   blocker builds it as written (`ApproveAsWritten` by an agent) only where `[autopilot] build_ready_issues = true`. An Idea counts and
   becomes a Ticket: the label is the founder saying it is ready. `read_board` marks these `can_start_as_written`, and every sync
   wakes the Orchestrator once for each new one (`tell_ready`, `orchestrator.ready_told`), also when the label or the switch came later.
@@ -1090,7 +1090,8 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
 
 ```toml
 [autopilot]
-build_ready_issues = true  # an issue labelled ready-for-agent with acceptance criteria is built as written
+build_ready_issues = true  # an issue or Task with the ready label and acceptance criteria is built as written
+ready_label = "go"         # the ready label; default ready-for-agent
 open_pull_request = true   # when Proving passes, the Orchestrator may send to review and open the draft pull request
 ```
 
