@@ -987,7 +987,8 @@ the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, wh
   - no `capture`, but `serve` and `ready_url`: the board's own browser (`Browser` port, fake `FakeBrowser`). For each
     place (base, then worktree) `Worktrees::with_served_app` starts `serve` through the sandboxed command path in its
     own process group, waits until `ready_url` answers (`ready_timeout_secs`, default 60), calls back, and stops the
-    group on every path. A server that cannot start or never answers is `EngineError::Environment` with a Fix. In the
+    group on every path. A server that cannot start or never answers is `EngineError::Environment` with a Fix, and so
+    is a `ready_url` that already answers before `serve` starts (it would be another app). In the
     callback the engine runs each login `sql` step once (`psql {db} -v ON_ERROR_STOP=1 -c '<sql>'` through
     `run_check`, so sandboxed), then `Browser::capture` per theme with the login `request` steps (method POST unless
     named, JSON `body`; the browser keeps the cookies). The theme is the `prefers-color-scheme` media feature.
