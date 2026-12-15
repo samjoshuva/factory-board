@@ -124,3 +124,15 @@ fn no_override_makes_an_approval_or_delivery_happen_without_a_person() {
         );
     }
 }
+
+#[test]
+fn a_task_status_the_board_does_not_know_is_refused_with_the_ones_it_does() {
+    let o = outline(&file("base = \"software\"\ntask_status = \"doing\"\n"));
+    assert!(o.problems.iter().any(|p| p.contains("doing") && p.contains("in_progress") && p.contains("off")), "{:?}", o.problems);
+
+    let o = outline(&file("base = \"software\"\n[workflows.bugs.override.Merge]\ntask_status = \"ship\"\n"));
+    assert!(o.problems.iter().any(|p| p.contains("Merge") && p.contains("ship")), "{:?}", o.problems);
+
+    let o = outline(&file("base = \"software\"\ntask_status = \"off\"\n"));
+    assert!(o.problems.is_empty(), "{:?}", o.problems);
+}

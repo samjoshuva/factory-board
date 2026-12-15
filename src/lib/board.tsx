@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { toast } from "sonner";
 import { useRawPref, writePref } from "@/lib/prefs";
 import { askForDeliverySecrets, DeliverySecretsDialog } from "@/components/DeliverySecrets";
-import { cardRef, engine, onRunEvent, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
+import { cardRef, engine, onRunEvent, source, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
 /**
  * What a card is doing, by its phase's step type: the Workflow names the phases, the board decides
@@ -187,8 +187,9 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     async (title: string) => {
       const text = title.trim();
       if (!text) return null;
-      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 };
+      const temp: Card = { id: -Date.now(), title: text, phase: "Inbox", waiting: false, status: "idle", kind: "idea", created_at: Date.now() / 1000 , origin: { source: "board", key: "", label: "", url: null }};
       let added: number | undefined;
+      let same: { key: string; label: string } | undefined;
       const result = await optimistic(
         () => {
           setReview((r) => (r ? { ...r, inbox_ideas: [...r.inbox_ideas, temp] } : r));
@@ -199,8 +200,23 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
         async () => {
           const events = await engine.captureIdea(text);
           added = events?.find((e) => e.type === "card_captured")?.card?.id;
+          const found = events?.find((e) => e.type === "same_name_found");
+          same = found && { key: found.key ?? "", label: found.label ?? "That Task" };
         },
       );
+      if (result.ok && same) {
+        // Nothing was made: the founder chooses.
+        void refresh();
+        toast.warning(`${same.label} already has this name`, {
+          description: `Nothing was added. Sync to work on ${same.label}, or make a second Task.`,
+          duration: 12000,
+          action: {
+            label: "Make a second",
+            onClick: () => void source.captureAsNew(text).then(() => refresh(), (e) => toast.error("Could not make the Task", { description: String(e) })),
+          },
+        });
+        return null;
+      }
       if (result.ok) {
         const id = added;
         toast.success("Idea captured", {
@@ -211,7 +227,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
       } else toast.error("Could not capture the idea", { description: `${result.error} Your text is back in the box; try again.` });
       return result.ok ? (added ?? null) : null;
     },
-    [optimistic],
+    [optimistic, refresh],
   );
 
   const moveOnce = useCallback(

@@ -48,7 +48,7 @@ Factory is complete without dpaperwork. The site mentions dpaperwork once, near 
 - It runs on a Mac and uses the person's own Claude Code account.
 - It is in beta, and anyone can download it from the site with no sign-up or waitlist. Say "beta", never "early access" or "preview".
 - It runs on Macs with Apple silicon. Do not claim Intel until a build for it exists.
-- "Will be open source" under Apache-2.0 (ADR 0005). Not "is open source" while the repository is private.
+- It is open source under Apache-2.0 (ADR 0005), and the code is on GitHub.
 
 ## What we do not say
 

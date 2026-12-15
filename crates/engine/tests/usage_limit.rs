@@ -26,6 +26,7 @@ fn put(fakes: &Fakes, id: u64, phase: &str, waiting: bool) {
         status: Status::Idle,
         kind: CardKind::Ticket,
         created_at: 0,
+        origin: Default::default(),
     });
     state.github.issues.entry(id).or_default().body = BODY.into();
     if phase == "Building" {

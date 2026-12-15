@@ -24,7 +24,7 @@ export const SETTINGS_GROUPS: { label: string; items: Item[] }[] = [
   {
     label: "Project",
     items: [
-      { id: "project", label: "Project and GitHub", icon: Plug, words: "connect folder repo sign in sync import issues labels" },
+      { id: "project", label: "Project and GitHub", icon: Plug, words: "connect folder repo sign in sync import issues labels dpaperwork tasks source where work comes from" },
       { id: "file", label: "Project file", icon: FileCog, words: "factory.toml checks limits agent model gates worktree services proof sandbox" },
       { id: "skills", label: "Skills", icon: BookOpenText, words: "SKILL.md" },
       { id: "secrets", label: "Secrets", icon: KeyRound, words: "keychain token password delivery" },

@@ -35,7 +35,7 @@ import { useOrchestrator } from "@/lib/orchestrator";
 import { phaseLabel, useBoard } from "@/lib/board";
 import { useDensity } from "@/lib/prefs";
 import { navigate, openCard, type View, openSettings, type SettingsSection } from "@/lib/route";
-import { setImportPanelOpen, syncNow } from "@/lib/syncStatus";
+import { setImportPanelOpen, setSourcePanelOpen, sourceNames, syncNow, useSyncSnapshot } from "@/lib/syncStatus";
 import { useTheme } from "@/lib/theme";
 import { focusCapture, useUi } from "@/lib/ui";
 
@@ -57,6 +57,7 @@ export function CommandPalette() {
   const actions = useActions();
   const orchestrator = useOrchestrator();
   const theme = useTheme();
+  const names = sourceNames(useSyncSnapshot());
   const [density, setDensity] = useDensity();
   const [query, setQuery] = useState("");
 
@@ -148,9 +149,12 @@ export function CommandPalette() {
             <Play aria-hidden />
             Run retro now
           </CommandItem>
-          <CommandItem value="choose which github issues to import filter labels" onSelect={done(() => setImportPanelOpen(true))}>
+          <CommandItem value="where work comes from source dpaperwork tasks github issues connect" onSelect={done(() => setSourcePanelOpen(true))}>
+            Where work comes from
+          </CommandItem>
+          <CommandItem value="choose which github issues tasks to import take filter labels" onSelect={done(() => setImportPanelOpen(true))}>
             <Download aria-hidden />
-            Choose which issues to import
+            Choose which {names.many} to take
           </CommandItem>
           <CommandItem value="sync now github pull" onSelect={done(() => void syncNow())}>
             <RefreshCw aria-hidden />

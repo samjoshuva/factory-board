@@ -333,7 +333,7 @@ fn a_board_saved_before_the_local_id_rule_is_moved_over_on_the_first_pull() {
             phase: Phase::inbox(),
             status: Default::default(),
             kind: Default::default(),
-            created_at: 0, ..Default::default()
+            created_at: 0, origin: Default::default(), ..Default::default()
         });
         s.timelines.insert(
             1,

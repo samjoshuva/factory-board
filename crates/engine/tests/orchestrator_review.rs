@@ -19,6 +19,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
         status: Status::Idle,
         kind: CardKind::Ticket,
         created_at: 0,
+        origin: Default::default(),
     });
     state.github.issues.entry(id).or_default().body = BODY.into();
     state.plans.insert(

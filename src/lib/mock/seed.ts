@@ -70,6 +70,7 @@ export function seedBoard(now: number): Seed {
     status,
     kind,
     created_at: createdAt,
+    origin: issueOrigin(id),
   });
   const entry = (at: number, kind: TimelineKind, text: string, delivered = true): TimelineEntry => ({
     at,
@@ -747,6 +748,11 @@ export function seedBoard(now: number): Seed {
 /** The demo's stand-in for when a card entered its status: its latest timeline entry. */
 export const sinceOf = (r: Rec) => r.timeline.reduce((at, e) => (e.kind.type === "comment" ? at : Math.max(at, e.at)), 0) || r.card.created_at;
 
+/** The demo's cards are issues of its made-up repo. */
+export function issueOrigin(id: number) {
+  return { source: "github", key: String(id), label: `#${id}`, url: `https://github.com/acme/factory-demo/issues/${id}` };
+}
+
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
@@ -754,7 +760,7 @@ export function pageOf(r: Rec): CardPage {
     // The demo board fills these in; it knows the phases.
     moves: [],
     body: r.body ?? "",
-    issue_url: r.card.id > 0 && r.card.kind !== "review" ? `https://github.com/acme/factory-demo/issues/${r.card.id}` : null,
+    issue_url: r.card.kind !== "review" ? r.card.origin.url : null,
     criteria: r.criteria,
     timeline: r.timeline,
     pending_comments: r.timeline.filter((e) => e.kind.type === "comment" && !e.delivered),

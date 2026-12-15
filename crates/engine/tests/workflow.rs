@@ -318,6 +318,7 @@ fn a_grouped_pull_request_carries_every_tickets_code() {
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: 0,
+                origin: Default::default(),
             });
             state.plans.insert(
                 id,

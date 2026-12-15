@@ -141,5 +141,8 @@ These are off unless you turn them on. See [Let it go further](/docs/orchestrato
 ```toml
 [autopilot]
 build_ready_issues = true
+ready_label = "ready-for-agent"
 open_pull_request = true
 ```
+
+`ready_label` is the label that marks an issue or Task ready to build as written. Leave it out to use `ready-for-agent`. Case does not matter.

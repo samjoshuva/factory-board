@@ -38,7 +38,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 ## Shell
 
-- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, search, the project and its sync state, Settings and Help. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
+- **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, the project and its sync state, Settings and Help. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
 - **Content:** one rounded panel. Pages swap at once, with no transition.
 - **Run activity:** a second panel beside the content from 1200px; below that it lies over the page.
 - **Card:** a large dialog over the page, linkable with `?card=`. Esc closes it.
@@ -58,7 +58,7 @@ Columns are the Workflow's phases between Inbox and Done. They share the width (
 
 ### Settings
 
-Every setting is on this one page; do not add a settings dialog elsewhere. A list on the left groups sections by what they apply to: Project (Project and GitHub, Project file, Skills, Secrets), Board (Orchestrator), This computer (Claude Code and browser, Appearance). A button elsewhere that means "change this" opens the section.
+Every setting is reached from this one page; do not add a door to one elsewhere. A list on the left groups sections by what they apply to: Project (Project and GitHub, Project file, Skills, Secrets), Board (Orchestrator), This computer (Claude Code and browser, Appearance). A button elsewhere that means "change this" opens the section.
 
 ### First run
 

@@ -281,7 +281,7 @@ export function ReviewRow({ card, since, band, ready }: ReviewRowProps) {
             band === "needs_you" ? "basis-[34rem]" : "basis-[22rem]",
           )}
         >
-          <CardNumber id={card.id} className="w-9 shrink-0" />
+          <CardNumber id={card.id} className="min-w-9 shrink-0" />
           {!compact && <KindChip kind={card.kind} className="w-[4.5rem] shrink-0 justify-center" />}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{card.title}</span>

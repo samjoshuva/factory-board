@@ -11,7 +11,7 @@ fn card(id: u64, phase: Phase, status: Status) -> Card {
     // `Ready` stands for a card waiting inside Building.
     let waiting = phase == "Ready";
     let phase = if waiting { Phase::new("Building") } else { phase };
-    Card { id, title: format!("card {id}"), phase, waiting, status, kind: CardKind::Ticket, created_at: 0 }
+    Card { id, title: format!("card {id}"), phase, waiting, status, kind: CardKind::Ticket, created_at: 0, origin: Default::default() }
 }
 
 fn seed(fakes: &Fakes, cards: Vec<Card>) {

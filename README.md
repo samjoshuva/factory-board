@@ -2,6 +2,8 @@
 
 A local-first board that gets work done the way you do it. You say how you work, Claude Code does the work, and you are asked only where you said you want to be. It handles software (planned, built in isolated git worktrees, proven with before/after screenshots or metrics, opened as a pull request) and work that has nothing to do with code, in any folder. A retro loop feeds lessons back into the rules.
 
+Factory is in beta, for Macs with Apple silicon. [Download it](https://factory.dpaperwork.in/#download), or read [the docs](https://factory.dpaperwork.in/docs).
+
 ## Start
 
 1. **Say where the work is.** A folder on this computer, with or without Git, or a GitHub repo. GitHub is optional.
@@ -90,3 +92,7 @@ start = "docker start app-postgres || docker run -d --name app-postgres -e POSTG
 ```
 
 What a project's commands may reach is set in `[sandbox]` in its `factory.toml`; see `crates/engine/README.md`.
+
+## Licence
+
+[Apache License 2.0](LICENSE).

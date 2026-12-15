@@ -16,6 +16,7 @@ fn card(fakes: &Fakes, id: u64, status: Status) {
         status,
         kind: CardKind::Ticket,
         created_at: 0,
+        origin: Default::default(),
     });
 }
 

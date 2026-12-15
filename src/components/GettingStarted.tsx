@@ -67,6 +67,7 @@ interface Step {
 export function GettingStarted({ folder, hasWork }: { folder: string; hasWork: boolean }) {
   const needs = useProjectNeeds(folder);
   const snap = useSyncSnapshot();
+  const tasks = snap?.source.kind === "dpaperwork" ? snap.source : null;
   const orchestrator = useOrchestrator();
   const browserMissing = useBrowserMissing();
   const checks = needs?.checks ?? 0;
@@ -82,9 +83,13 @@ export function GettingStarted({ folder, hasWork }: { folder: string; hasWork: b
       go: () => openProjectFileAt("checks"),
     },
     {
-      done: !!snap?.repo,
-      title: "Connect GitHub (optional)",
-      detail: snap?.repo ? `Issues from ${snap.repo} become cards.` : "Only if the work comes from a repo's issues. A folder works without it.",
+      done: !!tasks || !!snap?.repo,
+      title: "Bring work in from elsewhere (optional)",
+      detail: tasks
+        ? `Tasks from ${tasks.project_name} become cards.`
+        : snap?.repo
+          ? `Issues from ${snap.repo} become cards.`
+          : "Only if the work comes from GitHub issues or dpaperwork Tasks. A folder works without either.",
       action: "Project and GitHub",
       go: () => openSettings("project"),
     },

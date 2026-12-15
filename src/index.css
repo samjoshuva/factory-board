@@ -6,12 +6,30 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    /* The height of the window's own title bar (TitleBar.tsx). Dialogs stay below it. */
+    --titlebar: 2.75rem;
+  }
+
   * {
     @apply border-border;
   }
 
+  /* The window never scrolls or bounces: the title bar stays, and only the areas inside a page scroll. */
+  html,
+  body {
+    @apply h-full overflow-hidden overscroll-none;
+  }
+
   body {
     @apply bg-canvas font-sans text-foreground antialiased;
+  }
+
+  /* A scrolling area holds its own hidden labels (sr-only is absolute). Without this they are placed
+     against the window and stretch it. */
+  .overflow-auto,
+  .overflow-y-auto {
+    @apply relative;
   }
 
   /* Every interactive element shows a focus ring, set once here. */

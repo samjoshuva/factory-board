@@ -7,6 +7,7 @@ mod browser;
 pub mod claude_runner;
 mod clone;
 mod commands;
+mod dpaperwork;
 mod file_store;
 pub mod gate_hook;
 mod gh_cli;
@@ -78,6 +79,7 @@ pub fn run() {
             ports.tokens = tokens.clone();
             // Delivery secrets live only in the Keychain too.
             ports.secrets = Arc::new(keychain::KeychainSecretStore);
+            ports.sources = Arc::new(dpaperwork::Dpaperwork::default());
             ports.env_client_id = std::env::var(factory_board_engine::auth::CLIENT_ID_ENV).ok();
             let gh = Arc::new(GhCli::new(LocalIssues::new(dir.join("issue-counter")), tokens));
             ports.github = gh.clone();
@@ -134,6 +136,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::board::dispatch,
             commands::board::board_state,
+            commands::board::waits_on,
             commands::board::morning_review,
             commands::board::specs,
             commands::board::as_written_candidates,
@@ -199,6 +202,8 @@ pub fn run() {
             orchestrator::orchestrator_agents,
             sync::sync_status,
             sync::sync_now,
+            sync::source_projects,
+            sync::refresh_sync_status,
             sync::repo_labels,
             sync::import_preview,
         ])

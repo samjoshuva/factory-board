@@ -10,7 +10,7 @@ import remarkGfm from "remark-gfm";
 const root = new URL("..", import.meta.url).pathname;
 const SITE = "https://factory.dpaperwork.in";
 const ORDER = [
-  "index", "install", "set-up", "first-task",
+  "index", "install", "set-up", "first-task", "dpaperwork",
   "add-work", "plan", "build", "prove", "review", "orchestrator",
   "how-you-work", "workflow-file", "project-settings", "skills",
   "costs-and-privacy", "shortcuts", "troubleshooting",

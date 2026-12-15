@@ -5,19 +5,13 @@ import {
   Columns3,
   Inbox,
   Layers,
-  PanelLeftClose,
-  PanelLeftOpen,
   Repeat2,
-  Search,
   Settings,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { LogoMark } from "@/components/LogoMark";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RepoCard } from "@/components/RepoCard";
 import { useBoard } from "@/lib/board";
@@ -65,7 +59,7 @@ export function Sidebar() {
   const hasSpecs = (useBoard().specs?.length ?? 0) > 0;
   const { view } = useRoute();
   const { review, specs } = useBoard();
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setSheetOpen } = useUi();
+  const { sidebarCollapsed: collapsed, setSheetOpen } = useUi();
   const [more, setMore] = usePref<"open" | "closed">("sidebar.more", "closed", ["open", "closed"]);
   // The page you are on is never hidden.
   const showMore = more === "open" || MORE.some((item) => item.view === view);
@@ -75,41 +69,8 @@ export function Sidebar() {
   return (
     <nav
       aria-label="Main"
-      className={cn("flex shrink-0 flex-col gap-3 overflow-y-auto bg-canvas px-3 py-3", collapsed ? "w-[3.75rem] items-center" : "w-60")}
+      className={cn("flex shrink-0 flex-col gap-3 overflow-y-auto bg-canvas px-3 pb-3 pt-1", collapsed ? "w-[3.75rem] items-center" : "w-60")}
     >
-      <div className={cn("flex items-center gap-2", collapsed ? "flex-col" : "px-1")}>
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-          <LogoMark />
-        </span>
-        {!collapsed && (
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="truncate text-sm font-semibold">Factory</span>
-            <Badge variant="outline" className="px-2 font-medium text-muted-foreground">
-              Beta
-            </Badge>
-          </span>
-        )}
-        <IconButton dense label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar}>
-          {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
-        </IconButton>
-      </div>
-
-      {collapsed ? (
-        <IconButton label="Search" shortcut="⌘K" onClick={() => setPaletteOpen(true)} tooltipSide="right">
-          <Search />
-        </IconButton>
-      ) : (
-        <Button
-          variant="outline"
-          onClick={() => setPaletteOpen(true)}
-          className="h-8 w-full justify-start gap-2 px-2.5 font-normal text-muted-foreground"
-        >
-          <Search aria-hidden />
-          <span className="flex-1 text-left">Search or jump to</span>
-          <Kbd>⌘K</Kbd>
-        </Button>
-      )}
-
       <div className={cn("flex flex-1 flex-col gap-4", collapsed && "items-center")}>
         {[MAIN, ...(showMore ? [MORE] : [])].map((items, i) => (
           <div key={i} className={cn("flex flex-col gap-1", collapsed && "items-center")}>

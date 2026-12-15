@@ -18,7 +18,7 @@ fn card(fakes: &Fakes, toml: &str) -> Engine {
     fakes.repo.put("factory.toml", toml);
     {
         let mut state = fakes.store.saved.lock().unwrap();
-        state.cards.push(Card { id: 7, title: "Look".into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 });
+        state.cards.push(Card { id: 7, title: "Look".into(), phase: Phase::new("Building"), waiting: true, status: Status::Idle, kind: Default::default(), created_at: 0 , origin: Default::default()});
         state.github.issues.entry(7).or_default().body = "Body\n\n## Acceptance criteria\n\n1. Looks right\n".into();
         state.plans.insert(
             7,

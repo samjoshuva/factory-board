@@ -27,6 +27,8 @@ Each card keeps its **Earlier versions**. Press **Restore** to go back to one. T
 
 Press **Request changes** and write what is wrong. With GitHub, review comments from your team are included. The same agent picks it up, the work is proved again, and you update the pull request.
 
+When the work was [built as a whole](/docs/build#build-a-whole-piece-of-work), press **Send back** in its list of tickets instead, tick the tickets your note is for, and write it. Only those run again.
+
 ## Changes that need a second look
 
 Some files can do more harm than others, such as database migrations, sign-in code, and Factory's own rules. If a change touches them, press **Approve gated paths** before you merge. You choose which files count in [Project settings](/docs/project-settings#files-that-need-approval).

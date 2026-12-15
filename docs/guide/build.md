@@ -13,6 +13,17 @@ Press **Start** on a card, or **Run builder** in Morning review to work through 
 - **Resume** carries on from where it stopped.
 - **Restart the build** throws away that copy and starts again. Commits already made are kept on the branch.
 
+## Build a whole piece of work
+
+A card with smaller tickets under it can be started once. Open it and press **Start the Spec**.
+
+- The tickets run in the order their **blocked by** links give. Each one starts with the work of those finished before it.
+- A finished ticket shows **Landed**. Its work is on the parent's own branch, and nothing has reached your main branch.
+- If one fails or waits for you, only the tickets that depend on it wait. The rest carry on.
+- **Leave out** drops a ticket from this round. The parent then stays open after delivery.
+
+When every ticket has landed, the whole is checked once and comes to you as one review.
+
 ## Permission
 
 Factory checks each command before the agent runs it. Some things stop and wait for you, such as changing a database that is not the card's own, publishing a release, or reaching a site you have not allowed.

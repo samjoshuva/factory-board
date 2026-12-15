@@ -450,7 +450,7 @@ impl Engine {
             )));
         };
         let tools = Actor::Orchestrator.tools();
-        let mut gate = gate_policy(ORCHESTRATOR_RUN, &config, &CardGates::default());
+        let mut gate = gate_policy(ORCHESTRATOR_RUN, format!("factory/card-{ORCHESTRATOR_RUN}"), &config, &CardGates::default());
         gate.read_only = true;
         gate.board_tools = tools.iter().map(|t| t.full_name()).collect();
         let request = RunRequest {
@@ -600,7 +600,7 @@ Planning: for a Ticket with no plan call draft_plan; the founder approves it, ne
 Choosing Cards: pick Cards that are waiting with an approved plan, in the founder's order (waiting_order) and by the founder's standing instructions. \
 To start one ahead of an earlier Card give a reason, which is kept on its timeline. \
 Call start_worker on each Card you choose with a brief: what to do first and why. Start only as many as the board allows; a refusal tells you why, so do not work around it. \
-A Card read_board marks can_start_as_written needs no plan and no promotion, even when it is an Idea: the founder labelled it ready-for-agent, and that label is their go-ahead. \
+A Card read_board marks can_start_as_written needs no plan and no promotion, even when it is an Idea: the founder gave it the project's ready label, and that label is their go-ahead. \
 Do not wait to be told or ask whether to start it: call start_worker on as many as the board allows, the most pressing first, and on the rest in later turns. \
 Every turn ends with the Worker slots full or a reason: read_board gives free_slots and can_start_now, the Cards start_worker takes now. Before you stop, start Cards from can_start_now until free_slots is used up, also when you came to look at another Card; leave one out only for a reason you state. \
 If a Card overlaps one that is running, call hold_back on it (give the running Card in behind and a reason); the board then refuses to start it until that one finishes. \

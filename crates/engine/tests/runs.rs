@@ -26,7 +26,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
         phase: Phase::new("Building"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
-        created_at: 0,
+        created_at: 0, origin: Default::default(),
     });
     fakes.repo.put("factory.toml", FACTORY_TOML);
 }
