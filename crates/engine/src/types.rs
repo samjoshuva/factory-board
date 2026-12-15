@@ -320,6 +320,10 @@ pub struct BoardState {
     /// What the last try of the Project found (Readiness). `None` until the first try.
     #[serde(default)]
     pub readiness: Option<crate::readiness::Readiness>,
+    /// Cards a person said to build although the Project is not ready, with the note they gave.
+    /// It lasts until that Card's build has started.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub start_anyway: std::collections::BTreeMap<CardId, String>,
     /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
     /// here, not in `workflow.toml`, so a file an agent can edit never picks where work goes.
     #[serde(default)]
@@ -1597,6 +1601,9 @@ pub enum Command {
     /// sandbox, services, setup, every Check and the proof recipes. The result is kept with the
     /// board's state; read it with `Engine::readiness`.
     TryProject { repo: String },
+    /// A person starts a Card the Project is not ready for. The note says why and stays on the
+    /// card's timeline. No agent and no Orchestrator tool can do this.
+    StartAnyway { card: CardId, note: String },
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },

@@ -1659,6 +1659,7 @@ impl Fakes {
             secrets: self.secrets.clone(),
             sources: Arc::new(FakeSourceConnector(self.tasks.clone())),
             env_client_id: None,
+            before_build: crate::config::BeforeBuild::Off,
         }
     }
 }

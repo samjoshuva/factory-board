@@ -376,6 +376,7 @@ impl Engine {
             "issue_closed": crate::plans::issue_closed(state, c.id),
             "open_questions": open_questions(state, c.id).len(),
             "recheck_your_question": Self::question_to_recheck(state, c.id),
+            "waiting_for_project": state.usage.held.get(&c.id).map(|h| h.waits.clone()).filter(|w| !w.is_empty()),
         })
     }
 
@@ -386,7 +387,10 @@ impl Engine {
             .filter(|c| c.kind != CardKind::Spec && !c.phase.is_done())
             .map(|c| self.card_line(state, c))
             .collect();
+        let project = state.orchestrator.repo.as_deref().and_then(|repo| self.readiness_in(state, repo));
         json!({
+            "project_ready": project.as_ref().map(|v| v.ready),
+            "project_not_ready": project.map(|v| v.items.iter().filter(|i| i.state == crate::ReadyState::NotReady).map(|i| i.name.clone()).collect::<Vec<_>>()),
             "free_slots": self.free_slots(state),
             "can_start_now": self.startable(state),
             "cards": cards,

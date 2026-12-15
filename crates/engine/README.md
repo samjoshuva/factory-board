@@ -1134,7 +1134,17 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 - A folder without Git is tried for the project file, agent, sandbox, services and secrets; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
 - Trust: a changed project file or checks phase makes a result untrusted; a merge alone does not for 24 hours, and later only while the base branch has not moved.
 - Whether an agent Docker Sandbox can be tried cheaply: no. Nothing the engine can call says so without starting an agent, so it is listed `not_tried`.
-- Holding Cards, the setting, asking for a fix and the interface are later issues; nothing is held yet.
+- Asking for a fix and the interface are later issues.
+
+### Holding a Card for the Project (`readiness_hold.rs`)
+
+Before a Card's first build (`prepare_run_as`, not a resumed or reworked one, not planning) the board reads the result: `[readiness] before_build` is `hold` (the app's default), `tell` or `off`; the fakes' default is `off` (`Ports::before_build`), so a test asks for `hold`. With `hold`, a Card is held when an item it needs is `not_ready` (every Card: project file, agent, sandbox, services, setup; Checks for a Workflow with a `project_checks` phase; a phase's own commands for that Workflow; a screenshot, behaviour or performance recipe for a Card whose approved plan asks for that Proof, also when the project file has none). A result nobody has made, or one that is no longer trusted, holds every Card until a try is made: `take_ready_jobs` gives a `Job` that makes it with no engine held, and `Command::TryProject` does the same in one dispatch.
+
+- A held Card rests: Idle, a timeline line naming the items, no retry spent. The wait is a `HeldWork` with `waits` set (the usage limit's record), so `resume_held_work` starts it by itself, oldest first and within the concurrency limit, once nothing it waits for is `not_ready`. `Engine::waiting_for_project(card)` says what it waits for.
+- `Command::StartAnyway { card, note }` is a person's: no note, no start. It lasts until that Card's build has started. There is no Orchestrator tool for it.
+- Proving teaches the result: a Check that could not start, a service or setup failure found while proving, or a Check that fails on the base branch too becomes `not_ready` at once (`learn_from_proving`), so the next Card that needs it waits.
+- The Orchestrator: `read_board` says `project_ready` and `project_not_ready` and each held Card's `waiting_for_project`; `start_worker` on a Card that waits is refused with the reason and nothing is kept; it is woken once when the Project becomes ready.
+- A plan is told which kinds of Proof the project file can give, may still ask for another, and its timeline line says that the Card will wait.
 
 ## Usage limit
 

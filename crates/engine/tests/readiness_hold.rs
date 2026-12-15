@@ -1,0 +1,261 @@
+//! A Card's first build waits for what the Project is missing, then starts by itself.
+
+use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
+use factory_board_engine::{
+    Card, CardKind, Command, Engine, Event, Phase, Plan, PlanDraft, PlanState, ProofKind, Status, TimelineKind,
+};
+use serde_json::json;
+
+const DIR: &str = "/repo";
+const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
+
+fn toml(extra: &str) -> String {
+    format!("[repo]\nbase_branch = \"main\"\n\n[readiness]\nbefore_build = \"hold\"\n\n[[checks]]\nname = \"build\"\ncommand = \"cargo build\"\n\n[limits]\nretries = 2\n{extra}\n")
+}
+
+/// A card waiting to start its build with an approved plan asking for `kinds`.
+fn ready_card(fakes: &Fakes, id: u64, kinds: &[ProofKind]) {
+    let mut state = fakes.store.saved.lock().unwrap();
+    state.cards.push(Card {
+        id,
+        title: format!("Card {id}"),
+        phase: Phase::new("Building"),
+        waiting: true,
+        status: Status::Idle,
+        kind: CardKind::Ticket,
+        created_at: 0,
+        origin: Default::default(),
+    });
+    state.github.issues.entry(id).or_default().body = BODY.into();
+    state.plans.insert(
+        id,
+        Plan {
+            summary: "Add export".into(),
+            proof_kinds: kinds.to_vec(),
+            criteria: vec![],
+            split: Default::default(),
+            pr_group: vec![],
+            state: PlanState::Approved,
+            notes: vec![],
+            approved_at: Some(1),
+        },
+    );
+    state.waiting_order.push(id);
+}
+
+fn board(config: &str, cards: &[(u64, &[ProofKind])]) -> (Fakes, Engine) {
+    let fakes = Fakes::new();
+    fakes.repo.put("factory.toml", config);
+    for (id, kinds) in cards {
+        ready_card(&fakes, *id, kinds);
+    }
+    let engine = Engine::new(fakes.ports(100)).unwrap();
+    (fakes, engine)
+}
+
+fn try_it(engine: &mut Engine) {
+    engine.dispatch(Command::TryProject { repo: DIR.into() }).unwrap();
+}
+
+fn card(engine: &Engine, id: u64) -> Card {
+    engine.state().cards.iter().find(|c| c.id == id).unwrap().clone()
+}
+
+fn start(engine: &mut Engine, id: u64) -> Result<(), String> {
+    engine.start_build(id, DIR, None, false).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_check_that_fails_on_the_base_branch_holds_a_card_before_its_worktree_and_its_agent() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    fakes.worktrees.script_check("cargo build", false, "error[E0432]");
+    try_it(&mut engine);
+
+    let why = start(&mut engine, 7).unwrap_err();
+
+    assert!(why.contains("Check build"), "{why}");
+    assert!(engine.state().runs.get(&7).is_none(), "no worktree was made");
+    assert!(fakes.agent.requests.lock().unwrap().is_empty(), "no agent started");
+    let c = card(&engine, 7);
+    assert_eq!(c.status, Status::Idle, "neither Failed nor Needs you");
+    assert!(engine.state().proving.get(&7).is_none_or(|p| p.retries_used == 0), "no retry spent");
+    assert_eq!(engine.waiting_for_project(7).unwrap(), ["Check build"]);
+    assert!(engine.timeline(7).iter().any(|t| t.text.contains("waits for the Project")));
+}
+
+#[test]
+fn a_missing_screenshot_recipe_holds_a_card_whose_plan_asks_for_ui_proof_and_no_other() {
+    let (_, mut engine) = board(&toml(""), &[(7, &[ProofKind::Ui]), (8, &[ProofKind::None])]);
+    try_it(&mut engine);
+
+    assert!(start(&mut engine, 7).unwrap_err().contains("Screenshot recipes"));
+    assert!(start(&mut engine, 8).is_ok(), "a Card that asks for no UI proof is not held");
+}
+
+#[test]
+fn an_item_that_is_not_ready_but_not_this_cards_to_need_does_not_hold_it() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    fakes.agent.set_agent_status("claude", true, true);
+    // A Workflow with no checks phase using project_checks is not held by a failing Check.
+    fakes.repo.put(
+        "workflow.toml",
+        "version = 1\ndefault = \"software\"\n\n[workflows.software]\n\n[[workflows.software.phases]]\nname = \"Building\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Review\"\nstep = \"approval\"\n",
+    );
+    fakes.worktrees.script_check("cargo build", false, "boom");
+    try_it(&mut engine);
+
+    assert!(start(&mut engine, 7).is_ok());
+}
+
+#[test]
+fn a_resumed_or_reworked_card_is_not_held() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Built"], 0.1, 2));
+    try_it(&mut engine);
+    let build = engine.start_build(7, DIR, None, false).unwrap();
+    let report = build.execute(&mut |_| {}, &mut |_| vec![]);
+    engine.finish_job_alone(&build, report).unwrap();
+
+    fakes.worktrees.script_check("cargo build", false, "now broken");
+    try_it(&mut engine);
+
+    assert!(engine.start_build(7, DIR, None, true).is_ok(), "paid for already");
+}
+
+#[test]
+fn held_cards_that_were_started_go_on_by_themselves_once_ready_oldest_first_within_the_limit() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None]), (8, &[ProofKind::None])]);
+    fakes.worktrees.script_check("cargo build", false, "broken");
+    try_it(&mut engine);
+    assert!(start(&mut engine, 7).is_err());
+    assert!(start(&mut engine, 8).is_err());
+    assert!(engine.take_ready_jobs().jobs.is_empty(), "still not ready, so they stay");
+
+    fakes.worktrees.script_check("cargo build", true, "ok");
+    try_it(&mut engine);
+    let jobs = engine.take_ready_jobs().jobs;
+
+    assert_eq!(jobs.len(), 1, "the limit is 1");
+    assert_eq!(card(&engine, 7).status, Status::Running, "oldest first");
+    assert_eq!(card(&engine, 8).status, Status::Idle);
+}
+
+#[test]
+fn a_card_waits_for_a_try_and_a_job_makes_it_with_no_agent() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+
+    assert!(start(&mut engine, 7).unwrap_err().contains("has been tried"));
+    let first = engine.take_ready_jobs().jobs;
+    assert_eq!(first.len(), 1, "a try is made as a job");
+    assert!(engine.take_ready_jobs().jobs.is_empty(), "and only one at a time");
+    let job = first.into_iter().next().unwrap();
+    let report = job.execute(&mut |_| {}, &mut |_| vec![]);
+    let finished = engine.finish_job(&job, report).unwrap();
+    assert!(finished.events.iter().any(|e| matches!(e, Event::ProjectTried { ready: true, .. })), "{:?}", finished.events);
+    assert!(fakes.agent.requests.lock().unwrap().is_empty());
+
+    let next = engine.take_ready_jobs().jobs;
+    assert_eq!(next.len(), 1, "the held Card goes on once the Project is tried and ready");
+    assert_eq!(card(&engine, 7).status, Status::Running);
+}
+
+#[test]
+fn start_anyway_needs_a_note_a_person_and_lasts_until_the_build_has_started() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None]), (8, &[ProofKind::None])]);
+    fakes.worktrees.script_check("cargo build", false, "broken");
+    try_it(&mut engine);
+    assert!(start(&mut engine, 7).is_err());
+
+    assert!(engine.dispatch(Command::StartAnyway { card: 7, note: "  ".into() }).is_err(), "no note, no start");
+    engine.dispatch(Command::StartAnyway { card: 7, note: "the lint is a known flake".into() }).unwrap();
+    assert!(engine.timeline(7).iter().any(|t| t.text.contains("the lint is a known flake")));
+    assert!(start(&mut engine, 7).is_ok());
+    assert!(engine.state().start_anyway.is_empty(), "used up by the build that started");
+    assert!(start(&mut engine, 8).is_err(), "it was for Card 7 only");
+}
+
+#[test]
+fn a_failure_proving_found_in_the_environment_holds_the_next_card_that_needs_it() {
+    let (fakes, mut engine) = board(&toml("\n[limits.x]\n").replace("\n[limits.x]\n", ""), &[(7, &[ProofKind::None]), (8, &[ProofKind::None])]);
+    try_it(&mut engine);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Built"], 0.1, 2));
+    fakes.agent.reviewer_finds_nothing();
+    fakes.worktrees.script_unstartable("cargo build");
+
+    engine.dispatch(Command::RunChain { card: 7, repo: DIR.into(), prompt: None, resume: false }).unwrap();
+
+    let why = start(&mut engine, 8).unwrap_err();
+    assert!(why.contains("Check build"), "{why}");
+}
+
+#[test]
+fn tell_and_off_hold_nothing() {
+    for mode in ["tell", "off"] {
+        let config = toml("").replace("before_build = \"hold\"", &format!("before_build = \"{mode}\""));
+        let (fakes, mut engine) = board(&config, &[(7, &[ProofKind::Ui])]);
+        fakes.worktrees.script_check("cargo build", false, "broken");
+        try_it(&mut engine);
+
+        assert!(start(&mut engine, 7).is_ok(), "{mode}");
+    }
+}
+
+#[test]
+fn the_orchestrator_sees_readiness_is_refused_for_a_held_card_and_is_woken_once_when_ready() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    fakes.worktrees.script_check("cargo build", false, "broken");
+    try_it(&mut engine);
+    engine.dispatch(Command::SetOrchestrator { repo: DIR.into(), enabled: true }).unwrap();
+
+    let before = fakes.agent.replies().len();
+    fakes
+        .agent
+        .scripted
+        .lock()
+        .unwrap()
+        .push(ScriptedRun::attempting("orch", vec![Attempt::board("read_board", json!({})), Attempt::board("start_worker", json!({"card": 7, "brief": "Do it"}))]));
+    engine.dispatch(Command::WakeOrchestrator { repo: DIR.into() }).unwrap();
+    let replies: Vec<_> = fakes.agent.replies()[before..].to_vec();
+    assert!(replies[0].text.contains("\"project_ready\":false") && replies[0].text.contains("Check build"), "{}", replies[0].text);
+    assert!(replies[1].is_error && replies[1].text.contains("waits for the Project"), "{:?}", replies[1]);
+
+    fakes.worktrees.script_check("cargo build", true, "ok");
+    try_it(&mut engine);
+    let wakes = engine.state().orchestrator.wakes.iter().filter(|w| w.text.contains("The Project is ready")).count();
+    assert_eq!(wakes, 1);
+    try_it(&mut engine);
+    let again = engine.state().orchestrator.wakes.iter().filter(|w| w.text.contains("The Project is ready")).count();
+    assert_eq!(again, 1, "said once");
+}
+
+#[test]
+fn a_plan_is_told_what_proof_the_project_can_give_and_says_when_the_card_will_wait() {
+    let (fakes, mut engine) = board(&toml(""), &[]);
+    fakes.store.saved.lock().unwrap().cards.push(Card {
+        id: 1,
+        title: "Card 1".into(),
+        phase: Phase::new("Planning"),
+        waiting: false,
+        status: Status::Idle,
+        kind: CardKind::Ticket,
+        created_at: 0,
+        origin: Default::default(),
+    });
+    fakes.store.saved.lock().unwrap().github.issues.entry(1).or_default().body = BODY.into();
+    let engine2 = Engine::new(fakes.ports(100)).unwrap();
+    drop(engine);
+    let mut engine = engine2;
+    fakes
+        .agent
+        .scripted
+        .lock()
+        .unwrap()
+        .push(ScriptedRun::planning("p", PlanDraft { summary: "Add it".into(), proof_kinds: vec![ProofKind::Ui], pr_group: vec![1], ..Default::default() }));
+
+    engine.dispatch(Command::PlanCard { card: 1, repo: DIR.into() }).unwrap();
+
+    let prompt = fakes.agent.requests.lock().unwrap().iter().find(|r| r.card == 1).unwrap().prompt.clone();
+    assert!(prompt.contains("can give these kinds of proof today"), "{prompt}");
+    let note = engine.timeline(1).into_iter().find(|t| matches!(t.kind, TimelineKind::PlanDrafted)).unwrap();
+    assert!(note.text.contains("will wait to be built"), "{}", note.text);
+}

@@ -1021,6 +1021,21 @@ impl Engine {
         for (kind, text) in lines {
             self.record(&mut next, card, kind, text);
         }
+        if !run.passed {
+            // What Proving found out about the Project holds the next Card that needs the same item.
+            let why = run.explanation.clone().unwrap_or_default();
+            let service = why.split("service \"").nth(1).and_then(|r| r.split('"').next()).map(|n| format!("Service {n}"));
+            let learned = if let Some(check) = &report.could_not_start {
+                Some((format!("Check {check}"), FailureClass::Environment))
+            } else if run.failure == Some(FailureClass::Environment) {
+                service.or_else(|| why.contains("Setup step").then(|| "Setup".to_string())).map(|i| (i, FailureClass::Environment))
+            } else {
+                report.fails_on_base.as_ref().map(|check| (format!("Check {check}"), FailureClass::Wrong))
+            };
+            if let Some((item, class)) = learned {
+                self.learn_from_proving(&mut next, &prepared.repo, &item, &why, class);
+            }
+        }
         if let Some(note) = proof_note {
             self.record(&mut next, card, TimelineKind::ProofRecorded, note);
         }

@@ -487,7 +487,10 @@ If one should not start, say which and why in your closing words; the founder re
         if c.status == Status::Running || queued.contains(&id) {
             return Some(format!("card #{id} is already running. It is never started twice."));
         }
-        if next.usage.held.contains_key(&id) {
+        if let Some(held) = next.usage.held.get(&id) {
+            if !held.waits.is_empty() {
+                return Some(format!("card #{id} waits for the Project: {}. It starts by itself once they are ready. Leave it.", held.waits.join(", ")));
+            }
             return Some(format!("card #{id} was stopped by Claude's usage limit and carries on by itself. Leave it."));
         }
         if next.orchestrator.open_questions(id).any(|q| q.to == super::Addressee::Founder) {
@@ -532,6 +535,15 @@ If one should not start, say which and why in your closing words; the founder re
         let plans_first = next.flow_of(c).is_some_and(|f| f.plan_phase().is_some());
         if plans_first && !next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
             return Some(format!("card #{id} has no approved plan. The founder approves plans."));
+        }
+        // A Card's first build waits for what the Project is missing.
+        if next.runs.get(&id).is_none_or(|r| r.worktree.is_none()) {
+            if let Some(waits) = next.orchestrator.repo.as_deref().and_then(|repo| self.project_wait(next, id, repo)) {
+                return Some(format!(
+                    "card #{id} waits for the Project: {}. The founder has been told on the board; start other Cards. You are woken when the Project is ready.",
+                    waits.join(", ")
+                ));
+            }
         }
         self.cap_refusal(next, id)
     }
