@@ -59,9 +59,9 @@ struct Board {
     children: Vec<u64>,
 }
 
-fn fakes() -> Fakes {
+fn fakes(workflow: &str) -> Fakes {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", WORKFLOW);
+    fakes.repo.put("workflow.toml", workflow);
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n");
     fakes.agent.reviewer_finds_nothing();
     fakes
@@ -69,7 +69,10 @@ fn fakes() -> Fakes {
 
 /// A parent with `count` children; `blocks` are (child, blocker) by position.
 fn board(from: From, count: usize, blocks: &[(usize, usize)], labels: &[(usize, &str)]) -> Board {
-    let fakes = fakes();
+    board_from(fakes(WORKFLOW), from, count, blocks, labels)
+}
+
+fn board_from(fakes: Fakes, from: From, count: usize, blocks: &[(usize, usize)], labels: &[(usize, &str)]) -> Board {
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     let labels_of = |i: usize| labels.iter().filter(|(c, _)| *c == i).map(|(_, l)| *l).collect::<Vec<_>>();
     let (parent, children) = match from {
@@ -635,4 +638,108 @@ fn when_the_checks_fail_on_the_shared_branch_the_child_that_landed_last_gets_the
     let said = |id: u64| b.engine.timeline(id).iter().any(|e| e.text.contains("A check failed on the whole Spec"));
     assert!(said(last), "{:?}", b.engine.timeline(last).iter().map(|e| e.text.clone()).collect::<Vec<_>>());
     assert!(!said(first), "only the child that landed last is sent back");
+}
+
+// ---- Without GitHub and without Git ----
+
+fn folder_board(workflow: &str, count: usize) -> Board {
+    let f = fakes(workflow);
+    f.folders.set_folder(DIR, false);
+    f.repo.put("factory.toml", TWO_AT_ONCE);
+    board_from(f, From::Tasks, count, &[], &[])
+}
+
+fn spec_folder(b: &Board) -> String {
+    format!("{DIR}-cards/card-{}", b.parent)
+}
+
+#[test]
+fn without_git_the_children_share_one_folder_and_run_one_at_a_time_whatever_the_limit() {
+    let mut b = folder_board(WORKFLOW, 3);
+    b.start();
+
+    assert_eq!(b.engine.take_ready_jobs().jobs.len(), 1, "the limit is 2 and still one at a time");
+    assert_eq!(b.engine.state().runs[&b.parent].worktree.as_deref(), Some(spec_folder(&b).as_str()));
+    assert!(b.engine.state().runs[&b.parent].branch.is_none(), "no branch without Git");
+}
+
+#[test]
+fn without_git_a_version_is_kept_after_each_child_named_for_it_and_can_be_restored() {
+    let mut b = folder_board(WORKFLOW, 2);
+    let folder = spec_folder(&b);
+    b.start();
+    let (one, two) = (b.children[0], b.children[1]);
+    b.fakes.folders.set_content(&folder, "first part");
+    b.engine.dispatch(Command::StartRun { card: one, repo: DIR.into(), prompt: None }).unwrap();
+    b.fakes.folders.set_content(&folder, "first part and second part");
+    b.engine.dispatch(Command::StartRun { card: two, repo: DIR.into(), prompt: None }).unwrap();
+
+    let versions = b.engine.card_versions(two, DIR).unwrap();
+    assert_eq!(versions.len(), 2, "{versions:?}");
+    let named = |id: u64| versions.iter().any(|v| v.label.starts_with("After ") && v.label.contains(&b.card(id).title));
+    assert!(named(one) && named(two), "{versions:?}");
+
+    let before_second = versions.iter().find(|v| v.label.contains(&b.card(one).title)).unwrap().id.clone();
+    b.engine.dispatch(Command::RestoreVersion { card: two, repo: DIR.into(), version: before_second }).unwrap();
+    assert_eq!(b.fakes.folders.content(&folder), "first part");
+}
+
+const SAVES: &str = r#"version = 1
+default = "software"
+
+[workflows.software]
+
+[[workflows.software.phases]]
+name = "Writing"
+step = "agent"
+
+[[workflows.software.phases]]
+name = "Review"
+step = "approval"
+
+[[workflows.software.phases]]
+name = "Save"
+step = "deliver"
+save_to_folder = true
+"#;
+
+#[test]
+fn without_git_the_finished_folder_is_delivered_once_as_the_workflow_says() {
+    let mut b = folder_board(SAVES, 2);
+    b.fakes.folders.set_content(&spec_folder(&b), "both parts");
+    b.fakes.folders.put_file(&spec_folder(&b), "post.md", "both parts");
+    b.start();
+    b.run();
+
+    assert_eq!(b.card(b.parent).phase.to_string(), "Review", "{:?}", b.held());
+    fn save(b: &mut Board, card: u64) -> Result<Vec<Event>, factory_board_engine::EngineError> {
+        b.engine.dispatch(Command::SaveToFolder { card, repo: DIR.into(), folder: Some("/out".into()), overwrite: false })
+    }
+    let (child, parent) = (b.children[0], b.parent);
+    assert!(save(&mut b, child).is_err(), "a child is not delivered alone");
+
+    save(&mut b, parent).unwrap();
+    for id in b.children.iter().chain([&b.parent]) {
+        assert!(b.card(*id).phase.is_done(), "{id} is {}", b.card(*id).phase);
+    }
+    assert!(save(&mut b, parent).is_err(), "it is delivered once");
+    assert!(b.engine.state().spec_runs.is_empty(), "the run is over");
+}
+
+#[test]
+fn in_a_local_git_project_the_one_approval_merges_the_shared_branch_and_pushes_nothing() {
+    let mut b = board(From::Tasks, 2, &[], &[]);
+    b.start();
+    b.run();
+    assert_eq!(b.card(b.parent).phase.to_string(), "Review", "{:?}", b.held());
+
+    b.engine.dispatch(Command::MergeLocally { card: b.parent, repo: DIR.into() }).unwrap();
+
+    assert!(b.fakes.github.pushes().is_empty(), "nothing is pushed");
+    let spec_branch = b.engine.state().runs[&b.parent].branch.clone();
+    let spec_branch = spec_branch.expect("a branch");
+    assert!(b.fakes.worktrees.base_merges().iter().any(|m| m.starts_with(&format!("{spec_branch} into main"))), "{:?}", b.fakes.worktrees.base_merges());
+    for id in b.children.iter().chain([&b.parent]) {
+        assert!(b.card(*id).phase.is_done(), "{id} is {}", b.card(*id).phase);
+    }
 }
