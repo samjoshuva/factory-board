@@ -1,6 +1,6 @@
 ---
 name: triage-bug
-description: Reproduce a reported bug, find its cause and judge how serious it is. Use when a card is in Triage.
+description: Reproduce a reported bug, find its cause and judge how serious it is. Use at the start of Planning when the card reports a bug.
 ---
 
 # Triage a bug
@@ -17,7 +17,7 @@ You are finding out what is wrong, not fixing it. The card holds the report as s
 
 ## Rules
 
-- Change no production code in this phase. A failing test is the only file you add.
+- Change no production code while planning. A failing test is the only file you add.
 - If you cannot reproduce it and the code does not explain it, stop and ask exactly what you need from the reporter.
 - Never paste a credential, token or personal detail from the report into a test or a note.
-- Finish with a short summary: reproduced or not, the cause with file and line, the seriousness, and any duplicate you found.
+- Put what you found at the top of the plan: reproduced or not, the cause with file and line, the seriousness, and any duplicate. Then write the plan for the fix.

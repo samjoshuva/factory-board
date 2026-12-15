@@ -33,16 +33,9 @@ pub const ALL: &[Template] = &[
     Template {
         id: "software",
         name: "Software",
-        summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.",
+        summary: "Triage and plan a reported bug, build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.",
         text: include_str!("software.toml"),
-        skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "build-ticket", "SKILL.md")],
-    },
-    Template {
-        id: "bug-fix",
-        name: "Bug fix",
-        summary: "Triage a reported bug, plan the fix, fix it, prove it with checks and a fresh reviewer, and merge the pull request.",
-        text: include_str!("bug_fix.toml"),
-        skills: &[skill!("bug-fix", "triage-bug", "SKILL.md"), skill!("bug-fix", "plan-fix", "SKILL.md"), skill!("bug-fix", "fix-bug", "SKILL.md")],
+        skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "triage-bug", "SKILL.md"), skill!("software", "build-ticket", "SKILL.md")],
     },
     Template {
         id: "seo-article",
