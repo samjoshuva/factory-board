@@ -343,7 +343,11 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
           {!setup.way?.set_up && <Steps at={2} />}
           <div className="flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1 basis-72">
-              <Heading title="Is this how you work?">Nothing is written yet. Read it, say what is wrong, and use it when it is right.</Heading>
+              {setup.way?.set_up ? (
+                <Heading title="Review the change">Nothing is written yet. The steps that differ from now are marked. Use it when it is right, or discard it.</Heading>
+              ) : (
+                <Heading title="Is this how you work?">Nothing is written yet. Read it, say what is wrong, and use it when it is right.</Heading>
+              )}
             </div>
             <SegmentedControl
               label="View"
