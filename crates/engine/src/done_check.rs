@@ -97,7 +97,7 @@ impl BoardState {
 
 impl Engine {
     /// Gather what checking the card's finished work needs. `None` when no check is due.
-    pub fn prepare_done_check(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedDoneCheck>, EngineError> {
+    pub(crate) fn prepare_done_check(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedDoneCheck>, EngineError> {
         let Some(c) = self.state.cards.iter().find(|c| c.id == card && c.status == Status::Idle).cloned() else { return Ok(None) };
         let Some(run) = self.state.runs.get(&card).filter(|r| r.check_due && r.state == RunState::Completed).cloned() else { return Ok(None) };
         let Some(done) = self.state.unproven_done_when(&c) else { return Ok(None) };
@@ -142,7 +142,7 @@ needs_you: something only the person can supply is missing (a text, a fact, a de
         Ok(Some(PreparedDoneCheck { card, repo: repo.to_string(), request, agent: self.ports.agent.clone() }))
     }
 
-    pub fn finish_done_check(&mut self, prepared: &PreparedDoneCheck, report: DoneReport) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn finish_done_check(&mut self, prepared: &PreparedDoneCheck, report: DoneReport) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
         let retries = self.project_retries(&self.state);
         let mut next = self.state.clone();

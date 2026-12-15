@@ -14,11 +14,11 @@ pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> R
     for e in &events {
         notify(&app, e);
         if let Event::QuestionAnswered { card, .. } = e {
-            crate::jobs::follow_up_after_answer(app.clone(), *card);
+            crate::jobs::after_answer(&app, *card);
         }
     }
     // An answer or a comment may be what the Orchestrator was waiting for.
-    crate::orchestrator::wake_if_wanted(&app);
+    crate::jobs::settle(&app);
     Ok(events)
 }
 

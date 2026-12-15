@@ -158,6 +158,10 @@ _Avoid_: Manager, lead agent, supervisor
 The agent session that does one Card's work, in that Card's own worktree or folder.
 _Avoid_: Subagent, child agent
 
+**Job**:
+One piece of long work the board does without a person: a build, a done check, proving, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
+_Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
+
 **Brief**:
 What the Orchestrator writes for a Worker when it starts it: the goal, the approved plan, the criteria and what was learned from other Cards.
 _Avoid_: Prompt, instructions

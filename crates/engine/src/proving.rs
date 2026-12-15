@@ -78,7 +78,7 @@ pub fn builtin_runners() -> Vec<Arc<dyn ProofRunner>> {
 
 /// A Proving run that has been checked and marked running, ready to execute.
 pub struct PreparedProving {
-    card: CardId,
+    pub(crate) card: CardId,
     run: u32,
     /// The checks phase the card is in.
     phase: String,
@@ -589,7 +589,10 @@ impl Engine {
     }
 
     /// Check a Proving run can start and mark the card running. Saves state.
-    pub fn prepare_proving(&mut self, card: CardId, repo: &str) -> Result<PreparedProving, EngineError> {
+    pub(crate) fn prepare_proving(&mut self, card: CardId, repo: &str) -> Result<PreparedProving, EngineError> {
+        if self.state.work_paused(card) {
+            return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
+        }
         let invalid = EngineError::Invalid;
         let found = self
             .state
@@ -839,7 +842,7 @@ impl Engine {
 
     /// Record a Proving run. A pass leaves the card in Proving for the founder; a failure sends
     /// it back to Building until the retry limit is used up, then stops it as Needs you.
-    pub fn finish_proving(
+    pub(crate) fn finish_proving(
         &mut self,
         prepared: &PreparedProving,
         report: ProvingReport,
@@ -1140,12 +1143,7 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         let prepared = self.prepare_proving(card, repo)?;
-        let report = prepared.execute(&mut |e| emit(&e));
-        let events = self.finish_proving(&prepared, report)?;
-        for e in &events {
-            emit(e);
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 
     /// The founder sends a Proving card to Review. Pending or unproved criteria need the

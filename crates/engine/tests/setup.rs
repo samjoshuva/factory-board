@@ -303,11 +303,11 @@ fn a_draft_thrown_away_while_the_agent_works_is_dropped() {
     let fakes = Fakes::new();
     script(&fakes, &[&good()]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    let prepared = engine.prepare_setup("/repo", WORDS).unwrap();
-    assert!(engine.prepare_setup("/repo", WORDS).is_err(), "one at a time");
-    let report = prepared.execute(&mut |_| {});
+    let prepared = engine.start_setup("/repo", WORDS).unwrap();
+    assert!(engine.start_setup("/repo", WORDS).is_err(), "one at a time");
+    let report = prepared.execute(&mut |_| {}, &mut |_| vec![]);
     engine.dispatch(Command::DiscardSetup).unwrap();
-    assert!(engine.finish_setup(&prepared, report).unwrap().is_empty());
+    assert!(engine.finish_job_alone(&prepared, report).unwrap().is_empty());
     assert!(engine.setup_view("/repo").is_none());
 }
 
@@ -315,7 +315,7 @@ fn a_draft_thrown_away_while_the_agent_works_is_dropped() {
 fn a_draft_the_app_closed_on_is_failed_and_keeps_the_words() {
     let fakes = Fakes::new();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    let _lost = engine.prepare_setup("/repo", WORDS).unwrap();
+    let _lost = engine.start_setup("/repo", WORDS).unwrap();
     let engine = Engine::new(fakes.ports(200)).unwrap();
     let v = view(&engine);
     assert_eq!((v.state, v.asked.as_deref()), (SetupState::Failed, Some(WORDS)));

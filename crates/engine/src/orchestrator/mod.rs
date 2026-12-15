@@ -414,7 +414,7 @@ impl Engine {
     }
 
     /// Check a turn may start and mark the Orchestrator working. Saves state.
-    pub fn prepare_turn(&mut self, repo: &str) -> Result<PreparedTurn, EngineError> {
+    pub(crate) fn prepare_turn(&mut self, repo: &str) -> Result<PreparedTurn, EngineError> {
         let invalid = |m: &str| EngineError::Invalid(m.into());
         if !self.state.orchestrator.enabled {
             return Err(invalid("the Orchestrator is off. Fix: turn it on first."));
@@ -491,7 +491,7 @@ impl Engine {
         })
     }
 
-    pub fn finish_turn(&mut self, report: TurnReport) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn finish_turn(&mut self, report: TurnReport) -> Result<Vec<Event>, EngineError> {
         if let Some(limit) = report.limited {
             return self.turn_interrupted(limit, report.cost_usd);
         }
@@ -557,39 +557,7 @@ impl Engine {
     /// for. What that work finishes wakes the next turn ([`Engine::orchestrator_wanted`]).
     pub(crate) fn turn_blocking(&mut self, repo: &str, emit: &mut dyn FnMut(&Event)) -> Result<Vec<Event>, EngineError> {
         let prepared = self.prepare_turn(repo)?;
-        let mut events = vec![];
-        let mut calls = vec![];
-        let report = prepared.execute(
-            &mut |e| {
-                emit(&e);
-                events.push(e);
-            },
-            &mut |command| match self.dispatch(command) {
-                Ok(answered) => {
-                    calls.extend(answered.clone());
-                    answered
-                }
-                Err(_) => vec![],
-            },
-        );
-        events.extend(calls);
-        for e in self.finish_turn(report)? {
-            emit(&e);
-            events.push(e);
-        }
-        // The work it asked for runs after the turn, one at a time here.
-        for start in self.take_workers() {
-            let Ok(prepared) = self.prepare_worker(&start) else { continue };
-            let report = prepared.execute(&mut |e| {
-                emit(&e);
-                events.push(e);
-            });
-            for e in self.finish_work(&prepared, report)? {
-                emit(&e);
-                events.push(e);
-            }
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 }
 

@@ -5,7 +5,7 @@ use factory_board_engine::done_check::{DoneAnswer, DoneState};
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{
-    says_usage_limit, Card, CardKind, Command, Engine, Event, Phase, Plan, PlanDraft, PlanState, ProofKind, ResumedJob, RunState,
+    says_usage_limit, Card, CardKind, Command, Engine, Event, Phase, Plan, PlanDraft, PlanState, ProofKind, RunState,
     Status, StatusKind, TimelineKind,
 };
 use serde_json::json;
@@ -82,35 +82,13 @@ fn runs_of(fakes: &Fakes, card: u64) -> usize {
     fakes.agent.requests.lock().unwrap().iter().filter(|r| r.card == card).count()
 }
 
-/// What the shell does on its clock: prepare what is due, run it, record it. Returns the cards.
+/// What the shell does on its clock: take what is ready, run it, record it. Returns the cards.
 fn carry_on(engine: &mut Engine) -> Vec<u64> {
-    let (resumed, _) = engine.resume_held_work();
-    let cards = resumed.iter().map(|r| r.card).collect();
-    for work in resumed {
-        let quiet = &mut |_: Event| {};
-        match work.job {
-            ResumedJob::Build(p) => {
-                let r = p.execute(quiet);
-                engine.finish_run(&p, r).map(|_| ()).unwrap()
-            }
-            ResumedJob::Plan(p) => {
-                let r = p.execute(quiet);
-                engine.finish_plan(&p, r).map(|_| ()).unwrap()
-            }
-            ResumedJob::Proving(p) => {
-                let r = p.execute(quiet);
-                engine.finish_proving(&p, r).map(|_| ()).unwrap()
-            }
-            ResumedJob::Retro(p) => {
-                let r = p.execute(quiet);
-                engine.finish_retro(&p, r).map(|_| ()).unwrap()
-            }
-            ResumedJob::DoneCheck => {
-                let p = engine.prepare_done_check(work.card, &work.repo).unwrap().expect("the check is still due");
-                let r = p.execute(quiet);
-                engine.finish_done_check(&p, r).map(|_| ()).unwrap()
-            }
-        }
+    let ready = engine.take_ready_jobs();
+    let cards = ready.jobs.iter().filter_map(|j| j.card()).collect();
+    for job in ready.jobs {
+        let report = job.execute(&mut |_| {}, &mut |_| vec![]);
+        engine.finish_job_alone(&job, report).map(|_| ()).unwrap();
     }
     cards
 }
@@ -220,9 +198,9 @@ fn proving_stopped_by_the_limit_spends_no_retry_and_runs_again() {
     script(&fakes, [built("s1"), limited("review")]);
     let mut engine = open(&fakes, NOW);
     build(&mut engine, 7).unwrap();
-    let prepared = engine.prepare_follow_up(7, REPO).unwrap().expect("a clean build is proved");
-    let report = prepared.execute(&mut |_| {});
-    let events = engine.finish_proving(&prepared, report).unwrap();
+    let prepared = engine.start_follow_up(7, REPO).unwrap().expect("a clean build is proved");
+    let report = prepared.execute(&mut |_| {}, &mut |_| vec![]);
+    let events = engine.finish_job_alone(&prepared, report).unwrap();
 
     assert_eq!(events, [Event::UsagePaused { until: RESET, exact: true }]);
     let record = &engine.state().proving[&7];
@@ -360,7 +338,7 @@ fn a_done_check_at_the_limit_is_still_due() {
     engine.dispatch(Command::CaptureIdea { title: "Reply to the tenant".into() }).unwrap();
     let card = engine.state().cards[0].id;
     engine.dispatch(Command::TakeOn { card }).unwrap();
-    engine.dispatch(Command::StartRun { card, repo: NOTES.into(), prompt: None }).unwrap();
+    engine.dispatch(Command::RunChain { card, repo: NOTES.into(), prompt: None, resume: false }).unwrap();
     assert_eq!((status(&engine, card), engine.state().cards[0].phase.to_string()), (Status::Idle, "Reply".into()));
 
     let done = DoneAnswer { verdict: DoneState::Done, reason: "all there".into() };
@@ -433,7 +411,7 @@ fn closing_the_app_during_a_turn_does_not_stop_the_orchestrator_for_good() {
     let fakes = Fakes::new();
     project(&fakes, 1);
     let mut engine = orchestrated(&fakes, NOW);
-    engine.prepare_turn(REPO).unwrap();
+    engine.start_turn(REPO).unwrap();
 
     assert!(!open(&fakes, NOW).orchestrator_wanted(), "not at once, in case the turn is what closed it");
     assert!(open(&fakes, NOW + 5 * 60).orchestrator_wanted());

@@ -548,7 +548,7 @@ impl Engine {
 
     /// Record that a draft is under way and get its run ready. `words` is how the person works, or
     /// what to change in the draft (or in the Project, when there is no draft).
-    pub fn prepare_setup(&mut self, repo: &str, words: &str) -> Result<PreparedSetup, EngineError> {
+    pub(crate) fn prepare_setup(&mut self, repo: &str, words: &str) -> Result<PreparedSetup, EngineError> {
         let words = words.trim();
         if words.is_empty() {
             return Err(EngineError::Invalid("there is nothing to go on. Fix: write a few sentences on how you work.".into()));
@@ -703,7 +703,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
     }
 
     /// Record how a draft ended. A draft the person discarded meanwhile is dropped.
-    pub fn finish_setup(&mut self, prepared: &PreparedSetup, report: SetupReport) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn finish_setup(&mut self, prepared: &PreparedSetup, report: SetupReport) -> Result<Vec<Event>, EngineError> {
         let mut next = self.state.clone();
         let paused = report.limited.and_then(|limit| self.pause_for_usage(&mut next, limit));
         let Some(draft) = next.setup.as_mut().filter(|d| d.number == prepared.number && d.state == SetupState::Drafting) else {
@@ -813,16 +813,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
     /// One draft, blocking.
     pub(crate) fn setup_blocking(&mut self, repo: &str, words: &str, emit: &mut dyn FnMut(&Event)) -> Result<Vec<Event>, EngineError> {
         let prepared = self.prepare_setup(repo, words)?;
-        let mut events = vec![];
-        let report = prepared.execute(&mut |e| {
-            emit(&e);
-            events.push(e);
-        });
-        for e in self.finish_setup(&prepared, report)? {
-            emit(&e);
-            events.push(e);
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 }
 

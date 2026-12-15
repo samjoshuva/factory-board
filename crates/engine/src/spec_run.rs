@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::placement::{Dest, Stage};
 use crate::workflow::{StepType, Workflow};
 use crate::{
-    BoardState, Card, CardId, CardKind, Engine, EngineError, Event, IssueState, Phase, Plan, PlanState, RunState, Status,
+    BoardState, Card, CardId, CardKind, ChildStage, Engine, EngineError, Event, IssueState, Phase, Plan, PlanState, RunState, SpecChild, Status,
     TimelineKind,
 };
 
@@ -30,6 +30,12 @@ pub struct SpecRun {
     /// Every child has landed or been left out: the parent is being checked and approved.
     #[serde(default)]
     pub ending: bool,
+    /// The founder paused the whole run: no new work starts on any child.
+    #[serde(default)]
+    pub paused: bool,
+    /// Children the founder paused one by one.
+    #[serde(default)]
+    pub paused_children: BTreeSet<CardId>,
 }
 
 /// What a Spec run is ready to do next, prepared for the shell to run off the engine.
@@ -51,6 +57,11 @@ impl BoardState {
         let github = &self.github;
         let state = github.issue_states.get(&blocker).or_else(|| github.issues.get(&blocker).map(|m| &m.state));
         state == Some(&IssueState::Closed) || self.spec_of(card).is_some_and(|(_, run)| run.landed.contains(&blocker))
+    }
+
+    /// Whether a child's Spec, or the child itself, is paused: nothing new starts on it.
+    pub(crate) fn work_paused(&self, card: CardId) -> bool {
+        self.spec_of(card).is_some_and(|(_, r)| r.paused || r.paused_children.contains(&card))
     }
 
     /// Whether `spec` has a child that was not built, so finishing the run leaves the parent open.
@@ -486,6 +497,86 @@ impl Engine {
         Ok(vec![])
     }
 
+    /// `PauseSpec`: stop new work on a running Spec or one child, or let it go on again.
+    pub(crate) fn pause_spec(&mut self, next: &mut BoardState, card: CardId, paused: bool) -> Result<Vec<Event>, EngineError> {
+        let target = if next.spec_runs.contains_key(&card) { Some(card) } else { next.spec_of(card).map(|(s, _)| s) };
+        let Some(spec) = target else {
+            return Err(EngineError::Invalid("that card is not part of a Spec that is running.".into()));
+        };
+        let whole = spec == card;
+        if let Some(r) = next.spec_runs.get_mut(&spec) {
+            match (whole, paused) {
+                (true, p) => r.paused = p,
+                (false, true) => {
+                    r.paused_children.insert(card);
+                }
+                (false, false) => {
+                    r.paused_children.remove(&card);
+                }
+            }
+        }
+        let text = match (whole, paused) {
+            (true, true) => "You paused the Spec: nothing new starts until you go on",
+            (true, false) => "You let the Spec go on",
+            (false, true) => "You paused this child: nothing new starts on it until you go on",
+            (false, false) => "You let this child go on",
+        };
+        self.record(next, card, TimelineKind::Decision, text);
+        Ok(vec![])
+    }
+
+    /// The children in the order they run, each with where it is. Blockers inside the Spec come
+    /// first; otherwise the Source's order stands.
+    pub(crate) fn spec_order(&self, spec: CardId) -> Vec<SpecChild> {
+        let state = self.state();
+        let ids = state.children_of(spec);
+        let blockers = |id: CardId| state.github.issues.get(&id).map(|m| m.blocked_by.clone()).unwrap_or_default();
+        // A child comes after those of its blockers that are in the Spec.
+        let mut placed: Vec<CardId> = vec![];
+        while placed.len() < ids.len() {
+            let next = ids.iter().copied().find(|id| !placed.contains(id) && blockers(*id).iter().all(|b| !ids.contains(b) || placed.contains(b)));
+            // A circle is refused at the start; if one is here, the rest follow in the Source's order.
+            match next.or_else(|| ids.iter().copied().find(|id| !placed.contains(id))) {
+                Some(id) => placed.push(id),
+                None => break,
+            }
+        }
+        let default = SpecRun::default();
+        let run = state.spec_runs.get(&spec).unwrap_or(&default);
+        placed
+            .into_iter()
+            .filter_map(|id| {
+                let card = state.cards.iter().find(|c| c.id == id)?;
+                let all = blockers(id);
+                let waits_for: Vec<CardId> = all.iter().copied().filter(|b| !state.blocker_met(id, *b)).collect();
+                let closed = state.github.issues.get(&id).is_some_and(|m| m.state == IssueState::Closed);
+                let why = state.left_out_because(run, id);
+                let stage = if run.landed.contains(&id) {
+                    ChildStage::Landed
+                } else if card.phase.is_done() {
+                    ChildStage::Done
+                } else if why.is_some() {
+                    ChildStage::LeftOut
+                } else if closed {
+                    ChildStage::Done
+                } else if state.spec_runs.contains_key(&spec) && (run.paused || run.paused_children.contains(&id)) {
+                    ChildStage::Paused
+                } else if card.status == Status::Failed {
+                    ChildStage::Failed
+                } else if card.status == Status::NeedsYou {
+                    ChildStage::NeedsYou
+                } else if card.status == Status::Running {
+                    ChildStage::Running
+                } else if !waits_for.is_empty() {
+                    ChildStage::Waiting
+                } else {
+                    ChildStage::Ready
+                };
+                Some(SpecChild { id, stage, waits_for, why: why.map(str::to_string), blockers: all })
+            })
+            .collect()
+    }
+
     /// The children that would wait if `card` were left out: those it blocks, and theirs.
     pub fn waits_on(&self, card: CardId) -> Vec<CardId> {
         let state = self.state();
@@ -539,7 +630,7 @@ impl Engine {
 
     /// What the running Specs are ready to do, up to the Project's limit: plans to draft, builds
     /// to start or take up again, and the checks of a finished whole. Each is marked running.
-    pub fn prepare_spec_work(&mut self, repo: &str) -> Vec<SpecWork> {
+    pub(crate) fn prepare_spec_work(&mut self, repo: &str) -> Vec<SpecWork> {
         let mut out = vec![];
         if self.usage_paused() || self.state.spec_runs.is_empty() {
             return out;
@@ -561,7 +652,7 @@ impl Engine {
                 if ready && !self.state.proving.get(&spec).is_some_and(|p| p.stopped.is_some()) {
                     match self.prepare_proving(spec, repo) {
                         Ok(job) => out.push(SpecWork::Prove(spec, job)),
-                        Err(e) => self.stall(spec, &e),
+                        Err(e) => self.stall(spec, &format!("the Spec could not start it: {e}")),
                     }
                 }
                 continue;
@@ -581,6 +672,8 @@ impl Engine {
                 if card.status != Status::Idle
                     || run.landed.contains(&child)
                     || self.state.left_out_because(&run, child).is_some()
+                    || run.paused
+                    || run.paused_children.contains(&child)
                     || self.state.usage.held.contains_key(&child)
                     || crate::plans::has_open_blocker(&self.state, child)
                 {
@@ -598,58 +691,29 @@ impl Engine {
                 match work {
                     Ok(Some(job)) => out.push(job),
                     Ok(None) => {}
-                    Err(e) => self.stall(child, &e),
+                    Err(e) => self.stall(child, &format!("the Spec could not start it: {e}")),
                 }
             }
         }
         out
     }
 
-    /// Work that could not start is put in front of the founder, not tried again and again.
-    fn stall(&mut self, card: CardId, why: &EngineError) {
-        if self.state.usage.held.contains_key(&card) {
-            return;
-        }
-        let mut next = self.state.clone();
-        if let Some(c) = next.cards.iter_mut().find(|c| c.id == card && c.status != Status::Running) {
-            c.status = Status::NeedsYou;
-            self.record(&mut next, card, TimelineKind::EnvironmentProblem, format!("The Spec could not start this: {why}"));
-            let _ = self.commit(next);
-        }
-    }
-
     /// `RunSpecs`: do everything the running Specs can do now, one job after another.
     pub(crate) fn run_specs(&mut self, repo: &str, emit: &mut dyn FnMut(&Event)) -> Result<Vec<Event>, EngineError> {
         let mut events = vec![];
         // Bounded, so a card that stays ready through a fault cannot spin.
-        for _ in 0..200 {
+        for _ in 0..crate::job::CHAIN_CAP {
             let ready = self.prepare_spec_work(repo);
             if ready.is_empty() {
                 break;
             }
             for work in ready {
-                match work {
-                SpecWork::Plan(plan) => {
-                    let report = plan.execute(&mut |e| emit(&e));
-                    events.extend(self.finish_plan(&plan, report)?);
-                }
-                SpecWork::Build(card, run) => {
-                    let report = run.execute(&mut |e| emit(&e));
-                    events.extend(self.finish_run(&run, report)?);
-                    // The build goes on to its checks, and back to the agent while they fail.
-                    while let Some(job) = self.prepare_follow_up(card, repo)? {
-                        let report = job.execute(&mut |e| emit(&e));
-                        events.extend(self.finish_proving(&job, report)?);
-                        let Some(again) = self.prepare_rebuild(card, repo)? else { break };
-                        let report = again.execute(&mut |e| emit(&e));
-                        events.extend(self.finish_run(&again, report)?);
-                    }
-                }
-                SpecWork::Prove(_, job) => {
-                    let report = job.execute(&mut |e| emit(&e));
-                    events.extend(self.finish_proving(&job, report)?);
-                }
-                }
+                let job = match work {
+                    SpecWork::Plan(p) => crate::job::Job::new(p, repo),
+                    SpecWork::Build(_, p) => crate::job::Job::new(p, repo),
+                    SpecWork::Prove(_, p) => crate::job::Job::new(p, repo),
+                };
+                events.extend(self.drive(job, true, emit)?);
             }
         }
         Ok(events)

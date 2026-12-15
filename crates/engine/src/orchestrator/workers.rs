@@ -166,7 +166,7 @@ impl Engine {
     /// finish it with [`PreparedWork::execute`] and [`Engine::finish_work`].
     ///
     /// Work that cannot start puts the Card in front of the founder with the reason.
-    pub fn prepare_worker(&mut self, start: &WorkerStart) -> Result<PreparedWork, EngineError> {
+    pub(crate) fn prepare_worker(&mut self, start: &WorkerStart) -> Result<PreparedWork, EngineError> {
         self.prepare_asked(start).inspect_err(|e| {
             // Waiting for the usage limit to reset is not being unable to start.
             if self.state.usage.held.contains_key(&start.card) {
@@ -219,7 +219,7 @@ impl Engine {
     }
 
     /// Record how prepared work ended. A Worker's run and Proving each wake the Orchestrator.
-    pub fn finish_work(&mut self, prepared: &PreparedWork, report: WorkReport) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn finish_work(&mut self, prepared: &PreparedWork, report: WorkReport) -> Result<Vec<Event>, EngineError> {
         match (&prepared.kind, report) {
             (WorkKind::Run(p), WorkReport::Run(r)) => self.finish_run(p, r),
             (WorkKind::Proving(p), WorkReport::Proving(r)) => self.finish_proving(p, r),

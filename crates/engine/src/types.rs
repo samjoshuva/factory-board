@@ -120,6 +120,43 @@ pub struct AsWrittenCandidate {
     pub has_plan: bool,
 }
 
+/// Where one child of a Spec is, as one word the page can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChildStage {
+    /// A blocker has not landed or finished yet; `waits_for` names it.
+    Waiting,
+    /// Nothing holds it back; it starts when the Project's limit has room.
+    Ready,
+    Running,
+    NeedsYou,
+    Failed,
+    /// The founder paused it, or its whole Spec: no new work starts on it.
+    Paused,
+    /// Merged into the Spec's branch.
+    Landed,
+    /// Not built; `why` says why.
+    LeftOut,
+    /// Finished and delivered.
+    Done,
+}
+
+/// One child of a Spec, in the order they run, with where it is and what it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecChild {
+    pub id: CardId,
+    pub stage: ChildStage,
+    /// The blockers that still hold it back.
+    #[serde(default)]
+    pub waits_for: Vec<CardId>,
+    /// Why it is left out.
+    #[serde(default)]
+    pub why: Option<String>,
+    /// Every blocker it has, met or not.
+    #[serde(default)]
+    pub blockers: Vec<CardId>,
+}
+
 /// Progress of one Spec: shipped (closed or in Shipped) of total child Tickets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecProgress {
@@ -141,6 +178,12 @@ pub struct SpecProgress {
     /// Why each child that is not moving is not.
     #[serde(default)]
     pub held: std::collections::BTreeMap<CardId, String>,
+    /// The children in the order they run: blockers first, the Source's order otherwise.
+    #[serde(default)]
+    pub order: Vec<SpecChild>,
+    /// The whole Spec is paused: no new work starts on any child.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1401,6 +1444,9 @@ pub enum Command {
     SendSpecBack { card: CardId, children: Vec<CardId>, note: String },
     /// Whether a child is built in its running Spec (`out`: it is not).
     LeaveOut { card: CardId, out: bool },
+    /// Pause or resume a running Spec, or one of its children (`card` is either). Work already
+    /// running carries on; nothing new starts on what is paused.
+    PauseSpec { card: CardId, paused: bool },
     /// Turn the Orchestrator on or off for the project (`repo` is the local checkout).
     SetOrchestrator { repo: String, enabled: bool },
     /// The agent the Orchestrator runs on, from its next wake. The founder's only: no board tool.
@@ -1483,6 +1529,9 @@ pub enum Command {
     /// Run a card's agent in its own worktree. `repo` is the local checkout. Blocks until the
     /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
     StartRun { card: CardId, repo: String, prompt: Option<String> },
+    /// [`Command::StartRun`] (or [`Command::ResumeRun`] with `resume`), and then everything the board does after a build, as the app does:
+    /// the done check, proving, and back to the agent while either sends it back.
+    RunChain { card: CardId, repo: String, prompt: Option<String>, resume: bool },
     /// Continue a stopped run from its stored session, in the same worktree.
     ResumeRun { card: CardId, repo: String },
     /// Remove the card's worktree and its private database.
@@ -1831,6 +1880,7 @@ impl Command {
             | Command::DeleteSkill { repo, .. }
             | Command::CopySkill { repo, .. }
             | Command::StartRun { repo, .. }
+            | Command::RunChain { repo, .. }
             | Command::ResumeRun { repo, .. }
             | Command::TeardownRun { repo, .. }
             | Command::RestoreVersion { repo, .. }

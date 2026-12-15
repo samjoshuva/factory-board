@@ -219,11 +219,11 @@ fn a_run_the_app_lost_by_closing_wakes_it_after_a_restart_and_is_replaced_once()
     let fakes = Fakes::new();
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     let report = turn.execute(&mut |_| {}, &mut |c| engine.dispatch(c).unwrap());
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
     let starts = engine.take_workers();
-    let _running = engine.prepare_worker(&starts[0]).unwrap();
+    let _running = engine.job_for_worker(&starts[0]).unwrap();
     drop(engine);
 
     let mut engine = Engine::new(fakes.ports(200)).unwrap();
@@ -245,17 +245,17 @@ fn wakes_survive_a_restart_even_from_a_turn_that_was_cut_short() {
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
     worker(&fakes, "s1");
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     let report = turn.execute(&mut |_| {}, &mut |c| engine.dispatch(c).unwrap());
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
     let starts = engine.take_workers();
-    let prepared = engine.prepare_worker(&starts[0]).unwrap();
-    let report = prepared.execute(&mut |_| {});
-    engine.finish_work(&prepared, report).unwrap();
+    let prepared = engine.job_for_worker(&starts[0]).unwrap();
+    let report = prepared.execute(&mut |_| {}, &mut |_| vec![]);
+    engine.finish_job_alone(&prepared, report).unwrap();
     assert_eq!(engine.state().orchestrator.wakes.len(), 1);
 
     // The turn that took it is cut short by the app closing.
-    let _cut = engine.prepare_turn("/repo").unwrap();
+    let _cut = engine.start_turn("/repo").unwrap();
     assert!(engine.state().orchestrator.wakes.is_empty());
     drop(engine);
     let engine = Engine::new(fakes.ports(200)).unwrap();
@@ -282,17 +282,17 @@ fn events_that_arrive_together_or_during_a_turn_are_handled_by_the_next_turn() {
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
     worker(&fakes, "s1");
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     let report = turn.execute(&mut |_| {}, &mut |c| engine.dispatch(c).unwrap());
     let starts = engine.take_workers();
-    let prepared = engine.prepare_worker(&starts[0]).unwrap();
-    let ran = prepared.execute(&mut |_| {});
-    engine.finish_work(&prepared, ran).unwrap();
-    engine.finish_turn(report).unwrap();
+    let prepared = engine.job_for_worker(&starts[0]).unwrap();
+    let ran = prepared.execute(&mut |_| {}, &mut |_| vec![]);
+    engine.finish_job_alone(&prepared, ran).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
     assert_eq!(engine.state().orchestrator.wakes.len(), 1);
-    assert!(engine.prepare_turn("/repo").is_ok(), "the next turn is ready, and the only one");
+    assert!(engine.start_turn("/repo").is_ok(), "the next turn is ready, and the only one");
     assert!(engine.state().orchestrator.wakes.is_empty());
-    assert!(engine.prepare_turn("/repo").is_err(), "one turn at a time");
+    assert!(engine.start_turn("/repo").is_err(), "one turn at a time");
 }
 
 #[test]
@@ -300,9 +300,9 @@ fn the_founders_move_wins_over_a_worker_it_had_queued() {
     let fakes = Fakes::new();
     let mut engine = engine_with(&fakes, 2, 1, &[1]);
     orch(&fakes, vec![start(1)]);
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     let report = turn.execute(&mut |_| {}, &mut |c| engine.dispatch(c).unwrap());
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
 
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::inbox(), by: factory_board_engine::Mover::Founder }).unwrap();
 
@@ -324,9 +324,9 @@ fn the_founders_move_wins_over_proving_or_a_resume_it_had_queued() {
     wake(&mut engine);
     // Proving failed and sent the card back; the Orchestrator asks for a resume.
     orch(&fakes, vec![resume(1, "Fix it.")]);
-    let turn = engine.prepare_turn("/repo").unwrap();
+    let turn = engine.start_turn("/repo").unwrap();
     let report = turn.execute(&mut |_| {}, &mut |c| engine.dispatch(c).unwrap());
-    engine.finish_turn(report).unwrap();
+    engine.finish_job_alone(&turn, report).unwrap();
 
     engine.dispatch(Command::SetLater { card: 1, later: true }).unwrap();
 

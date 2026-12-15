@@ -393,9 +393,18 @@ the local checkout holding `factory.toml`.
   and names the setting to raise. A capped run cannot resume until the file's cap is raised.
   `max_turns_per_card` defaults to 200 so a runaway agent stops as Needs you; set a larger number for longer work.
 - Teardown runs `[worktree] teardown`, then removes the worktree. The branch is kept.
-- Long runs: the shell does not hold the engine during a run. It calls `prepare_run`,
-  `PreparedRun::execute` (touches no engine state) and `finish_run`; the blocking commands do the same
-  three steps in one. A run left Running by a crash is recovered at the next start (see Recovery).
+- Long runs are Jobs (`job.rs`; Job in GLOSSARY.md). The shell does not hold the engine during one: it
+  takes a `Job` (`start_build`, `start_plan`, `start_proving`, `start_retro`, `start_ship`, `start_setup`,
+  `start_turn`, or what `take_ready_jobs` finds: work the usage limit held, a Spec's ready children and an
+  Orchestrator turn), runs `Job::execute` (touches no engine state) and records it with `finish_job`, which
+  returns the Jobs that follow. The chain is the engine's, in `job.rs`: a build is followed by its done
+  check (a Workflow with no checks phase) or its proving (one with), and a failed one sends the agent
+  back to work, until it passes, a person is needed or the retry limit stops it. A Worker's chain stops
+  after the done check, because the Orchestrator judges it. A follow-up that cannot start, or a job
+  that cannot be recorded, stops its card at Needs you with the reason on the card; a chain is cut at
+  200 jobs the same way. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
+  `ResumeRun` and `RunProving` run one job and leave the rest to the caller (`finish_job_alone`). Tests:
+  `tests/job_chain.rs`. A run left Running by a crash is recovered at the next start (see Recovery).
 
 ### Real adapters (shell)
 

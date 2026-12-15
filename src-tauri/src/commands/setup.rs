@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::{Engine, PreparedSetup, SetupView, WayOfWorking, SETUP_RUN};
+use factory_board_engine::{SetupView, WayOfWorking, SETUP_RUN};
 use tauri::{AppHandle, State};
 
 use crate::claude_runner::ClaudeRunner;
@@ -25,8 +25,8 @@ pub fn way_of_working(engine: State<AppEngine>, folder: String) -> WayOfWorking 
 /// Start drafting in the background. Progress and the end arrive as `run-event`s.
 #[tauri::command(async)]
 pub fn draft_setup(app: AppHandle, engine: State<AppEngine>, folder: String, words: String) -> Result<(), String> {
-    let prepared = engine.lock().prepare_setup(folder.trim(), &words).map_err(|e| e.to_string())?;
-    jobs::spawn(app, prepared, PreparedSetup::execute, Engine::finish_setup);
+    let job = engine.lock().start_setup(folder.trim(), &words).map_err(|e| e.to_string())?;
+    jobs::spawn(app, job);
     Ok(())
 }
 
