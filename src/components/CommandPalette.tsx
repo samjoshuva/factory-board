@@ -1,5 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { useState } from "react";
+import { Clock } from "lucide-react";
 import { Workflow,
   Activity,
   Bot,
@@ -37,7 +38,9 @@ import { useDensity } from "@/lib/prefs";
 import { navigate, openCard, type View, openSettings, type SettingsSection } from "@/lib/route";
 import { setImportPanelOpen, setSourcePanelOpen, sourceNames, syncNow, useSyncSnapshot } from "@/lib/syncStatus";
 import { useTheme } from "@/lib/theme";
-import { focusCapture, useUi } from "@/lib/ui";
+import { useUi } from "@/lib/ui";
+
+const TITLE_LENGTH = 80;
 
 const GO: { view: View; label: string; icon: LucideIcon; keys: string }[] = [
   { view: "review", label: "Morning review", icon: Inbox, keys: "g r" },
@@ -68,6 +71,31 @@ export function CommandPalette() {
     setTimeout(fn, 0);
   };
   const q = query.trim();
+
+  // Say what needs doing: the card is made, and unless it is saved for later, work on it starts.
+  // A line longer than a title becomes the card's text, with its start as the title.
+  const addWork = async (start: boolean) => {
+    const title = q.length > TITLE_LENGTH ? `${q.slice(0, TITLE_LENGTH).trimEnd()}...` : q;
+    const card = await capture(title);
+    if (card === null) return;
+    if (title !== q && !(await actions.setBody(card, q))) return;
+    if (start) await actions.start(card);
+  };
+  // A sentence is work to do; one word or a number is a search, so cards stay first for those.
+  const sentence = /\s/.test(q) && q.length > 5;
+  const addGroup = q.length > 2 && (
+    <CommandGroup heading="Add work">
+      <CommandItem value={`start capture add ${q}`} onSelect={done(() => void addWork(true))}>
+        <Lightbulb aria-hidden />
+        <span className="truncate">Start on: {q}</span>
+        <CommandShortcut>Enter</CommandShortcut>
+      </CommandItem>
+      <CommandItem value={`save for later inbox ${q}`} onSelect={done(() => void addWork(false))}>
+        <Clock aria-hidden />
+        <span className="truncate">Save for later: {q}</span>
+      </CommandItem>
+    </CommandGroup>
+  );
   // With nothing typed, show the newest cards only; typing searches all of them.
   const list = q ? cards : [...cards].sort((a, b) => b.id - a.id).slice(0, 6);
 
@@ -79,11 +107,12 @@ export function CommandPalette() {
         if (!open) setQuery("");
       }}
       title="Command palette"
-      description="Search cards by number or title, jump to a view, or run an action."
+      description="Say what needs doing, search cards by number or title, jump to a view, or run an action."
     >
-      <CommandInput placeholder="Search cards by number or title, or type a command" value={query} onValueChange={setQuery} />
+      <CommandInput placeholder="Say what needs doing, or search cards and commands" value={query} onValueChange={setQuery} />
       <CommandList>
-        <CommandEmpty>No card or command matches. Try a card number such as 12.</CommandEmpty>
+        <CommandEmpty>No card or command matches. Try a card number such as 12, or a sentence to add work.</CommandEmpty>
+        {sentence && addGroup}
         <CommandGroup heading="Cards">
           {list.map((c) => {
             const Icon = KIND_META[c.kind].icon;
@@ -115,23 +144,8 @@ export function CommandPalette() {
             </CommandItem>
           ))}
         </CommandGroup>
+        {!sentence && addGroup}
         <CommandGroup heading="Actions">
-          {q.length > 2 && (
-            <CommandItem
-              value={`start capture add ${q}`}
-              onSelect={done(() => {
-                void capture(q).then((card) => card !== null && actions.start(card));
-              })}
-            >
-              <Lightbulb aria-hidden />
-              <span className="truncate">Start on: {q}</span>
-            </CommandItem>
-          )}
-          <CommandItem value="add work capture idea" onSelect={done(focusCapture)}>
-            <Lightbulb aria-hidden />
-            Add work
-            <CommandShortcut>c</CommandShortcut>
-          </CommandItem>
           <CommandItem value="toggle orchestrator on off" onSelect={done(() => orchestrator.set(!(orchestrator.status?.enabled ?? false)))}>
             <Bot aria-hidden />
             Toggle the Orchestrator (now {orchestrator.status?.enabled ? "on" : "off"})
