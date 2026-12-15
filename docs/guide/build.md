@@ -15,12 +15,15 @@ Press **Start** on a card, or **Run builder** in Morning review to work through 
 
 ## Build a whole piece of work
 
-A card with smaller tickets under it can be started once. Open it and press **Start the Spec**.
+A card with smaller tickets under it can be started once. Open **Specs**, pick it, and press **Start the Spec**.
 
 - The tickets run in the order their **blocked by** links give. Each one starts with the work of those finished before it.
 - A finished ticket shows **Landed**. Its work is on the parent's own branch, and nothing has reached your main branch.
 - If one fails or waits for you, only the tickets that depend on it wait. The rest carry on.
 - **Leave out** drops a ticket from this round. The parent then stays open after delivery.
+- **Pause the Spec** stops anything new from starting. Work already running carries on. **Pause** on one ticket holds just that one. **Go on** lets it start again.
+
+The Spec's page lists its tickets in the order they run. Each one says where it is: waiting (and for which ticket), ready, running, needs you, failed, paused, landed, left out (and why) or done. Under the list, the parent's own criteria show their result once the whole has been judged.
 
 When every ticket has landed, the whole is checked once and comes to you as one review.
 

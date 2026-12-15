@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { Play } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import { toast } from "sonner";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -15,11 +14,25 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { CardNumber, StatusDot } from "@/components/card-bits";
+import { CardNumber } from "@/components/card-bits";
+import { ChildStageChip } from "@/components/spec-bits";
 import { phaseLabel, useBoard } from "@/lib/board";
-import { cardRef, specRuns } from "@/lib/engine";
+import { cardRef, specRuns, type SpecChild } from "@/lib/engine";
 import { repoForRun } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
+
+const refs = (ids: number[]) => ids.map(cardRef).join(", ");
+
+/** The line under a Ticket: what it waits for, what came before it, why it is not built. */
+function detail(r: SpecChild, paused: boolean): string {
+  if (r.stage === "left_out") return `Not built: ${r.why ?? "left out"}.`;
+  if (r.stage === "waiting") return `Waits for ${refs(r.waits_for)} to finish.`;
+  if (r.stage === "needs_you") return "Needs you. Open it to answer.";
+  if (r.stage === "failed") return "Failed. Open it to see why, then send it on.";
+  if (r.stage === "paused") return paused ? "Held while the Spec is paused." : "Paused: nothing new starts on it until you go on.";
+  const after = r.blockers.length ? `Comes after ${refs(r.blockers)}.` : "Nothing comes before it.";
+  return r.stage === "landed" ? `Merged into the Spec's branch. ${after}` : r.stage === "done" ? `Delivered. ${after}` : after;
+}
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -35,6 +48,8 @@ export function SpecTickets({ spec, heading, onOpenCard }: { spec: number; headi
   const [picked, setPicked] = useState<number[] | null>(null);
   const [note, setNote] = useState("");
   if (!progress) return null;
+  // In the order they run; a board that has not sent the order yet shows them as they are.
+  const rows: SpecChild[] = progress.order?.length ? progress.order : progress.children.map((c) => ({ id: c.id, stage: "ready" as const, waits_for: [], why: null, blockers: [] }));
   // The parent is a card of its own while the finished whole is checked and approved.
   const ending = progress.running && progress.children.some((c) => c.id !== spec) && board.stage(progress.parent) === "review";
 
@@ -69,23 +84,35 @@ export function SpecTickets({ spec, heading, onOpenCard }: { spec: number; headi
             <Play aria-hidden /> Start the Spec
           </Button>
         )}
+        {progress.running && !ending && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => specRuns.pause(spec, !progress.paused), progress.paused ? "The Spec did not go on" : "The Spec did not pause")}>
+            {progress.paused ? <Play aria-hidden /> : <Pause aria-hidden />} {progress.paused ? "Go on" : "Pause the Spec"}
+          </Button>
+        )}
         {ending && picked === null && (
           <Button size="sm" variant="outline" onClick={() => setPicked([])}>
             Send back
           </Button>
         )}
       </div>
+      {progress.running && progress.paused && (
+        <p role="status" className="rounded-md border bg-muted px-3 py-2 text-sm">
+          Paused. Work already running carries on, and nothing new starts until you go on.
+        </p>
+      )}
       {progress.children.length === 0 ? (
         <p className="text-sm text-muted-foreground">No Tickets yet. Add them where the work comes from and sync.</p>
       ) : (
-        <ul className="divide-y">
-          {progress.children.map((c) => {
-            const landed = progress.landed.includes(c.id);
-            const held = progress.held[c.id];
-            const out = held?.includes("you left it out") ?? false;
+        <ol className="divide-y" aria-label="Tickets in the order they run">
+          {rows.map((r, i) => {
+            const c = progress.children.find((x) => x.id === r.id);
+            if (!c) return null;
+            const landed = r.stage === "landed";
+            const out = r.stage === "left_out";
+            const finished = landed || r.stage === "done";
             return (
-              <li key={c.id} className="flex flex-col gap-1 py-2">
-                <div className="flex items-center gap-3 text-sm">
+              <li key={c.id} className="flex flex-col gap-1 py-2.5">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
                   {picked !== null && (
                     <Checkbox
                       aria-label={`The note is for ${cardRef(c.id)}`}
@@ -94,28 +121,38 @@ export function SpecTickets({ spec, heading, onOpenCard }: { spec: number; headi
                       onCheckedChange={(on) => setPicked((p) => (on ? [...(p ?? []), c.id] : (p ?? []).filter((x) => x !== c.id)))}
                     />
                   )}
+                  <span className="w-5 shrink-0 font-mono text-xs tabular-nums text-muted-foreground" aria-hidden>{i + 1}</span>
                   <CardNumber id={c.id} className="min-w-9" />
-                  <Button variant="link" onClick={() => onOpenCard(c.id)} className="h-auto min-h-6 min-w-0 flex-1 justify-start p-0 text-left font-normal text-foreground">
+                  <Button variant="link" onClick={() => onOpenCard(c.id)} className="h-auto min-h-6 min-w-0 flex-1 basis-40 justify-start p-0 text-left font-normal text-foreground">
                     <span className="truncate">{c.title}</span>
                   </Button>
-                  {landed ? <Badge variant="secondary">Landed</Badge> : <span className="text-xs text-muted-foreground">{phaseLabel(c)}</span>}
-                  <StatusDot status={c.status} className="w-24" />
-                  {progress.running && !landed && picked === null && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => (out ? void act(() => specRuns.leaveOut(c.id, false), "It was not taken back") : void leave(c.id))}
-                    >
-                      {out ? "Take back" : "Leave out"}
-                    </Button>
+                  <ChildStageChip stage={r.stage} className="w-24" />
+                  <span className="hidden w-24 truncate text-xs text-muted-foreground sm:inline">{finished || out ? "" : phaseLabel(c)}</span>
+                  {progress.running && !finished && picked === null && (
+                    <span className="flex gap-1">
+                      {!out && !progress.paused && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void act(() => specRuns.pause(c.id, r.stage !== "paused"), r.stage === "paused" ? "It did not go on" : "It was not paused")}
+                        >
+                          {r.stage === "paused" ? "Go on" : "Pause"}
+                          <span className="sr-only"> {cardRef(c.id)}</span>
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => (out ? void act(() => specRuns.leaveOut(c.id, false), "It was not taken back") : void leave(c.id))}>
+                        {out ? "Take back" : "Leave out"}
+                        <span className="sr-only"> {cardRef(c.id)}</span>
+                      </Button>
+                    </span>
                   )}
                 </div>
-                {held && <p className={cn("pl-12 text-xs", held === "Failed" ? "text-status-danger-fg" : "text-muted-foreground")}>{held}</p>}
+                <p className={cn("pl-8 text-xs sm:pl-[5.25rem]", r.stage === "failed" ? "text-status-danger-fg" : "text-muted-foreground")}>{detail(r, progress.paused)}</p>
               </li>
             );
           })}
-        </ul>
+        </ol>
       )}
       {picked !== null && (
         <div className="flex flex-col gap-2 rounded-md border bg-muted p-3">
