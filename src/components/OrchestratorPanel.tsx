@@ -2,13 +2,13 @@ import { Markdown } from "@/components/Markdown";
 import { useState } from "react";
 import { NotebookPen, Settings } from "lucide-react";
 import { OrchestratorInstructionsDialog } from "@/components/OrchestratorInstructionsDialog";
-import { OrchestratorSettingsDialog } from "@/components/OrchestratorSettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agoOf } from "@/lib/age";
 import { useOrchestrator } from "@/lib/orchestrator";
+import { openSettings } from "@/lib/route";
 import { cn } from "@/lib/utils";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -54,12 +54,10 @@ export function OrchestratorPanel() {
             Instructions
           </Button>
         </OrchestratorInstructionsDialog>}
-        <OrchestratorSettingsDialog>
-          <Button size="sm" variant="ghost" className={cn(quiet && "ml-auto")} aria-label="Orchestrator settings">
-            <Settings className="h-4 w-4" aria-hidden />
-            Settings
-          </Button>
-        </OrchestratorSettingsDialog>
+        <Button size="sm" variant="ghost" className={cn(quiet && "ml-auto")} aria-label="Orchestrator settings" onClick={() => openSettings("orchestrator")}>
+          <Settings className="h-4 w-4" aria-hidden />
+          Settings
+        </Button>
         {on && (
           <Button size="sm" variant="outline" disabled={busy || !status?.status.can_wake} onClick={wake}>
             Wake

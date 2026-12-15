@@ -60,7 +60,7 @@ export function SkillsView() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
-        <h1 className="text-xl font-semibold">Skills</h1>
+        <h2 className="text-xl font-semibold">Skills</h2>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {skills ? `${skills.length} ${skills.length === 1 ? "skill" : "skills"}` : ""}
         </span>

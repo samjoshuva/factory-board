@@ -7,7 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useBoard } from "@/lib/board";
 import { agoOf } from "@/lib/age";
-import { useUi } from "@/lib/ui";
+import { openSettings } from "@/lib/route";
 import {
   canSync,
   describeSync,
@@ -75,7 +75,6 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
   const snap = useSyncSnapshot();
   const now = useNow();
   const { refresh } = useBoard();
-  const { setConnectOpen } = useUi();
   const [open, setOpen] = useState(false);
   useEffect(() => onSyncSettled(() => void refresh()), [refresh]);
 
@@ -118,7 +117,7 @@ export function SyncRow({ collapsed }: { collapsed: boolean }) {
                 size="sm"
                 onClick={() => {
                   setOpen(false);
-                  setConnectOpen(true);
+                  openSettings("project");
                 }}
               >
                 Sign in again

@@ -9,7 +9,7 @@ import { clockOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { useOrchestrator } from "@/lib/orchestrator";
 import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
-import { navigate } from "@/lib/route";
+import { navigate, openSettings } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { useWindowButtons } from "@/lib/windowButtons";
 import { cn } from "@/lib/utils";
@@ -47,7 +47,7 @@ function OrchestratorChip() {
  * left end (`titleBarStyle` in tauri.conf.json). Anything that is not a control drags the window.
  */
 export function TitleBar() {
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, setConnectOpen } = useUi();
+  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen } = useUi();
   const folder = useRepoFolder();
   const slug = useRepoSlug();
   const buttons = useWindowButtons();
@@ -72,7 +72,7 @@ export function TitleBar() {
           <span aria-hidden className="pl-1 text-muted-foreground/50">
             /
           </span>
-          <Button variant="ghost" size="sm" className="h-7 min-w-0 px-1.5 text-sm font-medium text-muted-foreground" title={folder || undefined} onClick={() => setConnectOpen(true)}>
+          <Button variant="ghost" size="sm" className="h-7 min-w-0 px-1.5 text-sm font-medium text-muted-foreground" title={folder || undefined} onClick={() => openSettings("project")}>
             <span className="truncate">{project || "Connect a project"}</span>
           </Button>
         </div>

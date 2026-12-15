@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Loader2, Square } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Loader2, Square } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
 import { ConnectProject } from "@/components/ConnectProject";
+import { showGettingStarted } from "@/components/GettingStarted";
 import { DiffLines } from "@/components/DiffLines";
 import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { pickWorkflow, Problems, WaySummary, WorkflowPicker } from "@/components/WaySummary";
@@ -60,7 +61,9 @@ export function SetupSteps({ folder, setup }: { folder: string; setup: Setup }) 
     return (
       <Scroll>
         <Column>
+          <Steps at={0} />
           <Heading title="Where is your work?">Pick the folder or repo it happens in. You say how you work next; nothing is written before you have read it.</Heading>
+          <AgentLine />
           <ConnectProject />
         </Column>
       </Scroll>
@@ -68,9 +71,38 @@ export function SetupSteps({ folder, setup }: { folder: string; setup: Setup }) 
   }
   if (setup.error && !setup.loaded) return <Scroll><ErrorState message={setup.error} onRetry={() => void setup.reload()} /></Scroll>;
   if (!setup.loaded || !way) return <Scroll><Column><Skeleton role="status" aria-label="Reading the project" className="h-72 w-full" /></Column></Scroll>;
-  if (view?.state === "drafting") return <Scroll><Column><Drafting folder={folder} view={view} progress={setup.progress} onStopped={setup.reload} /></Column></Scroll>;
+  // The steps belong to the first setup; a later change to how you work has none.
+  const first = !way.set_up;
+  if (view?.state === "drafting") return <Scroll><Column>{first && <Steps at={1} />}<Drafting folder={folder} view={view} progress={setup.progress} onStopped={setup.reload} /></Column></Scroll>;
   if (view?.way) return <ReadDraft key={view.number} folder={folder} view={view} way={view.way} setup={setup} />;
-  return <Scroll><Column><Describe folder={folder} setup={setup} /></Column></Scroll>;
+  return <Scroll><Column>{first && <Steps at={1} />}<Describe folder={folder} setup={setup} /></Column></Scroll>;
+}
+
+const STEPS = ["Where your work is", "How you work", "Read it and use it"];
+
+function Steps({ at }: { at: number }) {
+  return (
+    <ol aria-label="Setup steps" className="flex flex-wrap gap-x-5 gap-y-2 border-b pb-4">
+      {STEPS.map((label, i) => (
+        <li key={label} aria-current={i === at ? "step" : undefined} className={`flex items-center gap-2 text-sm ${i === at ? "font-medium" : "text-muted-foreground"}`}>
+          <span className={`flex size-5 items-center justify-center rounded-full font-mono text-xs tabular-nums ${i === at ? "bg-primary text-primary-foreground" : "border"}`}>
+            {i < at ? <Check className="size-3" aria-label="Done" /> : i + 1}
+          </span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Said at the first step, so a missing agent is not found after the work is described. */
+function AgentLine() {
+  const problem = useAgentProblem();
+  return problem ? (
+    <p role="alert" className="rounded-md border border-status-warning-border bg-status-warning-muted px-3 py-2 text-sm text-status-warning-fg">{problem}</p>
+  ) : (
+    <p className="max-w-[65ch] text-sm text-muted-foreground">Claude Code on this computer does the work, with your own account.</p>
+  );
 }
 
 export const Scroll = ({ children }: { children: ReactNode }) => <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">{children}</div>;
@@ -272,6 +304,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
   };
   const accept = async () => {
     if (!(await run(() => engine.acceptSetup(folder, view.number)))) return;
+    if (!setup.way?.set_up) showGettingStarted();
     toast.success(`${repoName(folder)} now works this way`, {
       description: "Write down the first piece of work and it goes through these phases.",
       action: { label: "Add work", onClick: focusCapture },
@@ -282,6 +315,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
     <>
       <Scroll>
         <Column>
+          {!setup.way?.set_up && <Steps at={2} />}
           <div className="flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1 basis-72">
               <Heading title="Is this how you work?">Nothing is written yet. Read it, say what is wrong, and use it when it is right.</Heading>

@@ -11,9 +11,11 @@ const GROUPS: { label: string; rows: { keys: string[]; text: string }[] }[] = [
       { keys: ["g", "s"], text: "Specs" },
       { keys: ["g", "a"], text: "Activity" },
       { keys: ["g", "t"], text: "Retro" },
-      { keys: ["g", "l"], text: "Skills" },
-      { keys: ["g", "p"], text: "Project settings" },
       { keys: ["g", "w"], text: "How you work" },
+      { keys: ["g", ","], text: "Settings" },
+      { keys: ["g", "p"], text: "Settings: project file" },
+      { keys: ["g", "o"], text: "Settings: Orchestrator" },
+      { keys: ["g", "l"], text: "Settings: skills" },
     ],
   },
   {

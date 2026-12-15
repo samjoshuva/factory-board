@@ -32,8 +32,8 @@ Choosing a GitHub repo first signs the board in to GitHub with OAuth, using the 
 5. Give the Client ID to the board in one of three ways (first match wins; an empty value counts as not set):
    - the environment variable `FACTORY_BOARD_GITHUB_CLIENT_ID`;
    - a `.env` file at the repo root: copy `.env.example` to `.env` and fill in the value. `pnpm tauri dev` reads it (a real environment variable wins over `.env`). `.env` is git-ignored, never commit it;
-   - paste it into the connect dialog, which saves it as an app setting (the Client ID is not a secret).
-6. Restart `pnpm tauri dev` if you set it in the environment or `.env`, open **Connect a project**, press **Choose a repo** and **Sign in with GitHub**, press **Open GitHub**, type the code, and approve. The dialog says `Signed in as @you via OAuth`.
+   - paste it into Settings, under Project and GitHub, which saves it as an app setting (the Client ID is not a secret).
+6. Restart `pnpm tauri dev` if you set it in the environment or `.env`, open **Settings**, then **Project and GitHub**, press **Choose a repo** and **Sign in with GitHub**, press **Open GitHub**, type the code, and approve. The page says `Signed in as @you via OAuth`.
 
 ### What the token can do, and where it lives
 
@@ -45,7 +45,7 @@ Choosing a GitHub repo first signs the board in to GitHub with OAuth, using the 
 
 ### Sign out and revoke
 
-- **Sign out** in the connect dialog deletes the token from the Keychain. Your `gh` login is untouched and becomes the fallback.
+- **Sign out** in Settings, under Project and GitHub, deletes the token from the Keychain. Your `gh` login is untouched and becomes the fallback.
 - To revoke it on GitHub as well, open https://github.com/settings/applications, find your OAuth App, and press **Revoke**.
 
 ## Which GitHub issues become cards

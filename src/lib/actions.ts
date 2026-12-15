@@ -4,12 +4,12 @@ import { setActionFailure } from "@/lib/actionErrors";
 import { stageIn, useBoard } from "@/lib/board";
 import { cardRef, engine, type CriterionState, type GateDecision, type ProofKind } from "@/lib/engine";
 import { repoForRun } from "@/lib/repoFolder";
-import { useUi } from "@/lib/ui";
+import { openSettings } from "@/lib/route";
 
 const message = (e: unknown) => {
   const text = e instanceof Error ? e.message : String(e);
   // GitHub's own words for a dead sign-in say nothing about what to do.
-  return /\b401\b|bad credentials/i.test(text) ? "GitHub refused your sign-in. Sign in again from Connect a project." : text;
+  return /\b401\b|bad credentials/i.test(text) ? "GitHub refused your sign-in. Sign in again in Settings, under Project and GitHub." : text;
 };
 
 /** A failure on a card: said now, and kept on the card until dismissed or something works. */
@@ -27,7 +27,6 @@ const cleared = (card: number | null) => card !== null && setActionFailure(card,
  */
 export function useActions() {
   const { refresh } = useBoard();
-  const { setConnectOpen } = useUi();
 
   const attempt = useCallback(
     async (card: number | null, run: () => Promise<unknown>, ok: { title: string; description?: string }, failTitle: string, hint: string) => {
@@ -52,10 +51,10 @@ export function useActions() {
     if (repo) return repo;
     toast.error("Connect a project first", {
       description: "The agent needs a folder to work in.",
-      action: { label: "Connect a project", onClick: () => setConnectOpen(true) },
+      action: { label: "Connect a project", onClick: () => openSettings("project") },
     });
     return null;
-  }, [setConnectOpen]);
+  }, []);
 
   /**
    * Set going whatever can start on a card that has just become a Ticket: a plan is drafted, a
@@ -80,7 +79,7 @@ export function useActions() {
       if (!repo) {
         toast.message(`${cardRef(card)} is waiting`, {
           description: "Connect the project's folder, then start it from the card.",
-          action: { label: "Connect a project", onClick: () => setConnectOpen(true) },
+          action: { label: "Connect a project", onClick: () => openSettings("project") },
         });
         return;
       }
@@ -94,7 +93,7 @@ export function useActions() {
         "Open the card and press Start.",
       );
     },
-    [attempt, setConnectOpen],
+    [attempt],
   );
 
   return useMemo(
@@ -335,6 +334,6 @@ export function useActions() {
       shipRetro: (retro: number, project: string) =>
         attempt(retro, () => engine.shipRetroChanges(retro, project), { title: "Making the approved changes", description: "One card, one pull request." }, "Could not make the changes", "Try again."),
     }),
-    [attempt, goOn, needRepo, refresh, setConnectOpen],
+    [attempt, goOn, needRepo, refresh],
   );
 }
