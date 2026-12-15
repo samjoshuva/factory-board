@@ -586,6 +586,7 @@ impl Engine {
             gate,
             tools: vec![],
             sandbox: false,
+            lean: false,
             setup: vec![],
         };
         draft.number += 1;

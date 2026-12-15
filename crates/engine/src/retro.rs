@@ -778,6 +778,7 @@ impl Engine {
             gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(id, format!("factory/card-{id}"), config, &CardGates::default()) },
             tools: vec![],
             sandbox: false,
+            lean: false,
             setup: vec![],
         };
         PreparedRetro { card: id, repo: repo.to_string(), request, agent: self.ports.agent.clone() }

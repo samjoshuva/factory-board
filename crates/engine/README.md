@@ -1103,7 +1103,16 @@ What it may do, as board tools (`Command::ToolCall`), and what each refuses:
 build_ready_issues = true  # an issue or Task with the ready label and acceptance criteria is built as written
 ready_label = "go"         # the ready label; default ready-for-agent
 open_pull_request = true   # when Proving passes, the Orchestrator may send to review and open the draft pull request
+routine_by_rules = true    # the board proves, sends back and starts by its own rules; the Orchestrator is woken for judgement only
 ```
+
+`routine_by_rules` (`Engine::routine_by_rules`, needs the Orchestrator on): `directed_by_orchestrator` is false, so the job chain proves a finished
+Worker and sends a failed Proving back (`follow`); `take_ready_jobs` starts startable Cards up to the free slots with a fixed brief
+(`start_by_rules`) and proves finished builds nobody proved (`awaiting_proving`). The wakes for a finished Worker, a failed Proving, a ready or
+idle Card and a new ready issue are not raised; a pass wakes it only where `open_pull_request` is on. Tests: `tests/orchestrator_stranded.rs`.
+
+The judge, scorer and reviewer run on `[review] model` (default `haiku`) at `[review] effort` (default `low`), with `RunRequest::lean` (no skills,
+no per-run prompt sections) and, in the runner, no MCP servers. `[review] max_reviews` (default 2) bounds reviewer runs per card.
 
 Turning the switch off stops it at once: its tool calls are refused and work it queued but had not started is
 dropped (`take_workers`). It never completes a person's task or a wait, approves, merges, passes a gate or approves

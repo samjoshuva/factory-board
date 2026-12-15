@@ -134,7 +134,16 @@ files = [&quot;CLAUDE.md&quot;]
 build_ready_issues = true
 ready_label = &quot;ready-for-agent&quot;
 open_pull_request = true
+routine_by_rules = true
 </code></pre>
+<p><code>routine_by_rules</code> makes the routine moves the board&#x27;s own rules, so the Orchestrator costs nothing for them: a Worker that finished is proved, a failed Proving sends the Worker back with the failure, and a Card that may start does when a slot is free. The Orchestrator is woken only for what needs judgement: a plan to draft, a path to choose, a question, your words. The Orchestrator must be on.</p>
+<p>The judge, the checklist scorer and the reviewer read and answer, so they run on a small model by default (<code>haiku</code>, low effort), with no skills loaded. Set them with a <code>[review]</code> table:</p>
+<pre><code class="language-toml">[review]
+model = &quot;sonnet&quot;   # default haiku
+effort = &quot;high&quot;    # default low
+max_reviews = 2    # times the reviewer may look at one card; default 2
+</code></pre>
+<p>After <code>max_reviews</code> the card is proved without the reviewer, and it says so; you still review it at the gate.</p>
 <p><code>ready_label</code> is the label that marks an issue or Task ready to build as written. Leave it out to use <code>ready-for-agent</code>. Case does not matter.</p>
 </div>
 <nav class="turn" aria-label="Next and previous page">

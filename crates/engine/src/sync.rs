@@ -552,7 +552,7 @@ impl Engine {
                     let criteria = !crate::engine::parse_criteria(&remote.body).is_empty();
                     if !shipped && kind != crate::GITHUB_SOURCE && criteria {
                         self.make_ticket(next, id);
-                    } else if !shipped {
+                    } else if !shipped && !(self.routine_by_rules() && next.cards.iter().any(|c| c.id == id && self.as_written_allowed(next, c))) {
                         // The title is GitHub text: it reaches the Orchestrator as information.
                         let what = noun.to_lowercase();
                         self.wake_for(next, format!("A new {what} #{id} arrived in Inbox: {}", remote.title), false);

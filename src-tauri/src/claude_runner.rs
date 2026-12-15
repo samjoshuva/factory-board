@@ -181,6 +181,9 @@ pub fn build_args(request: &RunRequest, settings: &Path, mcp_config: Option<&Pat
         }
         args.extend(["--tools".into(), tools.join(",")]);
     }
+    if request.lean {
+        args.extend(["--disable-slash-commands".into(), "--exclude-dynamic-system-prompt-sections".into()]);
+    }
     args.extend(["--permission-mode".into(), "default".into()]);
     args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
     if let Some(model) = &request.model {
@@ -767,6 +770,7 @@ mod tests {
             gate: Default::default(),
             tools: vec![],
             sandbox: false,
+            lean: false,
             setup: vec![],
         }
     }
@@ -900,6 +904,15 @@ mod tests {
             let line = serde_json::json!({"type":"user","message":{"content":[block]}}).to_string();
             assert_eq!(parse_line(&line), Parsed::Ignored);
         }
+    }
+
+    #[test]
+    fn a_lean_run_starts_without_skills_or_per_run_prompt_sections() {
+        let mut r = request();
+        r.lean = true;
+        let args = build_args(&r, Path::new("/g/s.json"), None).join(" ");
+        assert!(args.contains("--disable-slash-commands --exclude-dynamic-system-prompt-sections"), "{args}");
+        assert!(!build_args(&request(), Path::new("/g/s.json"), None).join(" ").contains("--disable-slash-commands"));
     }
 
     #[test]

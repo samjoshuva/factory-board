@@ -193,7 +193,8 @@ impl Engine {
         }
         match &job.kind {
             Kind::Run(_) => self.after_build(card, repo, true),
-            Kind::Work(w) if w.is_run() => self.after_build(card, repo, false),
+            // A Worker the Orchestrator started is proved by it, unless the rules do that.
+            Kind::Work(w) if w.is_run() => self.after_build(card, repo, self.routine_by_rules()),
             Kind::DoneCheck(_) => match self.prepare_rebuild(card, repo) {
                 Ok(Some(rebuild)) => vec![Kind::Run(rebuild)],
                 Ok(None) => self.after_check(card, repo, true),
@@ -407,6 +408,19 @@ impl Engine {
                     crate::SpecWork::Prove(_, p) => Job::new(p, &repo),
                     crate::SpecWork::Plan(p) => Job::new(p, &repo),
                 });
+            }
+        }
+        // By the rules: what the Orchestrator's turn would only have started or proved.
+        if let Some(repo) = self.state.orchestrator.repo.clone().filter(|_| self.routine_by_rules()) {
+            for card in self.awaiting_proving(&self.state) {
+                if let Ok(Some(proving)) = self.prepare_follow_up(card, &repo) {
+                    jobs.push(Job::new(proving, &repo));
+                }
+            }
+            for start in self.start_by_rules() {
+                if let Ok(work) = self.prepare_worker(&start) {
+                    jobs.push(Job::new(work, &repo));
+                }
             }
         }
         if self.orchestrator_wanted() {

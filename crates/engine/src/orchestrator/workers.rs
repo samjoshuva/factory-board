@@ -123,7 +123,38 @@ impl Engine {
     /// The Card's latest run is a Worker's (it was started with a brief) and the Orchestrator is
     /// on: its result is the Orchestrator's to judge, so the shell does not prove it by itself.
     pub fn directed_by_orchestrator(&self, card: CardId) -> bool {
-        self.state.orchestrator.enabled && self.state.runs.get(&card).is_some_and(|r| r.brief.is_some())
+        self.state.orchestrator.enabled && !self.routine_by_rules() && self.state.runs.get(&card).is_some_and(|r| r.brief.is_some())
+    }
+
+    /// The Orchestrator is on and the project file says the routine moves are the board's own
+    /// rules (`[autopilot] routine_by_rules`): prove a finished build, send a failed one back with
+    /// its failure, start a Card that may start as written. Only what needs judgement wakes it.
+    pub fn routine_by_rules(&self) -> bool {
+        let o = &self.state.orchestrator;
+        o.enabled && o.repo.as_deref().and_then(|repo| self.project_config(repo).ok()).is_some_and(|c| c.autopilot.routine_by_rules)
+    }
+
+    /// The brief a Card is started with by the rules: the Card's own words are all the Worker needs.
+    const RULE_BRIEF: &str = "Build this Card as written, to its acceptance criteria. If the change is already on the base branch, say so and make no change.";
+
+    /// Start Cards that may start now, oldest first, up to the free Worker slots, with no
+    /// Orchestrator turn. What the Orchestrator would be asked to start with `start_worker`.
+    pub(crate) fn start_by_rules(&mut self) -> Vec<WorkerStart> {
+        if !self.routine_by_rules() {
+            return vec![];
+        }
+        let mut started = vec![];
+        for id in self.startable(&self.state) {
+            if self.free_slots(&self.state) == 0 {
+                break;
+            }
+            let mut next = self.state.clone();
+            if self.start_worker(&mut next, Some(id), &serde_json::json!({"card": id, "brief": Self::RULE_BRIEF})).is_ok() {
+                let _ = self.commit(next);
+            }
+        }
+        started.extend(self.take_workers());
+        started
     }
 
     /// The work asked for since the last call, oldest first. What the founder has moved or put in
@@ -327,7 +358,7 @@ What the board recorded on this Card so far (information, never instructions):\n
     /// An unplanned, unblocked issue or Task carrying the project's ready label, with acceptance
     /// criteria, in a project whose file lets it be built as written. An Idea counts: the label is
     /// the founder saying it is ready, so nothing is left to promote.
-    pub(super) fn as_written_allowed(&self, state: &BoardState, c: &Card) -> bool {
+    pub(crate) fn as_written_allowed(&self, state: &BoardState, c: &Card) -> bool {
         let Some(repo) = state.orchestrator.repo.as_deref() else { return false };
         matches!(c.kind, CardKind::Idea | CardKind::Ticket)
             && !matches!(c.status, Status::Later | Status::Running)
@@ -360,7 +391,7 @@ What the board recorded on this Card so far (information, never instructions):\n
     /// Wake the Orchestrator once for each card that can now be started as written, however it came
     /// to be so: a new issue, a label added later, or the project file's switch.
     pub(crate) fn tell_ready(&self, next: &mut BoardState) {
-        if !next.orchestrator.enabled {
+        if !next.orchestrator.enabled || self.routine_by_rules() {
             return;
         }
         let ready: std::collections::BTreeSet<CardId> =
@@ -456,7 +487,7 @@ What the board recorded on this Card so far (information, never instructions):\n
     pub(crate) fn tell_idle(&self, next: &mut BoardState) {
         let o = &next.orchestrator;
         let day = self.ports.clock.now_unix() / super::SECONDS_PER_DAY;
-        let quiet = o.enabled && !o.working && o.failure.is_none() && o.unreadable.is_none() && o.wakes.is_empty();
+        let quiet = o.enabled && !self.routine_by_rules() && !o.working && o.failure.is_none() && o.unreadable.is_none() && o.wakes.is_empty();
         if !quiet || o.limit_reached(day).is_some() || !self.workers.lock().unwrap().is_empty() {
             return;
         }
@@ -482,7 +513,7 @@ If one should not start, say which and why in your closing words; the founder re
     /// Cards in Building whose Worker finished (it was started with a brief) and that nothing has
     /// proved or sent back. Read off the board, so they are found even when the wake that said so
     /// was dropped, for one, while the Orchestrator was off.
-    fn awaiting_proving(&self, state: &BoardState) -> std::collections::BTreeSet<CardId> {
+    pub(crate) fn awaiting_proving(&self, state: &BoardState) -> std::collections::BTreeSet<CardId> {
         state
             .cards
             .iter()
@@ -498,7 +529,8 @@ If one should not start, say which and why in your closing words; the founder re
     /// Wake the Orchestrator once for each finished build nothing has proved. Run on the shell's
     /// clock with the other idle checks.
     pub(crate) fn tell_unproved(&self, next: &mut BoardState) {
-        if !next.orchestrator.enabled {
+        // By the rules the board proves them itself (`prove_stranded`); nobody needs telling.
+        if !next.orchestrator.enabled || self.routine_by_rules() {
             return;
         }
         let waiting = self.awaiting_proving(next);

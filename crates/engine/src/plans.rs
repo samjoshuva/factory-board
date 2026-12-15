@@ -286,6 +286,7 @@ impl Engine {
             gate: crate::gates::GatePolicy { read_only: true, ..gate_policy(card, self.state.branch_of(card), &config, &gates) },
             tools: vec![],
             sandbox: false,
+            lean: false,
             setup: vec![],
         };
 
