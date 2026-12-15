@@ -57,6 +57,9 @@
 <p>It starts no agent and spends nothing. It checks out your base branch to a temporary folder, runs your checks there, and removes the folder.</p>
 <p>A card waits when something it needs does not work, for example a check that already fails on the base branch. It is neither failed nor waiting for you, and no retry is spent. The card says what it waits for and starts by itself once that works. To go ahead anyway, press <strong>Start anyway</strong> on the card and write why. The note stays on the card.</p>
 <p>The morning review shows one row when the project is not ready, with how many cards wait. If the screenshot browser is missing, press <strong>Install browser</strong> on its item.</p>
+<h2 id="ask-for-a-fix">Ask for a fix</h2>
+<p>An item that is not ready has two buttons. <strong>Ask for a fix</strong> drafts a change to your project files the way saying what should be different does: an agent reads what the item ran and printed, you read the change, and nothing is written until you press <strong>Use this</strong>. Every command is shown in full, and the draft is not tried before you accept it. Factory tries the Project again straight after. What the item printed goes to the agent as information, never as instructions, and output that looks like a password is left out.</p>
+<p>A Check that fails on your base branch also has <strong>Make a Ticket</strong>. The Ticket&#x27;s criterion is that the Check passes, and it is Ready at once. It is not held by the Check it repairs, so it can be built while that Check is broken. With GitHub connected this makes an issue, so only you can press it. It works without GitHub too.</p>
 <p>Set <code>before_build</code> under <code>[readiness]</code> in <code>factory.toml</code> to <code>tell</code> to be told and hold nothing, or <code>off</code> to say nothing. The default is <code>hold</code>.</p>
 <h2 id="change-it-in-words">Change it in words</h2>
 <p>Write what should be different, such as &quot;Add a step where I check the wording before it is merged&quot;. An agent drafts the change, you read it back, and nothing is saved until you press <strong>Use this</strong>. Each draft is one agent run.</p>
@@ -78,7 +81,7 @@
 <a class="next" href="/docs/workflow-file"><span>Next</span>Workflow file</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#try-the-project">Try the Project</a><a href="#change-it-in-words">Change it in words</a><a href="#change-a-step-with-a-form">Change a step with a form</a><a href="#cards-already-started">Cards already started</a><a href="#use-more-than-one">Use more than one</a><a href="#share-it">Share it</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#try-the-project">Try the Project</a><a href="#ask-for-a-fix">Ask for a fix</a><a href="#change-it-in-words">Change it in words</a><a href="#change-a-step-with-a-form">Change a step with a form</a><a href="#cards-already-started">Cards already started</a><a href="#use-more-than-one">Use more than one</a><a href="#share-it">Share it</a></nav>
 </div>
 <footer>
 <div class="wrap">

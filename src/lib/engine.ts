@@ -1550,6 +1550,10 @@ export const readiness = {
   tryNow: (repo: string): Promise<void> => (mock ? mock.readiness.tryNow(repo) : invoke<void>("try_project", { repo })),
   /** Stop after the item it is at. */
   stop: (): Promise<boolean> => (mock ? mock.readiness.stop() : invoke<boolean>("stop_try")),
+  /** Ask for a fix: a Setup draft is made from what failed, to read before anything is written. Empty means every item that is not ready. */
+  askForFix: (repo: string, items: string[]): Promise<void> => (mock ? mock.readiness.askForFix(repo, items) : invoke<void>("ask_for_fix", { repo, items })),
+  /** Make a Ticket whose criterion is that the Check passes. */
+  makeTicket: (repo: string, item: string): Promise<void> => (mock ? mock.readiness.makeTicket(repo, item) : invoke<void>("make_repair_ticket", { repo, item })),
   /** Start a held Card though the Project is not ready. A note is needed and stays on the timeline. */
   startAnyway: (card: number, note: string): Promise<void> => (mock ? mock.readiness.startAnyway(card, note) : invoke<void>("start_anyway", { card, note })),
 };

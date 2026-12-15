@@ -324,6 +324,9 @@ pub struct BoardState {
     /// It lasts until that Card's build has started.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub start_anyway: std::collections::BTreeMap<CardId, String>,
+    /// Tickets made to repair an item of the Project (`Check build`): the item does not hold them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub repairs: std::collections::BTreeMap<CardId, String>,
     /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
     /// here, not in `workflow.toml`, so a file an agent can edit never picks where work goes.
     #[serde(default)]
@@ -1604,6 +1607,12 @@ pub enum Command {
     /// A person starts a Card the Project is not ready for. The note says why and stays on the
     /// card's timeline. No agent and no Orchestrator tool can do this.
     StartAnyway { card: CardId, note: String },
+    /// Ask for a fix to items that are not ready: a Setup draft is made from what they printed,
+    /// as information. Nothing is written before it is accepted.
+    AskForFix { repo: String, items: Vec<String> },
+    /// Make a Ticket whose criterion is that a Check passes on the base branch. A person's, since
+    /// in a Project connected to GitHub it makes an issue.
+    MakeRepairTicket { repo: String, item: String },
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
@@ -1886,6 +1895,8 @@ impl Command {
             | Command::SaveWorkflow { repo, .. }
             | Command::ApproveCommands { repo, .. }
             | Command::DraftSetup { repo, .. }
+            | Command::AskForFix { repo, .. }
+            | Command::MakeRepairTicket { repo, .. }
             | Command::StandardSetup { repo, .. }
             | Command::AcceptSetup { repo, .. }
             | Command::SetSecret { repo, .. }

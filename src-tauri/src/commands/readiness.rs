@@ -28,6 +28,24 @@ pub fn stop_try(engine: State<AppEngine>) -> bool {
     engine.lock().stop_try()
 }
 
+/// Ask for a fix to what is not ready: a Setup draft is made in the background from what failed.
+/// Nothing is written before the person accepts it.
+#[tauri::command(async)]
+pub fn ask_for_fix(app: AppHandle, engine: State<AppEngine>, repo: String, items: Vec<String>) -> Result<(), String> {
+    let job = engine.lock().start_fix(&repo, &items).map_err(|e| e.to_string())?;
+    jobs::spawn(app, job);
+    Ok(())
+}
+
+/// Make a Ticket that repairs a Check failing on the base branch. A person's: in a Project
+/// connected to GitHub it makes an issue.
+#[tauri::command(async)]
+pub fn make_repair_ticket(app: AppHandle, engine: State<AppEngine>, repo: String, item: String) -> Result<(), String> {
+    engine.lock().dispatch(Command::MakeRepairTicket { repo, item }).map_err(|e| e.to_string())?;
+    jobs::settle(&app);
+    Ok(())
+}
+
 /// Start a held Card although the Project is not ready. The note is kept on its timeline.
 #[tauri::command(async)]
 pub fn start_anyway(app: AppHandle, engine: State<AppEngine>, card: u64, note: String) -> Result<(), String> {

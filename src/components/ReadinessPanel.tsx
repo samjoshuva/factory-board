@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, CircleDashed, CircleSlash, Download, Loader2, OctagonX, Play, TriangleAlert, XCircle } from "lucide-react";
+import { CheckCircle2, CircleDashed, CircleSlash, Download, Loader2, OctagonX, Play, TicketPlus, TriangleAlert, Wrench, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { browser, onBrowserStatus, readiness, type BrowserInfo, type ProjectReadiness, type ReadinessItem, type ReadyState } from "@/lib/engine";
 import { agoOf } from "@/lib/age";
 import { message } from "@/lib/message";
+import { repoForRun } from "@/lib/repoFolder";
 import { useReadiness } from "@/lib/useReadiness";
 import { cn } from "@/lib/utils";
 
@@ -41,7 +42,25 @@ export function waitingWords(n: number): string {
 /** Whether an item is the screenshot browser's to fix. */
 const needsBrowser = (item: ReadinessItem) => item.state === "not_ready" && item.name.startsWith("Screenshot") && /browser/i.test(`${item.output ?? ""} ${item.fix ?? ""}`);
 
-function ItemRow({ item, running, since, info, onInstall }: { item: ReadinessItem; running: boolean; since: number | null; info: BrowserInfo | null; onInstall: () => void }) {
+function ItemRow({
+  item,
+  running,
+  since,
+  info,
+  onInstall,
+  onFix,
+  onTicket,
+  busy,
+}: {
+  item: ReadinessItem;
+  running: boolean;
+  since: number | null;
+  info: BrowserInfo | null;
+  onInstall: () => void;
+  onFix: () => void;
+  onTicket: () => void;
+  busy: boolean;
+}) {
   const { Icon, tone, word } = GLYPH[item.state];
   const bad = item.state === "not_ready";
   const detail = item.note ?? (item.waits_for ? `Waits for ${item.waits_for}.` : null);
@@ -82,6 +101,18 @@ function ItemRow({ item, running, since, info, onInstall }: { item: ReadinessIte
               {item.fix}
             </p>
           )}
+          {!running && (
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={busy} onClick={onFix}>
+                <Wrench aria-hidden /> Ask for a fix
+              </Button>
+              {item.name.startsWith("Check ") && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={onTicket}>
+                  <TicketPlus aria-hidden /> Make a Ticket
+                </Button>
+              )}
+            </div>
+          )}
           {needsBrowser(item) && info && !info.installed && (
             <div>
               <Button size="sm" variant="outline" disabled={info.installing} onClick={onInstall}>
@@ -98,7 +129,8 @@ function ItemRow({ item, running, since, info, onInstall }: { item: ReadinessIte
 
 /** The Project's list: every item with its state, output and fix, when it was tried, and the one button to try again. */
 export function ReadinessPanel() {
-  const { data, error, tryNow, stop } = useReadiness();
+  const folder = repoForRun();
+  const { data, error, tryNow, stop } = useReadiness(folder);
   const [info, setInfo] = useState<BrowserInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -182,7 +214,11 @@ export function ReadinessPanel() {
       {view && (
         <ul className={cn("divide-y border-t", trying && "opacity-80")} aria-label="What the Project needs">
           {view.items.map((item) => (
-            <ItemRow key={item.name} item={item} running={trying?.item === item.name} since={trying?.item === item.name ? since : null} info={info} onInstall={() => void install()} />
+            <ItemRow key={item.name} item={item} running={trying?.item === item.name} since={trying?.item === item.name ? since : null} info={info} onInstall={() => void install()}
+              busy={busy}
+              onFix={() => void act(() => readiness.askForFix(folder, [item.name]).then(() => void toast.success("Drafting a fix", { description: "Read it on this page before anything is written." })), "Could not ask for a fix")}
+              onTicket={() => void act(() => readiness.makeTicket(folder, item.name).then(() => void toast.success("Made a Ticket", { description: `It repairs ${item.name}. It is Ready, and ${item.name} does not hold it.` })), "Could not make a Ticket")}
+            />
           ))}
         </ul>
       )}

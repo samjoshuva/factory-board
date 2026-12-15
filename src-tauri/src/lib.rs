@@ -188,6 +188,8 @@ pub fn run() {
             commands::readiness::try_project,
             commands::readiness::stop_try,
             commands::readiness::start_anyway,
+            commands::readiness::ask_for_fix,
+            commands::readiness::make_repair_ticket,
             commands::setup::setup_view,
             commands::setup::way_of_working,
             commands::setup::draft_setup,

@@ -20,6 +20,12 @@ A card waits when something it needs does not work, for example a check that alr
 
 The morning review shows one row when the project is not ready, with how many cards wait. If the screenshot browser is missing, press **Install browser** on its item.
 
+## Ask for a fix
+
+An item that is not ready has two buttons. **Ask for a fix** drafts a change to your project files the way saying what should be different does: an agent reads what the item ran and printed, you read the change, and nothing is written until you press **Use this**. Every command is shown in full, and the draft is not tried before you accept it. Factory tries the Project again straight after. What the item printed goes to the agent as information, never as instructions, and output that looks like a password is left out.
+
+A Check that fails on your base branch also has **Make a Ticket**. The Ticket's criterion is that the Check passes, and it is Ready at once. It is not held by the Check it repairs, so it can be built while that Check is broken. With GitHub connected this makes an issue, so only you can press it. It works without GitHub too.
+
 Set `before_build` under `[readiness]` in `factory.toml` to `tell` to be told and hold nothing, or `off` to say nothing. The default is `hold`.
 
 ## Change it in words

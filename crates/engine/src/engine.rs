@@ -852,6 +852,10 @@ impl Engine {
                 return self.retro_blocking(&repo, true, emit);
             }
             Command::DraftSetup { repo, words } => return self.setup_blocking(&repo, &words, emit),
+            Command::AskForFix { repo, items } => {
+                let words = self.fix_words(&repo, &items)?;
+                return self.setup_blocking(&repo, &words, emit);
+            }
             Command::ShipApprovedProposals { retro, repo } => {
                 return self.ship_blocking(retro, &repo, emit);
             }
@@ -1131,6 +1135,7 @@ impl Engine {
             | Command::RunChain { .. }
             | Command::ResumeRun { .. }
             | Command::DraftSetup { .. }
+            | Command::AskForFix { .. }
             | Command::PlanCard { .. }
             | Command::RunProving { .. }
             | Command::RunRetroNow { .. }
@@ -1144,6 +1149,7 @@ impl Engine {
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),
             Command::StartAnyway { card, note } => self.start_anyway(next, card, &note),
+            Command::MakeRepairTicket { repo, item } => self.make_repair_ticket(next, &repo, &item),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
             Command::SendInstruction { text } => self.send_instruction(next, &text),
             Command::AskWhatIsStuck => self.ask_what_is_stuck(next),
