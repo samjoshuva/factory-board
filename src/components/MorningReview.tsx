@@ -9,7 +9,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Activity } from "lucide-react";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { QuestionsBand } from "@/components/QuestionsPanel";
-import { CaptureBox } from "@/components/CaptureBox";
 import { ErrorState, RunningDot } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
 import { ImportHint } from "@/components/SyncRow";
@@ -126,7 +125,6 @@ export function MorningReview() {
         {/* Before the project works there is nowhere for work to go. */}
         {!settingUp && (
           <>
-            <CaptureBox className="w-full sm:w-96" />
             <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
               <Activity />
             </IconButton>

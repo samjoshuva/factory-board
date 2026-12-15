@@ -78,7 +78,7 @@ export function TitleBar() {
         </div>
         <Button variant="outline" onClick={() => setPaletteOpen(true)} className="h-7 w-full justify-start gap-2 px-2.5 text-xs font-normal text-muted-foreground">
           <Search aria-hidden className="!size-3.5" />
-          <span className="flex-1 truncate text-left">Search or jump to</span>
+          <span className="flex-1 truncate text-left">Say what needs doing, search or jump to</span>
           <Kbd>⌘K</Kbd>
         </Button>
         <div className="flex min-w-0 items-center justify-end">

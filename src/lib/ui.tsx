@@ -2,26 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { navigate, openCard, openSettings, useRoute, type SettingsSection, type View } from "@/lib/route";
 import { usePref } from "@/lib/prefs";
 
-// The capture box registers itself so `c` and the palette can focus it from anywhere.
-let captureEl: HTMLTextAreaElement | null = null;
-let focusCaptureWhenMounted = false;
-
-export function registerCapture(el: HTMLTextAreaElement | null) {
-  captureEl = el;
-  if (el && focusCaptureWhenMounted) {
-    focusCaptureWhenMounted = false;
-    el.focus();
-  }
-}
+// Adding work happens in the top bar's command panel, so `c` and every "Add work" button open it.
+let openPalette: (() => void) | null = null;
 
 export function focusCapture() {
-  if (captureEl && captureEl.offsetParent !== null) {
-    captureEl.focus();
-    captureEl.select();
-    return;
-  }
-  focusCaptureWhenMounted = true;
-  navigate("review");
+  openPalette?.();
 }
 
 interface UiState {
@@ -68,6 +53,12 @@ export const overlayOpen = () => document.querySelector('[role="dialog"],[role="
 
 export function UiProvider({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    openPalette = () => setPaletteOpen(true);
+    return () => {
+      openPalette = null;
+    };
+  }, []);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const queue = useRef<number[]>([]);
