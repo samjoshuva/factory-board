@@ -133,6 +133,90 @@ pub(crate) fn apply(text: &str, edit: &StepEdit) -> Result<String, String> {
     Ok(doc.to_string())
 }
 
+/// What can be done to a step in the list apart from changing its settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepMove {
+    Up,
+    Down,
+    Remove,
+}
+
+/// Move a step one place, or take it out. A step something else points at cannot be taken out,
+/// and a Workflow that takes its steps from another cannot be reshaped here.
+pub(crate) fn reshape(text: &str, workflow: &str, step: &str, how: StepMove) -> Result<String, String> {
+    let (file, _) = workflow::read(text).map_err(|_| UNREADABLE.to_string())?;
+    let flow = file.workflows.get(workflow).ok_or_else(|| format!("there is no workflow \"{workflow}\"."))?;
+    if flow.base.is_some() {
+        return Err("this Workflow takes its steps from another, so steps are moved and removed there.".into());
+    }
+    let at = flow.phases.iter().position(|p| p.name == step).ok_or_else(|| format!("there is no step \"{step}\". Fix: reload, then try again."))?;
+    let last = flow.phases.len() - 1;
+    match how {
+        StepMove::Up if at == 0 => return Err(format!("\"{step}\" is already the first step.")),
+        StepMove::Down if at == last => return Err(format!("\"{step}\" is already the last step.")),
+        StepMove::Up | StepMove::Down => {
+            let mut order: Vec<&str> = flow.phases.iter().map(|p| p.name.as_str()).collect();
+            order.swap(at, if how == StepMove::Up { at - 1 } else { at + 1 });
+            let place = |n: &str| order.iter().position(|x| *x == n);
+            if let Some(p) = flow.phases.iter().find(|p| p.on_fail.as_ref().is_some_and(|f| place(&f.back_to) >= place(&p.name))) {
+                let back = &p.on_fail.as_ref().map(|f| f.back_to.as_str()).unwrap_or_default();
+                return Err(format!("{} goes back to {back} when it fails, so {back} has to stay before it. Fix: change that first.", p.name));
+            }
+        }
+        StepMove::Remove => {
+            if flow.phases.len() < 2 {
+                return Err("a Workflow needs at least one step.".into());
+            }
+            let pointed: Vec<&str> = flow
+                .phases
+                .iter()
+                .filter(|p| {
+                    p.name != step
+                        && (p.paths.iter().any(|x| x.to == step)
+                            || p.on_fail.as_ref().is_some_and(|f| f.back_to == step)
+                            || p.approved.as_deref() == Some(step)
+                            || p.changes.as_deref() == Some(step))
+                })
+                .map(|p| p.name.as_str())
+                .collect();
+            if !pointed.is_empty() || flow.inbox.iter().any(|x| x.to == step) {
+                let who = if pointed.is_empty() { "the start of the Workflow".to_string() } else { pointed.join(", ") };
+                return Err(format!("{who} sends cards to \"{step}\", so it cannot be removed. Fix: change where they go first."));
+            }
+            if file.workflows.values().any(|w| w.base.as_deref() == Some(workflow)) {
+                return Err("another Workflow takes its steps from this one, so a step cannot be removed here. Fix: change that Workflow first.".into());
+            }
+        }
+        _ => {}
+    }
+    let mut doc = text.parse::<DocumentMut>().map_err(|_| UNREADABLE.to_string())?;
+    let table = doc
+        .get_mut("workflows")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|w| w.get_mut(workflow))
+        .and_then(Item::as_table_like_mut)
+        .ok_or(UNREADABLE)?;
+    let phases = table.get_mut("phases").and_then(Item::as_array_of_tables_mut).ok_or(UNREADABLE)?;
+    match how {
+        StepMove::Remove => {
+            phases.remove(at);
+        }
+        StepMove::Up | StepMove::Down => {
+            let to = if how == StepMove::Up { at - 1 } else { at + 1 };
+            // A table is written where its position says, so the two swap positions as well.
+            let (a, b) = (phases.get(at).and_then(Table::position), phases.get(to).and_then(Table::position));
+            let moved = phases.remove(at);
+            phases.insert(to, moved);
+            if let (Some(a), Some(b)) = (a, b) {
+                phases.get_mut(at).map(|t| t.set_position(Some(a)));
+                phases.get_mut(to).map(|t| t.set_position(Some(b)));
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
 /// A step with nothing but its name and type, to compare a new one against.
 fn blank(name: &str, step: StepType) -> WorkflowPhase {
     toml::from_str(&format!("name = {}\nstep = \"{}\"", Value::from(name), kind(step))).expect("a name and a step are a whole phase")

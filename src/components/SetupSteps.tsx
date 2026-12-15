@@ -27,6 +27,7 @@ import { engine, orchestrator, type AgentChoice, type SetupFile, type SetupView,
 import { lineDiff } from "@/lib/lineDiff";
 import { message } from "@/lib/message";
 import { repoName } from "@/lib/repoFolder";
+import { openSettings } from "@/lib/route";
 import { focusCapture, overlayOpen, typing } from "@/lib/ui";
 import type { Setup } from "@/lib/useSetup";
 import { recordUpdate, wayChanges } from "@/lib/wayChanges";
@@ -185,9 +186,15 @@ function Describe({ folder, setup }: { folder: string; setup: Setup }) {
         {agentProblem && <p role="status" className="text-sm text-status-warning-fg">{agentProblem}</p>}
         {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={!words.trim() || busy || !!agentProblem}>
-            Draft how I work
+          <Button type="submit" disabled={!words.trim() || busy || !!agentProblem} aria-describedby={!words.trim() ? "draft-why" : undefined}>
+            {busy ? <><Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> Starting the draft</> : "Draft how I work"}
           </Button>
+          {!words.trim() && <span id="draft-why" className="text-sm text-muted-foreground">Say how you work above to draft it.</span>}
+          {!setup.way?.set_up && (
+            <Button type="button" variant="ghost" onClick={() => openSettings("project")}>
+              Change project
+            </Button>
+          )}
           <span className="text-sm text-muted-foreground">Takes about a minute and one agent run. It only reads the project.</span>
         </div>
       </form>
@@ -356,7 +363,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
               options={[
                 { value: "summary", label: "Summary" },
                 { value: "diagram", label: "Diagram" },
-                { value: "files", label: `Files (${files})` },
+                { value: "files", label: `Files to write (${files})` },
               ]}
             />
           </div>

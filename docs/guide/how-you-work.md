@@ -12,6 +12,14 @@ Open **How you work** in the sidebar. It shows your steps as a summary, a diagra
 
 Write what should be different, such as "Add a step where I check the wording before it is merged". An agent drafts the change, you read it back, and nothing is saved until you press **Use this**. Each draft is one agent run.
 
+## Change a step with a form
+
+Press **Edit** on a step to change what it does, which skills it works by and where the card goes next. Press **Add a step** under the list to add one. The form shows the change to `workflow.toml` first, and nothing is written until you press **Write the file**.
+
+The **More** menu on a step moves it up or down, copies it as a new step, or removes it. A step that another step sends cards to cannot be removed until that is changed. A workflow that takes its steps from another is changed there.
+
+Where a step stops for you, the page says so in the same words everywhere: "Stops for your approval", "Stops for your go-ahead", and so on.
+
 You can also edit the text yourself. It is a file called `workflow.toml` in your project. [The workflow file](/docs/workflow-file) explains what goes in it.
 
 ## Cards already started

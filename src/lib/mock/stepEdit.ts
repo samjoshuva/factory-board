@@ -119,3 +119,36 @@ export function applyStep(text: string, e: StepEdit, flow: WorkflowSummary | und
   }
   return lines.join("\n");
 }
+
+/** The demo's stand-in for moving a step a place or taking it out, with the engine's refusals. */
+export function reshapeStep(text: string, workflow: string, step: string, how: "up" | "down" | "remove", flow: WorkflowSummary | undefined): string {
+  if (!flow) throw new Error(`there is no workflow "${workflow}".`);
+  if (flow.base) throw new Error("this Workflow takes its steps from another, so steps are moved and removed there.");
+  const at = flow.phases.findIndex((p) => p.name === step);
+  if (at < 0) throw new Error(`there is no step "${step}". Fix: reload, then try again.`);
+  const head = `[[workflows.${workflow}.phases]]`;
+  const lines = text.split("\n");
+  const all = blocks(lines, head);
+  if (all.length !== flow.phases.length) throw new Error("the file cannot be read, so the form cannot change it. Fix: correct it in the File view first.");
+  if (how === "remove") {
+    if (flow.phases.length < 2) throw new Error("a Workflow needs at least one step.");
+    const pointing = flow.phases.filter((p, i) => i !== at && new RegExp(`\\b(to|back_to|approved|changes)\\s*=\\s*"${step}"`).test(lines.slice(...all[i]).join("\n"))).map((p) => p.name);
+    if (pointing.length) throw new Error(`${pointing.join(", ")} sends cards to "${step}", so it cannot be removed. Fix: change where they go first.`);
+    lines.splice(all[at][0], all[at][1] - all[at][0]);
+    return lines.join("\n");
+  }
+  const to = how === "up" ? at - 1 : at + 1;
+  if (to < 0) throw new Error(`"${step}" is already the first step.`);
+  if (to >= flow.phases.length) throw new Error(`"${step}" is already the last step.`);
+  const order = flow.phases.map((p) => p.name);
+  [order[at], order[to]] = [order[to], order[at]];
+  for (const p of flow.phases) {
+    const back = p.on_fail?.back_to;
+    if (back && order.indexOf(back) >= order.indexOf(p.name)) throw new Error(`${p.name} goes back to ${back} when it fails, so ${back} has to stay before it. Fix: change that first.`);
+  }
+  const [lo, hi] = at < to ? [all[at], all[to]] : [all[to], all[at]];
+  const first = lines.slice(...lo);
+  const second = lines.slice(...hi);
+  lines.splice(lo[0], hi[1] - lo[0], ...second, ...first);
+  return lines.join("\n");
+}
