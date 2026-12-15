@@ -1051,6 +1051,21 @@ export function createMock() {
     broken: new URLSearchParams(location.search).get("demo") === "notready",
     holdable: () => [...readyOrder],
     browserInstalled: () => browserInfo.installed,
+    draft: (words) => setup.engine.draftSetup("/demo/board", words),
+    makeTicket: (item, output) => {
+      const check = item.replace(/^Check /, "");
+      const r = create(
+        { title: `Make the ${check} Check pass on the base branch`, kind: "ticket", phase: "ready", status: "idle" },
+        {
+          criteria: [{ number: 1, text: `The ${check} Check passes on the base branch.`, state: "pending", evidence: null }],
+          plan: { summary: `Make the ${check} Check pass on the base branch.`, proof_kinds: ["none"], pr_group: [], state: "approved", notes: [], approved_at: nowSec() },
+          body: `The ${check} Check fails on the base branch.\n\n${output}`,
+        },
+      );
+      place(r, "ready", "idle");
+      log(r, { type: "promoted" }, `Made from the Project's list: ${item} fails on the base branch`);
+      return r.card.id;
+    },
     start: async (card, note) => {
       log(get(card), { type: "decision" }, `Started anyway by the founder, though the Project is not ready: ${note}`);
       await engine.startRun(card, "", null, false);

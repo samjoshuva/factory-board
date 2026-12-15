@@ -325,6 +325,12 @@ impl Engine {
         Ok(Job::new(self.prepare_setup(repo, words)?, repo))
     }
 
+    /// Start drafting a fix to the items that are not ready, as a Setup draft.
+    pub fn start_fix(&mut self, repo: &str, items: &[String]) -> Result<Job, EngineError> {
+        let words = self.fix_words(repo, items)?;
+        self.start_setup(repo, &words)
+    }
+
     /// Start one Orchestrator turn. Refused while it is off, working, or over its limit.
     pub fn start_turn(&mut self, repo: &str) -> Result<Job, EngineError> {
         Ok(Job::new(self.prepare_turn(repo)?, repo))

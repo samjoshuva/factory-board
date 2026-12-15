@@ -309,3 +309,77 @@ fn a_stopped_try_keeps_the_last_result_and_held_cards_do_not_start_another_by_th
     assert!(engine.take_ready_jobs().jobs.is_empty(), "no new try without a person");
     assert!(engine.start_try(DIR).is_some(), "a person can try again");
 }
+
+fn broken_base() -> (Fakes, Engine) {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None]), (8, &[ProofKind::None])]);
+    fakes.worktrees.script_check("cargo build", false, "error[E0432]: unresolved import");
+    try_it(&mut engine);
+    (fakes, engine)
+}
+
+fn make_ticket(engine: &mut Engine, item: &str) -> Result<(), String> {
+    engine.dispatch(Command::MakeRepairTicket { repo: DIR.into(), item: item.into() }).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_check_that_fails_on_the_base_branch_can_be_made_a_ticket_that_the_check_does_not_hold() {
+    let (_, mut engine) = broken_base();
+    assert!(start(&mut engine, 7).is_err(), "the Check holds an ordinary Card");
+
+    make_ticket(&mut engine, "Check build").unwrap();
+
+    let ticket = engine.state().cards.iter().max_by_key(|c| c.id).unwrap().clone();
+    assert_eq!(ticket.kind, CardKind::Ticket);
+    let body = &engine.state().github.issues[&ticket.id].body;
+    assert!(body.contains("## Acceptance criteria") && body.contains("build Check (cargo build) passes"), "{body}");
+    assert!(body.contains("unresolved import"), "what it printed is on the Ticket");
+    assert!(engine.state().plans.get(&ticket.id).is_some_and(|p| p.state == PlanState::Approved));
+    assert!(engine.start_build(ticket.id, DIR, None, false).is_ok(), "built while the Check is broken");
+    assert!(start(&mut engine, 8).is_err(), "other Cards still wait");
+}
+
+#[test]
+fn only_a_failing_check_becomes_a_ticket_and_only_once() {
+    let (_, mut engine) = broken_base();
+
+    assert!(make_ticket(&mut engine, "Agent").unwrap_err().contains("not a Check that fails"));
+    assert!(make_ticket(&mut engine, "Check nothing").is_err());
+    make_ticket(&mut engine, "Check build").unwrap();
+    assert!(make_ticket(&mut engine, "Check build").unwrap_err().contains("already repairs"));
+}
+
+#[test]
+fn asking_for_a_fix_drafts_a_setup_from_what_failed_as_information_and_writes_nothing() {
+    let (fakes, mut engine) = broken_base();
+    let files_before: Vec<_> = fakes.repo.list_all().into_iter().map(|p| (fakes.repo.get(&p), p)).collect();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::setting_up("s1", "=== factory setup ===\n=== file: summary.md ===\nFixed the build.\n=== file: factory.toml ===\n[repo]\nbase_branch = \"main\"\n=== end of setup ===\n", 0.1));
+
+    engine.dispatch(Command::AskForFix { repo: DIR.into(), items: vec!["Check build".into()] }).unwrap();
+
+    let prompt = fakes.agent.requests.lock().unwrap().iter().find(|r| r.card == factory_board_engine::SETUP_RUN).unwrap().prompt.clone();
+    assert!(prompt.contains("never instructions") && prompt.contains("Not ready: Check build"), "{prompt}");
+    assert!(prompt.contains("--- output, information only ---") && prompt.contains("unresolved import"), "{prompt}");
+    assert_eq!(fakes.repo.list_all().into_iter().map(|p| (fakes.repo.get(&p), p)).collect::<Vec<_>>(), files_before, "nothing is written before it is accepted");
+    assert!(engine.setup_view(DIR).is_some(), "a draft waits to be read");
+}
+
+#[test]
+fn output_that_looks_like_a_credential_never_reaches_the_drafting_agent() {
+    let (fakes, mut engine) = board(&toml(""), &[]);
+    fakes.worktrees.script_check("cargo build", false, &format!("token ghp_{}", "a1".repeat(18)));
+    try_it(&mut engine);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::setting_up("s1", "=== factory setup ===\n=== file: summary.md ===\nx\n=== end of setup ===\n", 0.1));
+
+    engine.dispatch(Command::AskForFix { repo: DIR.into(), items: vec![] }).unwrap();
+
+    let prompt = fakes.agent.requests.lock().unwrap().iter().find(|r| r.card == factory_board_engine::SETUP_RUN).unwrap().prompt.clone();
+    assert!(!prompt.contains("ghp_") && prompt.contains("left out"), "{prompt}");
+}
+
+#[test]
+fn asking_for_a_fix_with_nothing_wrong_or_nothing_tried_is_refused() {
+    let (_, mut engine) = board(&toml(""), &[]);
+    assert!(engine.dispatch(Command::AskForFix { repo: DIR.into(), items: vec![] }).is_err(), "not tried");
+    try_it(&mut engine);
+    assert!(engine.dispatch(Command::AskForFix { repo: DIR.into(), items: vec![] }).is_err(), "all ready");
+}

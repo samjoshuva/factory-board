@@ -1135,7 +1135,8 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
 - Trust: a changed project file or checks phase makes a result untrusted; a merge alone does not for 24 hours, and later only while the base branch has not moved.
 - Whether an agent Docker Sandbox can be tried cheaply: no. Nothing the engine can call says so without starting an agent, so it is listed `not_tried`.
 - The page and the shell: `Engine::start_try(repo)` gives the try as a `Job` (`None` while one runs; a person's try lifts a stop), `stop_try()` stops it after the item it is at and keeps the last whole result (held Cards then wait for a person to try again), `trying()` says where it is, and `project_readiness(repo)` is the one read for the page: the last result, the try running, and the Cards held with what they wait for. The shell tries by itself after `AcceptSetup`, `SaveConfig` and `SaveWorkflow`.
-- Asking for a fix is a later issue.
+- `Command::AskForFix { repo, items }` (job: `start_fix`) drafts a Setup from the items that are not ready: what ran, the board's suggestion and the output (at most 1,500 characters each, between markers that say it is information and never instructions; output that looks like a credential is left out). Accepting is unchanged and the draft is not tried before it is accepted.
+- `Command::MakeRepairTicket { repo, item }` makes a Ticket for a `Check` that fails on the base branch: its criterion is that the Check passes, its plan is approved because the person asked for it, and `BoardState.repairs` links it to the item so that item does not hold it (`project_wait`). One open Ticket per Check. It makes an issue when GitHub is the Source, so there is no Orchestrator tool for it.
 
 ### Holding a Card for the Project (`readiness_hold.rs`)
 

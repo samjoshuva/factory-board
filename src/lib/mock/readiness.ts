@@ -54,7 +54,12 @@ export function createReadiness(opts: {
   /** What the demo does to start a Card: used for "Start anyway". */
   start: (card: number, note: string) => Promise<void>;
   browserInstalled: () => boolean;
+  /** Make the Ticket that repairs a Check; its number. */
+  makeTicket: (item: string, output: string) => number;
+  /** Draft a setup from these words, as Setup does. */
+  draft: (words: string) => Promise<void>;
 }) {
+  const repairs = new Map<number, string>();
   let items = opts.broken ? BROKEN : WORKING;
   let madeAt = nowSec() - 240;
   let trying: TryingView | null = null;
@@ -65,7 +70,8 @@ export function createReadiness(opts: {
   const waiting = (): WaitingCard[] => {
     const bad = items.filter((i) => i.state === "not_ready").map((i) => i.name);
     if (bad.length === 0) return [];
-    return opts.holdable().filter((c) => !released.has(c)).slice(0, 2).map((card) => ({ card, waits: bad }));
+    // A Ticket made to repair an item is not held by it.
+    return opts.holdable().filter((c) => !released.has(c) && !repairs.has(c)).slice(0, 2).map((card) => ({ card, waits: bad }));
   };
 
   const view = (): ReadinessView => ({ items, base_commit: "a1b2c3d4e5f6", made_at: madeAt, ready: !items.some((i) => i.state === "not_ready"), trusted: true });
@@ -108,6 +114,18 @@ export function createReadiness(opts: {
       if (note.trim() === "") throw new Error("a note is needed to start a Card anyway. Fix: say why it should go ahead, for example what you checked yourself.");
       released.add(card);
       await opts.start(card, note.trim());
+    },
+    askForFix: async (_repo: string, names: string[]): Promise<void> => {
+      const bad = items.filter((i) => i.state === "not_ready" && (names.length === 0 || names.includes(i.name)));
+      if (bad.length === 0) throw new Error("nothing named is not ready, so there is nothing to fix. Fix: try the Project again.");
+      await opts.draft(bad.map((i) => `Not ready: ${i.name}\nRan: ${i.ran ?? ""}\n${i.output ?? ""}`).join("\n\n"));
+    },
+    makeTicket: async (_repo: string, item: string): Promise<void> => {
+      const bad = items.find((i) => i.name === item && i.state === "not_ready" && i.name.startsWith("Check "));
+      if (!bad) throw new Error(`"${item}" is not a Check that fails. Fix: only a Check that failed on the base branch can be made a Ticket.`);
+      if ([...repairs.values()].includes(item)) throw new Error(`a Ticket already repairs ${item}. Fix: open it.`);
+      repairs.set(opts.makeTicket(item, bad.output ?? ""), item);
+      return delay(undefined);
     },
     /** Whether a Card's first start is held, and for what. */
     holds: (card: number): string[] | null => waiting().find((w) => w.card === card)?.waits ?? null,
