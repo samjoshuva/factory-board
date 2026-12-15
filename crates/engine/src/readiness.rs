@@ -92,6 +92,7 @@ pub struct ReadinessView {
 
 /// What a try found, for [`Engine::finish_readiness`].
 pub struct ReadinessReport {
+    log: String,
     repo: String,
     items: Vec<ReadinessItem>,
     base_commit: Option<String>,
@@ -184,7 +185,12 @@ fn kept(output: &str) -> String {
     format!("...{}", &text[start..])
 }
 
+/// The card number a try's full log is kept under in the Proof folder, apart from every Card's.
+pub const READINESS_RUN: crate::CardId = 999_999_999_998;
+
 struct Builder {
+    /// Everything every item printed, in full, for the log kept beside the Proof files.
+    log: String,
     items: Vec<ReadinessItem>,
     stop: bool,
     progress: Option<(Arc<TryProgress>, Arc<dyn Clock>)>,
@@ -198,7 +204,11 @@ impl Builder {
     fn ready(&mut self, name: &str, note: Option<&str>) {
         self.push(name, ReadyState::Ready).note = note.map(Into::into);
     }
+    fn logged(&mut self, name: &str, ran: &str, output: &str) {
+        self.log.push_str(&format!("=== {name}\nran: {ran}\n{}\n\n", output.trim_end()));
+    }
     fn failed(&mut self, name: &str, ran: &str, output: &str, fix: &str) {
+        self.logged(name, ran, output);
         let item = self.push(name, ReadyState::NotReady);
         item.ran = Some(ran.into());
         item.output = Some(kept(output));
@@ -234,7 +244,7 @@ impl PreparedReadiness {
     /// `stop` is read between items; what is left then is `not_tried`. The checkout is removed
     /// and teardown has run on every path.
     pub fn execute(&self, stop: &AtomicBool) -> ReadinessReport {
-        let mut b = Builder { items: vec![], stop: false, progress: Some((self.progress.clone(), self.clock.clone())) };
+        let mut b = Builder { log: String::new(), items: vec![], stop: false, progress: Some((self.progress.clone(), self.clock.clone())) };
         let mut base_commit = None;
         let mut blocker: Option<String> = None;
         let mut checkout: Option<String> = None;
@@ -308,7 +318,7 @@ impl PreparedReadiness {
             }
             self.worktrees.remove_checkout(&self.repo, &path);
         }
-        ReadinessReport { repo: self.repo.clone(), items: b.items, base_commit, made_at: self.made_at, fingerprint: self.fingerprint.clone() }
+        ReadinessReport { log: b.log, repo: self.repo.clone(), items: b.items, base_commit, made_at: self.made_at, fingerprint: self.fingerprint.clone() }
     }
 
     fn teardown(&self, config: &ProjectConfig, dir: &str) {
@@ -498,7 +508,10 @@ impl PreparedReadiness {
     /// Run one command in `dir`; a failure carries what it printed.
     fn run_item(&self, b: &mut Builder, name: &str, dir: &str, command: &str, env: &CommandEnv, fix: &str) {
         match self.worktrees.run_check(dir, command, env) {
-            Ok(out) if out.success => b.ready(name, None),
+            Ok(out) if out.success => {
+                b.logged(name, command, &out.output);
+                b.ready(name, None);
+            }
             Ok(out) => b.failed(name, command, &out.output, fix),
             Err(e) => b.failed(name, command, &e.to_string(), "The command could not start. Install the program it runs, then try again."),
         }
@@ -645,6 +658,7 @@ impl Engine {
 
     /// Keep what a try found with the board's state.
     pub fn finish_readiness(&mut self, report: ReadinessReport) -> Result<Vec<Event>, EngineError> {
+        self.keep_log(&report.log);
         let stopped = self.trying.as_ref().is_some_and(|(_, stop, _)| stop.load(Ordering::SeqCst));
         self.trying = None;
         if stopped {
@@ -676,6 +690,16 @@ impl Engine {
         }
         self.commit(next)?;
         Ok(vec![event])
+    }
+
+    /// Keep the whole of what a try printed beside the Proof files, outside the Project. A log that
+    /// cannot be written is not a reason to lose the result.
+    fn keep_log(&self, log: &str) {
+        if log.is_empty() {
+            return;
+        }
+        let run = self.ports.proof.runs(READINESS_RUN).ok().and_then(|r| r.last().copied()).map_or(1, |n| n + 1);
+        let _ = self.ports.proof.write(READINESS_RUN, run, "try.log", log.as_bytes());
     }
 
     /// `Command::TryProject`: prepare, execute and finish in one dispatch.
