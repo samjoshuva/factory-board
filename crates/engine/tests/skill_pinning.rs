@@ -91,7 +91,7 @@ fn moving_to_the_newer_skills_is_refused_while_the_card_runs() {
     plan_and_approve(&mut engine, &fakes);
     edit_skill(&mut engine, WRITE_V2, WRITE);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
-    let prepared = engine.prepare_run(1, REPO, None, false).unwrap();
+    let prepared = engine.start_build(1, REPO, None, false).unwrap();
     let refused = engine.dispatch(Command::UseCurrentWorkflow { card: 1 }).unwrap_err().to_string();
     assert!(refused.contains("run"), "{refused}");
     drop(prepared);

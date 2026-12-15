@@ -199,7 +199,7 @@ impl Engine {
 
     /// Prepare the work the limit stopped, oldest first, as far as the project's concurrency limit
     /// allows; the rest follows on later calls. Nothing during the pause. Run on the shell's clock.
-    pub fn resume_held_work(&mut self) -> (Vec<ResumedWork>, Vec<Event>) {
+    pub(crate) fn resume_held_work(&mut self) -> (Vec<ResumedWork>, Vec<Event>) {
         let (mut resumed, mut events) = (vec![], vec![]);
         if self.usage_paused() {
             return (resumed, events);

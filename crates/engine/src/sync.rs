@@ -973,7 +973,7 @@ fn remap_card(next: &mut BoardState, old: CardId, new: CardId) {
     rekey(&mut next.spec_runs, old, new);
     for run in next.spec_runs.values_mut() {
         run.landed.iter_mut().for_each(swap);
-        for set in [&mut run.members, &mut run.left_out] {
+        for set in [&mut run.members, &mut run.left_out, &mut run.paused_children] {
             if set.remove(&old) {
                 set.insert(new);
             }

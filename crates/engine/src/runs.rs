@@ -23,7 +23,7 @@ const PROGRESS_KEPT: usize = 200;
 
 /// A run that has been checked and marked running, ready to execute.
 pub struct PreparedRun {
-    card: CardId,
+    pub(crate) card: CardId,
     /// The card's number as people see it, for the worktree and branch.
     name: String,
     repo: String,
@@ -451,7 +451,7 @@ pub(crate) fn turn_cap_reason(cap: u32) -> String {
 
 impl Engine {
     /// Check a run can start (or resume) and mark the card running. Saves state.
-    pub fn prepare_run(
+    pub(crate) fn prepare_run(
         &mut self,
         card: CardId,
         repo: &str,
@@ -473,6 +473,9 @@ impl Engine {
         brief: Option<&str>,
         by_orchestrator: bool,
     ) -> Result<PreparedRun, EngineError> {
+        if self.state.work_paused(card) {
+            return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
+        }
         let invalid = |m: String| EngineError::Invalid(m);
         let found = self
             .state
@@ -720,7 +723,7 @@ impl Engine {
     }
 
     /// Record how a run ended. Saves state and returns the closing event.
-    pub fn finish_run(
+    pub(crate) fn finish_run(
         &mut self,
         prepared: &PreparedRun,
         report: RunReport,
@@ -871,7 +874,7 @@ impl Engine {
     /// What follows a build that finished cleanly: the card moves to Proving and its Checks are
     /// prepared to run. Autopilot does the same on its next tick; this is for a build the founder
     /// started. Does nothing (`None`) unless the card is idle in Building after a completed run.
-    pub fn prepare_follow_up(&mut self, card: CardId, repo: &str) -> Result<Option<crate::PreparedProving>, EngineError> {
+    pub(crate) fn prepare_follow_up(&mut self, card: CardId, repo: &str) -> Result<Option<crate::PreparedProving>, EngineError> {
         let finished = self
             .state
             .cards
@@ -912,7 +915,7 @@ impl Engine {
     /// What follows a failed Proving that sent the card back: the same session resumes with the
     /// failure text. `None` when there is nothing to rebuild (passed, stopped for the founder, or
     /// a run is already going). The retry limit is Proving's, which stops sending cards back.
-    pub fn prepare_rebuild(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedRun>, EngineError> {
+    pub(crate) fn prepare_rebuild(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedRun>, EngineError> {
         let sent_back = self
             .state
             .cards
@@ -926,38 +929,19 @@ impl Engine {
         self.prepare_run(card, repo, None, true).map(Some)
     }
 
-    /// All three steps in one go, for `Command::StartRun` and `Command::ResumeRun`.
+    /// The build, for `Command::StartRun` and `Command::ResumeRun`; with `chain`, and everything that
+    /// follows it (`Command::RunChain`).
     pub(crate) fn run_blocking(
         &mut self,
         card: CardId,
         repo: &str,
         prompt: Option<String>,
         resume: bool,
+        chain: bool,
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         let prepared = self.prepare_run(card, repo, prompt, resume)?;
-        let mut events = vec![];
-        let report = prepared.execute(&mut |e| {
-            emit(&e);
-            events.push(e);
-        });
-        for e in self.finish_run(&prepared, report)? {
-            emit(&e);
-            events.push(e);
-        }
-        // Check the work, and carry on with what is missing until it passes or a person is needed.
-        if let Some(check) = self.prepare_done_check(card, repo)? {
-            let report = check.execute(&mut |e| emit(&e));
-            for e in self.finish_done_check(&check, report)? {
-                emit(&e);
-                events.push(e);
-            }
-            let again = self.state.proving.get(&card).is_some_and(|p| p.feedback.is_some());
-            if again && self.state.cards.iter().any(|c| c.id == card && c.status == Status::Idle && self.state.stage_of(c) == Stage::Build) {
-                events.extend(self.run_blocking(card, repo, None, true, emit)?);
-            }
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), chain, emit)
     }
 
     fn dispatch_delivered(&self, next: &mut BoardState, card: CardId) {

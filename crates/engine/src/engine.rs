@@ -753,6 +753,8 @@ impl Engine {
                     running: run.is_some(),
                     landed: run.map(|r| r.landed.clone()).unwrap_or_default(),
                     held: self.spec_holds(spec.id),
+                    order: self.spec_order(spec.id),
+                    paused: run.is_some_and(|r| r.paused),
                 }
             })
             .collect()
@@ -811,10 +813,13 @@ impl Engine {
                 return Ok(vec![Event::GithubSignedOut]);
             }
             Command::StartRun { card, repo, prompt } => {
-                return self.run_blocking(card, &repo, prompt, false, emit);
+                return self.run_blocking(card, &repo, prompt, false, false, emit);
             }
             Command::ResumeRun { card, repo } => {
-                return self.run_blocking(card, &repo, None, true, emit);
+                return self.run_blocking(card, &repo, None, true, false, emit);
+            }
+            Command::RunChain { card, repo, prompt, resume } => {
+                return self.run_blocking(card, &repo, prompt, resume, true, emit);
             }
             Command::PlanCard { card, repo } => {
                 return self.plan_blocking(card, &repo, emit);
@@ -1111,6 +1116,7 @@ impl Engine {
             Command::SetSecret { repo, name, value } => self.set_secret(&repo, &name, &value),
             Command::RemoveSecret { repo, name } => self.remove_secret(&repo, &name),
             Command::StartRun { .. }
+            | Command::RunChain { .. }
             | Command::ResumeRun { .. }
             | Command::DraftSetup { .. }
             | Command::PlanCard { .. }
@@ -1290,6 +1296,7 @@ impl Engine {
             Command::StartSpec { card, repo } => self.start_spec(next, card, &repo),
             Command::SendSpecBack { card, children, note } => self.send_spec_back(next, card, &children, &note),
             Command::LeaveOut { card, out } => self.leave_out(next, card, out),
+            Command::PauseSpec { card, paused } => self.pause_spec(next, card, paused),
             Command::ConnectFolder { folder } => {
                 let folder = folder.trim().trim_end_matches('/').to_string();
                 if folder.is_empty() {

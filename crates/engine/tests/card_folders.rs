@@ -258,10 +258,10 @@ fn a_pass_over_work_that_changed_while_it_was_proved_does_not_count() {
         attempts: vec![],
     });
 
-    let prepared = engine.prepare_proving(7, NOTES).unwrap();
-    let report = prepared.execute(&mut |_| {});
+    let prepared = engine.start_proving(7, NOTES).unwrap();
+    let report = prepared.execute(&mut |_| {}, &mut |_| vec![]);
     engine.dispatch(Command::RestoreVersion { card: 7, repo: NOTES.into(), version: first }).unwrap();
-    engine.finish_proving(&prepared, report).unwrap();
+    engine.finish_job_alone(&prepared, report).unwrap();
 
     let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::MoveRefused { reason, .. } if reason.contains("checks"))), "{events:?}");

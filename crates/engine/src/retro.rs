@@ -598,7 +598,7 @@ impl Intake {
 
 /// A Retro run that has been checked and recorded as running, ready to execute.
 pub struct PreparedRetro {
-    card: CardId,
+    pub(crate) card: CardId,
     repo: String,
     request: RunRequest,
     agent: Arc<dyn AgentRunner>,
@@ -700,7 +700,7 @@ impl Engine {
 
     /// Create the Retro card and mark it running. With `only_if_due`, returns `None` unless a
     /// Retro is due and none is running. Saves state.
-    pub fn prepare_retro(&mut self, repo: &str, only_if_due: bool) -> Result<Option<PreparedRetro>, EngineError> {
+    pub(crate) fn prepare_retro(&mut self, repo: &str, only_if_due: bool) -> Result<Option<PreparedRetro>, EngineError> {
         let running = self.state.cards.iter().any(|c| c.kind == CardKind::Retro && (c.status == Status::Running || self.state.usage.held.contains_key(&c.id)));
         if running {
             if only_if_due {
@@ -784,7 +784,7 @@ impl Engine {
 
     /// Record how a Retro run ended: validate and rank the proposals, re-measure every accepted
     /// change that shipped, and hand the card to the founder.
-    pub fn finish_retro(&mut self, prepared: &PreparedRetro, report: RetroReport) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn finish_retro(&mut self, prepared: &PreparedRetro, report: RetroReport) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
         let mut next = self.state.clone();
         let mut events = vec![];
@@ -905,16 +905,7 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         let Some(prepared) = self.prepare_retro(repo, only_if_due)? else { return Ok(vec![]) };
-        let mut events = vec![];
-        let report = prepared.execute(&mut |e| {
-            emit(&e);
-            events.push(e);
-        });
-        for e in self.finish_retro(&prepared, report)? {
-            emit(&e);
-            events.push(e);
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 
     fn retro_open(next: &mut BoardState, retro: CardId) -> Result<&mut RetroRecord, EngineError> {
@@ -1071,7 +1062,7 @@ impl Engine {
     /// Three steps like a build run, so a client need not hold the engine during the agent run:
     /// this creates the card and prepares its run; then [`crate::PreparedRun::execute`] and
     /// [`Engine::finish_run`].
-    pub fn prepare_ship(&mut self, retro: CardId, repo: &str) -> Result<(CardId, crate::PreparedRun), EngineError> {
+    pub(crate) fn prepare_ship(&mut self, retro: CardId, repo: &str) -> Result<(CardId, crate::PreparedRun), EngineError> {
         let pending: Vec<Proposal> = self
             .state
             .retros
@@ -1185,14 +1176,7 @@ impl Engine {
         let started = Event::RetroChangesStarted { retro, ticket };
         emit(&started);
         let mut events = vec![started];
-        let report = prepared.execute(&mut |e| {
-            emit(&e);
-            events.push(e);
-        });
-        for e in self.finish_run(&prepared, report)? {
-            emit(&e);
-            events.push(e);
-        }
+        events.extend(self.drive(crate::job::Job::new(prepared, repo), false, emit)?);
         Ok(events)
     }
 }

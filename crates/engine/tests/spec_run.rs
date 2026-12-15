@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::ports::SourceWrite;
-use factory_board_engine::{CardKind, Command, Engine, Event, Secret, Status, TimelineKind, WorkStatus};
+use factory_board_engine::{CardKind, ChildStage, Command, Engine, Event, Secret, Status, TimelineKind, WorkStatus};
 
 const REPO: &str = "me/app";
 const DIR: &str = "/repo";
@@ -131,6 +131,9 @@ impl Board {
     }
     fn landed(&self) -> Vec<u64> {
         self.engine.state().spec_runs.get(&self.parent).map(|r| r.landed.clone()).unwrap_or_default()
+    }
+    fn order(&self) -> Vec<factory_board_engine::SpecChild> {
+        self.engine.specs().into_iter().find(|s| s.id == self.parent).unwrap().order
     }
     fn held(&self) -> std::collections::BTreeMap<u64, String> {
         self.engine.specs().into_iter().find(|s| s.id == self.parent).unwrap().held
@@ -366,7 +369,7 @@ fn status_sent(b: &Board, id: u64) -> Option<WorkStatus> {
 fn the_parent_shows_in_progress_from_the_first_child() {
     let mut b = board(From::Tasks, 2, &[], &[]);
     b.start();
-    let ready = b.engine.prepare_spec_work(DIR);
+    let ready = b.engine.take_ready_jobs().jobs;
     b.engine.dispatch(Command::Sync).unwrap();
 
     assert!(!ready.is_empty());
@@ -485,4 +488,61 @@ fn a_parent_with_nothing_to_check_goes_straight_to_its_approval() {
 
     assert_eq!(b.card(b.parent).phase.to_string(), "Review", "{:?}", b.held());
     assert!(b.engine.state().proving.get(&b.parent).is_none());
+}
+
+#[test]
+fn the_page_reads_the_order_and_where_each_child_is() {
+    for from in BOTH {
+        let mut b = board(from, 3, &[(0, 1)], &[]);
+        let before = b.order();
+        let ids: Vec<u64> = before.iter().map(|c| c.id).collect();
+        assert_eq!(ids, [b.children[1], b.children[0], b.children[2]], "{from:?}: blockers come first");
+        assert_eq!(before[1].stage, ChildStage::Waiting, "{from:?}");
+        assert_eq!(before[1].waits_for, [b.children[1]], "{from:?}: it names what it waits for");
+        assert_eq!((before[0].stage, before[2].stage), (ChildStage::Ready, ChildStage::Ready), "{from:?}");
+
+        b.start();
+        b.engine.dispatch(Command::LeaveOut { card: b.children[2], out: true }).unwrap();
+        let left = b.order().into_iter().find(|c| c.id == b.children[2]).unwrap();
+        assert_eq!(left.stage, ChildStage::LeftOut, "{from:?}");
+        assert_eq!(left.why.as_deref(), Some("you left it out"), "{from:?}");
+        b.run();
+        let after = b.order();
+        assert!(after.iter().filter(|c| c.id != b.children[2]).all(|c| c.stage == ChildStage::Landed), "{from:?}: {after:?}");
+    }
+}
+
+#[test]
+fn a_paused_spec_starts_nothing_and_goes_on_when_let_go() {
+    for from in BOTH {
+        let mut b = board(from, 2, &[], &[]);
+        b.start();
+        b.engine.dispatch(Command::PauseSpec { card: b.parent, paused: true }).unwrap();
+        b.run();
+        assert!(b.landed().is_empty(), "{from:?}: nothing started while paused");
+        assert!(b.engine.specs()[0].paused && b.order().iter().all(|c| c.stage == ChildStage::Paused), "{from:?}");
+        assert!(b.engine.start_build(b.children[0], DIR, None, false).unwrap_err().to_string().contains("paused"), "{from:?}: not even by hand");
+
+        b.engine.dispatch(Command::PauseSpec { card: b.parent, paused: false }).unwrap();
+        b.run();
+        assert_eq!(b.landed().len(), 2, "{from:?}");
+    }
+}
+
+#[test]
+fn one_child_can_be_paused_while_the_others_go_on() {
+    for from in BOTH {
+        let mut b = board(from, 2, &[], &[]);
+        b.start();
+        b.engine.dispatch(Command::PauseSpec { card: b.children[1], paused: true }).unwrap();
+        b.run();
+        assert_eq!(b.landed(), [b.children[0]], "{from:?}");
+        let paused = b.order().into_iter().find(|c| c.id == b.children[1]).unwrap();
+        assert_eq!(paused.stage, ChildStage::Paused, "{from:?}");
+
+        b.engine.dispatch(Command::PauseSpec { card: b.children[1], paused: false }).unwrap();
+        b.run();
+        assert_eq!(b.landed().len(), 2, "{from:?}");
+        assert!(b.engine.dispatch(Command::PauseSpec { card: 9999, paused: true }).is_err(), "a card outside a Spec cannot be paused");
+    }
 }

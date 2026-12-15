@@ -115,7 +115,7 @@ fn a_running_card_is_listed_with_its_last_three_progress_lines() {
     assert!(engine.activity().running.is_empty(), "nothing runs once the run ended");
 
     // Resuming marks it running again (the three-step form the shell uses) before the agent has said anything.
-    let _prepared = engine.prepare_run(1, "/repo", None, true).unwrap();
+    let _prepared = engine.start_build(1, "/repo", None, true).unwrap();
 
     let running = engine.activity().running;
     assert_eq!(running.len(), 1);

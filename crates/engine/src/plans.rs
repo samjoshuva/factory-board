@@ -28,7 +28,7 @@ const MAX_CHILDREN: usize = 8;
 
 /// A planning run that has been checked and marked running, ready to execute.
 pub struct PreparedPlan {
-    card: CardId,
+    pub(crate) card: CardId,
     request: RunRequest,
     repo: String,
     /// `None` for a folder without Git: planning reads the folder itself.
@@ -248,7 +248,10 @@ pub(crate) fn ordered_waiting(state: &BoardState) -> Vec<Card> {
 
 impl Engine {
     /// Check a card can be planned and mark it running. Saves state.
-    pub fn prepare_plan(&mut self, card: CardId, repo: &str) -> Result<PreparedPlan, EngineError> {
+    pub(crate) fn prepare_plan(&mut self, card: CardId, repo: &str) -> Result<PreparedPlan, EngineError> {
+        if self.state.work_paused(card) {
+            return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
+        }
         let invalid = |m: String| EngineError::Invalid(m);
         let found = self
             .state
@@ -303,7 +306,7 @@ impl Engine {
 
     /// Record how a planning run ended. A plan with no Proof kinds is refused: the founder
     /// approves Proof kinds with the plan, so there must be a choice (`none` is one).
-    pub fn finish_plan(&mut self, prepared: &PreparedPlan, report: PlanReport) -> Result<Vec<Event>, EngineError> {
+    pub(crate) fn finish_plan(&mut self, prepared: &PreparedPlan, report: PlanReport) -> Result<Vec<Event>, EngineError> {
         let card = prepared.card;
         let mut next = self.state.clone();
         let mut events = vec![];
@@ -368,16 +371,7 @@ impl Engine {
         emit: &mut dyn FnMut(&Event),
     ) -> Result<Vec<Event>, EngineError> {
         let prepared = self.prepare_plan(card, repo)?;
-        let mut events = vec![];
-        let report = prepared.execute(&mut |e| {
-            emit(&e);
-            events.push(e);
-        });
-        for e in self.finish_plan(&prepared, report)? {
-            emit(&e);
-            events.push(e);
-        }
-        Ok(events)
+        self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 
     /// The planning prompt with the workflow's skill and instructions for this step.
@@ -752,7 +746,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         let mut events = vec![Event::BuilderPicked { cards: picked.clone() }];
         emit(&events[0]);
         for card in picked {
-            if let Ok(more) = self.run_blocking(card, repo, None, false, emit) {
+            if let Ok(more) = self.run_blocking(card, repo, None, false, false, emit) {
                 events.extend(more);
             }
         }
