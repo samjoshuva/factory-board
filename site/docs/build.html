@@ -58,13 +58,15 @@
 <li><strong>Restart the build</strong> throws away that copy and starts again. Commits already made are kept on the branch.</li>
 </ul>
 <h2 id="build-a-whole-piece-of-work">Build a whole piece of work</h2>
-<p>A card with smaller tickets under it can be started once. Open it and press <strong>Start the Spec</strong>.</p>
+<p>A card with smaller tickets under it can be started once. Open <strong>Specs</strong>, pick it, and press <strong>Start the Spec</strong>.</p>
 <ul>
 <li>The tickets run in the order their <strong>blocked by</strong> links give. Each one starts with the work of those finished before it.</li>
 <li>A finished ticket shows <strong>Landed</strong>. Its work is on the parent&#x27;s own branch, and nothing has reached your main branch.</li>
 <li>If one fails or waits for you, only the tickets that depend on it wait. The rest carry on.</li>
 <li><strong>Leave out</strong> drops a ticket from this round. The parent then stays open after delivery.</li>
+<li><strong>Pause the Spec</strong> stops anything new from starting. Work already running carries on. <strong>Pause</strong> on one ticket holds just that one. <strong>Go on</strong> lets it start again.</li>
 </ul>
+<p>The Spec&#x27;s page lists its tickets in the order they run. Each one says where it is: waiting (and for which ticket), ready, running, needs you, failed, paused, landed, left out (and why) or done. Under the list, the parent&#x27;s own criteria show their result once the whole has been judged.</p>
 <p>When every ticket has landed, the whole is checked once and comes to you as one review.</p>
 <h2 id="permission">Permission</h2>
 <p>Factory checks each command before the agent runs it. Some things stop and wait for you, such as changing a database that is not the card&#x27;s own, publishing a release, or reaching a site you have not allowed.</p>

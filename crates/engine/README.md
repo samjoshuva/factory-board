@@ -133,7 +133,7 @@ back to work. With every child landed or left out, the parent becomes a card of 
 approval, and carries the children (`group_of`), so merging finishes them and then it. A failed check there returns the
 last child landed; `SendSpecBack` returns the ones named. A parent with a child never built stays open, saying which.
 `prepare_spec_work` gives the shell what is ready (`RunSpecs` runs it in tests); with the Orchestrator on, it directs the
-children itself. `review_children = true` in a Workflow keeps each child's own review and delivery. Without Git the
+children itself. `PauseSpec` pauses the whole run or one child (`SpecRun.paused`, `paused_children`): no plan, build or proving is prepared for what is paused, by the board or the Orchestrator; running work carries on. `engine.specs()` gives each Spec `order` (blockers first, the Source's order otherwise) with a `ChildStage` per child (`waiting` with `waits_for`, `ready`, `running`, `needs_you`, `failed`, `paused`, `landed`, `left_out` with `why`, `done`) for the Spec page. `review_children = true` in a Workflow keeps each child's own review and delivery. Without Git the
 children share the Spec's folder, one at a time. Tests: `tests/spec_run.rs`.
 
 ## Workflow file
