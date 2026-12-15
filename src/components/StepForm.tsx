@@ -146,7 +146,7 @@ export function StepForm({
           </DialogDescription>
         </DialogHeader>
         {change && diff ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex min-w-0 flex-col gap-2">
             {change.before === null && <p className="text-sm text-muted-foreground">This project has no workflow.toml yet, so this writes the whole file, with this step in it.</p>}
             <DiffLines lines={diff.lines} className="max-h-80" />
           </div>
