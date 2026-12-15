@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
-use factory_board_engine::{Actor, Command, Engine, Event, OrchestratorSettings};
+use factory_board_engine::{Actor, Command, Effort, Engine, Event, OrchestratorSettings};
 use serde_json::json;
 
 /// The project file names a Worker model, which the Orchestrator must not pick up.
@@ -98,6 +98,18 @@ fn a_change_during_a_turn_applies_from_the_next_wake() {
 }
 
 #[test]
+fn the_chosen_effort_is_used_from_the_next_wake_and_can_go_back_to_the_default() {
+    let fakes = Fakes::new();
+    let mut engine = ready(&fakes);
+    for effort in [None, Some(Effort::Max), None] {
+        engine.dispatch(Command::SetOrchestratorEffort { effort }).unwrap();
+        wake(&mut engine);
+    }
+    let asked: Vec<_> = fakes.agent.requests.lock().unwrap().iter().map(|r| r.effort).collect();
+    assert_eq!(asked, [None, Some(Effort::Max), None]);
+}
+
+#[test]
 fn an_agent_the_board_cannot_run_and_a_name_that_is_not_a_model_are_refused() {
     let fakes = Fakes::new();
     let mut engine = ready(&fakes);
@@ -121,7 +133,7 @@ fn no_agent_can_change_the_setting() {
     pick(&mut engine, "claude", "opus");
     let input = json!({"agent": "claude", "model": "sonnet"});
 
-    for tool in ["set_orchestrator_model", "set_orchestrator_agent"] {
+    for tool in ["set_orchestrator_effort", "set_orchestrator_model", "set_orchestrator_agent"] {
         let attempt = Attempt::board(tool, input.clone());
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::attempting("s", vec![attempt]));
         wake(&mut engine);

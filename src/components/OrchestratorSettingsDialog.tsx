@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { EffortPicker, ModelPicker } from "@/components/AgentPickers";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -58,7 +59,7 @@ function BrowserSection() {
   );
 }
 
-/** App-level settings for the Orchestrator: which agent it runs on and which model. Workers are not affected. */
+/** App-level settings for the Orchestrator: which agent it runs on, which model and how hard it thinks. Workers are not affected. */
 export function OrchestratorSettingsDialog({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<OrchestratorState | null>(null);
@@ -113,11 +114,11 @@ export function OrchestratorSettingsDialog({ children }: { children: ReactNode }
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Orchestrator settings</DialogTitle>
           <DialogDescription>
-            These apply to the Orchestrator only, from its next wake. Workers keep the agent and model in the project file.
+            These apply to the Orchestrator only, from its next wake. Workers use the ones in Project settings, under Agent and model.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">
@@ -143,32 +144,33 @@ export function OrchestratorSettingsDialog({ children }: { children: ReactNode }
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="orchestrator-model">Model</Label>
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void setModel(typed);
-              }}
-            >
-              <Input id="orchestrator-model" value={typed} placeholder="Default" onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
-              <Button type="submit" variant="outline" disabled={typed.trim() === chosen}>
-                Save
-              </Button>
-            </form>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={chosen === "" ? "secondary" : "outline"} onClick={() => void setModel("")}>
-                Default
-              </Button>
-              {agent?.models.map((m) => (
-                <Button key={m} size="sm" variant={chosen === m ? "secondary" : "outline"} onClick={() => void setModel(m)}>
-                  {m}
+            <ModelPicker key={`${open}-${agentId}`} id="orchestrator-model" agent={agent} value={chosen} onChange={(m) => void setModel(m)}>
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void setModel(typed);
+                }}
+              >
+                <Input aria-label="Model name" value={typed} placeholder="The name as the agent spells it" onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+                <Button type="submit" variant="outline" disabled={typed.trim() === "" || typed.trim() === chosen}>
+                  Save
                 </Button>
-              ))}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Default uses the agent's own default. Type any other name the agent accepts. The choice is kept for each agent.
+              </form>
+            </ModelPicker>
+            <p id="orchestrator-model-help" className="text-sm text-muted-foreground">
+              Default uses the agent's own default. The choice is kept for each agent.
             </p>
           </div>
+          {(!agent || agent.efforts.length > 0) && (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="orchestrator-effort">Effort</Label>
+              <EffortPicker id="orchestrator-effort" agent={agent} value={state?.settings.effort ?? null} onChange={(e) => void change(() => orchestrator.setEffort(e), "Could not set the effort")} />
+              <p id="orchestrator-effort-help" className="text-sm text-muted-foreground">
+                How hard it thinks before it acts. Higher is slower and uses more of your limit.
+              </p>
+            </div>
+          )}
           <div className="flex flex-col gap-2">
             <Label htmlFor="orchestrator-limit">Daily spend limit (dollars)</Label>
             <form

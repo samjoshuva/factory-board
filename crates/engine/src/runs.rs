@@ -267,6 +267,7 @@ impl PreparedRun {
             cwd: path,
             resume_session: self.resume.as_ref().and_then(|(_, s)| s.clone()),
             model: self.config.agent.model.clone(),
+            effort: self.config.agent.effort,
             max_turns: limits.max_turns_per_card.map(|c| c.saturating_sub(self.spent_turns)),
             max_budget_usd: limits.cost_usd_per_card.map(|c| (c - self.spent_cost - self.side_cost).max(0.0)),
             use_api_key: self.config.agent.api_key_switch,

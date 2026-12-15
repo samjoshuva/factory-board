@@ -20,8 +20,9 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { EffortPicker, ModelPicker } from "@/components/AgentPickers";
 import { ErrorState } from "@/components/card-bits";
-import { engine, type ConfigChange, type ConfigCheck, type ConfigOutline, type ConfigValue, type MergeMethod } from "@/lib/engine";
+import { engine, orchestrator, type AgentChoice, type ConfigChange, type ConfigCheck, type ConfigOutline, type ConfigValue, type Effort, type MergeMethod } from "@/lib/engine";
 import { DiffLines } from "@/components/DiffLines";
 import { lineDiff } from "@/lib/lineDiff";
 import { cn } from "@/lib/utils";
@@ -36,8 +37,8 @@ const drafts = new Map<string, { text: string; saved: string | null }>();
 const SECTIONS = [
   { id: "checks", title: "Checks" },
   { id: "limits", title: "Limits" },
+  { id: "agent", title: "Agent and model" },
   { id: "repo", title: "Repository" },
-  { id: "agent", title: "Agent" },
   { id: "worktree", title: "Worktree commands" },
   { id: "review", title: "Reviewer" },
   { id: "gates", title: "Gates" },
@@ -47,7 +48,7 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 /** What a person usually changes. The rest waits behind "More settings". */
-const MAIN: readonly SectionId[] = ["checks", "limits"];
+const MAIN: readonly SectionId[] = ["checks", "limits", "agent"];
 
 type Apply = (section: string, key: string, value: ConfigValue | null) => void;
 
@@ -226,6 +227,50 @@ function SwitchSetting({ id, label, help, checked, onChange }: { id: string; lab
   );
 }
 
+/** Which model the Workers run on and how hard they think. The lists come from the agent itself. */
+function AgentModelSettings({ model, effort, onModel, onEffort }: { model: string; effort: Effort | null; onModel: (v: string) => void; onEffort: (v: Effort | null) => void }) {
+  const [agent, setAgent] = useState<AgentChoice>();
+  const d = useDraft(model);
+  useEffect(() => {
+    let live = true;
+    // Without the list a name can still be typed.
+    orchestrator.agents().then((all) => live && setAgent(all.find((a) => a.id === "claude")), () => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <>
+      <Setting id="agent.model" label="Model" name="agent.model" help="What builds, plans and checks your cards. Default uses Claude Code's own default. The Orchestrator has its own, in its settings.">
+        <div className="max-w-sm">
+          <ModelPicker id="agent.model" agent={agent} value={model} onChange={onModel}>
+            <Input
+              aria-label="Model name"
+              className="font-mono"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              placeholder="The name as Claude Code spells it"
+              value={d.draft}
+              onFocus={d.focus}
+              onBlur={d.blur}
+              onChange={(e) => {
+                d.setDraft(e.target.value);
+                onModel(e.target.value);
+              }}
+            />
+          </ModelPicker>
+        </div>
+      </Setting>
+      <Setting id="agent.effort" label="Effort" name="agent.effort" help="How hard the agent thinks before it acts. Higher is slower and uses more of your limit.">
+        <div className="max-w-sm">
+          <EffortPicker id="agent.effort" agent={agent} value={effort} onChange={onEffort} />
+        </div>
+      </Setting>
+    </>
+  );
+}
+
 /** The named done-checks, in the order they run. */
 function ChecksEditor({ checks, onChange }: { checks: ConfigCheck[]; onChange: (c: ConfigCheck[]) => void }) {
   const [rows, setRows] = useState(checks);
@@ -349,6 +394,12 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <NumberSetting id="limits.max_turns_per_card" label="Agent turns per card" help="A run stops when the agent has taken this many turns." whole value={number("limits.max_turns_per_card", v.limits.max_turns_per_card)} placeholder="200" onCommit={(n) => apply("limits", "max_turns_per_card", n)} />
       </Section>
 
+      <Section {...section("agent", "Claude Code does the work. These settings say how it starts and what it may see.")}>
+        <AgentModelSettings model={v.agent.model ?? ""} effort={v.agent.effort} onModel={optional("agent", "model")} onEffort={(e) => apply("agent", "effort", e)} />
+        <ListSetting id="agent.allowed_env" label="Environment variables" help="Names of the variables the agent and your commands may see. Names only, never values." value={v.agent.allowed_env} placeholder="For example: PATH" onCommit={list("agent", "allowed_env")} />
+        <SwitchSetting id="agent.api_key_switch" label="Use an API key" help="Run with an API key from your environment instead of your local Claude login. The key itself is never written in this file." checked={v.agent.api_key_switch} onChange={(on) => apply("agent", "api_key_switch", on)} />
+      </Section>
+
       <Section {...section("repo", "Where finished work goes.")}>
         <TextSetting id="repo.base_branch" label="Base branch" help="The branch each card starts from and its pull request merges into." value={v.repo.base_branch} placeholder="main" onCommit={(t) => apply("repo", "base_branch", t)} />
         {branches.map((branch) => (
@@ -365,12 +416,6 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
             </Select>
           </Setting>
         ))}
-      </Section>
-
-      <Section {...section("agent", "Claude Code does the work. These settings say how it starts and what it may see.")}>
-        <TextSetting id="agent.model" label="Model" help="Leave empty to use Claude Code's own default." value={v.agent.model ?? ""} placeholder="Default" onCommit={optional("agent", "model")} />
-        <ListSetting id="agent.allowed_env" label="Environment variables" help="Names of the variables the agent and your commands may see. Names only, never values." value={v.agent.allowed_env} placeholder="For example: PATH" onCommit={list("agent", "allowed_env")} />
-        <SwitchSetting id="agent.api_key_switch" label="Use an API key" help="Run with an API key from your environment instead of your local Claude login. The key itself is never written in this file." checked={v.agent.api_key_switch} onChange={(on) => apply("agent", "api_key_switch", on)} />
       </Section>
 
       <Section {...section("worktree", "Each card is built in its own copy of the repo. Prepare it here, and clean up after it.")}>
@@ -646,7 +691,7 @@ export function ProjectSettingsView() {
                 <>
                   <div className="flex flex-col gap-2 text-sm">
                     <p className="max-w-[65ch]">
-                      What must pass, and when to stop. Changes apply from the next run.
+                      What must pass, when to stop, and which model does the work. Changes apply from the next run.
                     </p>
                     <p className="max-w-[65ch] text-muted-foreground">
                       Never put a secret value or a production database address here.

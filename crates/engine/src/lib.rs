@@ -57,6 +57,7 @@ pub use orchestrator::tools::{Actor, ReplySlot, Tool, ToolReply, BOARD_SERVER};
 pub use orchestrator::settings::{agent_choices, AgentChoice, OrchestratorSettings};
 pub use orchestrator::{Lesson, MessageFrom, MessageKind, OrchestratorMessage, StuckCard, Addressee, Asker, OrchestratorStatus, OrchestratorView, PreparedWork, Question, StatusKind, Wake, Work, WorkReport, WorkerStart, OrchestratorState, PreparedTurn, Refusal, TurnReport, ORCHESTRATOR_RUN};
 pub use gates::{Gate, GatePolicy};
+pub use config::Effort;
 pub use config_edit::{ConfigChange, ConfigOutline, ConfigValue, OutlineProblem};
 pub use templates::{ShippedSkill, TemplateSummary};
 pub use plans::{parse_plan, PlanReport, PreparedPlan};

@@ -308,6 +308,7 @@ fn the_runner_is_told_the_project_agent_settings_and_the_card_database() {
 base_branch = "main"
 [agent]
 model = "sonnet"
+effort = "high"
 api_key_switch = true
 allowed_env = ["PATH", "HOME"]
 "#,
@@ -318,6 +319,7 @@ allowed_env = ["PATH", "HOME"]
 
     let request = fakes.agent.requests.lock().unwrap()[0].clone();
     assert_eq!(request.model.as_deref(), Some("sonnet"));
+    assert_eq!(request.effort, Some(factory_board_engine::Effort::High));
     assert!(request.use_api_key);
     assert_eq!(request.allowed_env, vec!["PATH", "HOME"]);
     assert!(request.env.contains(&("FACTORY_DB_NAME".into(), "factory_card_7".into())));

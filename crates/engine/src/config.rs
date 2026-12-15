@@ -140,12 +140,39 @@ pub enum AgentKind {
     Claude,
 }
 
+/// How hard the agent thinks before it acts. More costs more and takes longer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [Self; 5] = [Self::Low, Self::Medium, Self::High, Self::Xhigh, Self::Max];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSection {
     #[serde(default)]
     pub agent: AgentKind,
     pub model: Option<String>,
+    /// No entry: the agent's own default for the model.
+    pub effort: Option<Effort>,
     /// Gone: a phase names the Project's skills instead (`skills` in `workflow.toml`).
     #[serde(default, skip_serializing)]
     pub build_skill: Option<crate::workflow::Retired>,

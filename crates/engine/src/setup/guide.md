@@ -40,6 +40,8 @@ main = "squash"             # squash, merge or rebase
 
 [agent]
 agent = "claude"
+# model = "sonnet"          # only if the person names one; left out, the agent picks its own
+# effort = "high"           # low, medium, high, xhigh or max; only if the person asks
 allowed_env = ["PATH", "HOME"]   # names of environment variables, never values
 
 [worktree]

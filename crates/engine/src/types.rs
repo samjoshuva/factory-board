@@ -1316,6 +1316,8 @@ pub enum Command {
     SetOrchestratorAgent { agent: String },
     /// The model the Orchestrator uses when it runs on `agent`; empty means the agent's default.
     SetOrchestratorModel { agent: String, model: String },
+    /// How hard it thinks, from its next wake; `None` is the agent's default. The founder's only.
+    SetOrchestratorEffort { effort: Option<crate::Effort> },
     /// What its own turns may cost per day; `None` removes the limit. The founder's only.
     SetOrchestratorLimit { cents: Option<u64> },
     /// One Orchestrator turn, blocking.

@@ -52,6 +52,8 @@ pub struct AgentInfo {
     pub id: String,
     pub name: String,
     pub models: Vec<String>,
+    /// Effort levels it takes, lowest first. Empty: it has no such setting.
+    pub efforts: Vec<crate::Effort>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +71,8 @@ pub struct RunRequest {
     /// Session to continue, when resuming a stopped run.
     pub resume_session: Option<String>,
     pub model: Option<String>,
+    /// `None`: the agent's own default.
+    pub effort: Option<crate::Effort>,
     /// Turns this call may still use (cap minus turns already used).
     pub max_turns: Option<u32>,
     /// Dollars this call may still spend (cap minus spend so far).
