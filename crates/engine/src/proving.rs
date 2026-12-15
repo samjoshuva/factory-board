@@ -139,6 +139,9 @@ pub struct ProvingReport {
 
 const LOG_TAIL_CHARS: usize = 4000;
 
+/// How a Proving run's explanation starts when the card's branch holds nothing to deliver.
+const NO_COMMITS: &str = "The branch has no commits beyond";
+
 /// Printed once setup has worked in the base checkout, so a failure there is known to be the
 /// Check's own and not a missing install.
 pub const BASE_SETUP_OK: &str = "factory-base-setup-ok";
@@ -154,6 +157,38 @@ fn tail(text: &str, max: usize) -> String {
 fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines[lines.len().saturating_sub(n)..].join(" | ")
+}
+
+/// The lines of a failed Check's output that name what is wrong, each with the file line before it
+/// when there is one (a linter prints the file, then its findings). The last lines of a build tool
+/// are often its own summary or noise, so the real error is not in them.
+fn error_lines(text: &str, max: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut file: Option<&str> = None;
+    for line in text.lines() {
+        let body = line.split_once(": ").filter(|(p, _)| !p.contains(' ')).map_or(line, |(_, rest)| rest).trim();
+        if body.contains('/') && !body.contains(' ') && body.rsplit('.').next().is_some_and(|e| (1..=4).contains(&e.len())) {
+            file = Some(body);
+            continue;
+        }
+        let low = body.to_lowercase();
+        let noise = low.contains("warning") || low.contains("0 errors") || low.contains("exited (") || low.contains("run failed") || low.contains("exited with code");
+        let looks = low.contains("  error  ") || low.starts_with("error:") || low.starts_with("error ") || low.contains("assertionerror") || low.starts_with("fail ") || body.starts_with('\u{2717}') || body.starts_with('\u{00d7}');
+        if looks && !noise {
+            let short: String = body.chars().take(240).collect();
+            let entry = match file {
+                Some(f) => format!("{f} {short}"),
+                None => short,
+            };
+            if !out.contains(&entry) {
+                out.push(entry);
+            }
+            if out.len() >= max {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn slug(name: &str) -> String {
@@ -263,8 +298,10 @@ impl PreparedProving {
                 } else if self.also_fails_on_base(i, &check_name, &command, &env) {
                     fails_on_base = Some(check_name.to_string());
                 }
+                let errors = error_lines(&output, 6);
+                let found = if errors.is_empty() { String::new() } else { format!(" Errors in the output: {}.", errors.join(" | ")) };
                 why = Some(format!(
-                    "Check \"{}\" (`{command}`) failed. Last output: {}",
+                    "Check \"{}\" (`{command}`) failed. Last output: {}{found}",
                     check_name,
                     last_lines(&output, 5)
                 ));
@@ -420,7 +457,7 @@ impl PreparedProving {
         }
         (state.commits_ahead == 0).then(|| {
             format!(
-                "The branch has no commits beyond {}, so there is nothing to deliver. Make the change and commit it.",
+                "{NO_COMMITS} {}, so there is nothing to deliver. Make the change and commit it. If the change is already on {0}, close the card.",
                 self.config.repo.base_branch
             )
         })
@@ -988,6 +1025,14 @@ impl Engine {
                     let stopped = format!(
                         "Stopped without a retry: Check \"{check}\" fails on {base} too, so rebuilding this card is unlikely to fix it. Fix: repair it on {base}, merge {base} into this card's branch, then run Proving again. If this card is meant to fix that Check, move it back to {back_name}."
                     );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if why.starts_with(NO_COMMITS) {
+                    // The Worker finished and left nothing: another build cannot add what is not
+                    // there, and the change may already be on the base branch. A person decides.
+                    card_status = Status::NeedsYou;
+                    let stopped = format!("Stopped without a retry: {why}");
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));

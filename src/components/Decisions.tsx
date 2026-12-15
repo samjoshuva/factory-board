@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Composer } from "@/components/ui/composer";
 import { NoteList, useProof } from "@/components/ProofReview";
 import { verdictOf } from "@/lib/proof";
 import { useActions } from "@/lib/actions";
@@ -289,31 +289,26 @@ export function NoteDecision({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={async (e) => {
-        e.preventDefault();
+    <Composer
+      id={id}
+      showLabel
+      label={label}
+      placeholder={placeholder}
+      value={note}
+      onChange={setNote}
+      busy={busy}
+      allowEmpty
+      sendLabel={confirm}
+      sendVariant="destructive"
+      sendIcon={null}
+      onCancel={onCancel}
+      onSend={async () => {
         setBusy(true);
         const ok = await onSubmit(note);
         setBusy(false);
         if (ok) setNote("");
       }}
-    >
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
-      <Textarea id={id} rows={2} placeholder={placeholder} value={note} onChange={(e) => setNote(e.target.value)} />
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" variant="destructive" disabled={busy}>
-          {confirm}
-        </Button>
-        {onCancel && (
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-      </div>
-    </form>
+    />
   );
 }
 

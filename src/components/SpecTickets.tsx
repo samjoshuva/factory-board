@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { Composer } from "@/components/ui/composer";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -155,29 +155,25 @@ export function SpecTickets({ spec, heading, onOpenCard }: { spec: number; headi
         </ol>
       )}
       {picked !== null && (
-        <div className="flex flex-col gap-2 rounded-md border bg-muted p-3">
-          <Label htmlFor="spec-note">What should the chosen Tickets change?</Label>
-          <Textarea id="spec-note" value={note} onChange={(e) => setNote(e.target.value)} className="bg-background" />
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              disabled={busy || picked.length === 0 || !note.trim()}
-              onClick={() =>
-                void act(() => specRuns.sendBack(spec, picked, note), "It was not sent back").then((ok) => {
-                  if (ok) {
-                    setPicked(null);
-                    setNote("");
-                  }
-                })
+        <Composer
+          id="spec-note"
+          showLabel
+          label="What should the chosen Tickets change?"
+          value={note}
+          onChange={setNote}
+          busy={busy}
+          disabled={picked.length === 0}
+          sendLabel={`Send back to ${picked.length} ${picked.length === 1 ? "Ticket" : "Tickets"}`}
+          onCancel={() => setPicked(null)}
+          onSend={() =>
+            void act(() => specRuns.sendBack(spec, picked, note), "It was not sent back").then((ok) => {
+              if (ok) {
+                setPicked(null);
+                setNote("");
               }
-            >
-              Send back to {picked.length} {picked.length === 1 ? "Ticket" : "Tickets"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setPicked(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+            })
+          }
+        />
       )}
       <AlertDialog open={leaving !== null} onOpenChange={(open) => !open && setLeaving(null)}>
         <AlertDialogContent>

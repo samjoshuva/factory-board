@@ -32,7 +32,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 - Ladder: `canvas` (shell and sidebar), `background` (the floating panel), `muted` (a tray), `card`.
 - Semantic tokens only. No raw colours, no Tailwind palette classes, no `dark:` overrides. Light and dark are both checked.
 - Geist for text. Geist Mono, small and uppercase, for section labels; mono with `tabular-nums` for ids and figures.
-- A box that sends words to an agent is a `Composer` (`src/components/ui/composer.tsx`): text, then a footer inside the same frame with what happens to the words, any secondary action, and a send button named for its action with the Cmd+Enter shortcut shown. Used for the Orchestrator steer box, a Card's comment box, a question's answer and the first-run "how you work" draft.
+- A box that sends words to an agent is a `Composer` (`src/components/ui/composer.tsx`): text, then a footer inside the same frame with what happens to the words, any secondary action, and a send button named for its action with the Cmd+Enter shortcut shown. Used for the Orchestrator steer box, a Card's comment box, a question's answer, the first-run draft, the change box at the foot of the setup pages (its `collapsed` form is one quiet line), and every note that goes with a decision (Deny, Override, Start anyway, Send back). Only a send that stops or discards something uses `destructive`.
 - Icons are from `lucide-react`. No emoji.
 - Status colour (`status-info`, `-warning`, `-danger`, `-success`) marks state and nothing else, and always comes with text or an icon.
 - No coloured side stripes on cards or rows.

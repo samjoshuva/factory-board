@@ -102,6 +102,10 @@ pub struct OrchestratorState {
     /// Cards it has been told it may start as written, so each is news once.
     #[serde(default)]
     pub ready_told: std::collections::BTreeSet<CardId>,
+    /// Cards whose Worker finished and that nothing has proved, it was told once each. Unlike a
+    /// wake, this is read off the board, so a finished build is never lost with its wake.
+    #[serde(default)]
+    pub unproved_told: std::collections::BTreeSet<CardId>,
     /// How often it has sent a Card's Worker back with no Check failing. Bounded by the retry
     /// limit; the founder sending the Card back starts the count over.
     #[serde(default)]
@@ -353,6 +357,7 @@ impl Engine {
         }
         next.orchestrator.enabled = enabled;
         next.orchestrator.idle_told.clear();
+        next.orchestrator.unproved_told.clear();
         next.orchestrator.failures = 0;
         next.orchestrator.repo = Some(repo.to_string());
         if !enabled {

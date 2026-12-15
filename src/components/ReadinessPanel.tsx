@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, CircleDashed, CircleSlash, Download, Loader2, OctagonX, Play, TicketPlus, TriangleAlert, Wrench, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { Composer } from "@/components/ui/composer";
 import { browser, onBrowserStatus, readiness, type BrowserInfo, type ProjectReadiness, type ReadinessItem, type ReadyState } from "@/lib/engine";
 import { agoOf } from "@/lib/age";
 import { message } from "@/lib/message";
@@ -275,27 +275,20 @@ export function HeldForProject({ card }: { card: number }) {
         </p>
       </div>
       {asking ? (
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void go();
-          }}
-        >
-          <label htmlFor={`anyway-${card}`} className="text-sm font-medium">
-            Why start it now
-          </label>
-          <Textarea id={`anyway-${card}`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="For example: I checked the lint failure by hand, it is a known flake." />
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={busy || note.trim() === ""}>
-              Start anyway
-            </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>
-              Cancel
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">The note is kept on the Card's timeline.</p>
-        </form>
+        <Composer
+          id={`anyway-${card}`}
+          showLabel
+          label="Why start it now"
+          placeholder="For example: I checked the lint failure by hand, it is a known flake."
+          value={note}
+          onChange={setNote}
+          busy={busy}
+          sendLabel="Start anyway"
+          sendIcon={null}
+          hint="The note is kept on the Card's timeline."
+          onCancel={() => setAsking(false)}
+          onSend={() => void go()}
+        />
       ) : (
         <div>
           <Button size="sm" variant="outline" onClick={() => setAsking(true)}>

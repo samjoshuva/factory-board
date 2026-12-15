@@ -1227,6 +1227,7 @@ impl Engine {
             Command::CheckWaits => {
                 let mut events = vec![];
                 self.check_project_file(next);
+                self.tell_unproved(next);
                 self.tell_idle(next);
                 let Some(project) = next.project.as_ref().map(|p| p.folder.clone()) else { return Ok(events) };
                 let cards: Vec<Card> = next.cards.clone();

@@ -632,3 +632,31 @@ fn a_capture_that_runs_and_fails_is_a_wrong_result() {
     assert_eq!(record.retries_used, 1);
     assert_eq!(record.runs[0].failure, Some(FailureClass::Wrong));
 }
+
+#[test]
+fn a_failed_check_names_the_error_even_when_the_tool_ends_with_noise() {
+    let fakes = Fakes::new();
+    let out = "/repo/apps/web/src/TaskBoard.tsx\n  1275:6  warning  React Hook missing\n  1280:3  error  Unescaped entity  react/no-unescaped-entities\n\n2 problems (1 error, 1 warning)\nerror: script \"lint\" exited with code 1\n WARNING  IO error: Operation not permitted (os error 1)\n ERROR  run failed: command  exited (1)";
+    fakes.worktrees.script_check("cargo test", false, out);
+    let mut engine = proving_card(&fakes, &[ProofKind::None]);
+
+    prove(&mut engine);
+
+    let why = page(&engine).proving.unwrap().runs[0].explanation.clone().unwrap();
+    assert!(why.contains("Errors in the output:") && why.contains("TaskBoard.tsx 1280:3  error  Unescaped entity"), "{why}");
+    assert!(!why.contains("React Hook missing"), "warnings are not listed as errors: {why}");
+}
+
+#[test]
+fn a_branch_with_nothing_to_deliver_waits_for_a_person_and_spends_no_retry() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[ProofKind::None]);
+    fakes.worktrees.set_branch_state(&[], 0);
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 0);
+    assert!(record.stopped.unwrap().contains("no commits beyond main"), "stopped says why");
+}
