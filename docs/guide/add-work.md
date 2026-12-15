@@ -17,7 +17,7 @@ Open a card in the Inbox and press **Promote to ticket** to write them, one per 
 
 ## Bring in GitHub issues
 
-Factory imports issues labelled `inbox`, and takes the label off once the card exists. To change that, open the sync row at the bottom of the sidebar and press **Choose which issues to import**. You can pick other labels, or all open issues. Those two options change nothing on GitHub.
+Factory imports issues labelled `inbox`, and takes the label off once the card exists. To change that, open the sync row at the bottom of the sidebar and press **Choose which issues to take**. You can pick other labels, or all open issues. Those two options change nothing on GitHub.
 
 If an issue has a heading that says "Acceptance criteria" with a list under it, Factory reads the list.
 
@@ -27,13 +27,15 @@ Cards you write before you connect a repo are numbered `L-1`, `L-2` and so on. T
 
 ## Bring in dpaperwork Tasks
 
+[Work from dpaperwork Tasks](/docs/dpaperwork) sets this up from the start.
+
 Cards can come from one Project in [dpaperwork](https://dpaperwork.in) in place of GitHub issues. Open the sync row at the bottom of the sidebar and press **Where work comes from**, then choose **dpaperwork Tasks**.
 
 1. In dpaperwork, open **Settings**, then **MCP**. Copy the address and create a token.
 2. Paste both into Factory and press **Show Projects**.
 3. Pick the Project and press **Connect**.
 
-The token is kept in your keychain. Factory takes the Tasks labelled `factory`. To change that, open the sync row and press **Choose which Tasks to import**: other labels, all open Tasks, or the Tasks assigned to you. Tasks assigned to Automation are never taken. A Task with acceptance criteria or a checklist arrives ready to build.
+The token is kept in your keychain. Factory takes the Tasks labelled `factory`. To change that, open the sync row and press **Choose which Tasks to take**: other labels, all open Tasks, or the Tasks assigned to you. Tasks assigned to Automation are never taken. A Task with acceptance criteria or a checklist arrives ready to build.
 
 As a card moves, Factory writes the Task's status. When the card is done it marks the Task done and posts the result on it: what was done, what was proved, and a link if there is one. You can turn either off in **Where work comes from**.
 
