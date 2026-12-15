@@ -11,7 +11,7 @@ export interface SegmentOption<T extends string> {
   iconOnly?: boolean
 }
 
-/** Segmented control: `rounded-md bg-muted p-0.5` with small buttons, tablist semantics. */
+/** Segmented control: `rounded-md bg-muted p-0.5` with small buttons, radiogroup semantics, one radio selected at a time with arrow keys. */
 function SegmentedControl<T extends string>({
   value,
   onChange,
@@ -28,7 +28,7 @@ function SegmentedControl<T extends string>({
   const hasProvider = useHasTooltipProvider()
   return (
     <div
-      role="tablist"
+      role="radiogroup"
       aria-label={label}
       className={cn("inline-flex gap-0.5 rounded-md bg-muted p-0.5", className)}
       onKeyDown={(e) => {
@@ -39,15 +39,15 @@ function SegmentedControl<T extends string>({
         const at = options.findIndex((o) => o.value === value)
         const next = options[e.key === "Home" ? 0 : e.key === "End" ? options.length - 1 : (at + step + options.length) % options.length]
         onChange(next.value)
-        requestAnimationFrame(() => list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus())
+        requestAnimationFrame(() => list.querySelector<HTMLElement>('[aria-checked="true"]')?.focus())
       }}
     >
       {options.map((o) => {
         const button = (
           <button
             type="button"
-            role="tab"
-            aria-selected={value === o.value}
+            role="radio"
+            aria-checked={value === o.value}
             tabIndex={value === o.value ? 0 : -1}
             aria-label={o.iconOnly ? o.label : undefined}
             onClick={() => onChange(o.value)}

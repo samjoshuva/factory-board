@@ -1,13 +1,14 @@
 import { useRef, useState } from "react";
-import type { PhaseSummary } from "@/lib/engine";
-import { FileUp, MoreHorizontal, Share2, X } from "lucide-react";
+import type { PhaseSummary, StepMove } from "@/lib/engine";
+import { FileUp, Share2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ChangeBox, DraftFailure, Drafting, needsSetup, Scroll, SetupSteps, type ChangeHandle } from "@/components/SetupSteps";
 import { pickWorkflow, Problems, WaySummary, WorkflowPicker } from "@/components/WaySummary";
 import { StepForm } from "@/components/StepForm";
+import { StepReshape } from "@/components/StepReshape";
 import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { ImportWorkflowDialog, ShareWorkflowDialog } from "@/components/WorkflowShare";
 import { WorkflowText } from "@/components/WorkflowText";
@@ -29,7 +30,9 @@ export function HowYouWorkView() {
   const [importing, setImporting] = useState(false);
   const [, setDismissed] = useState(0);
   /** The step form: a step to change, or where to add one. */
-  const [form, setForm] = useState<{ step: PhaseSummary | null; after: string | null } | null>(null);
+  const [form, setForm] = useState<{ step: PhaseSummary | null; after: string | null; copyOf?: PhaseSummary } | null>(null);
+  /** A step being moved or taken out, shown as a change first. */
+  const [reshape, setReshape] = useState<{ step: string; how: StepMove } | null>(null);
   const change = useRef<ChangeHandle>(null);
   const { way } = setup;
   // A change being drafted for a project that already works a way leaves that way on the page.
@@ -61,21 +64,12 @@ export function HowYouWorkView() {
                 { value: "text", label: "File" },
               ]}
             />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton label="Share or import">
-                  <MoreHorizontal />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={!shown} onSelect={() => setSharing(true)}>
-                  <Share2 /> Share {shown?.name}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setImporting(true)}>
-                  <FileUp /> Import a Workflow
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Button size="sm" variant="outline" disabled={!shown} onClick={() => setSharing(true)}>
+              <Share2 aria-hidden /> Share{several && shown ? ` ${shown.name}` : ""}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setImporting(true)}>
+              <FileUp aria-hidden /> Import
+            </Button>
           </div>
         )}
       </header>
@@ -84,7 +78,7 @@ export function HowYouWorkView() {
       ) : (
         <>
           <Scroll>
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-8">
+            <div className={`mx-auto flex w-full flex-col gap-4 pb-8 ${tab === "text" ? "max-w-5xl" : "max-w-3xl"}`}>
               {changing && setup.view && <Drafting folder={folder} view={setup.view} progress={setup.progress} onStopped={setup.reload} />}
               <DraftFailure setup={setup} />
               {update && (
@@ -122,6 +116,8 @@ export function HowYouWorkView() {
                       onChanged={() => void setup.reload()}
                       onEditPhase={(step) => setForm({ step, after: null })}
                       onAddPhase={(after) => setForm({ step: null, after })}
+                      onReshape={(phase, how) => setReshape({ step: phase.name, how })}
+                      onCopyPhase={(phase) => setForm({ step: null, after: phase.name, copyOf: phase })}
                     />
                   ) : (
                     shown && (
@@ -143,18 +139,20 @@ export function HowYouWorkView() {
               )}
             </div>
           </Scroll>
-          <ChangeBox ref={change} folder={folder} setup={setup} about={several ? shown?.name : undefined} note="Takes one agent run. You read the change before anything is written." />
+          <ChangeBox ref={change} folder={folder} setup={setup} about={several && tab !== "text" ? shown?.name : undefined} note="Takes one agent run. You read the change before anything is written." />
           {shown && form && (
             <StepForm
               folder={folder}
               workflow={shown}
               step={form.step}
               after={form.after}
+              copyOf={form.copyOf}
               open
               onClose={() => setForm(null)}
               onSaved={() => void setup.reload()}
             />
           )}
+          {shown && reshape && <StepReshape folder={folder} workflow={shown.name} step={reshape.step} how={reshape.how} onClose={() => setReshape(null)} onSaved={() => void setup.reload()} />}
           {shown && <ShareWorkflowDialog folder={folder} workflow={shown.name} open={sharing} onClose={() => setSharing(false)} />}
           <ImportWorkflowDialog folder={folder} open={importing} onOpenChange={setImporting} onImported={() => void setup.reload()} />
         </>

@@ -73,7 +73,7 @@ export function ConnectProject({ onConnected }: { onConnected?: (folder: string)
               <Folder className="size-4 text-muted-foreground" aria-hidden /> A folder on this computer
             </h3>
             <p className="flex-1 text-sm text-muted-foreground">With Git or without, and for any kind of work. You type the work in. No account needed.</p>
-            <Button disabled={busy} onClick={() => void connectFolder()}>
+            <Button variant="outline" disabled={busy} onClick={() => void connectFolder()}>
               Choose a folder
             </Button>
           </Card>

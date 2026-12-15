@@ -1,5 +1,5 @@
 import softwareToml from "../../../crates/engine/src/software.toml?raw";
-import { applyStep } from "@/lib/mock/stepEdit";
+import { applyStep, reshapeStep } from "@/lib/mock/stepEdit";
 import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
@@ -1826,6 +1826,12 @@ export function createMock() {
     stepChange: async (_folder, edit) => {
       const before = workflowFile;
       const after = applyStep(before ?? defaultWorkflowFull(), edit, outlineOf(before ?? defaultWorkflowFull()).workflows.find((w) => w.name === edit.workflow));
+      return delay({ before, after }, 60);
+    },
+    stepReshape: async (_folder, workflow, step, how) => {
+      const before = workflowFile;
+      const text = before ?? defaultWorkflowFull();
+      const after = reshapeStep(text, workflow, step, how, outlineOf(text).workflows.find((w) => w.name === workflow));
       return delay({ before, after }, 60);
     },
     checkWorkflowText: async (text) => delay(/^\s*version\s*=\s*1\s*$/m.test(text) ? [] : ["version is not known. Fix: set version = 1."], 30),

@@ -22,12 +22,14 @@ const FILE = "workflow.toml";
 
 /** Unsaved text per project, so leaving the page and coming back loses nothing. */
 const drafts = new Map<string, { text: string; saved: string | null }>();
+/** What was last read from disk, so switching views shows the file at once instead of a blank. */
+const seen = new Map<string, { text: string; saved: string | null }>();
 
 /** The project's workflow.toml as text, for an exact edit. The engine checks it; an invalid file is never written. */
 export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () => void }) {
-  const [text, setText] = useState("");
-  /** What is on disk; `null` when there is no file yet, `undefined` until loaded. */
-  const [saved, setSaved] = useState<string | null | undefined>(undefined);
+  const [text, setText] = useState(() => seen.get(folder)?.text ?? "");
+  /** What is on disk; `null` when there is no file yet, `undefined` until loaded. The last reading stands in while it is read again. */
+  const [saved, setSaved] = useState<string | null | undefined>(() => (seen.has(folder) ? seen.get(folder)!.saved : undefined));
   const [problems, setProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,7 +38,7 @@ export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () 
 
   const load = useCallback(
     async (fromDisk: boolean) => {
-      setSaved(undefined);
+      if (!seen.has(folder) || fromDisk) setSaved(undefined);
       setError(null);
       setProblems([]);
       const draft = drafts.get(folder);
@@ -48,6 +50,7 @@ export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () 
       try {
         const file = await engine.readWorkflow(folder);
         drafts.delete(folder);
+        seen.set(folder, { text: file.text, saved: file.on_disk ? file.text : null });
         setText(file.text);
         setSaved(file.on_disk ? file.text : null);
       } catch (e) {
@@ -103,7 +106,7 @@ export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () 
     }
   };
 
-  const state = problems.length > 0 ? `Fix to save: ${problems[0]}${problems.length > 1 ? ` (and ${problems.length - 1} more below)` : ""}` : saved === null ? "Not written yet" : dirty ? "Unsaved changes" : "Saved";
+  const state = problems.length > 0 ? `Fix to save: ${problems[0]}${problems.length > 1 ? ` (and ${problems.length - 1} more below)` : ""}` : saved === null ? "Not written yet. Saving creates it from the text below" : dirty ? "Unsaved changes" : "Saved";
 
   return (
     <div
@@ -127,7 +130,7 @@ export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () 
               Reload from disk
             </Button>
             <Button disabled={!canSave} onClick={() => setReviewing(true)}>
-              Save
+              {saved === null ? `Create ${FILE}` : "Save"}
             </Button>
           </div>
           {saved === null && <p className="text-sm text-muted-foreground">This project has no {FILE}, so the board uses the one shown here.</p>}

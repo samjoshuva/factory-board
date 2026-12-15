@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -70,6 +70,7 @@ export function StepForm({
   workflow,
   step,
   after,
+  copyOf,
   open,
   onClose,
   onSaved,
@@ -78,25 +79,48 @@ export function StepForm({
   workflow: WorkflowSummary;
   step: PhaseSummary | null;
   after: string | null;
+  /** Adds a step that starts as a copy of this one. */
+  copyOf?: PhaseSummary | null;
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [e, setE] = useState<StepEdit>(() => (step ? fromPhase(workflow.name, step) : blank(workflow.name, after)));
+  const start = (): StepEdit => {
+    if (step) return fromPhase(workflow.name, step);
+    if (copyOf) return { ...fromPhase(workflow.name, copyOf), original: null, after, name: `${copyOf.name} copy` };
+    return blank(workflow.name, after);
+  };
+  const [e, setE] = useState<StepEdit>(start);
   const [dirty, setDirty] = useState(false);
   const [change, setChange] = useState<StepChange | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const based = !!workflow.base;
   const adding = !step;
+  const [more, setMore] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const seen = useRef(false);
+  const original = useMemo(() => (step ? JSON.stringify(fromPhase(workflow.name, step)) : null), [step, workflow.name]);
+  // Why "Review the change" is not offered yet, said where the person is looking.
+  const why = !e.name.trim() ? "Give the step a name to review the change." : original !== null && JSON.stringify({ ...e, name: e.name.trim() }) === original ? "Nothing is different yet." : null;
 
   useEffect(() => {
     if (!open) return;
-    setE(step ? fromPhase(workflow.name, step) : blank(workflow.name, after));
+    const first = start();
+    setE(first);
+    setMore(!!(first.question || first.tools.length || first.paths.length));
+    seen.current = false;
     setDirty(false);
     setChange(null);
     setError(null);
-  }, [open, step, workflow.name, after]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, step, copyOf, workflow.name, after]);
+
+  // Reading the change and coming back are new places: the keyboard follows to the title.
+  useEffect(() => {
+    if (change) seen.current = true;
+    if (seen.current) title.current?.focus();
+  }, [change]);
 
   const put = (patch: Partial<StepEdit>) => {
     setE((now) => ({ ...now, ...patch }));
@@ -135,16 +159,19 @@ export function StepForm({
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !dirty && onClose()}>
       <DialogContent
-        className="max-h-[88vh] max-w-2xl overflow-y-auto"
+        className="max-h-[88vh] max-w-2xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden"
         onEscapeKeyDown={(k) => dirty && k.preventDefault()}
         onInteractOutside={(k) => dirty && k.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle>{adding ? `Add a step to ${workflow.name}` : `${step.name}`}</DialogTitle>
+          <DialogTitle ref={title} tabIndex={-1} className="outline-none">
+            {change ? `Review the change to ${workflow.name}` : adding ? `Add a step to ${workflow.name}` : `${step.name}`}
+          </DialogTitle>
           <DialogDescription>
             {change ? "This is what changes in workflow.toml. Nothing is written until you save." : adding ? "Say what the step is and what it does. You read the change before it is written." : "Change what this step does. You read the change before it is written."}
           </DialogDescription>
         </DialogHeader>
+        <div className="-mx-6 flex min-h-0 flex-col gap-4 overflow-y-auto px-6 py-0.5">
         {change && diff ? (
           <div className="flex min-w-0 flex-col gap-2">
             {change.before === null && <p className="text-sm text-muted-foreground">This project has no workflow.toml yet, so this writes the whole file, with this step in it.</p>}
@@ -181,7 +208,9 @@ export function StepForm({
                     </SelectContent>
                   </Select>
                 </div>
-                <p className="text-sm text-muted-foreground sm:col-span-2">{KIND_HELP[e.step]}</p>
+                <p className="text-sm text-muted-foreground sm:col-span-2">
+                  {KIND_HELP[e.step]} {e.after ? `Cards reach it when ${e.after} is done, then go on to what came next.` : "Cards start here."}
+                </p>
               </div>
             )}
             {e.step === "agent" && (
@@ -245,35 +274,50 @@ export function StepForm({
             {e.step !== "approval" && e.step !== "deliver" && (
               <Tick label="Stop for my approval before the card moves on" on={e.wait} onChange={(wait) => put({ wait })} />
             )}
-            {(e.step === "agent" || e.step === "checks") && (
-              <fieldset className="flex flex-col gap-2">
-                <legend className="mb-1 text-sm font-medium">Ask me something when it is done (optional)</legend>
-                <Input aria-label="The question" value={e.question?.ask ?? ""} onChange={(x) => put({ question: { ask: x.target.value, when: e.question?.when ?? null } })} placeholder="What should I be asked?" />
-                {e.question?.ask && (
-                  <Input aria-label="Only when" value={e.question.when ?? ""} onChange={(x) => put({ question: { ask: e.question?.ask ?? "", when: x.target.value || null } })} placeholder="Only when... (in words; empty means always)" />
-                )}
-              </fieldset>
-            )}
-            {e.step === "agent" && (
-              <Field id="step-tools" label="Connected tools it may use, one per line (optional)" value={e.tools.join("\n")} onChange={(t) => put({ tools: t.split("\n") })} mono small />
-            )}
             {e.step !== "approval" && e.step !== "deliver" && (
-              <Paths paths={e.paths} targets={[...others.map((p) => p.name), "Done"]} onChange={(paths) => put({ paths })} />
+              <div className="flex flex-col gap-4">
+                <Button type="button" variant="ghost" size="sm" className="-ml-2 w-fit text-muted-foreground" aria-expanded={more} aria-controls="step-more" onClick={() => setMore(!more)}>
+                  {more ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />} More options
+                  <span className="font-normal">{e.step === "agent" ? "questions, connected tools, where it goes next" : e.step === "checks" ? "questions, where it goes next" : "where it goes next"}</span>
+                </Button>
+                {more && (
+                  <div id="step-more" className="flex flex-col gap-4">
+                {(e.step === "agent" || e.step === "checks") && (
+                  <fieldset className="flex flex-col gap-2">
+                    <legend className="mb-1 text-sm font-medium">Ask me something when it is done (optional)</legend>
+                    <p className="text-sm text-muted-foreground">Use it when the step needs your answer before it goes on, such as which option to take.</p>
+                    <Input aria-label="The question" value={e.question?.ask ?? ""} onChange={(x) => put({ question: { ask: x.target.value, when: e.question?.when ?? null } })} placeholder="What should I be asked?" />
+                    {e.question?.ask && (
+                      <Input aria-label="Only when" value={e.question.when ?? ""} onChange={(x) => put({ question: { ask: e.question?.ask ?? "", when: x.target.value || null } })} placeholder="Only when... (in words; empty means always)" />
+                    )}
+                  </fieldset>
+                )}
+                {e.step === "agent" && (
+                  <Field id="step-tools" label="Connected tools it may use (optional)" hint="Tools from outside the project, such as a browser or a tracker. One name per line. Leave it empty for none." value={e.tools.join("\n")} onChange={(t) => put({ tools: t.split("\n") })} mono small />
+                )}
+                <Paths paths={e.paths} targets={[...others.map((p) => p.name), "Done"]} onChange={(paths) => put({ paths })} />
+                  </div>
+                )}
+              </div>
             )}
             {based && <p className="text-sm text-muted-foreground">This Workflow takes its steps from {workflow.base}, so this is saved as a change to that step in this Workflow only.</p>}
           </div>
         )}
         {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
+        </div>
         <DialogFooter>
           {change ? (
             <>
               <Button variant="outline" disabled={busy} onClick={() => setChange(null)}>Back</Button>
-              <Button disabled={busy} onClick={() => void save()}>Write the file</Button>
+              <Button disabled={busy} onClick={() => void save()}>{busy ? "Writing" : "Write the file"}</Button>
             </>
           ) : (
             <>
+              {why && <p id="step-why" className="text-sm text-muted-foreground sm:mr-auto sm:self-center">{why}</p>}
               <Button variant="outline" onClick={onClose}>Cancel</Button>
-              <Button disabled={busy || !e.name.trim()} onClick={() => void review()}>Review the change</Button>
+              <Button disabled={busy || !!why} aria-describedby={why ? "step-why" : undefined} onClick={() => void review()}>
+                {busy ? "Reading the change" : "Review the change"}
+              </Button>
             </>
           )}
         </DialogFooter>
@@ -282,11 +326,12 @@ export function StepForm({
   );
 }
 
-function Field({ id, label, value, onChange, placeholder, mono, small }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; small?: boolean }) {
+function Field({ id, label, value, onChange, placeholder, mono, small, hint }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; small?: boolean; hint?: string }) {
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Textarea id={id} rows={small ? 2 : 3} className={mono ? "font-mono md:text-xs" : undefined} value={value} placeholder={placeholder} onChange={(x) => onChange(x.target.value)} />
+      {hint && <p id={`${id}-hint`} className="text-sm text-muted-foreground">{hint}</p>}
+      <Textarea id={id} aria-describedby={hint ? `${id}-hint` : undefined} rows={small ? 2 : 3} className={mono ? "font-mono md:text-xs" : undefined} value={value} placeholder={placeholder} onChange={(x) => onChange(x.target.value)} />
     </div>
   );
 }
@@ -305,7 +350,7 @@ function Paths({ paths, targets, onChange }: { paths: PhasePath[]; targets: stri
   return (
     <fieldset className="flex flex-col gap-2">
       <legend className="mb-1 text-sm font-medium">Where it goes next (optional)</legend>
-      <p className="text-sm text-muted-foreground">Without this, the next step. With several, the first that fits is taken; only the last may have no condition.</p>
+      <p className="text-sm text-muted-foreground">Use it when a card should sometimes skip ahead or go back. Without it the card goes to the next step. With several, the first that fits is taken; only the last may have no condition.</p>
       {paths.map((p, i) => (
         <div key={i} className="flex flex-wrap items-center gap-2">
           <Select value={p.to} onValueChange={(to) => onChange(paths.map((x, j) => (j === i ? { ...x, to } : x)))}>
@@ -326,6 +371,12 @@ function Paths({ paths, targets, onChange }: { paths: PhasePath[]; targets: stri
     </fieldset>
   );
 }
+
+/** A skill's problem without the developer's advice: the person is sent to the Skills page for that. */
+const plainProblem = (p: string) => {
+  const said = p.split(" Fix:")[0].trim().replace(/\.$/, "");
+  return said.charAt(0).toLowerCase() + said.slice(1);
+};
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 
@@ -386,13 +437,15 @@ function Skills({ folder, step, chosen, onChange }: { folder: string; step: stri
         {[...(all ?? []), ...missing.map((n) => ({ name: n, description: "", problems: ["This project has no skill of that name."] }) as Skill)].map((s) => (
           <li key={s.name}>
             <label className="flex items-start gap-2 text-sm">
-              <Checkbox className="mt-0.5" checked={chosen.includes(s.name)} onCheckedChange={(v) => toggle(s.name, v === true)} />
+              <Checkbox className="mt-0.5" checked={chosen.includes(s.name)} disabled={s.problems.length > 0 && !chosen.includes(s.name)} onCheckedChange={(v) => toggle(s.name, v === true)} />
               <span className="min-w-0">
                 <span className="font-mono text-xs font-medium">{s.name}</span>
                 {s.description && <span className="block text-muted-foreground">{s.description}</span>}
-                {s.problems.map((p) => (
-                  <span key={p} className="block text-status-danger-fg">{p}</span>
-                ))}
+                {s.problems.length > 0 && (
+                  <span className={chosen.includes(s.name) ? "block text-status-danger-fg" : "block text-muted-foreground"}>
+                    {chosen.includes(s.name) ? "Cannot be used yet" : "Not ready to use"}: {plainProblem(s.problems[0])}. Fix it under Settings, Skills.
+                  </span>
+                )}
               </span>
             </label>
           </li>

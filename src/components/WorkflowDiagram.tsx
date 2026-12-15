@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRight, Hand, MapPin } from "lucide-react";
+import { ArrowRight, ChevronRight, Hand, MapPin } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
-import { STEP_LABEL } from "@/lib/steps";
+import { STEP_LABEL, stopFor } from "@/lib/steps";
 import { engine, type Diagram, type DiagramPath, type WorkflowOutline } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { cn } from "@/lib/utils";
@@ -188,17 +188,20 @@ export function WorkflowDiagram({ diagram, route = [], label, onOpen }: { diagra
                   : {})}
                 className={cn(
                   "col-start-1 flex min-h-12 min-w-0 flex-col justify-center gap-0.5 border px-3 py-2",
-                  onOpen && !end && "cursor-pointer hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  onOpen && !end && "group cursor-pointer hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   end ? "rounded-full bg-muted text-center" : "rounded-md bg-card",
                   visited && "border-status-info",
                   current && "border-2 bg-status-info-muted",
                 )}
               >
-                <p className="break-words text-sm font-medium">{node.name}</p>
+                <p className="flex items-center justify-between gap-2 break-words text-sm font-medium">
+                  {node.name}
+                  {onOpen && !end && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />}
+                </p>
                 {node.step && <p className="text-xs text-muted-foreground">{STEP_LABEL[node.step]}</p>}
-                {node.waits && (node.step === "agent" || node.step === "checks") && (
+                {stopFor(node.step, node.waits) && (
                   <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Hand className="size-3 shrink-0" aria-hidden /> Waits for your approval
+                    <Hand className="size-3 shrink-0" aria-hidden /> {stopFor(node.step, node.waits)}
                   </p>
                 )}
                 {current && (
@@ -260,7 +263,7 @@ export function WorkflowDiagram({ diagram, route = [], label, onOpen }: { diagra
         ))}
       </ul>
       <figcaption className="flex flex-col gap-2 text-xs text-muted-foreground">
-        <span>Dashed lines go back.{route.length > 0 && " The thick highlighted line is the way this card came."}</span>
+        <span>{onOpen && "Select a step to see it in the summary. "}Dashed lines go back.{route.length > 0 && " The thick highlighted line is the way this card came."}</span>
         {route.length > 0 && (
           <div className="flex flex-col gap-1">
             <p className="font-mono uppercase tracking-widest">Route so far</p>

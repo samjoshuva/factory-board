@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::Fakes;
 use factory_board_engine::workflow::{self, StepType};
-use factory_board_engine::{Command, Engine, StepEdit};
+use factory_board_engine::{Command, Engine, StepEdit, StepMove};
 
 const REPO: &str = "/repo";
 const FILE: &str = r#"# How this team works
@@ -96,4 +96,47 @@ fn a_step_the_board_cannot_run_is_refused_in_words() {
     assert!(engine.step_change(REPO, &taken).unwrap_err().to_string().contains("already a step"));
     let empty = StepEdit { step: StepType::Checks, ..agent("Nothing") };
     assert!(engine.step_change(REPO, &empty).is_err());
+}
+
+fn names(text: &str) -> Vec<String> {
+    workflow::parse(text).unwrap().workflows["software"].phases.iter().map(|p| p.name.clone()).collect()
+}
+
+#[test]
+fn a_step_moves_a_place_and_the_comments_travel_with_it() {
+    let (_, engine) = board();
+    let down = engine.step_reshape(REPO, "software", "Planning", StepMove::Down).unwrap().after;
+    assert_eq!(names(&down), ["Building", "Planning", "Proving"]);
+    assert!(down.contains("# The plan comes first") && down.contains("# short"), "{down}");
+    let up = engine.step_reshape(REPO, "software", "Building", StepMove::Up).unwrap().after;
+    assert_eq!(names(&up), ["Building", "Planning", "Proving"]);
+    // A move the board could not run is refused: Proving goes back to Building, which must stay earlier.
+    let err = engine.step_reshape(REPO, "software", "Proving", StepMove::Up).unwrap_err().to_string();
+    assert!(err.contains("Proving goes back to Building"), "{err}");
+    assert!(engine.step_reshape(REPO, "software", "Planning", StepMove::Up).unwrap_err().to_string().contains("already the first"));
+    assert!(engine.step_reshape(REPO, "software", "Proving", StepMove::Down).unwrap_err().to_string().contains("already the last"));
+}
+
+#[test]
+fn a_step_is_removed_only_when_nothing_sends_cards_to_it() {
+    let (_, engine) = board();
+    // `quick` takes its steps from `software`, so none can go while it exists.
+    let err = engine.step_reshape(REPO, "software", "Planning", StepMove::Remove).unwrap_err().to_string();
+    assert!(err.contains("another Workflow takes its steps"), "{err}");
+    let alone = FILE.replace("[workflows.quick]\nbase = \"software\"\n", "");
+    let fakes = Fakes::new();
+    fakes.repo.put("workflow.toml", &alone);
+    let engine = Engine::new(fakes.ports(100)).unwrap();
+    let err = engine.step_reshape(REPO, "software", "Building", StepMove::Remove).unwrap_err().to_string();
+    assert!(err.contains("Proving sends cards to \"Building\""), "{err}");
+    let after = engine.step_reshape(REPO, "software", "Proving", StepMove::Remove).unwrap().after;
+    assert_eq!(names(&after), ["Planning", "Building"]);
+    assert!(workflow::parse(&after).is_ok());
+}
+
+#[test]
+fn a_workflow_with_a_base_cannot_be_reshaped_here() {
+    let (_, engine) = board();
+    let err = engine.step_reshape(REPO, "quick", "Planning", StepMove::Down).unwrap_err().to_string();
+    assert!(err.contains("takes its steps from another"), "{err}");
 }

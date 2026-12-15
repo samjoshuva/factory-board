@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowUpLeft, Check, ChevronDown, ChevronRight, Hand, MessageCircleQuestion, Pencil, Plus, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpLeft, Check, ChevronDown, ChevronRight, Copy, Hand, MessageCircleQuestion, MoreHorizontal, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayHeader } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { SecretFields } from "@/components/SecretFields";
-import { engine, type PhaseCommands, type PhaseSummary, type SecretStatus, type WayOfWorking, type WorkflowSummary } from "@/lib/engine";
+import { engine, type StepMove, type PhaseCommands, type PhaseSummary, type SecretStatus, type WayOfWorking, type WorkflowSummary } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { cn } from "@/lib/utils";
 import type { WayChanges } from "@/lib/wayChanges";
@@ -62,6 +64,8 @@ export function WaySummary({
   changes,
   onEditPhase,
   onAddPhase,
+  onReshape,
+  onCopyPhase,
 }: {
   way: WayOfWorking;
   picked: string | null;
@@ -72,6 +76,10 @@ export function WaySummary({
   /** With these the steps can be edited and added by form. */
   onEditPhase?: (phase: PhaseSummary) => void;
   onAddPhase?: (after: string | null) => void;
+  /** Move a step a place or take it out; the page shows the change first. */
+  onReshape?: (phase: PhaseSummary, how: StepMove) => void;
+  /** Add a step that starts as a copy of this one. */
+  onCopyPhase?: (phase: PhaseSummary) => void;
 }) {
   const shown = pickWorkflow(way, picked);
   const [secrets, setSecrets] = useState<SecretStatus[]>([]);
@@ -112,6 +120,12 @@ export function WaySummary({
                 change={changes?.phases[`${shown.name} / ${p.name}`]}
                 changed={changes?.what[`${shown.name} / ${p.name}`]}
                 onEdit={onEditPhase && (() => onEditPhase(p))}
+                menu={
+                  // A Workflow that takes its steps from another has them moved and removed there.
+                  onReshape && onCopyPhase && !shown.base
+                    ? { first: i === 0, last: i === shown.phases.length - 1, move: (how) => onReshape(p, how), copy: () => onCopyPhase(p) }
+                    : undefined
+                }
               />
             ))}
           </ol>
@@ -125,6 +139,9 @@ export function WaySummary({
         </Card>
       </Tray>
 
+      {way.outline.workflows.length > 1 && (
+        <p className="-mb-2 text-sm text-muted-foreground">What follows applies to every workflow in the project, not only {shown.name}.</p>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
         <Facts title="A card is done when">
           {way.checks.map((c) => (
@@ -207,6 +224,7 @@ function PhaseRow({
   change,
   changed,
   onEdit,
+  menu,
 }: {
   number: number;
   phase: PhaseSummary;
@@ -220,6 +238,7 @@ function PhaseRow({
   /** What differs from before, in words, for a changed step of a draft. */
   changed?: string[];
   onEdit?: () => void;
+  menu?: { first: boolean; last: boolean; move: (how: StepMove) => void; copy: () => void };
 }) {
   const [open, setOpen] = useState(false);
   const stop = stopsForYou(p);
@@ -294,8 +313,32 @@ function PhaseRow({
             )}
             {onEdit && (
               <Button size="sm" variant="ghost" className="h-7 px-2 text-muted-foreground" aria-label={`Edit ${p.name}`} onClick={onEdit}>
-                <Pencil aria-hidden /> {p.step === "agent" ? "Edit or add skill" : "Edit"}
+                <Pencil aria-hidden /> Edit
               </Button>
+            )}
+            {onEdit && menu && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton label="More" accessibleName={`More for ${p.name}`} dense className="text-muted-foreground">
+                    <MoreHorizontal />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem disabled={menu.first} onSelect={() => menu.move("up")}>
+                    <ArrowUp /> Move up
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={menu.last} onSelect={() => menu.move("down")}>
+                    <ArrowDown /> Move down
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={menu.copy}>
+                    <Copy /> Duplicate
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => menu.move("remove")}>
+                    <Trash2 /> Remove
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         )}

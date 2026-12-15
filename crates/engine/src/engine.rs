@@ -311,6 +311,17 @@ impl Engine {
         Ok(crate::StepChange { before, after })
     }
 
+    /// The workflow file as it would be with a step moved or taken out, to read before it is saved.
+    pub fn step_reshape(&self, repo: &str, workflow: &str, step: &str, how: crate::StepMove) -> Result<crate::StepChange, EngineError> {
+        let before = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let after = crate::step_edit::reshape(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), workflow, step, how).map_err(EngineError::Invalid)?;
+        let problems = self.workflow_text_problems(&after);
+        if !problems.is_empty() {
+            return Err(EngineError::Invalid(problems.join("\n")));
+        }
+        Ok(crate::StepChange { before, after })
+    }
+
     /// Everything that would stop this text running as a workflow file; empty when it can be saved.
     pub fn workflow_text_problems(&self, text: &str) -> Vec<String> {
         match workflow::parse(text) {

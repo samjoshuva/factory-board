@@ -390,6 +390,8 @@ export interface StepEdit {
   save_to_folder: boolean;
 }
 
+export type StepMove = "up" | "down" | "remove";
+
 /** The workflow file before and after a step change; `before` is null when the project has none yet. */
 export interface StepChange {
   before: string | null;
@@ -1128,6 +1130,8 @@ const tauriEngine = {
   checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
   /** The workflow file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
   stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
+  /** The file as it would be with a step moved a place or taken out; nothing is written. */
+  stepReshape: (folder: string, workflow: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, workflow, step, how }),
   saveWorkflow: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>

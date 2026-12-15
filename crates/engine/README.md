@@ -1283,3 +1283,13 @@ even one left by a Workflow once called the same. Tests: `tests/workflow_share.r
 ## Orchestrator status and spending limit
 
 `Engine::orchestrator_status()` reads the Orchestrator as working, waiting or stopped (`StatusKind`), with the reason when stopped (off, a failed turn, or the daily limit) and its own spend today and in all. `orchestrator_view()` is the state plus that status, which is what the shell sends to the UI. Its spend is kept in `OrchestratorState` (`spend_day`, `spend_today_usd`, `spend_total_usd`), added from each turn's reported cost in `finish_turn`; Worker spend stays on the runs. `Command::SetOrchestratorLimit { cents }` sets `settings.daily_limit_usd` (`None` removes it); like the agent and model it is not a board tool. A turn may spend at most what is left of the day (it lowers `max_budget_usd`). When spend today reaches the limit, `finish_turn` adds `Event::OrchestratorLimitReached`, `prepare_turn` refuses with the reason and the status is stopped. The day is UTC and is read from the clock, so the next day it runs again with nothing to reset. Tests: `tests/orchestrator_settings.rs`.
+
+## Steps by form (`step_edit.rs`)
+
+`Engine::step_change(repo, &StepEdit)` returns the workflow file before and after one step is added or changed, and
+`Engine::step_reshape(repo, workflow, step, StepMove)` the same for moving a step a place (`up`, `down`) or taking it out
+(`remove`). Neither writes: the person reads the change, then `SaveWorkflow` writes it. Only the lines concerned are
+rewritten, so comments and everything the form does not hold stay as written. A step of a Workflow with a `base` is changed
+through its `override`; adding, renaming, moving and removing steps happen where the Workflow lists its own. A step that
+another step, an approval or the start of the Workflow sends cards to cannot be removed, and a move that would put a
+`back_to` target after its step is refused, each with the reason. Tests: `tests/step_form.rs`.

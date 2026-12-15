@@ -40,14 +40,29 @@ export function phaseSentence(p: PhaseSummary, first = false): string {
   }
 }
 
-/** Why a phase needs you, or null when it goes on by itself. */
-export function stopsForYou(p: PhaseSummary): string | null {
-  if (p.step === "approval") return "Waits for your approval";
-  if (p.step === "task") return "Waits until you have done it";
-  if (p.step === "wait") return p.file ? "Waits for the file, or for you" : "Waits for you";
-  if (p.step === "deliver") return "Only when you say so";
-  return p.waits ? "Waits for your approval" : null;
+/**
+ * Why a step needs you, or null when it goes on by itself. One phrase table for the Summary and
+ * the Diagram, always "Stops for ...", so the same stop never has two names.
+ */
+export function stopFor(step: StepType | null, waits: boolean, file?: string | null): string | null {
+  switch (step) {
+    case "approval":
+      return "Stops for your approval";
+    case "task":
+      return "Stops until you have done it";
+    case "wait":
+      return file ? "Stops for the file, or for you" : "Stops for you";
+    case "deliver":
+      return "Stops for your go-ahead";
+    case "agent":
+    case "checks":
+      return waits ? "Stops for your approval" : null;
+    default:
+      return null;
+  }
 }
+
+export const stopsForYou = (p: PhaseSummary): string | null => stopFor(p.step, p.waits, p.file);
 
 /** Where a card can go from `from` when that is not simply the next phase, as sentences. */
 export function routesFrom(diagram: Diagram, from: string): string[] {
