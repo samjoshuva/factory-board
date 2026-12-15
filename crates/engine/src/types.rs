@@ -317,6 +317,9 @@ pub struct BoardState {
     /// Commands a person approved to run in a phase, by the exact text. A changed command is a new one.
     #[serde(default)]
     pub command_approvals: Vec<crate::phase_commands::CommandApproval>,
+    /// What the last try of the Project found (Readiness). `None` until the first try.
+    #[serde(default)]
+    pub readiness: Option<crate::readiness::Readiness>,
     /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
     /// here, not in `workflow.toml`, so a file an agent can edit never picks where work goes.
     #[serde(default)]
@@ -1590,6 +1593,10 @@ pub enum Command {
     /// three-step form. A failure sends the card back to Building up to `[limits] retries`,
     /// then stops it as Needs you.
     RunProving { card: CardId, repo: String },
+    /// Try the Project on its base branch, with no Card and no agent: the project file, agent,
+    /// sandbox, services, setup, every Check and the proof recipes. The result is kept with the
+    /// board's state; read it with `Engine::readiness`.
+    TryProject { repo: String },
     /// A person overrides a failed checklist item of a Proving run, with a note (required). The
     /// score is kept and the override recorded; a run whose only failures are overridden passes.
     OverrideChecklist { card: CardId, run: u32, item: u32, note: String },
@@ -1721,6 +1728,8 @@ pub enum Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     SpecStarted { spec: CardId, children: Vec<CardId> },
+    /// The Project was tried. `not_ready` names the items that failed.
+    ProjectTried { repo: String, ready: bool, not_ready: Vec<String> },
     SpecSentBack { spec: CardId, children: Vec<CardId> },
     OrchestratorSet { enabled: bool },
     OrchestratorSettingsChanged,
@@ -1887,6 +1896,7 @@ impl Command {
             | Command::PlanCard { repo, .. }
             | Command::RunBuilder { repo }
             | Command::RunProving { repo, .. }
+            | Command::TryProject { repo }
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }

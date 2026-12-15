@@ -402,7 +402,7 @@ the local checkout holding `factory.toml`.
   back to work, until it passes, a person is needed or the retry limit stops it. A Worker's chain stops
   after the done check, because the Orchestrator judges it. A follow-up that cannot start, or a job
   that cannot be recorded, stops its card at Needs you with the reason on the card; a chain is cut at
-  200 jobs the same way. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
+  200 jobs the same way (`Engine::stall`, also used by Spec work, the usage resume and the Orchestrator's worker start). The concurrency limit is counted once (`job::slots_left`: the Project's limit minus every card running, whoever started it); the Spec driver, the builder, the usage resume and the Orchestrator all use it, and only a founder's own Start goes past it. `Command::RunChain` runs the whole chain inside `dispatch`; `StartRun`,
   `ResumeRun` and `RunProving` run one job and leave the rest to the caller (`finish_job_alone`). Tests:
   `tests/job_chain.rs`. A run left Running by a crash is recovered at the next start (see Recovery).
 
@@ -1123,6 +1123,18 @@ The Orchestrator takes no step on a card whose GitHub issue is closed; the next 
   again. At most `[limits] retries` times (`orchestrator.sent_back`); the founder sending the Card back starts the count over.
 - Work that was asked for and cannot start (`prepare_worker` fails) puts the Card in Needs you with the reason.
 - After a failed turn it tries again by itself after 5, 20 and 60 minutes, then waits for the founder.
+
+## Readiness: trying the Project (`readiness.rs`)
+
+`Command::TryProject { repo }` tries the Project on a throwaway checkout of its base branch with no Card and no agent (docs/specs/project-readiness.md). `prepare_readiness`, `PreparedReadiness::execute(&stop)` and `finish_readiness` are the three steps for a shell that must not hold the engine while commands run; the command does all three. The result is kept in `BoardState.readiness` and read with `Engine::readiness(repo)` (items, base commit, when, `ready`, `trusted`).
+
+- Items, in order: Project file, Agent, Command sandbox, each service, Setup, each Check (all of them, none stops the others), commands of a checks phase (only approved ones run), each screenshot recipe (its first theme, once), Behaviour proof (`test` on one existing file matching `test_paths`), Performance proof (`build`, then `run` once, which must print a number), delivery secrets (only whether each name is stored). Each has a state: `ready`, `not_ready` (carrying what was run, what it printed and the fix), `not_set_up` (no such section) or `not_tried` (naming the item it waits for, or why).
+- Commands get a Card's environment and sandbox, with the database `factory_readiness` and port 49100, which no Card has. `[worktree] teardown` runs before setup and again at the end; the checkout is always removed. A stop leaves what is left `not_tried`.
+- Never run: a delivery command, the `[review] e2e` suite, a phase command nobody approved. No secret value is read.
+- A folder without Git is tried for the project file, agent, sandbox, services and secrets; the items that need a Card's files are `not_tried`, and a missing `factory.toml` there is no failure.
+- Trust: a changed project file or checks phase makes a result untrusted; a merge alone does not for 24 hours, and later only while the base branch has not moved.
+- Whether an agent Docker Sandbox can be tried cheaply: no. Nothing the engine can call says so without starting an agent, so it is listed `not_tried`.
+- Holding Cards, the setting, asking for a fix and the interface are later issues; nothing is held yet.
 
 ## Usage limit
 

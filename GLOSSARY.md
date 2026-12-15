@@ -162,6 +162,10 @@ _Avoid_: Subagent, child agent
 One piece of long work the board does without a person: a build, a done check, proving, a plan, a retro, a Setup draft or an Orchestrator turn. The board decides which Job follows a finished one, and a Job that cannot start or be recorded stops its Card at Needs you with the reason on the Card.
 _Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
 
+**Readiness**:
+Whether a Project can build and prove a Card today, found by trying it on the base branch with no Card and no agent. The app says "Try the Project", never "readiness check": a Check keeps its own meaning.
+_Avoid_: Doctor, health check, preflight
+
 **Brief**:
 What the Orchestrator writes for a Worker when it starts it: the goal, the approved plan, the criteria and what was learned from other Cards.
 _Avoid_: Prompt, instructions
