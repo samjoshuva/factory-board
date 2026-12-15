@@ -338,6 +338,14 @@ impl Engine {
                 } else {
                     format!("Plan drafted: this is too big for one run, so split it into {} Tickets.", plan.split.len())
                 };
+                let mut text = text;
+                if let Ok(config) = self.project_config(&prepared.repo) {
+                    let (_, lacks) = crate::readiness_hold::proof_the_project_gives(&config);
+                    let waits: Vec<&str> = lacks.iter().filter(|(k, _)| plan.proof_kinds.contains(k)).map(|(_, n)| *n).collect();
+                    if !waits.is_empty() && self.before_build_of(&config) == crate::config::BeforeBuild::Hold {
+                        text.push_str(&format!(" This Card will wait to be built: the project file has no {}.", waits.join(" and no ")));
+                    }
+                }
                 let notes = next.plans.get(&card).map(|p| p.notes.clone()).unwrap_or_default();
                 next.plans.insert(card, Plan { notes, ..plan });
                 self.record(&mut next, card, TimelineKind::PlanDrafted, text);
@@ -426,6 +434,12 @@ use behaviour_or_data for what needs a click, a failure or a moment in time.\n",
                 recipes.join(", ")
             ));
         }
+        let (gives, lacks) = crate::readiness_hold::proof_the_project_gives(config);
+        prompt.push_str(&format!(
+            "\nThis project can give these kinds of proof today: {}. Others need something added to the project file first{}. You may still ask for one it cannot give if the work needs it: the Card then waits until the project can.\n",
+            if gives.is_empty() { "none".to_string() } else { gives.join(", ") },
+            if lacks.is_empty() { String::new() } else { format!(" ({})", lacks.iter().map(|(_, n)| *n).collect::<Vec<_>>().join(", ")) }
+        ));
         let others: Vec<String> = self
             .state
             .cards

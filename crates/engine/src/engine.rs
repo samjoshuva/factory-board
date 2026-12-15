@@ -40,6 +40,9 @@ pub struct Ports {
     pub sources: Arc<dyn crate::ports::SourceConnector>,
     /// The OAuth App client id from `FACTORY_BOARD_GITHUB_CLIENT_ID`, read by the shell.
     pub env_client_id: Option<String>,
+    /// What a Project does about Readiness when its file says nothing: the app holds a Card for
+    /// what is not ready (`Hold`), and the fakes hold nothing, so a test asks for it.
+    pub before_build: crate::config::BeforeBuild,
 }
 
 /// What [`Engine::new_card`] came to.
@@ -62,6 +65,8 @@ pub struct Engine {
     /// Cards whose pull request is being pushed right now, with no engine held: no run may start
     /// on them until it is recorded.
     pub(crate) sending_pr: std::collections::BTreeSet<CardId>,
+    /// A try of the Project is running as a Job, so no second one is made.
+    pub(crate) readiness_running: bool,
     auth: Arc<crate::auth::GithubAuthService>,
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
@@ -89,7 +94,7 @@ impl Engine {
         // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, opened: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -1134,6 +1139,7 @@ impl Engine {
             | Command::RunSpecs { .. } => unreachable!("handled in dispatch_with"),
             Command::SetOrchestrator { repo, enabled } => self.set_orchestrator(next, &repo, enabled),
             Command::SetLater { card, later } => self.set_later(next, card, later),
+            Command::StartAnyway { card, note } => self.start_anyway(next, card, &note),
             Command::AnswerQuestion { question, text } => self.answer_question(next, question, &text),
             Command::SendInstruction { text } => self.send_instruction(next, &text),
             Command::AskWhatIsStuck => self.ask_what_is_stuck(next),

@@ -542,6 +542,10 @@ impl Engine {
 
         let asked = crate::HeldKind::Build { prompt: prompt.clone(), resume, brief: brief.map(String::from), by_orchestrator };
         self.hold_if_paused(card, repo, asked.clone())?;
+        // Only a Card's first build waits for the Project: a resumed or reworked one has been paid for.
+        if !resume && resume_from.is_none() {
+            self.hold_for_project(card, repo, asked.clone(), by_orchestrator)?;
+        }
         let config = self.card_config(card, repo)?;
         let (spent_cost, spent_turns) = match self.state.runs.get(&card) {
             Some(r) if resume || resume_from.is_some() => (r.cost_usd, r.turns),

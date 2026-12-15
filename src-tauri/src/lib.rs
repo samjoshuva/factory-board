@@ -67,6 +67,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
             ports.store = Arc::new(FileStore::new(dir.join("board.json")));
+            ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
             // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
             // An expiring token is renewed as it is read.
             ports.auth = Arc::new(oauth_http::HttpGitHubAuth::default());

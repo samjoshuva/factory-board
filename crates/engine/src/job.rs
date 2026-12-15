@@ -10,6 +10,7 @@
 //! a thread of its own.
 
 use crate::done_check::{DoneReport, PreparedDoneCheck};
+use crate::readiness::{PreparedReadiness, ReadinessReport};
 use crate::setup::{PreparedSetup, SetupReport};
 use crate::{
     CardId, Command, Engine, EngineError, Event, PlanReport, PreparedPlan, PreparedProving, PreparedRetro, PreparedRun, PreparedTurn,
@@ -27,6 +28,7 @@ pub(crate) enum Kind {
     Plan(PreparedPlan),
     Retro(PreparedRetro),
     Setup(PreparedSetup),
+    Readiness(PreparedReadiness),
     Work(PreparedWork),
     Turn(PreparedTurn),
 }
@@ -48,6 +50,7 @@ pub enum JobReport {
     Plan(PlanReport),
     Retro(RetroReport),
     Setup(SetupReport),
+    Readiness(ReadinessReport),
     Work(WorkReport),
     Turn(TurnReport),
 }
@@ -80,7 +83,7 @@ impl Job {
             Kind::Work(p) => Some(p.card()),
             Kind::Plan(p) => Some(p.card),
             Kind::Retro(p) => Some(p.card),
-            Kind::Setup(_) | Kind::Turn(_) => None,
+            Kind::Setup(_) | Kind::Readiness(_) | Kind::Turn(_) => None,
         }
     }
 
@@ -95,6 +98,7 @@ impl Job {
             Kind::Plan(p) => JobReport::Plan(p.execute(emit)),
             Kind::Retro(p) => JobReport::Retro(p.execute(emit)),
             Kind::Setup(p) => JobReport::Setup(p.execute(emit)),
+            Kind::Readiness(p) => JobReport::Readiness(p.execute(&std::sync::atomic::AtomicBool::new(false))),
             Kind::Work(p) => JobReport::Work(p.execute(emit)),
             Kind::Turn(p) => JobReport::Turn(p.execute(emit, call)),
         }
@@ -110,6 +114,7 @@ impl std::fmt::Debug for Job {
             Kind::Plan(_) => "plan",
             Kind::Retro(_) => "retro",
             Kind::Setup(_) => "setup",
+            Kind::Readiness(_) => "readiness",
             Kind::Work(_) => "work",
             Kind::Turn(_) => "turn",
         };
@@ -121,7 +126,7 @@ macro_rules! kind_from {
     ($($t:ty => $k:ident),*) => {$(impl From<$t> for Kind { fn from(p: $t) -> Self { Kind::$k(p) } })*};
 }
 kind_from!(PreparedRun => Run, PreparedDoneCheck => DoneCheck, PreparedProving => Proving, PreparedPlan => Plan,
-    PreparedRetro => Retro, PreparedSetup => Setup, PreparedWork => Work, PreparedTurn => Turn);
+    PreparedRetro => Retro, PreparedSetup => Setup, PreparedReadiness => Readiness, PreparedWork => Work, PreparedTurn => Turn);
 
 impl Engine {
     /// Record how a job ended and prepare the jobs that follow it.
@@ -167,6 +172,7 @@ impl Engine {
             (Kind::Plan(p), JobReport::Plan(r)) => self.finish_plan(p, r),
             (Kind::Retro(p), JobReport::Retro(r)) => self.finish_retro(p, r),
             (Kind::Setup(p), JobReport::Setup(r)) => self.finish_setup(p, r),
+            (Kind::Readiness(_), JobReport::Readiness(r)) => self.finish_readiness(r),
             (Kind::Work(p), JobReport::Work(r)) => self.finish_work(p, r),
             (Kind::Turn(_), JobReport::Turn(r)) => self.finish_turn(r),
             _ => Err(EngineError::Invalid("that report is not for this job".into())),
@@ -383,6 +389,11 @@ impl Engine {
                 crate::ResumedJob::DoneCheck => self.after_build(work.card, &repo, true),
             };
             jobs.extend(kinds.into_iter().map(|kind| Job { kind, repo: repo.clone(), step: 0 }));
+        }
+        // Cards waiting for the Project to be tried: try it, with no engine held.
+        if let Some(repo) = self.wants_a_try() {
+            self.readiness_running = true;
+            jobs.push(Job::new(self.prepare_readiness(&repo), &repo));
         }
         if let Some(repo) = self.state.project.as_ref().map(|p| p.folder.clone()).or_else(|| self.project_folder.clone()) {
             for work in self.prepare_spec_work(&repo) {

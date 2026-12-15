@@ -595,7 +595,15 @@ impl Engine {
             not_ready: readiness.items.iter().filter(|i| i.state == ReadyState::NotReady).map(|i| i.name.clone()).collect(),
         };
         let mut next = self.state.clone();
+        self.readiness_running = false;
+        // The Orchestrator hears once that the Project became ready, since it was refused while it was not.
+        let was_not_ready = self.readiness_in(&self.state, &readiness.repo).is_some_and(|v| !v.ready);
+        let waiters = self.state.usage.held.values().any(|h| !h.waits.is_empty());
+        let now_ready = readiness.ready();
         next.readiness = Some(readiness);
+        if now_ready && (was_not_ready || waiters) {
+            self.wake_for(&mut next, "The Project is ready: what Cards were waiting for works now.".into(), false);
+        }
         self.commit(next)?;
         Ok(vec![event])
     }
@@ -614,7 +622,12 @@ impl Engine {
     /// The last result for this Project and whether it can still be trusted. `None` before the
     /// first try, and for a board saved before this existed.
     pub fn readiness(&self, repo: &str) -> Option<ReadinessView> {
-        let r = self.state.readiness.as_ref().filter(|r| r.repo == repo)?;
+        self.readiness_in(&self.state, repo)
+    }
+
+    /// [`Engine::readiness`] as of `state`, so a transaction can ask it.
+    pub(crate) fn readiness_in(&self, state: &crate::BoardState, repo: &str) -> Option<ReadinessView> {
+        let r = state.readiness.as_ref().filter(|r| r.repo == repo)?;
         let same_files = r.fingerprint == self.readiness_fingerprint(repo);
         let age = self.ports.clock.now_unix().saturating_sub(r.made_at);
         // A merge alone does not ask for another try, but a day-old result is not trusted once the base moved.
