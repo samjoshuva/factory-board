@@ -94,6 +94,10 @@ pub struct RunRequest {
     /// A sandboxed run's copy of the repo has nothing installed: the project's setup commands, to
     /// run in there once before the agent. Empty for a run on the host.
     pub setup: Vec<String>,
+    /// A run that only reads and answers (the judge, scorer, reviewer and the Orchestrator): the
+    /// agent is started without skills, slash commands or the parts of its prompt that change
+    /// from run to run, so each run starts from a small, cacheable prompt.
+    pub lean: bool,
 }
 
 /// Something the agent did, as it happens.

@@ -143,6 +143,20 @@ These are off unless you turn them on. See [Let it go further](/docs/orchestrato
 build_ready_issues = true
 ready_label = "ready-for-agent"
 open_pull_request = true
+routine_by_rules = true
 ```
+
+`routine_by_rules` makes the routine moves the board's own rules, so the Orchestrator costs nothing for them: a Worker that finished is proved, a failed Proving sends the Worker back with the failure, and a Card that may start does when a slot is free. The Orchestrator is woken only for what needs judgement: a plan to draft, a path to choose, a question, your words. The Orchestrator must be on.
+
+The judge, the checklist scorer and the reviewer read and answer, so they run on a small model by default (`haiku`, low effort), with no skills loaded. Set them with a `[review]` table:
+
+```toml
+[review]
+model = "sonnet"   # default haiku
+effort = "high"    # default low
+max_reviews = 2    # times the reviewer may look at one card; default 2
+```
+
+After `max_reviews` the card is proved without the reviewer, and it says so; you still review it at the gate.
 
 `ready_label` is the label that marks an issue or Task ready to build as written. Leave it out to use `ready-for-agent`. Case does not matter.

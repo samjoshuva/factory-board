@@ -290,6 +290,7 @@ impl PreparedRun {
             gate,
             tools: self.tools.clone(),
             sandbox: self.config.sandbox.agent.is_some(),
+            lean: false,
             setup: match self.config.sandbox.agent {
                 None => vec![],
                 Some(_) => {
@@ -795,7 +796,7 @@ impl Engine {
         self.ledger_push(&mut next, card, crate::LedgerKind::Build, spent, turns);
         // A Worker that finished (or failed) is news for the Orchestrator. One the usage limit
         // stopped is neither: it goes on by itself.
-        if limited.is_none() && next.runs.get(&card).is_some_and(|r| r.brief.is_some()) {
+        if limited.is_none() && next.runs.get(&card).is_some_and(|r| r.brief.is_some()) && !self.routine_by_rules() {
             self.wake_for(&mut next, format!("Card #{card}: its Worker finished a run."), false);
         }
         let now = self.ports.clock.now_unix();

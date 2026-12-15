@@ -69,6 +69,31 @@ pub struct ReviewSection {
     /// The project's agentic end-to-end suite. The board runs it in the card's worktree before
     /// the reviewer starts; its exit status alone says whether it passed. May use `{db}` and `{card}`.
     pub e2e: Option<String>,
+    /// The model of the judge, the checklist scorer and the reviewer. They read and answer, so a
+    /// small one does: absent means `haiku`, not the model that builds.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Their effort. Absent: `low`.
+    #[serde(default)]
+    pub effort: Option<Effort>,
+    /// How many times the reviewer may look at one card. Each Proving run asks again, so a card
+    /// the Worker keeps reworking would otherwise be reviewed without end. After this many, Proving
+    /// runs without the reviewer and says so; the founder still reviews at the gate. Absent: 2.
+    #[serde(default)]
+    pub max_reviews: Option<u32>,
+}
+
+impl ReviewSection {
+    /// The model the reviewing agents run on.
+    pub fn model(&self) -> &str {
+        self.model.as_deref().map(str::trim).filter(|m| !m.is_empty()).unwrap_or("haiku")
+    }
+    pub fn effort(&self) -> Effort {
+        self.effort.unwrap_or(Effort::Low)
+    }
+    pub fn max_reviews(&self) -> u32 {
+        self.max_reviews.unwrap_or(2)
+    }
 }
 
 /// How far the Orchestrator goes on its own in this project. Everything is off unless the file
@@ -87,6 +112,13 @@ pub struct AutopilotSection {
     /// When Proving passes, the Orchestrator may send the card to review and open the draft pull request.
     #[serde(default)]
     pub open_pull_request: bool,
+    /// The routine moves are made by the board's own rules, not by an Orchestrator turn: a Worker
+    /// that finished is proved, a failed Proving sends the Worker back with the failure, a Card
+    /// that may start as written starts when a slot is free. The Orchestrator is woken only for
+    /// what needs judgement: a plan to draft, a path to choose, a question, the founder's words.
+    /// Needs the Orchestrator on. Absent: off.
+    #[serde(default)]
+    pub routine_by_rules: bool,
 }
 
 /// The ready label when a project file names none.

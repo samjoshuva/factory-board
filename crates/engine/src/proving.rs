@@ -660,9 +660,14 @@ impl Engine {
         let judge = judges.then(|| self.judge_job(card, next_run, &config, &worktree));
         // A folder without Git has no diff, so a reviewer there could only stop every card.
         let no_diff = reviews && self.is_card_folder_project(repo);
-        let reviewer = (reviews && !no_diff).then(|| self.review_job(card, next_run, &config, &worktree));
+        // Each Proving run asks the reviewer again; a card kept on rework would be reviewed for ever.
+        let looked = self.state.proving.get(&card).map_or(0, |p| p.runs.iter().filter(|r| r.review.as_ref().is_some_and(|v| v.status != crate::ReviewStatus::Off && v.status != crate::ReviewStatus::Skipped)).count() as u32);
+        let used_up = reviews && !no_diff && looked >= config.review.max_reviews();
+        let reviewer = (reviews && !no_diff && !used_up).then(|| self.review_job(card, next_run, &config, &worktree));
         let no_review = if no_diff {
             "This project is not a Git repository, so there is no change to read."
+        } else if used_up {
+            "The reviewer has already looked at this card the most times the project file allows ([review] max_reviews). You review it at the gate."
         } else {
             "Review is off for this phase."
         };
@@ -770,8 +775,8 @@ impl Engine {
             prompt: crate::checklist::prompt(card, title, body, &items),
             cwd: worktree.to_string(),
             resume_session: None,
-            model: config.agent.model.clone(),
-            effort: config.agent.effort,
+            model: Some(config.review.model().to_string()),
+            effort: Some(config.review.effort()),
             max_turns: config.limits.max_turns_per_card,
             max_budget_usd: config.limits.cost_usd_per_card,
             use_api_key: config.agent.api_key_switch,
@@ -780,6 +785,7 @@ impl Engine {
             gate: crate::gates::GatePolicy { read_only: true, ..crate::runs::gate_policy(card, self.state.branch_of(card), config, &gates) },
             tools: vec![],
             sandbox: false,
+            lean: true,
             setup: vec![],
         };
         let checklist = Some(ChecklistJob { items, request, agent: self.ports.agent.clone() });
@@ -815,8 +821,8 @@ impl Engine {
             prompt: String::new(),
             cwd: worktree.to_string(),
             resume_session: None,
-            model: config.agent.model.clone(),
-            effort: config.agent.effort,
+            model: Some(config.review.model().to_string()),
+            effort: Some(config.review.effort()),
             max_turns: config.limits.max_turns_per_card,
             max_budget_usd: config.limits.cost_usd_per_card.map(|c| (c - spent).max(0.0)),
             use_api_key: config.agent.api_key_switch,
@@ -829,6 +835,7 @@ impl Engine {
             },
             tools: vec![],
             sandbox: false,
+            lean: true,
             setup: vec![],
         }
     }
@@ -1148,7 +1155,11 @@ impl Engine {
                 }
                 self.record(&mut next, card, TimelineKind::Decision, text);
             }
-            self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
+            // By the rules a failure is already on its way back to the Worker, and a pass is news
+            // only where the Orchestrator may open the pull request.
+            if !self.routine_by_rules() || (run.passed && prepared.config.autopilot.open_pull_request) {
+                self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
+            }
         }
         if run.passed && !sent_on {
             events.extend(self.leave_finished_phase(&mut next, card));

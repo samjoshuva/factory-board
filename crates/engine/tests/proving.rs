@@ -660,3 +660,47 @@ fn a_branch_with_nothing_to_deliver_waits_for_a_person_and_spends_no_retry() {
     assert_eq!(record.retries_used, 0);
     assert!(record.stopped.unwrap().contains("no commits beyond main"), "stopped says why");
 }
+
+fn read_only_requests(fakes: &Fakes) -> Vec<factory_board_engine::ports::RunRequest> {
+    fakes.agent.requests.lock().unwrap().iter().filter(|r| r.gate.read_only).cloned().collect()
+}
+
+#[test]
+fn the_judge_and_reviewer_run_lean_on_a_small_model_unless_the_project_says_otherwise() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[ProofKind::None]);
+    prove(&mut engine);
+    let asked = read_only_requests(&fakes);
+    assert!(!asked.is_empty());
+    for r in &asked {
+        assert_eq!(r.model.as_deref(), Some("haiku"));
+        assert_eq!(r.effort, Some(factory_board_engine::Effort::Low));
+        assert!(r.lean, "no skills or changing prompt parts");
+    }
+
+    let fakes = Fakes::new();
+    let mut engine = proving_card_with(&fakes, &[ProofKind::None], &format!("{FACTORY_TOML}\n[review]\nmodel = \"sonnet\"\neffort = \"high\"\n"));
+    prove(&mut engine);
+    for r in &read_only_requests(&fakes) {
+        assert_eq!(r.model.as_deref(), Some("sonnet"));
+        assert_eq!(r.effort, Some(factory_board_engine::Effort::High));
+    }
+}
+
+#[test]
+fn the_reviewer_looks_at_a_card_only_as_often_as_the_project_file_allows() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card_with(&fakes, &[ProofKind::None], &format!("{FACTORY_TOML}\n[review]\nmax_reviews = 1\n"));
+    prove(&mut engine);
+    let first = read_only_requests(&fakes).len();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.agent.reviewer_finds_nothing();
+
+    prove(&mut engine);
+
+    let runs = page(&engine).proving.unwrap().runs;
+    let review = runs[1].review.clone().unwrap();
+    assert_eq!(review.status, factory_board_engine::ReviewStatus::Off);
+    assert!(review.reason.contains("max_reviews"), "{}", review.reason);
+    assert!(read_only_requests(&fakes).len() < first * 2, "the second run asked the reviewer nothing");
+}

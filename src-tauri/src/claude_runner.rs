@@ -181,6 +181,9 @@ pub fn build_args(request: &RunRequest, settings: &Path, mcp_config: Option<&Pat
         }
         args.extend(["--tools".into(), tools.join(",")]);
     }
+    if request.lean {
+        args.extend(["--disable-slash-commands".into(), "--exclude-dynamic-system-prompt-sections".into()]);
+    }
     args.extend(["--permission-mode".into(), "default".into()]);
     args.extend(["--settings".into(), settings.to_string_lossy().into_owned()]);
     if let Some(model) = &request.model {
@@ -436,6 +439,18 @@ fn offer_tools_to_sandbox<'a>(
     Ok((OpenTools { sandbox, prep: prep.clone(), bridge }, config))
 }
 
+/// For a run offered no board tools: an `--mcp-config` with no servers. With `--strict-mcp-config`
+/// the agent then loads none of the user's own MCP servers and plugins. Without it every judge,
+/// scorer and reviewer run was handed their whole tool list (hundreds of definitions, a few
+/// hundred thousand tokens written to the cache per run) and used none of them.
+fn write_no_mcp(dir: &Path) -> Result<std::path::PathBuf, EngineError> {
+    let failed = |e: std::io::Error| EngineError::Agent(format!("could not write the agent's empty tool list: {e}"));
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    let config = dir.join("mcp-none.json");
+    std::fs::write(&config, r#"{"mcpServers":{}}"#).map_err(failed)?;
+    Ok(config)
+}
+
 /// Open this run's socket and write the `--mcp-config` file that points the agent's server at it.
 fn offer_tools(
     request: &RunRequest,
@@ -559,12 +574,13 @@ impl AgentRunner for ClaudeRunner {
                 let env = build_env(request, &|n| std::env::var(n).ok())?;
                 let dir = gate_hook::gate_dir(request.card);
                 let settings = gate_hook::write_gate_files(&dir, &request.gate, &own_exe()?)?;
-                let mut mcp_config = None;
-                if !request.tools.is_empty() {
+                let mcp_config = if request.tools.is_empty() {
+                    Some(write_no_mcp(&dir)?)
+                } else {
                     let (offered, config) = offer_tools(request, &dir, tx.clone())?;
                     bridge = Some(offered);
-                    mcp_config = Some(config);
-                }
+                    Some(config)
+                };
                 let mut command = Command::new("claude");
                 command
                     .args(build_args(request, &settings, mcp_config.as_deref()))
@@ -576,12 +592,13 @@ impl AgentRunner for ClaudeRunner {
             Some((sandbox, prep)) => {
                 let exe = prep.gate.join("factory-gate-hook");
                 let settings = gate_hook::write_gate_files(&prep.gate, &gate_for(request, prep), &exe)?;
-                let mut mcp_config = None;
-                if !request.tools.is_empty() {
+                let mcp_config = if request.tools.is_empty() {
+                    Some(write_no_mcp(&prep.gate)?)
+                } else {
                     let (offered, config) = offer_tools_to_sandbox(request, sandbox, prep, tx.clone())?;
                     open_tools = Some(offered);
-                    mcp_config = Some(config);
-                }
+                    Some(config)
+                };
                 self.sandboxed.lock().unwrap().insert(request.card);
                 let env = sandbox_env(request, &|n| std::env::var(n).ok());
                 sandbox.command(prep, &env, "claude", &build_args(request, &settings, mcp_config.as_deref()))?
@@ -753,6 +770,7 @@ mod tests {
             gate: Default::default(),
             tools: vec![],
             sandbox: false,
+            lean: false,
             setup: vec![],
         }
     }
@@ -886,6 +904,25 @@ mod tests {
             let line = serde_json::json!({"type":"user","message":{"content":[block]}}).to_string();
             assert_eq!(parse_line(&line), Parsed::Ignored);
         }
+    }
+
+    #[test]
+    fn a_lean_run_starts_without_skills_or_per_run_prompt_sections() {
+        let mut r = request();
+        r.lean = true;
+        let args = build_args(&r, Path::new("/g/s.json"), None).join(" ");
+        assert!(args.contains("--disable-slash-commands --exclude-dynamic-system-prompt-sections"), "{args}");
+        assert!(!build_args(&request(), Path::new("/g/s.json"), None).join(" ").contains("--disable-slash-commands"));
+    }
+
+    #[test]
+    fn a_run_with_no_board_tools_loads_no_mcp_servers_at_all() {
+        let dir = std::env::temp_dir().join(format!("fb-no-mcp-{}", std::process::id()));
+        let config = write_no_mcp(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), r#"{"mcpServers":{}}"#);
+        let args = build_args(&request(), Path::new("/g/s.json"), Some(&config)).join(" ");
+        assert!(args.contains("mcp-none.json --strict-mcp-config"), "{args}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

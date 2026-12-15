@@ -479,6 +479,7 @@ impl Engine {
             gate,
             tools: tools.to_vec(),
             sandbox: false,
+            lean: true,
             setup: vec![],
         };
         let mut next = self.state.clone();
