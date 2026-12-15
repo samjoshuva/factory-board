@@ -5,9 +5,9 @@ group: Daily work
 ---
 ## Write a task
 
-Press `c` anywhere, write what needs doing, and press Enter to start. **Save for later** keeps it in the Inbox without starting it.
+Press `c` or `Cmd+K` anywhere, or click the search bar at the top, and write what needs doing. Press Enter on **Start on** to begin. **Save for later** keeps it in the Inbox without starting it.
 
-If you paste something longer, the first line becomes the title.
+If what you write is longer than a title, its start becomes the title and the whole text goes on the card.
 
 ## Say what done means
 

@@ -546,3 +546,93 @@ fn one_child_can_be_paused_while_the_others_go_on() {
         assert!(b.engine.dispatch(Command::PauseSpec { card: 9999, paused: true }).is_err(), "a card outside a Spec cannot be paused");
     }
 }
+
+const TWO_AT_ONCE: &str = "[repo]\nbase_branch = \"main\"\n[limits]\nconcurrency = 2\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
+
+fn running(b: &Board) -> Vec<u64> {
+    b.children.iter().copied().filter(|c| b.card(*c).status == Status::Running).collect()
+}
+
+#[test]
+fn children_with_no_order_between_them_run_together_up_to_the_limit() {
+    let mut b = board(From::Issues, 3, &[], &[]);
+    b.fakes.repo.put("factory.toml", TWO_AT_ONCE);
+    b.start();
+
+    let first = b.engine.take_ready_jobs().jobs;
+    assert_eq!(first.len(), 2, "two of the three start with a limit of 2");
+    assert_eq!(running(&b), [b.children[0], b.children[1]]);
+    let again = b.engine.take_ready_jobs().jobs;
+    assert!(again.is_empty(), "the limit is full while those two run");
+}
+
+#[test]
+fn a_limit_of_one_runs_the_children_one_at_a_time() {
+    let mut b = board(From::Issues, 3, &[], &[]);
+    b.start();
+
+    assert_eq!(b.engine.take_ready_jobs().jobs.len(), 1);
+    assert_eq!(running(&b).len(), 1);
+}
+
+#[test]
+fn a_child_that_waits_on_another_does_not_start_beside_it() {
+    let mut b = board(From::Issues, 2, &[(1, 0)], &[]);
+    b.fakes.repo.put("factory.toml", TWO_AT_ONCE);
+    b.start();
+
+    assert_eq!(b.engine.take_ready_jobs().jobs.len(), 1);
+    assert_eq!(running(&b), [b.children[0]]);
+}
+
+#[test]
+fn a_conflict_goes_back_with_the_conflict_spends_no_retry_and_lands_after() {
+    let mut b = board(From::Issues, 2, &[], &[]);
+    b.fakes.repo.put("factory.toml", TWO_AT_ONCE);
+    let (a, c) = (b.children[0], b.children[1]);
+    b.fakes.worktrees.conflict_on(&format!("factory/card-{c}"));
+    b.start();
+    b.run();
+
+    assert_eq!(b.landed(), [a], "one landed, one did not");
+    assert!(b.engine.timeline(c).iter().any(|e| e.text.contains("conflict")));
+    let used = |b: &Board| b.engine.state().proving.get(&c).map(|p| p.retries_used).unwrap_or(0);
+    assert_eq!(used(&b), 0, "a conflict is not a failed check");
+
+    b.fakes.worktrees.conflict_on("none");
+    b.run();
+    assert_eq!(b.landed(), [a, c], "it lands once the conflict is settled");
+    assert_eq!(used(&b), 0);
+}
+
+#[test]
+fn the_limit_is_shared_between_every_running_spec() {
+    let mut b = board(From::Issues, 2, &[], &[]);
+    b.fakes.repo.put("factory.toml", TWO_AT_ONCE);
+    let other = b.fakes.github.file_issue("Another whole", BODY, &["inbox"]);
+    let part = b.fakes.github.file_issue("Its part", BODY, &["inbox"]);
+    b.fakes.github.link_sub_issue(other, part);
+    b.engine.dispatch(Command::Sync).unwrap();
+    let id = |b: &Board, n: u64| b.engine.state().cards.iter().find(|c| c.origin.key.ends_with(&n.to_string())).expect("card").id;
+    let other = id(&b, other);
+    b.start();
+    b.engine.dispatch(Command::StartSpec { card: other, repo: DIR.into() }).unwrap();
+
+    let jobs = b.engine.take_ready_jobs().jobs;
+    assert_eq!(jobs.len(), 2, "three children are ready and the Project's limit is 2");
+}
+
+#[test]
+fn when_the_checks_fail_on_the_shared_branch_the_child_that_landed_last_gets_the_failure() {
+    // The children's own workflow has no checks, so the only checks are those of the whole.
+    let mut b = board(From::Issues, 2, &[], &[(0, "note"), (1, "note")]);
+    b.fakes.repo.put("factory.toml", TWO_AT_ONCE);
+    b.fakes.worktrees.script_check("cargo test", false, "the pieces do not fit");
+    b.start();
+    b.run();
+
+    let (first, last) = (b.children[0], b.children[1]);
+    let said = |id: u64| b.engine.timeline(id).iter().any(|e| e.text.contains("A check failed on the whole Spec"));
+    assert!(said(last), "{:?}", b.engine.timeline(last).iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert!(!said(first), "only the child that landed last is sent back");
+}

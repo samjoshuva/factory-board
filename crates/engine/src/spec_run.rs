@@ -664,7 +664,8 @@ impl Engine {
             ordered.retain(|c| self.state.cards.iter().any(|x| x.id == *c));
             members.sort_by_key(|m| ordered.iter().position(|o| o == m).unwrap_or(usize::MAX));
             for child in members {
-                let running = run.members.iter().filter(|m| self.state.cards.iter().any(|c| c.id == **m && c.status == Status::Running)).count();
+                // The limit is the Project's, shared with every other card on the board.
+                let running = self.state.cards.iter().filter(|c| c.status == Status::Running).count();
                 if running >= limit {
                     break;
                 }

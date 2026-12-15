@@ -132,8 +132,10 @@ files = [&quot;CLAUDE.md&quot;]
 <p>These are off unless you turn them on. See <a href="/docs/orchestrator#let-it-go-further">Let it go further</a>.</p>
 <pre><code class="language-toml">[autopilot]
 build_ready_issues = true
+ready_label = &quot;ready-for-agent&quot;
 open_pull_request = true
 </code></pre>
+<p><code>ready_label</code> is the label that marks an issue or Task ready to build as written. Leave it out to use <code>ready-for-agent</code>. Case does not matter.</p>
 </div>
 <nav class="turn" aria-label="Next and previous page">
 <a class="back" href="/docs/workflow-file"><span>Back</span>Workflow file</a>

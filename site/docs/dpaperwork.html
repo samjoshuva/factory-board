@@ -88,6 +88,15 @@
 </ul>
 <p>Each line should be something that can be checked. &quot;The export has a row for every invoice&quot; can be checked. &quot;The export is good&quot; cannot.</p>
 <p>A Task with neither arrives as an idea in the Inbox, and you can add the criteria in Factory.</p>
+<h2 id="let-factory-start-it-by-itself">Let Factory start it by itself</h2>
+<p>A Task you take normally waits for you: you promote it and approve its plan. To skip both, give it a second label that says it is ready.</p>
+<ol>
+<li>Open <a href="/docs/project-settings#the-orchestrator">Project settings</a> and turn on <strong>Build ready issues as written</strong>.</li>
+<li>Under <strong>Ready label</strong>, keep <code>ready-for-agent</code> or type your own, such as <code>go</code>.</li>
+<li>Turn the Orchestrator on.</li>
+<li>In dpaperwork, give a Task with acceptance criteria that label, as well as the one that brings it in.</li>
+</ol>
+<p>At the next sync the Orchestrator starts it as written, with no plan to approve. A Task with the label but no criteria is left for you.</p>
 <h2 id="bigger-work">Bigger work</h2>
 <p>Give a Task subtasks and it shows up in <strong>Specs</strong>. You only label the parent: its subtasks come with it. A subtask assigned to nobody or to you is built. One assigned to someone else is left to them.</p>
 <p>Mark one Task as blocked by another, and Factory keeps that order. You can then <a href="/docs/build#build-a-whole-piece-of-work">build the whole piece of work</a> with one start and one review.</p>
@@ -117,7 +126,7 @@
 <a class="next" href="/docs/add-work"><span>Next</span>Add work</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#what-you-need">What you need</a><a href="#get-the-address-and-a-token">Get the address and a token</a><a href="#connect-the-project">Connect the Project</a><a href="#choose-which-tasks-are-taken">Choose which Tasks are taken</a><a href="#write-a-task-so-it-is-ready-to-build">Write a Task so it is ready to build</a><a href="#bigger-work">Bigger work</a><a href="#your-first-card">Your first card</a><a href="#what-is-written-back">What is written back</a><a href="#when-something-goes-wrong">When something goes wrong</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#what-you-need">What you need</a><a href="#get-the-address-and-a-token">Get the address and a token</a><a href="#connect-the-project">Connect the Project</a><a href="#choose-which-tasks-are-taken">Choose which Tasks are taken</a><a href="#write-a-task-so-it-is-ready-to-build">Write a Task so it is ready to build</a><a href="#let-factory-start-it-by-itself">Let Factory start it by itself</a><a href="#bigger-work">Bigger work</a><a href="#your-first-card">Your first card</a><a href="#what-is-written-back">What is written back</a><a href="#when-something-goes-wrong">When something goes wrong</a></nav>
 </div>
 <footer>
 <div class="wrap">
