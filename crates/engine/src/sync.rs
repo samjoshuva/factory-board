@@ -451,6 +451,7 @@ impl Engine {
                     body,
                     labels: item.labels.clone(),
                     state: item.state,
+                    not_planned: item.not_planned,
                 });
                 found.insert(number, item);
             }
@@ -527,6 +528,7 @@ impl Engine {
                             parent: remote.parent,
                             blocked_by: remote.blocked_by.clone(),
                             state: remote.state,
+                            not_planned: remote.not_planned,
                             labels,
                             body: remote.body.clone(),
                             synced_body: remote.body.clone(),
@@ -580,6 +582,7 @@ impl Engine {
                         IssueMirror {
                             database_id: remote.id,
                             state: remote.state,
+                            not_planned: remote.not_planned,
                             labels: remote
                                 .labels
                                 .iter()
@@ -868,6 +871,7 @@ fn merge_into_card(next: &mut BoardState, remote: &RemoteIssue, labels: Vec<Stri
     });
     // GitHub wins open or closed.
     mirror.state = remote.state;
+    mirror.not_planned = remote.not_planned;
     mirror.database_id = remote.id;
     // A Source that keeps no parents or blockers leaves the board's own.
     if caps.parents {

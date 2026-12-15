@@ -1149,6 +1149,9 @@ pub struct IssueMirror {
     #[serde(default)]
     pub blocked_by: Vec<CardId>,
     pub state: IssueState,
+    /// It was closed without being done.
+    #[serde(default)]
+    pub not_planned: bool,
     /// Labels on the issue, never including the `inbox` transport label.
     pub labels: Vec<String>,
     /// The body as the board shows it (may hold local edits not yet on GitHub).

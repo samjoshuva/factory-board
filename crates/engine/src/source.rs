@@ -181,6 +181,7 @@ impl GitHubIssues {
                         body: i.body,
                         labels: i.labels,
                         state: i.state,
+                        not_planned: i.not_planned,
                         ..item_of(i.number, repo)
                     })
                     .collect(),

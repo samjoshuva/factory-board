@@ -1068,7 +1068,7 @@ impl Engine {
         // The card's workflow wins over the project file for what it states.
         let workflow = self.card_workflow(card, repo)?;
         // A child of a running Spec starts from, and is compared with, the Spec's branch.
-        if let Some(branch) = self.state.spec_of(card).filter(|_| !workflow.review_children).and_then(|(spec, _)| self.state.runs.get(&spec)?.branch.clone()) {
+        if let Some(branch) = self.state.spec_of(card).filter(|(spec, _)| !self.state.reviews_children(*spec)).and_then(|(spec, _)| self.state.runs.get(&spec)?.branch.clone()) {
             config.repo.base_branch = branch;
         }
         let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));

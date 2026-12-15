@@ -67,8 +67,8 @@ impl BoardState {
         if card.status == Status::Later {
             return Some("it is marked later");
         }
-        let closed = self.github.issues.get(&child).is_some_and(|m| m.state == IssueState::Closed);
-        if closed && !card.phase.is_done() {
+        let mirror = self.github.issues.get(&child).filter(|m| m.state == IssueState::Closed);
+        if mirror.is_some_and(|m| m.not_planned) || (mirror.is_some() && !card.phase.is_done()) {
             return Some("it was closed where it came from without being built");
         }
         let meta = self.github.items.get(&child);
@@ -79,6 +79,11 @@ impl BoardState {
             return Some("it is assigned to someone else");
         }
         None
+    }
+
+    /// The parent's Workflow asks for each child to be reviewed and delivered on its own.
+    pub(crate) fn reviews_children(&self, spec: CardId) -> bool {
+        self.cards.iter().find(|c| c.id == spec).and_then(|c| self.flow_of(c)).is_some_and(|f| f.review_children)
     }
 
     fn ref_list(&self, cards: &[CardId]) -> String {
@@ -236,13 +241,39 @@ impl Engine {
                 continue;
             }
             self.take_children(next, spec);
-            if next.spec_runs[&spec].ending {
+            if next.reviews_children(spec) {
+                self.follow_reviewed_children(next, spec);
+            } else if next.spec_runs[&spec].ending {
                 self.end_returned(next, spec);
             } else {
                 self.land_children(next, spec);
                 self.reach_end(next, spec);
             }
         }
+    }
+
+    /// With a review per child there is no review of the whole: each child is delivered to the
+    /// base branch, and the run ends when the last one is.
+    fn follow_reviewed_children(&mut self, next: &mut BoardState, spec: CardId) {
+        let run = next.spec_runs[&spec].clone();
+        let mut delivered = run.landed.clone();
+        for child in run.members.iter().copied() {
+            let done = next.cards.iter().any(|c| c.id == child && c.phase.is_done());
+            if done && !delivered.contains(&child) && next.left_out_because(&run, child).is_none() {
+                delivered.push(child);
+            }
+        }
+        let waiting = run.members.iter().any(|m| !delivered.contains(m) && !run.left_out.contains(m));
+        if let Some(r) = next.spec_runs.get_mut(&spec) {
+            r.landed = delivered;
+        }
+        if waiting {
+            return;
+        }
+        if !next.stays_open(spec) {
+            next.put_card(spec, &Dest { phase: Phase::done(), waiting: false });
+        }
+        self.close_spec(next, spec);
     }
 
     fn land_children(&mut self, next: &mut BoardState, spec: CardId) {
@@ -252,10 +283,6 @@ impl Engine {
                 continue;
             }
             let Some(card) = next.cards.iter().find(|c| c.id == child).cloned() else { continue };
-            // A parent can ask for each child to be reviewed and delivered on its own.
-            if next.flow_of(&card).is_some_and(|f| f.review_children) {
-                continue;
-            }
             if !next.working_done(&card) {
                 continue;
             }
@@ -317,7 +344,11 @@ impl Engine {
         let Some(flow) = next.flow_of(&card).cloned() else { return };
         let approval = flow.phases.iter().rposition(|p| p.step == StepType::Approval);
         let checks = flow.phases[..approval.unwrap_or(flow.phases.len())].iter().rposition(|p| p.step == StepType::Checks);
-        let Some(at) = checks.or(approval) else { return };
+        // With nothing for the checks to run, the whole goes straight to its approval.
+        let repo = run.repo.clone();
+        let nothing = self.project_config(&repo).is_ok_and(|c| c.checks.is_empty())
+            && next.github.issues.get(&spec).is_none_or(|m| crate::engine::parse_criteria(&m.body).is_empty());
+        let Some(at) = checks.filter(|_| !nothing || approval.is_none()).or(approval) else { return };
         if let Some(r) = next.spec_runs.get_mut(&spec) {
             r.ending = true;
         }

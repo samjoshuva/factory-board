@@ -455,6 +455,8 @@ pub struct RemoteIssue {
     pub body: String,
     pub labels: Vec<String>,
     pub state: IssueState,
+    /// It was closed without being done: GitHub's "not planned".
+    pub not_planned: bool,
 }
 
 /// What the signed-in founder may do in a repo.
@@ -854,6 +856,8 @@ pub struct SourceItem {
     pub status: Option<crate::WorkStatus>,
     /// Used as criteria when the text has no list of them.
     pub checklist: Vec<String>,
+    /// It was closed without being done.
+    pub not_planned: bool,
 }
 
 /// An item to be made at a Source.

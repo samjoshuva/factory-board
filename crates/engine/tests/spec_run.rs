@@ -353,3 +353,136 @@ fn the_whole_is_set_up_before_its_checks() {
     let at = |c: &str| ran.iter().position(|x| x == c).unwrap_or_else(|| panic!("{c}: {ran:?}"));
     assert!(at("install") < at("cargo test"), "{ran:?}");
 }
+
+fn status_sent(b: &Board, id: u64) -> Option<WorkStatus> {
+    let key = b.card(id).origin.key.clone();
+    b.fakes.tasks.sent().into_iter().rev().find_map(|w| match w {
+        SourceWrite::SetStatus { key: k, status, .. } if k == key => Some(status),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_parent_shows_in_progress_from_the_first_child() {
+    let mut b = board(From::Tasks, 2, &[], &[]);
+    b.start();
+    let ready = b.engine.prepare_spec_work(DIR);
+    b.engine.dispatch(Command::Sync).unwrap();
+
+    assert!(!ready.is_empty());
+    assert_eq!(status_sent(&b, b.parent), Some(WorkStatus::InProgress));
+}
+
+#[test]
+fn a_child_that_is_later_someone_elses_or_closed_unbuilt_is_not_built_and_says_why() {
+    let mut b = board(From::Tasks, 4, &[], &[]);
+    b.start();
+    let key = |b: &Board, i: usize| b.card(b.children[i]).origin.key.clone();
+    b.engine.dispatch(Command::SetLater { card: b.children[0], later: true }).unwrap();
+    let (theirs, robot) = (key(&b, 1), key(&b, 2));
+    b.fakes.tasks.edit(&theirs, |i| i.others = true);
+    b.fakes.tasks.edit(&robot, |i| i.automated = true);
+    b.engine.dispatch(Command::Sync).unwrap();
+    b.run();
+
+    assert_eq!(b.landed(), [b.children[3]], "{:?}", b.held());
+    let held = b.held();
+    assert!(held[&b.children[0]].contains("later"), "{held:?}");
+    assert!(held[&b.children[1]].contains("someone else"), "{held:?}");
+    assert!(held[&b.children[2]].contains("another program"), "{held:?}");
+
+    let mut b = board(From::Issues, 2, &[], &[]);
+    b.start();
+    b.fakes.github.edit(b.children[0], |i| {
+        i.state = factory_board_engine::IssueState::Closed;
+        i.not_planned = true;
+    });
+    b.engine.dispatch(Command::Sync).unwrap();
+    b.run();
+    assert_eq!(b.landed(), [b.children[1]]);
+    assert!(b.held()[&b.children[0]].contains("without being built"), "{:?}", b.held());
+}
+
+#[test]
+fn a_child_removed_at_the_source_leaves_the_run() {
+    let mut b = board(From::Tasks, 2, &[], &[]);
+    b.start();
+    let gone = b.card(b.children[1]).origin.key.clone();
+    b.fakes.tasks.edit(&gone, |i| i.parent = None);
+    b.engine.dispatch(Command::Sync).unwrap();
+    b.run();
+
+    assert_eq!(b.landed(), [b.children[0]]);
+    assert_eq!(b.card(b.parent).phase.to_string(), "Review");
+}
+
+#[test]
+fn a_child_waiting_on_a_persons_task_starts_once_it_is_done() {
+    let mut b = board(From::Tasks, 2, &[(1, 0)], &[]);
+    let theirs = b.card(b.children[0]).origin.key.clone();
+    b.fakes.tasks.edit(&theirs, |i| i.others = true);
+    b.engine.dispatch(Command::Sync).unwrap();
+    b.start();
+    b.run();
+    assert!(b.landed().is_empty(), "{:?}", b.held());
+
+    b.fakes.tasks.edit(&theirs, |i| i.done = true);
+    b.engine.dispatch(Command::Sync).unwrap();
+    b.run();
+
+    assert_eq!(b.landed(), [b.children[1]], "{:?}", b.held());
+}
+
+#[test]
+fn a_workflow_can_ask_for_a_review_of_each_child() {
+    let mut b = board(From::Issues, 2, &[], &[]);
+    b.fakes.repo.put("workflow.toml", &WORKFLOW.replace("[workflows.software]\n", "[workflows.software]\nreview_children = true\n"));
+    b.start();
+    b.run();
+
+    assert!(b.landed().is_empty());
+    assert!(b.fakes.worktrees.bases().iter().all(|(_, base)| base == "main"), "each is built on the base");
+    for id in b.children.clone() {
+        b.engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
+        b.engine.dispatch(Command::OpenPullRequest { card: id, repo: DIR.into() }).unwrap();
+        let review = b.engine.state().cards.iter().find(|c| c.kind == CardKind::Review && !c.phase.is_done()).unwrap().id;
+        b.engine.dispatch(Command::MergePullRequest { card: review, repo: DIR.into() }).unwrap();
+    }
+    assert!(b.card(b.parent).phase.is_done(), "the last delivery finishes the parent");
+    assert!(b.engine.state().spec_runs.is_empty());
+}
+
+#[test]
+fn the_one_pull_request_lists_every_child_then_the_parent_and_gates_once() {
+    let mut b = board(From::Issues, 2, &[], &[]);
+    b.fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n[gates]\nmigration_paths = [\"db/migrations/**\"]\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n");
+    b.fakes.worktrees.set_changed_files(&["db/migrations/001_users.sql"]);
+    b.start();
+    b.run();
+    b.engine.dispatch(Command::OpenPullRequest { card: b.parent, repo: DIR.into() }).unwrap();
+
+    let pulls = b.fakes.github.pull_requests();
+    assert_eq!(pulls.len(), 1);
+    let body = &pulls[0].body;
+    for part in ["Part 1", "Part 2", "All of it"] {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+    let review = b.engine.state().cards.iter().find(|c| c.kind == CardKind::Review).unwrap().id;
+    let merge = Command::MergePullRequest { card: review, repo: DIR.into() };
+    assert!(b.engine.dispatch(merge.clone()).is_err(), "the gated path needs approval");
+    b.engine.dispatch(Command::ApproveMergeGate { card: review }).unwrap();
+    b.engine.dispatch(merge).unwrap();
+}
+
+#[test]
+fn a_parent_with_nothing_to_check_goes_straight_to_its_approval() {
+    let mut b = board(From::Issues, 1, &[], &[(0, "note")]);
+    b.start();
+    b.fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
+    b.fakes.github.edit(b.parent, |i| i.body = "No list here.".into());
+    b.engine.dispatch(Command::Sync).unwrap();
+    b.run();
+
+    assert_eq!(b.card(b.parent).phase.to_string(), "Review", "{:?}", b.held());
+    assert!(b.engine.state().proving.get(&b.parent).is_none());
+}

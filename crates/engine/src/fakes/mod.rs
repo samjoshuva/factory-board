@@ -1031,6 +1031,7 @@ impl FakeGitHub {
             body: body.into(),
             labels: labels.iter().map(|l| l.to_string()).collect(),
             state: IssueState::Open,
+            not_planned: false,
         });
         number
     }

@@ -486,9 +486,8 @@ impl Engine {
 
     /// Nothing of a running Spec reaches the base branch before the whole does.
     pub(crate) fn ships_on_its_own(state: &BoardState, card: CardId) -> Result<(), EngineError> {
-        let alone = state.cards.iter().find(|c| c.id == card).and_then(|c| state.flow_of(c)).is_some_and(|f| f.review_children);
         match state.spec_of(card) {
-            Some((spec, _)) if !alone => Err(EngineError::Invalid(format!(
+            Some((spec, _)) if !state.reviews_children(spec) => Err(EngineError::Invalid(format!(
                 "this ships with its Spec, {}. Fix: review and deliver from there.",
                 state.ref_of(spec)
             ))),
