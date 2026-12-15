@@ -4,6 +4,7 @@ use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardKind, Command, Engine, Event, Phase, Plan, PlanDraft, PlanState, ProofKind, Status, TimelineKind,
 };
+use factory_board_engine::ports::ProofFolder;
 use serde_json::json;
 
 const DIR: &str = "/repo";
@@ -382,4 +383,35 @@ fn asking_for_a_fix_with_nothing_wrong_or_nothing_tried_is_refused() {
     assert!(engine.dispatch(Command::AskForFix { repo: DIR.into(), items: vec![] }).is_err(), "not tried");
     try_it(&mut engine);
     assert!(engine.dispatch(Command::AskForFix { repo: DIR.into(), items: vec![] }).is_err(), "all ready");
+}
+
+#[test]
+fn the_agent_is_looked_at_again_before_every_first_build_whatever_the_age_of_the_result() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    try_it(&mut engine);
+    fakes.agent.set_agent_status("claude", true, false);
+
+    let why = start(&mut engine, 7).unwrap_err();
+
+    assert!(why.contains("Agent"), "{why}");
+    assert!(engine.readiness(DIR).unwrap().items.iter().any(|i| i.name == "Agent" && i.fix.is_some()));
+    fakes.agent.set_agent_status("claude", true, true);
+    assert!(start(&mut engine, 7).is_ok(), "signed in again, and no try was needed");
+}
+
+#[test]
+fn every_try_keeps_the_whole_of_what_it_printed_beside_the_proof_files() {
+    let (fakes, mut engine) = board(&toml(""), &[]);
+    let long = "x".repeat(9_000);
+    fakes.worktrees.script_check("cargo build", false, &long);
+
+    try_it(&mut engine);
+    try_it(&mut engine);
+
+    let runs = fakes.proof.runs(factory_board_engine::READINESS_RUN).unwrap();
+    assert_eq!(runs, vec![1, 2]);
+    let log = String::from_utf8(fakes.proof.read(factory_board_engine::READINESS_RUN, 2, "try.log").unwrap().unwrap()).unwrap();
+    assert!(log.contains("=== Check build") && log.contains(&long), "the whole output, not the kept part");
+    let item = engine.readiness(DIR).unwrap().items.into_iter().find(|i| i.name == "Check build").unwrap();
+    assert!(item.output.unwrap().len() < 9_000, "the item keeps the end of it");
 }

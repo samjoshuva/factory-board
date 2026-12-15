@@ -1193,6 +1193,8 @@ record Failed with the reason, and the timeline gets a `Recovered` entry "The ap
 (`NeedsApproval`) with its pending approval stored is waiting for the founder, not lost, and is left alone; only one with
 no pending approval is recovered. Recovery is saved at once, so it happens once. An Orchestrator turn cut off that way counts as
 a failed turn, so it tries again by itself after 5, 20 and 60 minutes.
+- The agent is looked at again before every first build whatever the age of the result (`recheck_agent`); services are ensured again when a build starts.
+- Every try keeps the whole of what it printed as `try.log` in the Proof folder under `READINESS_RUN`, one run per try. The item in the result keeps the last 4,000 characters.
 
 ### Needs-you notices
 

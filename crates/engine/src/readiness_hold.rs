@@ -85,6 +85,7 @@ impl Engine {
             next.start_anyway.remove(&card);
             return self.commit(next);
         }
+        self.recheck_agent(repo)?;
         let Some(waits) = self.project_wait(&self.state, card, repo) else { return Ok(()) };
         let list = waits.join(", ");
         let reason = if waits.iter().any(|w| w == NOT_TRIED_YET) {
@@ -105,6 +106,49 @@ impl Engine {
         self.record(&mut next, card, TimelineKind::Decision, format!("This waits for the Project: {list}. It starts by itself when the Project is ready."));
         self.commit(next)?;
         Err(EngineError::Invalid(reason))
+    }
+
+    /// The agent changes without the files changing (signed out, uninstalled), so it is looked at
+    /// again before every first build whatever the age of the result. Services are ensured again
+    /// when a build starts, as they always were.
+    fn recheck_agent(&mut self, repo: &str) -> Result<(), EngineError> {
+        if !self.project_config(repo).is_ok_and(|c| self.before_build_of(&c) == BeforeBuild::Hold) {
+            return Ok(());
+        }
+        let Some(mut view) = self.readiness_in(&self.state, repo).filter(|v| v.trusted) else { return Ok(()) };
+        let status = self.ports.agent.agent_status("claude");
+        let now = if !status.installed {
+            Some(("The agent is not installed.", "claude --version", "Install the agent, then try again."))
+        } else if !status.signed_in {
+            Some(("The agent is not signed in.", "claude auth status", "Sign the agent in, then try again."))
+        } else {
+            None
+        };
+        let Some(item) = view.items.iter_mut().find(|i| i.name == "Agent") else { return Ok(()) };
+        let was_bad = item.state == ReadyState::NotReady;
+        if now.is_some() == was_bad {
+            return Ok(());
+        }
+        let mut next = self.state.clone();
+        if let Some(r) = next.readiness.as_mut() {
+            if let Some(i) = r.items.iter_mut().find(|i| i.name == "Agent") {
+                match now {
+                    Some((output, ran, fix)) => {
+                        i.state = ReadyState::NotReady;
+                        i.ran = Some(ran.into());
+                        i.output = Some(output.into());
+                        i.fix = Some(fix.into());
+                    }
+                    None => {
+                        i.state = ReadyState::Ready;
+                        i.ran = None;
+                        i.output = None;
+                        i.fix = None;
+                    }
+                }
+            }
+        }
+        self.commit(next)
     }
 
     /// Whether held work is still waiting for the Project and so must not go on yet.
