@@ -143,7 +143,7 @@ model = &quot;sonnet&quot;   # default haiku
 effort = &quot;high&quot;    # default low
 max_reviews = 2    # times the reviewer may look at one card; default 2
 </code></pre>
-<p>After <code>max_reviews</code> the card is proved without the reviewer, and it says so; you still review it at the gate.</p>
+<p>After <code>max_reviews</code> the card is proved without the reviewer, and it says so; you still review it at the gate. The end-to-end suite (<code>e2e</code>) still runs every time. If the reviewer&#x27;s last look did not pass, the card does not pass without it: it waits for you.</p>
 <p><code>ready_label</code> is the label that marks an issue or Task ready to build as written. Leave it out to use <code>ready-for-agent</code>. Case does not matter.</p>
 </div>
 <nav class="turn" aria-label="Next and previous page">

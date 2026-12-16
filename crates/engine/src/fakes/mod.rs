@@ -128,6 +128,7 @@ impl ScriptedRun {
         let findings = findings
             .iter()
             .map(|(location, tried, happened)| crate::ReviewFinding {
+                note: false,
                 location: (*location).into(),
                 tried: (*tried).into(),
                 happened: (*happened).into(),

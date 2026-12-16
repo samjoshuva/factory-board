@@ -108,6 +108,9 @@ pub struct PreparedProving {
     reviewer: Option<ReviewJob>,
     /// Why there is no reviewer.
     no_review: &'static str,
+    /// Set when the reviewer is left out only because it used up `[review] max_reviews`: true
+    /// when its last look did not pass. The cap bounds what a model costs, never what runs code.
+    capped: Option<bool>,
     /// A person's overrides this run keeps, so that it can reach the reviewer. Empty without one.
     kept: Kept,
     /// The phase's own commands, every one already approved by a person. Run after the project's Checks.
@@ -125,6 +128,8 @@ pub struct ProvingReport {
     /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
     could_not_start: Option<String>,
     nothing_to_run: bool,
+    /// The reviewer used up its looks without ever clearing the work, so a person decides.
+    held_for_review: bool,
     /// What the guard refused the scoring agent or the criteria judge, and which overrides were kept.
     scorer_notes: Vec<String>,
     /// What the judge and scorer spent: ledger kind, dollars, turns.
@@ -379,7 +384,28 @@ impl PreparedProving {
         // Last, and only on work that everything before it let through.
         let mut review_notes = vec![];
         let mut review_could_not_run = false;
+        let mut held_for_review = false;
         run.review = Some(match &self.reviewer {
+            None if self.capped.is_some() && why.is_none() => {
+                let (suite, note) = self.run_suite(&env);
+                review_notes.extend(note);
+                let mut review = crate::review::not_run(crate::ReviewStatus::Off, self.no_review);
+                if suite.result.status == ResultStatus::Failed {
+                    if suite.could_not_start {
+                        could_not_start = Some("End-to-end suite".to_string());
+                    }
+                    why = Some(format!(
+                        "The end-to-end suite failed: `{}`. Last output: {}",
+                        suite.result.command,
+                        last_lines(&suite.output, 5)
+                    ));
+                } else if self.capped == Some(true) {
+                    held_for_review = true;
+                    why = Some("The reviewer's last look did not pass, and it has used up [review] max_reviews, so nothing has cleared this work. Fix: read its findings on the card, then raise max_reviews and run Proving again, or decide yourself.".to_string());
+                }
+                review.e2e = Some(suite.result);
+                review
+            }
             None => crate::review::not_run(crate::ReviewStatus::Off, self.no_review),
             Some(_) if why.is_some() => crate::review::not_run(crate::ReviewStatus::Skipped, "An earlier step failed."),
             Some(job) => {
@@ -412,7 +438,7 @@ impl PreparedProving {
             run.failure = Some(if no_service || could_not_start.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, scorer_notes, spend, judge_note, review_notes, limited }
+        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, held_for_review, scorer_notes, spend, judge_note, review_notes, limited }
     }
 
     /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
@@ -663,6 +689,12 @@ impl Engine {
         // Each Proving run asks the reviewer again; a card kept on rework would be reviewed for ever.
         let looked = self.state.proving.get(&card).map_or(0, |p| p.runs.iter().filter(|r| r.review.as_ref().is_some_and(|v| v.status != crate::ReviewStatus::Off && v.status != crate::ReviewStatus::Skipped)).count() as u32);
         let used_up = reviews && !no_diff && looked >= config.review.max_reviews();
+        let capped = used_up.then(|| {
+            let last = self.state.proving.get(&card).and_then(|p| {
+                p.runs.iter().rev().filter_map(|r| r.review.as_ref()).find(|v| v.status != crate::ReviewStatus::Off && v.status != crate::ReviewStatus::Skipped)
+            });
+            last.is_some_and(|v| v.status != crate::ReviewStatus::Passed && v.overridden.is_none())
+        });
         let reviewer = (reviews && !no_diff && !used_up).then(|| self.review_job(card, next_run, &config, &worktree));
         let no_review = if no_diff {
             "This project is not a Git repository, so there is no change to read."
@@ -732,6 +764,7 @@ impl Engine {
             reviewer,
             no_review,
             kept,
+            capped,
             commands,
         })
     }
@@ -1049,6 +1082,12 @@ impl Engine {
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if report.held_for_review {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!("Stopped without a retry: {why}");
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::ProvingFailed, stopped));
                 } else if record.retries_used < retries && back_to.is_some() {
                     record.retries_used += 1;
                     record.feedback = Some(format!(
@@ -1118,7 +1157,7 @@ impl Engine {
             next.orchestrator.restarts.remove(&card);
             next.unchecked.remove(&card);
             next.clear_review(card, &run.phase);
-        } else if prepared.reviewer.is_some() {
+        } else if prepared.reviewer.is_some() || prepared.capped.is_some() {
             // A review that failed or never ran leaves the card unchecked, whatever passed before.
             next.unchecked.insert(card);
         }

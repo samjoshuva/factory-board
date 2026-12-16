@@ -648,6 +648,8 @@ export interface ReviewFinding {
   where: string;
   tried: string;
   happened: string;
+  /** Worth saying, but it did not send the card back. */
+  note?: boolean;
 }
 
 /** `off`: the phase does not review. `skipped`: an earlier step failed. `no_verdict`: no usable answer, never a pass. */

@@ -471,6 +471,9 @@ pub struct ReviewFinding {
     pub location: String,
     pub tried: String,
     pub happened: String,
+    /// Worth saying, but not a reason to send the card back. Absent means it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
 }
 
 /// The reviewer's `factory-review` block.

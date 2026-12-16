@@ -32,6 +32,10 @@ If the fault is your computer and not the work, such as a missing program or a d
 
 If a check already fails without the change, Factory says so and does not blame the card.
 
+## Problems and notes
+
+The reviewer sends the card back only for something that has to be fixed: the change does something wrong, something you asked for is missing, or the only test of a behaviour would still pass with it broken. Anything smaller, such as a test it would like added, is marked **Note**. Notes stay on the card for you to read and do not stop it.
+
 ## When you disagree
 
 You can overrule the reviewer or the criteria check. Press **Override**, write why, and press **Override with note**. Your note is kept on the card.

@@ -472,6 +472,7 @@ export function seedBoard(now: number): Seed {
               findings: [
                 { where: finding, tried: "Read a card moved less than a minute ago", happened: "The footer reads \"0 days\" instead of the time in minutes." },
                 { where: "src/lib/age.test.ts", tried: "Looked for a test of a card that just moved", happened: "The only test compares the function with a copy of itself." },
+                { where: "src/lib/age.ts", tried: "Looked for a test of an age over a year", happened: "The code handles it, but no test does.", note: true },
               ],
               e2e: { name: "End-to-end suite", command: "pnpm e2e", status: "passed", log: "", log_tail: "12 passed" },
               held: [[1, "proof/24/run-1/ui/board.png"]],

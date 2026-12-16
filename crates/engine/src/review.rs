@@ -53,6 +53,7 @@ fn is_test_file(path: &str, project: &[String]) -> bool {
 fn suite_finding(suite: &Suite) -> ReviewFinding {
     let output = last_chars(suite.output.trim_end(), FINDING_CHARS);
     ReviewFinding {
+        note: false,
         location: "End-to-end suite".into(),
         tried: format!("Running `{}` in the card's worktree", suite.result.command),
         happened: format!("It failed. {}", if output.is_empty() { "It printed nothing." } else { &output }),
@@ -85,7 +86,7 @@ const UNUSABLE: &str = "Fix: if it happens again, set another model under [agent
 fn check(answer: ReviewAnswer) -> Result<ReviewAnswer, String> {
     let blank = |f: &ReviewFinding| [&f.location, &f.tried, &f.happened].iter().any(|s| s.trim().is_empty());
     match answer.result {
-        ReviewResult::Pass if !answer.findings.is_empty() => Err("it says pass and also lists findings".into()),
+        ReviewResult::Pass if answer.findings.iter().any(|f| !f.note) => Err("it says pass and also lists findings that are not notes".into()),
         ReviewResult::Fail if answer.findings.is_empty() => Err("it says fail and lists no finding".into()),
         _ if answer.findings.iter().any(blank) => Err("a finding leaves where, tried or happened empty".into()),
         _ => Ok(answer),
@@ -132,7 +133,7 @@ fn finding_line(f: &ReviewFinding) -> String {
 pub(crate) fn failure_text(review: &Review) -> Option<String> {
     match review.status {
         ReviewStatus::Failed => {
-            let found: Vec<String> = review.findings.iter().map(finding_line).collect();
+            let found: Vec<String> = review.findings.iter().filter(|f| !f.note).map(finding_line).collect();
             Some(format!("The reviewer found problems:\n- {}", found.join("\n- ")))
         }
         ReviewStatus::NoVerdict => Some(review.reason.clone()),
@@ -149,8 +150,12 @@ pub(crate) fn timeline_lines(review: &Review) -> Vec<String> {
     });
     let found = match review.status {
         ReviewStatus::Off | ReviewStatus::Skipped => vec![format!("Reviewer skipped: {}", review.reason)],
-        ReviewStatus::Passed => vec!["Reviewer: nothing found.".into()],
-        ReviewStatus::Failed => review.findings.iter().map(|f| format!("Reviewer found: {}", finding_line(f))).collect(),
+        ReviewStatus::Passed if review.findings.is_empty() => vec!["Reviewer: nothing found.".into()],
+        ReviewStatus::Passed | ReviewStatus::Failed => review
+            .findings
+            .iter()
+            .map(|f| format!("Reviewer {}: {}", if f.note { "noted" } else { "found" }, finding_line(f)))
+            .collect(),
         ReviewStatus::NoVerdict => vec![format!("Reviewer gave no verdict. {}", review.reason)],
     };
     suite.into_iter().chain(found).collect()
@@ -199,8 +204,14 @@ diff. A test is a finding when it can assert nothing, copy the implementation it
 The Check logs and Proof of this run are listed below as files you may read.\n\n\
 The board ran the end-to-end suite itself just now; its result and log are below. You cannot run it.\n\n\
 === CARD TITLE ===\n{}\n=== CARD TEXT ===\n{}\n=== APPROVED PLAN ===\n{}\n=== CHANGED TEST FILES ===\n{}\n=== END-TO-END SUITE ===\n{}\n=== PROOF OF THIS RUN ===\n{}\n=== CHANGE (diff against {}) ===\n{diff}\n=== END ===\n\n\
-End with one fenced block. `result` is \"pass\" (nothing found, with no findings) or \"fail\" (at least one finding). Each \
-finding has `where` (file and place), `tried` (what you checked) and `happened` (what you saw):\n\
+A finding sends the work back to be rebuilt, which is costly. Only these do: the change does something wrong or \
+loses data or lets someone do what they must not; something the card or the approved plan asks for is missing or does \
+not work; a test that would still pass with that behaviour broken and is the only proof of it. Everything else is a \
+note: add `\"note\": true`. Notes include more tests you would like, a case no test covers where the code is right, \
+wording, naming and style.\n\n\
+End with one fenced block. `result` is \"fail\" when at least one finding is not a note, else \"pass\" (with no \
+findings, or notes only). Each finding has `where` (file and place), `tried` (what you checked) and `happened` (what you \
+saw):\n\
 {FENCE}\n{{\"result\": \"fail\", \"findings\": [{{\"where\": \"src/export.rs:12\", \"tried\": \"Exporting an empty board\", \
 \"happened\": \"No file is written\"}}]}}\n```\n",
             self.card,
@@ -330,7 +341,11 @@ finding has `where` (file and place), `tried` (what you checked) and `happened` 
             }
         };
         let review = match answer {
-            Ok(a) if a.result == ReviewResult::Pass => not_run(ReviewStatus::Passed, "Nothing found."),
+            // The findings decide, not the word: only one that is not a note sends the card back.
+            Ok(a) if a.findings.iter().all(|f| f.note) => {
+                let reason = if a.findings.is_empty() { "Nothing found." } else { "Nothing that has to be fixed." };
+                Review { findings: a.findings, ..not_run(ReviewStatus::Passed, reason) }
+            }
             Ok(a) => Review { findings: a.findings, ..not_run(ReviewStatus::Failed, "Problems found.") },
             Err(reason) => not_run(ReviewStatus::NoVerdict, &reason),
         };

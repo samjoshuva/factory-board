@@ -704,3 +704,48 @@ fn the_reviewer_looks_at_a_card_only_as_often_as_the_project_file_allows() {
     assert!(review.reason.contains("max_reviews"), "{}", review.reason);
     assert!(read_only_requests(&fakes).len() < first * 2, "the second run asked the reviewer nothing");
 }
+
+fn capped_toml() -> String {
+    format!("{FACTORY_TOML}\n[review]\nmax_reviews = 1\ne2e = \"pnpm e2e\"\n")
+}
+
+#[test]
+fn a_capped_reviewer_never_stops_the_end_to_end_suite_from_running() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card_with(&fakes, &[ProofKind::None], &capped_toml());
+    fakes.worktrees.script_check("pnpm e2e", true, "ok");
+    prove(&mut engine);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.worktrees.script_check("pnpm e2e", false, "checkout flow broke");
+
+    prove(&mut engine);
+
+    let run = page(&engine).proving.unwrap().runs[1].clone();
+    assert!(!run.passed, "a failing suite fails the run with or without a reviewer");
+    let review = run.review.unwrap();
+    assert_eq!(review.e2e.unwrap().status, ResultStatus::Failed);
+    assert!(run.explanation.unwrap().contains("checkout flow broke"));
+}
+
+#[test]
+fn a_card_whose_last_review_failed_waits_for_a_person_once_the_reviews_are_used_up() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card_with(&fakes, &[ProofKind::None], &capped_toml());
+    fakes.worktrees.script_check("pnpm e2e", true, "ok");
+    // With no evidence the judge is not asked, so its queued answer makes way for a reviewer that
+    // finds a problem.
+    fakes.agent.scripted.lock().unwrap().pop();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::reviewing(factory_board_engine::ReviewResult::Fail, &[("src/a.rs:1", "tried it", "it broke")], 0.0));
+    prove(&mut engine);
+    assert_eq!(phase(&engine).0, Phase::new("Building"));
+    let spent = page(&engine).proving.unwrap().retries_used;
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+
+    prove(&mut engine);
+
+    let record = page(&engine).proving.unwrap();
+    assert!(!record.runs[1].passed, "nothing has cleared this work");
+    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(record.retries_used, spent, "no retry spent");
+    assert!(record.stopped.unwrap().contains("max_reviews"));
+}
