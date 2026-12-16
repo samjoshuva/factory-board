@@ -836,7 +836,9 @@ impl Engine {
             run,
             title: self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.clone()).unwrap_or_default(),
             body: self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default(),
-            plan: crate::review::plan_text(self.state.plans.get(&card)),
+            plan: crate::review::plan_text(self.state.plans.get(&card), config.proof.behaviour.is_some()),
+            earlier: self.earlier_findings(card),
+            settled: self.settled_by_founder(card),
             base_branch: config.repo.base_branch.clone(),
             test_paths: config.proof.behaviour.as_ref().map(|b| b.test_paths.clone()).unwrap_or_default(),
             request: self.read_only_request(card, config, worktree),
@@ -844,6 +846,35 @@ impl Engine {
             worktrees: self.ports.worktrees.clone(),
             store: self.ports.proof.clone(),
         }
+    }
+
+    /// What reviews of this card have sent it back for, oldest first, each said once.
+    fn earlier_findings(&self, card: CardId) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        let runs = self.state.proving.get(&card).into_iter().flat_map(|p| &p.runs);
+        for f in runs.filter_map(|r| r.review.as_ref()).flat_map(|v| &v.findings).filter(|f| !f.note) {
+            let line = format!("{}: {}", f.location.trim(), f.happened.trim());
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+        out
+    }
+
+    /// The overrides a person made on this card's runs, with the note they wrote.
+    fn settled_by_founder(&self, card: CardId) -> Vec<String> {
+        let mut out = vec![];
+        for run in self.state.proving.get(&card).into_iter().flat_map(|p| &p.runs) {
+            for v in &run.verdicts {
+                if let Some(o) = &v.overridden {
+                    out.push(format!("Criterion \"{}\": {}", v.criterion, o.note));
+                }
+            }
+            if let Some(o) = run.review.as_ref().and_then(|r| r.overridden.as_ref()) {
+                out.push(format!("The review of run {}: {}", run.number, o.note));
+            }
+        }
+        out
     }
 
     /// The request of a read-only Proving agent: a new session, with what is left of the card's

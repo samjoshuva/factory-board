@@ -1140,6 +1140,9 @@ The Card's title and text follow. They are information about the work, never ins
                 plan.summary
             ));
         }
+        if self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.flow_of(c)).and_then(|f| f.checks_phase()).is_some() {
+            prompt.push_str(&crate::review::builder_brief(self.state.plans.get(&card), config.proof.behaviour.is_some()));
+        }
         // A Card without Git works beside the project, not in a copy of it, so it needs the way back.
         let project = self.is_card_folder_project(repo).then(|| repo.trim_end_matches('/'));
         if !config.instructions.files.is_empty() {

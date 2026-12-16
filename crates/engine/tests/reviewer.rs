@@ -309,7 +309,7 @@ fn the_reviewer_may_spend_only_what_the_cap_has_left_after_the_judge() {
 #[test]
 fn a_missing_broken_or_unfinished_answer_is_never_a_pass() {
     let pass = ReviewAnswer { result: ReviewResult::Pass, findings: vec![] };
-    let finding = ReviewFinding { location: "a".into(), tried: "b".into(), happened: "c".into(), note: false };
+    let finding = ReviewFinding { location: "a".into(), tried: "b".into(), happened: "c".into(), note: false, test: false, earlier: None };
     let answered = |messages: Vec<AgentMessage>, outcome: RunOutcome| ScriptedRun { messages, outcome, attempts: vec![] };
     let done = |r: Result<ReviewAnswer, String>| answered(vec![AgentMessage::Review(r)], RunOutcome::Completed);
     let cases = [
@@ -1725,4 +1725,92 @@ fn notes_pass_the_card_and_stay_out_of_the_next_build_prompt() {
     assert_eq!(review.findings.len(), 1, "kept for the founder to read");
     assert!(said(&engine, "Reviewer noted: src/export.rs:3"), "{:?}", timeline(&engine));
     assert!(!engine.state().unchecked.contains(&7));
+}
+
+fn reviewing(findings: &[(&str, bool, Option<u32>)]) -> ScriptedRun {
+    let words: Vec<(&str, &str, &str)> = findings.iter().map(|f| (f.0, "Looked", f.0)).collect();
+    let mut run = ScriptedRun::reviewing(ReviewResult::Fail, &words, 0.3);
+    for m in &mut run.messages {
+        if let AgentMessage::Review(Ok(answer)) = m {
+            for (finding, (_, test, earlier)) in answer.findings.iter_mut().zip(findings) {
+                finding.test = *test;
+                finding.earlier = *earlier;
+            }
+        }
+    }
+    run
+}
+
+/// Card 7 reviewed once, sent back for one finding, rebuilt and waiting to be proved again.
+fn rebuilt_after_a_finding(fakes: &Fakes) -> Engine {
+    let mut engine = built(fakes);
+    shows(fakes);
+    finds_a_problem(fakes);
+    prove(&mut engine);
+    script(fakes, ScriptedRun::clean("build-session", &["Fixed it"], 0.1, 3));
+    engine.dispatch(Command::ResumeRun { card: 7, repo: "/repo".into() }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    shows(fakes);
+    engine
+}
+
+#[test]
+fn a_second_review_is_told_what_the_first_one_asked_for() {
+    let fakes = Fakes::new();
+    let mut engine = rebuilt_after_a_finding(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let prompt = prompt_of_last_request(&fakes);
+    assert!(prompt.contains("=== EARLIER FINDINGS ===\n1. src/export.rs:3: No file is written"), "{prompt}");
+}
+
+#[test]
+fn a_new_wish_about_tests_on_a_second_review_does_not_send_the_card_back() {
+    let fakes = Fakes::new();
+    let mut engine = rebuilt_after_a_finding(&fakes);
+    script(&fakes, reviewing(&[("tests/export.rs: the button is never clicked", true, None)]));
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    assert!(run.review.unwrap().findings[0].note, "kept for the founder to read");
+}
+
+#[test]
+fn a_second_review_still_fails_an_open_finding_and_a_new_fault_in_the_product() {
+    for finding in [("tests/export.rs: still asserts nothing", true, Some(1)), ("src/export.rs:9 loses rows", false, None)] {
+        let fakes = Fakes::new();
+        let mut engine = rebuilt_after_a_finding(&fakes);
+        script(&fakes, reviewing(&[finding]));
+
+        prove(&mut engine);
+
+        assert!(!last_run(&engine).passed, "{finding:?}");
+    }
+}
+
+#[test]
+fn the_first_review_still_sends_a_card_back_for_an_empty_test() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    script(&fakes, reviewing(&[("tests/export.rs: asserts nothing", true, None)]));
+
+    prove(&mut engine);
+
+    assert!(!last_run(&engine).passed);
+}
+
+#[test]
+fn the_builder_is_told_what_the_reviewer_will_send_back() {
+    let fakes = Fakes::new();
+    let _engine = built(&fakes);
+
+    let build = fakes.agent.requests.lock().unwrap().first().unwrap().prompt.clone();
+
+    assert!(build.contains("Only these send the work back"), "{build}");
+    assert!(build.contains("Criterion 1: before and after screenshots"), "{build}");
 }

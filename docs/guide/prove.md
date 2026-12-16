@@ -36,6 +36,8 @@ If a check already fails without the change, Factory says so and does not blame 
 
 The reviewer sends the card back only for something that has to be fixed: the change does something wrong, something you asked for is missing, or the only test of a behaviour would still pass with it broken. Anything smaller, such as a test it would like added, is marked **Note**. Notes stay on the card for you to read and do not stop it.
 
+The builder is told these rules before it starts. When a card comes back for another review, the reviewer is given what it asked for last time and what you overrode. It checks those, and still stops a new fault in what the product does, but a new complaint about tests is only a note. A card you started without a written plan is not asked for a test for every item: wording or layout can be shown by naming the file and line.
+
 ## When you disagree
 
 You can overrule the reviewer or the criteria check. Press **Override**, write why, and press **Override with note**. Your note is kept on the card.

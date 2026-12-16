@@ -474,6 +474,12 @@ pub struct ReviewFinding {
     /// Worth saying, but not a reason to send the card back. Absent means it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note: bool,
+    /// It is about the tests, not about what the product does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test: bool,
+    /// The number of the earlier finding it repeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<u32>,
 }
 
 /// The reviewer's `factory-review` block.
