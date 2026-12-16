@@ -435,3 +435,34 @@ fn a_background_merge_github_refuses_leaves_everything_and_can_be_asked_again() 
     assert_eq!(engine.state().cards, before);
     assert!(engine.start_merge(review, "/repo").is_ok());
 }
+
+#[test]
+fn a_merge_refused_over_conflicts_can_be_sent_back_to_fix_them() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    assert!(!engine.card_page(review).unwrap().conflicted);
+    fakes.github.refuse_merge("Pull Request has merge conflicts");
+    merge(&mut engine, review).unwrap();
+    assert!(engine.card_page(review).unwrap().conflicted);
+
+    engine.dispatch(Command::FixConflicts { card: review, repo: "/repo".into() }).unwrap();
+
+    assert!(!engine.card_page(review).unwrap().conflicted);
+    assert_eq!(engine.card_page(1).unwrap().card.phase, Phase::new("Building"));
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s2", &["Merged it"], 0.1, 3));
+    engine.dispatch(Command::ResumeRun { card: 1, repo: "/repo".into() }).unwrap();
+    let prompt = fakes.agent.requests.lock().unwrap().last().unwrap().prompt.clone();
+    assert!(prompt.contains("git merge origin/"), "{prompt}");
+}
+
+#[test]
+fn another_refusal_is_not_called_a_conflict() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    fakes.github.refuse_merge("Required status check is expected.");
+    merge(&mut engine, review).unwrap();
+
+    assert!(!engine.card_page(review).unwrap().conflicted);
+}

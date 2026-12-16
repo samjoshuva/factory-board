@@ -770,6 +770,33 @@ impl Engine {
         Ok(vec![Event::CardMoved { card, from, to, by: Mover::Founder }])
     }
 
+    pub(crate) fn fix_conflicts(&mut self, next: &mut BoardState, card: CardId, repo: &str) -> Result<Vec<Event>, EngineError> {
+        let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
+            EngineError::Invalid(format!("card #{card} has no pull request, so there is nothing to bring up to date."))
+        })?;
+        let worktree = next.runs.get(&pr.lead).and_then(|r| r.worktree.clone()).ok_or_else(|| {
+            EngineError::Invalid(format!("card #{} has no worktree. Fix: resolve the conflicts on {} yourself.", pr.lead, pr.branch))
+        })?;
+        let base = self.project_config(repo)?.repo.base_branch;
+        let from = self.ports.worktrees.update_base(&worktree, &base)?;
+        let note = format!(
+            "GitHub cannot merge this pull request because it conflicts with {base}. In your worktree run `git merge {from}` \
+(it is already fetched), resolve every conflict so that both what {base} changed and what this card changed still work, \
+run the project's checks, and commit the merge. Do not drop either side to make it pass."
+        );
+        self.request_changes(next, card, &note)
+    }
+
+    /// Whether the last thing that happened to the card's pull request was a refusal over conflicts.
+    pub(crate) fn conflicted(&self, card: CardId) -> bool {
+        let timeline = self.state.timelines.get(&card).map(Vec::as_slice).unwrap_or(&[]);
+        timeline
+            .iter()
+            .rev()
+            .find(|e| matches!(e.kind, TimelineKind::MergeRefused | TimelineKind::ChangesRequested | TimelineKind::PullRequestUpdated))
+            .is_some_and(|e| e.kind == TimelineKind::MergeRefused && e.text.to_lowercase().contains("conflict"))
+    }
+
     pub(crate) fn request_changes(
         &mut self,
         next: &mut BoardState,

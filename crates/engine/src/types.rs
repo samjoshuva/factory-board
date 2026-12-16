@@ -1123,6 +1123,9 @@ pub struct CardPage {
     /// Its pull request is being merged: GitHub has been asked and has not answered.
     #[serde(default)]
     pub merging: bool,
+    /// GitHub last refused to merge its pull request over conflicts, and nothing has been done since.
+    #[serde(default)]
+    pub conflicted: bool,
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
@@ -1741,6 +1744,9 @@ pub enum Command {
     /// comments and `note`, and sends the Ticket whose branch it is back to Building with them.
     /// `card` is the Review card or a carried Ticket.
     RequestChanges { card: CardId, note: String },
+    /// The founder's click after GitHub refused a merge over conflicts: the board fetches the
+    /// base branch and sends the card back to merge it, as a request for changes.
+    FixConflicts { card: CardId, repo: String },
     /// Set one card's own cost and turn caps, instead of the project file's.
     SetCardCaps { card: CardId, cost_cents: Option<u64>, max_turns: Option<u32> },
     /// Create a Retro card now and run the Retro agent over the board's records. `repo` is the
@@ -1952,6 +1958,7 @@ impl Command {
             | Command::OpenPullRequest { repo, .. }
             | Command::UpdatePullRequest { repo, .. }
             | Command::MergePullRequest { repo, .. }
+            | Command::FixConflicts { repo, .. }
             | Command::MergeLocally { repo, .. }
             | Command::SaveToFolder { repo, .. }
             | Command::RunRetroNow { repo }

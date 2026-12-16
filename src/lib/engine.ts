@@ -923,6 +923,8 @@ export interface CardPage {
   local_merge: boolean;
   /** GitHub has been asked to merge its pull request and has not answered. */
   merging?: boolean;
+  /** GitHub last refused the merge over conflicts. */
+  conflicted?: boolean;
 }
 
 /** One kept version of a Card's folder (a project without Git). */
@@ -1066,6 +1068,9 @@ const tauriEngine = {
       off();
     }
   },
+  /** Send the card back to merge the base branch into its work (founder's click only). */
+  fixConflicts: (card: number, repo: string) =>
+    invoke<EngineEvent[]>("dispatch", { command: { type: "fix_conflicts", card, repo } }).then(refusal),
   /** Merge into the local base branch (founder's click only, with no repo connected). */
   mergeLocally: (card: number, repo: string) =>
     invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_locally", card, repo } }),

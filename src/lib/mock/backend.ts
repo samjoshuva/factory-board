@@ -1339,6 +1339,12 @@ export function createMock() {
       log(r, { type: "merged_locally" }, "Merged by the founder into main (squash)");
       return delay([{ type: "merged_locally" }]);
     },
+    fixConflicts: async (card) => {
+      const r = get(card);
+      r.conflicted = false;
+      log(r, { type: "changes_requested" }, "You asked for changes: merge the base branch and resolve the conflicts.");
+      return delay(undefined);
+    },
     mergePullRequest: async (card, _repo, started) => {
       const r = get(card);
       if (!r.pr) throw new Error("This card has no pull request");

@@ -158,7 +158,7 @@ export function useActions() {
           const refused = events.find((e) => e.type === "merge_refused");
           if (refused) {
             toast.dismiss(notice);
-            fail(card, `GitHub refused the merge of #${pr}`, `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`);
+            fail(card, `GitHub refused the merge of #${pr}`, /conflict/i.test(refused.reason ?? "") ? "It conflicts with the base branch. Press Fix merge conflicts on the card." : `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`);
             await refresh(true);
             return false;
           }
@@ -289,6 +289,18 @@ export function useActions() {
         const repo = repoForRun();
         if (repo) {
           await attempt(card, () => engine.startRun(card, repo, null, true), { title: `Working on ${cardRef(card)}`, description: "You will see it again when it is ready." }, `Could not start ${cardRef(card)}`, "Open the card and press Run again.");
+        }
+        return ok;
+      },
+      fixConflicts: async (card: number) => {
+        const repo = needRepo();
+        if (!repo) return false;
+        const ok = await attempt(card, () => engine.fixConflicts(card, repo), { title: "Sent back to fix the conflicts" }, "Could not send it back", "Try again.");
+        // The Orchestrator, when it is on, picks the card up itself.
+        if (!ok || (await engine.orchestratorEnabled())) return ok;
+        const lead = await engine.cardPage(card).then((p) => p.pull_request?.lead);
+        if (lead !== undefined) {
+          await attempt(lead, () => engine.startRun(lead, repo, null, true), { title: `Working on ${cardRef(lead)}` }, `Could not start ${cardRef(lead)}`, "Open the card and press Run again.");
         }
         return ok;
       },

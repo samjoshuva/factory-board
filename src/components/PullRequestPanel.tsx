@@ -118,9 +118,15 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
                     Approve gated paths
                   </Button>
                 ) : (
-                  <Button size="sm" disabled={busy} onClick={() => setConfirm(true)}>
+                  <Button size="sm" variant={page.conflicted ? "outline" : "default"} disabled={busy} onClick={() => setConfirm(true)}>
                     <GitMerge aria-hidden />
                     Merge pull request
+                  </Button>
+                )}
+                {page.conflicted && (
+                  <Button size="sm" disabled={busy} onClick={() => void run(() => actions.fixConflicts(card.id))}>
+                    <GitMerge aria-hidden />
+                    Fix merge conflicts
                   </Button>
                 )}
                 <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
@@ -136,7 +142,12 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
             )}
           </div>
         )}
-        {canMerge && !changing && !page.merging && (
+        {canMerge && !changing && !page.merging && page.conflicted && (
+          <p className="text-xs text-status-warning-fg">
+            GitHub found conflicts with {pr.base}. The agent merges it in, the work is proved again, then you update the pull request and merge.
+          </p>
+        )}
+        {canMerge && !changing && !page.merging && !page.conflicted && (
           <p className="text-xs text-muted-foreground">
             Merging uses the method set for {pr.base} in the project file. GitHub branch protection still applies.
           </p>
