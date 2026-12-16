@@ -2,17 +2,32 @@
 //! shell only runs a job with no engine held, records how it ended, and does the same for what
 //! comes next, each job on a thread of its own.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use factory_board_engine::{Event, Job};
 use tauri::{AppHandle, Manager};
 
 use crate::host::{publish, publish_all, AppEngine};
 
+/// Chains running now: a build, a Proving run, a planning run or an Orchestrator turn.
+static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether any job is running. The shell asks this before it restarts into a new version; it
+/// decides nothing about the board.
+pub fn working() -> bool {
+    IN_FLIGHT.load(Ordering::SeqCst) > 0
+}
+
 /// Run a job and everything that follows it on a thread of its own, then see what else the
 /// board can start (a Spec's next child, work the usage limit held, the Orchestrator's turn).
 pub fn spawn(app: AppHandle, job: Job) {
+    // Counted before the thread starts and after `settle`, which spawns what comes next, so
+    // there is no moment between two jobs when the board looks idle.
+    IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
         run_chain(&app, job);
         settle(&app);
+        IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
     });
 }
 

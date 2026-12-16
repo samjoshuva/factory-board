@@ -37,7 +37,7 @@ export const SETTINGS_GROUPS: { label: string; items: Item[] }[] = [
   {
     label: "This computer",
     items: [
-      { id: "computer", label: "Claude Code and browser", icon: Laptop, words: "install signed in screenshot chrome" },
+      { id: "computer", label: "Claude Code and browser", icon: Laptop, words: "install signed in screenshot chrome update version upgrade check" },
       { id: "appearance", label: "Appearance", icon: Palette, words: "theme light dark density" },
     ],
   },

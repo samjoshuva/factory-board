@@ -42,6 +42,7 @@ import type {
   ChildStage,
   SpecProgress,
   SyncSnapshot,
+  UpdateView,
   StepType,
   SyncStatus,
   TimelineEntry,
@@ -2377,10 +2378,65 @@ export function createMock() {
     },
   };
 
+  // The app's own updates. `?demo=updateavailable` has a newer version out, `?demo=updatewaiting`
+  // does too and keeps the install waiting for work to finish, `?demo=updatefailed` makes every check
+  // fail; otherwise the app is up to date (a check finds nothing).
+  const updateFlag = new URLSearchParams(location.search).get("demo");
+  const newer = { version: "0.1.0-beta.3", notes: "- Updates itself and says when a new version is out\n- Fixes a card stuck in Proving after a retry", declined: false };
+  let updateView: UpdateView = {
+    current: "0.1.0-beta.2",
+    last_checked: nowSec() - 3600,
+    phase: "idle",
+    available: updateFlag === "updateavailable" || updateFlag === "updatewaiting" ? { ...newer } : null,
+    error: null,
+    working: updateFlag === "updatewaiting",
+  };
+  const updateListeners = new Set<(s: UpdateView) => void>();
+  const setUpdate = (patch: Partial<UpdateView>) => {
+    updateView = { ...updateView, ...patch };
+    updateListeners.forEach((f) => f({ ...updateView }));
+    return { ...updateView };
+  };
+  const updates = {
+    status: async () => delay({ ...updateView }, 10),
+    check: async () => {
+      if (updateView.phase !== "idle") return { ...updateView };
+      setUpdate({ phase: "checking" });
+      await delay(null, 700);
+      if (updateFlag === "updatefailed") {
+        return setUpdate({ phase: "idle", error: "Could not check for a new version because GitHub could not be reached. Nothing has changed. Fix: check your internet connection, then press Check now." });
+      }
+      return setUpdate({ phase: "idle", error: null, last_checked: nowSec() });
+    },
+    install: async () => {
+      if (updateView.phase !== "idle" || !updateView.available) return { ...updateView };
+      setUpdate({ phase: "downloading", error: null });
+      setTimeout(() => {
+        // `?demo=updatewaiting`: work is running, so the install is ready and waits for it.
+        if (updateFlag === "updatewaiting") {
+          setUpdate({ phase: "waiting" });
+          setTimeout(() => setUpdate({ phase: "restarting" }), 12000);
+        } else {
+          setUpdate({ phase: "restarting" });
+        }
+      }, 1500);
+      return { ...updateView };
+    },
+    decline: async (version: string) => {
+      if (updateView.available?.version === version) setUpdate({ available: { ...updateView.available, declined: true } });
+      return { ...updateView };
+    },
+    onStatus: (cb: (s: UpdateView) => void) => {
+      updateListeners.add(cb);
+      return () => void updateListeners.delete(cb);
+    },
+  };
+
   return {
     engine,
     onSetup: setup.subscribe,
     browser,
+    updates,
     readiness: readinessDemo,
     sync,
     source,

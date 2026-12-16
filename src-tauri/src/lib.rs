@@ -24,6 +24,7 @@ mod proof_folder;
 mod installed_skills;
 pub mod repo_files;
 mod sync;
+mod updates;
 
 use std::sync::Arc;
 
@@ -63,6 +64,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
@@ -105,6 +107,9 @@ pub fn run() {
             let initial = snapshot_of(&engine, false);
             app.manage(SyncShared::new(initial));
             app.manage(engine.github());
+            // Looks for a newer version at launch and about once a day; the engine is not involved.
+            app.manage(updates::Updates::new(&app.package_info().version.to_string(), &dir));
+            updates::spawn_clock(app.handle().clone());
             app.manage(AppEngine::new(engine));
             // Pull loop: once a minute, sync if a repo is connected. A failure is recorded in the
             // board (and shown in the sidebar) by the same path as the Sync now button; nothing
@@ -213,6 +218,10 @@ pub fn run() {
             sync::refresh_sync_status,
             sync::repo_labels,
             sync::import_preview,
+            updates::update_status,
+            updates::check_for_update,
+            updates::install_update,
+            updates::decline_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Factory");

@@ -1515,6 +1515,37 @@ export const browser = {
   install: (): Promise<BrowserInfo> => (mock ? mock.browser.install() : invoke<BrowserInfo>("install_browser")),
 };
 
+/** The app's own version: what is running, what is out, and where an install has got to. The shell decides; this only shows. */
+export interface UpdateView {
+  current: string;
+  /** Unix seconds of the last check that got an answer, or null before the first. */
+  last_checked: number | null;
+  phase: "idle" | "checking" | "downloading" | "waiting" | "restarting";
+  /** A newer release. `declined` is true when the person said "not now" to this version. */
+  available: { version: string; notes: string | null; declined: boolean } | null;
+  /** A plain sentence (what happened, that nothing changed, the fix) when the last check or install failed. */
+  error: string | null;
+  /** A build, a Proving run or an Orchestrator turn is running now, so an install waits for it. */
+  working: boolean;
+}
+
+export const updates = {
+  status: (): Promise<UpdateView> => (mock ? mock.updates.status() : invoke<UpdateView>("update_status")),
+  /** Ask the public release now. Resolves with how it went. */
+  check: (): Promise<UpdateView> => (mock ? mock.updates.check() : invoke<UpdateView>("check_for_update")),
+  /** Download, check the signature and restart (after the current work finishes, if any). */
+  install: (): Promise<UpdateView> => (mock ? mock.updates.install() : invoke<UpdateView>("install_update")),
+  /** "Not now" for this version; a newer one is offered again. */
+  decline: (version: string): Promise<UpdateView> => (mock ? mock.updates.decline(version) : invoke<UpdateView>("decline_update", { version })),
+};
+
+/** Subscribe to `update-status` pushes. Returns an unsubscribe. */
+export function onUpdateStatus(cb: (s: UpdateView) => void): () => void {
+  if (mock) return mock.updates.onStatus(cb);
+  const pending = listen<UpdateView>("update-status", (e) => cb(e.payload));
+  return () => void pending.then((off) => off());
+}
+
 /** Whether one thing the Project needs works. */
 export type ReadyState = "ready" | "not_ready" | "not_set_up" | "not_tried";
 
