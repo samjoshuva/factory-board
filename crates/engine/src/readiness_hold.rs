@@ -167,8 +167,22 @@ impl Engine {
         if self.readiness_running || self.readiness_stopped {
             return None;
         }
-        let work = self.state.usage.held.values().find(|h| h.waits.iter().any(|w| w == NOT_TRIED_YET))?;
-        self.readiness_in(&self.state, &work.repo).filter(|v| v.trusted).is_none().then(|| work.repo.clone())
+        let held = self.state.usage.held.values().find(|h| h.waits.iter().any(|w| w == NOT_TRIED_YET));
+        let repo = match held {
+            Some(work) => work.repo.clone(),
+            None => self.orchestrator_wants_a_try()?,
+        };
+        self.readiness_in(&self.state, &repo).filter(|v| v.trusted).is_none().then_some(repo)
+    }
+
+    /// A start the Orchestrator was refused holds nothing, so nothing else would ask for the try
+    /// it was told to wait for. With it on and a Card to start, an untried Project is tried.
+    fn orchestrator_wants_a_try(&self) -> Option<String> {
+        let o = &self.state.orchestrator;
+        let repo = o.repo.clone().filter(|_| o.enabled)?;
+        let to_start = self.state.cards.iter().any(|c| c.waiting || self.as_written_allowed(&self.state, c));
+        let holds = to_start && self.project_config(&repo).is_ok_and(|c| self.before_build_of(&c) == BeforeBuild::Hold);
+        holds.then_some(repo)
     }
 
     /// `StartAnyway`: a person builds although the Project is not ready.

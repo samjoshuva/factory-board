@@ -415,3 +415,42 @@ fn every_try_keeps_the_whole_of_what_it_printed_beside_the_proof_files() {
     let item = engine.readiness(DIR).unwrap().items.into_iter().find(|i| i.name == "Check build").unwrap();
     assert!(item.output.unwrap().len() < 9_000, "the item keeps the end of it");
 }
+
+fn run_ready_jobs(engine: &mut Engine) -> usize {
+    let jobs = engine.take_ready_jobs().jobs;
+    for job in &jobs {
+        let report = job.execute(&mut |_| {}, &mut |_| vec![]);
+        engine.finish_job(job, report).unwrap();
+    }
+    jobs.len()
+}
+
+fn told_ready(engine: &Engine) -> usize {
+    engine.state().orchestrator.wakes.iter().filter(|w| w.text.contains("The Project is ready")).count()
+}
+
+#[test]
+fn a_changed_project_file_is_tried_again_by_itself_and_the_orchestrator_is_woken() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    try_it(&mut engine);
+    engine.dispatch(Command::SetOrchestrator { repo: DIR.into(), enabled: true }).unwrap();
+    assert_eq!(run_ready_jobs(&mut engine), 0, "nothing to try while the result holds");
+
+    fakes.repo.put("factory.toml", &toml("# changed"));
+
+    assert!(!engine.readiness(DIR).unwrap().trusted);
+    assert_eq!(run_ready_jobs(&mut engine), 1);
+    assert!(engine.readiness(DIR).unwrap().trusted);
+    assert_eq!(told_ready(&engine), 1);
+    engine.take_ready_jobs();
+    assert!(engine.trying().is_none(), "tried once");
+}
+
+#[test]
+fn with_the_orchestrator_off_a_changed_project_file_is_not_tried_by_itself() {
+    let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
+    try_it(&mut engine);
+    fakes.repo.put("factory.toml", &toml("# changed"));
+
+    assert_eq!(run_ready_jobs(&mut engine), 0);
+}

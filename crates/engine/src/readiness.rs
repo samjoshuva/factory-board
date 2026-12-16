@@ -681,7 +681,8 @@ impl Engine {
         let mut next = self.state.clone();
         self.readiness_running = false;
         // The Orchestrator hears once that the Project became ready, since it was refused while it was not.
-        let was_not_ready = self.readiness_in(&self.state, &readiness.repo).is_some_and(|v| !v.ready);
+        // A result that no longer held refused starts too, however ready it had been.
+        let was_not_ready = self.readiness_in(&self.state, &readiness.repo).is_none_or(|v| !v.ready || !v.trusted);
         let waiters = self.state.usage.held.values().any(|h| !h.waits.is_empty());
         let now_ready = readiness.ready();
         next.readiness = Some(readiness);
