@@ -261,7 +261,7 @@ impl ReviewJob {
             history.push_str(&format!(
                 "=== EARLIER FINDINGS ===\n{}\n=== END OF EARLIER FINDINGS ===\n\
 This work was reviewed before and sent back for the findings above. Check each one. A finding that repeats one still \
-open carries its number in `earlier`. A new complaint about tests no longer sends the work back: mark it a note.\n\n",
+open carries its number, one only, in `earlier`. A new complaint about tests no longer sends the work back: mark it a note.\n\n",
                 numbered(&self.earlier)
             ));
         }

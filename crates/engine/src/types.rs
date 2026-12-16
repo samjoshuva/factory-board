@@ -478,8 +478,21 @@ pub struct ReviewFinding {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test: bool,
     /// The number of the earlier finding it repeats.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "first_number")]
     pub earlier: Option<u32>,
+}
+
+/// A reviewer writes the number, a list of them or the number as text. Which one it repeats matters
+/// less than losing the whole review over the shape of it.
+fn first_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    fn read(v: &serde_json::Value) -> Option<u32> {
+        match v {
+            serde_json::Value::Array(a) => a.iter().find_map(read),
+            serde_json::Value::String(s) => s.trim().parse().ok(),
+            v => v.as_u64().and_then(|n| u32::try_from(n).ok()),
+        }
+    }
+    Ok(read(&serde_json::Value::deserialize(d)?))
 }
 
 /// The reviewer's `factory-review` block.

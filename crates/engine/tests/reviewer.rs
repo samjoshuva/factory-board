@@ -1814,3 +1814,11 @@ fn the_builder_is_told_what_the_reviewer_will_send_back() {
     assert!(build.contains("Only these send the work back"), "{build}");
     assert!(build.contains("Criterion 1: before and after screenshots"), "{build}");
 }
+
+#[test]
+fn an_earlier_number_written_as_a_list_or_text_does_not_lose_the_review() {
+    for (written, read) in [("[2, 3]", Some(2)), ("\"1\"", Some(1)), ("[]", None), ("null", None), ("4", Some(4))] {
+        let json = format!(r#"{{"result": "fail", "findings": [{{"where": "a.rs:1", "tried": "t", "happened": "h", "earlier": {written}}}]}}"#);
+        assert_eq!(parsed(&json).unwrap().findings[0].earlier, read, "{written}");
+    }
+}
