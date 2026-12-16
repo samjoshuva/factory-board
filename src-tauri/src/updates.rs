@@ -112,6 +112,8 @@ pub type Found = (String, Option<String>);
 pub struct UpdateState {
     current: String,
     last_checked: Option<u64>,
+    /// The last try, good or not (not kept): a failed check is tried again in a day too, not every clock tick.
+    last_attempt: Option<u64>,
     declined: Option<String>,
     available: Option<Found>,
     phase: Phase,
@@ -120,7 +122,7 @@ pub struct UpdateState {
 
 impl UpdateState {
     pub fn new(current: &str, saved: Saved) -> Self {
-        Self { current: current.into(), last_checked: saved.last_checked, declined: saved.declined, available: None, phase: Phase::Idle, error: None }
+        Self { current: current.into(), last_checked: saved.last_checked, last_attempt: saved.last_checked, declined: saved.declined, available: None, phase: Phase::Idle, error: None }
     }
 
     pub fn saved(&self) -> Saved {
@@ -129,7 +131,7 @@ impl UpdateState {
 
     /// At launch (never checked) and then about once a day.
     pub fn due(&self, now: u64) -> bool {
-        self.phase == Phase::Idle && self.last_checked.map_or(true, |t| now.saturating_sub(t) >= CHECK_EVERY_SECS)
+        self.phase == Phase::Idle && self.last_attempt.map_or(true, |t| now.saturating_sub(t) >= CHECK_EVERY_SECS)
     }
 
     /// False while a check or an install is already going.
@@ -144,6 +146,7 @@ impl UpdateState {
     /// A failed check leaves what was known as it was and says so in words.
     pub fn finish_check(&mut self, now: u64, result: Result<Option<Found>, Failure>) {
         self.phase = Phase::Idle;
+        self.last_attempt = Some(now);
         match result {
             Ok(found) => {
                 self.last_checked = Some(now);
@@ -283,6 +286,10 @@ fn install_in_background(app: AppHandle) {
         while jobs::working() {
             std::thread::sleep(Duration::from_secs(5));
         }
+        // Work may have started again since the last look: go on only when nothing runs.
+        while jobs::working() {
+            std::thread::sleep(Duration::from_secs(5));
+        }
         updates.with(&app, |s| s.work_ended());
         match update.install(bytes) {
             Ok(()) => app.restart(),
@@ -352,6 +359,15 @@ mod tests {
         assert!(s.begin_check());
         s.finish_check(1_000, Ok(None));
         assert!(!s.due(1_000 + CHECK_EVERY_SECS - 1));
+        assert!(s.due(1_000 + CHECK_EVERY_SECS));
+    }
+
+    #[test]
+    fn a_failed_check_is_not_tried_again_before_a_day_is_out() {
+        let mut s = state();
+        s.begin_check();
+        s.finish_check(1_000, Err(Failure::Offline));
+        assert!(!s.due(1_000 + 600));
         assert!(s.due(1_000 + CHECK_EVERY_SECS));
     }
 
