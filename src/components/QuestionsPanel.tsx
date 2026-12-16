@@ -77,6 +77,26 @@ export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Quest
   );
 }
 
+/** One question waiting for you, with its card and its answer box. */
+export function FounderQuestion({ question: q, title }: { question: Question; title: string }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline gap-2 text-sm">
+        <Button type="button" variant="link" size="sm" className="h-auto p-0 font-mono text-xs text-muted-foreground" onClick={() => openCard(q.card)}>
+          {cardRef(q.card)}
+        </Button>
+        <span className="font-medium">{title}</span>
+        <span className="text-xs text-muted-foreground">
+          {q.from === "phase" ? `${q.phase} asked` : "asked"} {agoOf(q.asked_at)}
+        </span>
+      </div>
+      <Markdown text={q.text} />
+      {q.when && <p className="text-sm text-muted-foreground">Asked when: {q.when}</p>}
+      <AnswerForm question={q} />
+    </div>
+  );
+}
+
 /** The Morning review's list of questions waiting for you, each with its card and its answer box. */
 export function QuestionsBand({ questions: questionsIn, title }: { questions: Question[]; title: (card: number) => string }) {
   const questions = newestFirst(questionsIn);
@@ -89,19 +109,8 @@ export function QuestionsBand({ questions: questionsIn, title }: { questions: Qu
       </div>
       <ul className="divide-y rounded-lg border bg-card">
         {questions.map((q) => (
-          <li key={q.id} className="flex flex-col gap-2 px-3 py-3">
-            <div className="flex flex-wrap items-baseline gap-2 text-sm">
-              <Button type="button" variant="link" size="sm" className="h-auto p-0 font-mono text-xs text-muted-foreground" onClick={() => openCard(q.card)}>
-                {cardRef(q.card)}
-              </Button>
-              <span className="font-medium">{title(q.card)}</span>
-              <span className="text-xs text-muted-foreground">
-                {q.from === "phase" ? `${q.phase} asked` : "asked"} {agoOf(q.asked_at)}
-              </span>
-            </div>
-            <Markdown text={q.text} />
-            {q.when && <p className="text-sm text-muted-foreground">Asked when: {q.when}</p>}
-            <AnswerForm question={q} />
+          <li key={q.id} className="px-3 py-3">
+            <FounderQuestion question={q} title={title(q.card)} />
           </li>
         ))}
       </ul>

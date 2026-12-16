@@ -7,7 +7,6 @@ import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Activity } from "lucide-react";
-import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { QuestionsBand } from "@/components/QuestionsPanel";
 import { ErrorState, RunningDot } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
@@ -169,10 +168,9 @@ export function MorningReview() {
             </div>
           )
         ) : (
-          <div className="@container mx-auto flex max-w-[1400px] flex-col gap-4">
+          <div className="mx-auto flex max-w-[1100px] flex-col gap-4">
             {starting && <GettingStarted folder={folder} hasWork />}
-            <div className="grid grid-cols-1 items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_22rem]">
-            <div className="flex min-w-0 flex-col gap-4 @5xl:order-1">
+            <div className="flex min-w-0 flex-col gap-4">
             <ProjectNotReadyRow onOpen={() => navigate("workflows")} />
             <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card ${cardRef(id)}`} />
             {BANDS.map((band) => {
@@ -252,10 +250,6 @@ export function MorningReview() {
                 </Tray>
               );
             })}
-            </div>
-            <aside className="order-first @5xl:sticky @5xl:top-0 @5xl:order-2">
-              <OrchestratorPanel />
-            </aside>
             </div>
           </div>
         )}

@@ -4,7 +4,7 @@ description: An agent that keeps work moving and stops when a decision is yours.
 group: Daily work
 nav: Orchestrator
 ---
-Without the Orchestrator you start each card yourself. With it on, an agent looks at the board and decides what to do next. It is off until you turn it on, with the switch at the top of Morning review.
+Without the Orchestrator you start each card yourself. With it on, an agent looks at the board and decides what to do next. It is off until you turn it on, with the switch in the Orchestrator panel. Open it from the Orchestrator indicator at the top right of the window: it is a chat beside whatever page you are on, and the indicator tells you when a question is waiting for you.
 
 ## What it does
 

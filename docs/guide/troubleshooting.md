@@ -3,7 +3,7 @@ title: Troubleshooting
 description: What to do when something does not move.
 group: Reference
 ---
-If you use the Orchestrator and are not sure why work has stopped, press **What is stuck?** in Morning review. It lists each stopped card and the reason.
+If you use the Orchestrator and are not sure why work has stopped, press **What is stuck?** in the Orchestrator panel. It lists each stopped card and the reason.
 
 ## macOS will not open Factory
 
@@ -27,7 +27,7 @@ The agent left changes it did not commit. The card goes back to the build with t
 
 ## Screenshots are not taken
 
-Install the screenshot browser from the Orchestrator's settings in Morning review. Then check that your project has [a screenshot recipe](/docs/project-settings#proof).
+Install the screenshot browser from the Orchestrator's settings (the Orchestrator panel, then the gear). Then check that your project has [a screenshot recipe](/docs/project-settings#proof).
 
 ## My GitHub issues do not appear
 
