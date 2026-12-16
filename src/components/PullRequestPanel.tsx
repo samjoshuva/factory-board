@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { useState } from "react";
-import { FolderDown, GitMerge, GitPullRequestDraft, ShieldAlert } from "lucide-react";
+import { ArrowRight, ExternalLink, FolderDown, GitMerge, GitPullRequest, RefreshCw, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LocalMergeConfirm, MergeConfirm, NoteDecision, SaveToFolderConfirm } from "@/components/Decisions";
@@ -36,50 +36,53 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
   if (!pr && stage === "review" && page.local_merge) return <LocalMergePanel page={page} />;
   if (!pr && (inSpec || !(card.kind === "ticket" && stage === "review"))) return null;
   return (
-    <section aria-label="Pull request" className="flex flex-col gap-2 rounded-lg border bg-card px-4 py-3 shadow-card">
-      <h3 className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
-        <GitPullRequestDraft className="size-4" aria-hidden />
-        Pull request
-      </h3>
-      {pr ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <a href={pr.url} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
-            #{pr.number} {pr.url.replace(/^https:\/\/github.com\//, "")}
-          </a>
-          <Badge variant="outline">{pr.draft ? "Draft" : "Ready"}</Badge>
-          <span className="text-muted-foreground">
-            {pr.branch} into {pr.base}, carries {pr.tickets.map(cardRef).join(", ")}
-            {pr.updates > 0 ? `, reworked ${pr.updates}x` : ""}
-          </span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => actions.updatePullRequest(card.id))}>
-            Update after rework
-          </Button>
+    <section aria-label="Pull request" className="shrink-0 overflow-hidden rounded-lg border bg-card shadow-card">
+      <div className="flex flex-col gap-2 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <GitPullRequest className="size-4 text-muted-foreground" aria-hidden />
+          <h3 className="text-sm font-semibold">
+            {pr ? (
+              <a href={pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Pull request #{pr.number}
+                <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden />
+              </a>
+            ) : (
+              "No pull request yet"
+            )}
+          </h3>
+          {pr && <Badge variant="outline">{pr.draft ? "Draft" : "Ready"}</Badge>}
         </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-sm text-muted-foreground">
-            No pull request yet. The board pushes the branch and opens a draft for this Ticket and its group.
+        {pr ? (
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="break-all rounded-sm bg-muted px-1.5 py-0.5 font-mono text-foreground">{pr.branch}</span>
+              <ArrowRight className="size-3" aria-hidden />
+              <span className="sr-only">into</span>
+              <span className="break-all rounded-sm bg-muted px-1.5 py-0.5 font-mono text-foreground">{pr.base}</span>
+            </span>
+            <span className="break-all">{pr.url.replace(/^https:\/\/github.com\/|\/pull\/\d+$/g, "")}</span>
+            <span className="tabular-nums">Carries {pr.tickets.map(cardRef).join(", ")}</span>
+            {pr.updates > 0 && <span className="tabular-nums">Reworked {pr.updates}x</span>}
           </p>
-          <Button size="sm" disabled={busy} onClick={() => void run(() => actions.openPullRequest(card.id))}>
-            Open draft pull request
-          </Button>
-        </div>
-      )}
-      {gated && (
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-          <p className="flex items-center gap-2 text-status-warning-fg">
-            <ShieldAlert className="size-4 self-center" aria-hidden />
-            {page.merge_gate_approved ? "You approved the gated paths." : "Touches gated paths: needs your approval before it can merge."}
-          </p>
-          <ul className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground">
-            {page.gated_paths.map((g) => (
-              <li key={g.path} className="break-all">{g.path}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {canMerge &&
-        (changing ? (
+        ) : (
+          <p className="text-sm text-muted-foreground">The board pushes the branch and opens a draft for this Ticket and its group.</p>
+        )}
+        {gated && (
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-1 text-sm">
+            <p className="flex items-center gap-2 text-status-warning-fg">
+              <ShieldAlert className="size-4 self-center" aria-hidden />
+              {page.merge_gate_approved ? "You approved the gated paths." : "Touches gated paths: needs your approval before it can merge."}
+            </p>
+            <ul className="flex flex-wrap gap-x-3 font-mono text-xs text-muted-foreground">
+              {page.gated_paths.map((g) => (
+                <li key={g.path} className="break-all">{g.path}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-col gap-2 border-t px-4 py-3">
+        {canMerge && changing ? (
           <NoteDecision
             id={`changes-${card.id}`}
             label="What should change? New review comments on GitHub are included."
@@ -94,24 +97,42 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
           />
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {gated && !page.merge_gate_approved ? (
-              <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
-                Approve gated paths
-              </Button>
-            ) : (
-              <Button size="sm" disabled={busy} onClick={() => setConfirm(true)}>
-                <GitMerge aria-hidden />
-                Merge pull request
+            {!pr && (
+              <Button size="sm" disabled={busy} onClick={() => void run(() => actions.openPullRequest(card.id))}>
+                Open draft pull request
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
-              Request changes
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              Uses the merge method set for {pr.base} in the project file. GitHub branch protection still applies.
-            </span>
+            {canMerge && (
+              <>
+                {gated && !page.merge_gate_approved ? (
+                  <Button size="sm" disabled={busy} onClick={() => void run(() => actions.approveMergeGate(card.id))}>
+                    Approve gated paths
+                  </Button>
+                ) : (
+                  <Button size="sm" disabled={busy} onClick={() => setConfirm(true)}>
+                    <GitMerge aria-hidden />
+                    Merge pull request
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
+                  Request changes
+                </Button>
+              </>
+            )}
+            {pr && (
+              <Button size="sm" variant="ghost" className="ml-auto" disabled={busy} onClick={() => void run(() => actions.updatePullRequest(card.id))}>
+                <RefreshCw aria-hidden />
+                Update after rework
+              </Button>
+            )}
           </div>
-        ))}
+        )}
+        {canMerge && !changing && (
+          <p className="text-xs text-muted-foreground">
+            Merging uses the method set for {pr.base} in the project file. GitHub branch protection still applies.
+          </p>
+        )}
+      </div>
       <MergeConfirm open={confirm} onOpenChange={setConfirm} page={page} />
     </section>
   );

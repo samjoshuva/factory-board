@@ -321,45 +321,68 @@ function awaitingRework(page: Page, stage: Stage): boolean {
   return last?.kind.type === "changes_requested";
 }
 
-function WorkflowUpdateBanner({ page }: { page: Page }) {
+/**
+ * What the run was told: the Project skills it was given, and above them the newer version of the
+ * Card's Workflow when there is one to move to.
+ */
+function RunContext({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
   const update = page.workflow_update;
-  if (!update) return null;
-  const same = update.lands_in === page.card.phase;
+  const given = page.run?.skills ?? [];
+  const chips = given.length > 0 && (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <BookOpenText className="size-4" aria-hidden />
+      <span>This run was given</span>
+      {given.map((s) => (
+        <span key={s} className="rounded-sm border bg-muted px-1.5 py-0.5 font-mono text-foreground">
+          {s}
+        </span>
+      ))}
+    </div>
+  );
+  if (!update) return chips ? <section aria-label="Skills given to the run">{chips}</section> : null;
+
   const skills = update.changed_skills;
+  const title =
+    skills.length > 0
+      ? `${skills.join(", ")} ${skills.length === 1 ? "has a newer version" : "have newer versions"}${update.instructions_changed ? ", and so do the Orchestrator's instructions" : ""}`
+      : update.instructions_changed
+        ? `Newer Orchestrator instructions for ${update.workflow}`
+        : `A newer version of the ${update.workflow} workflow`;
   const running = page.card.status === "running";
   return (
-    <section aria-label="Newer workflow version" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3">
-      <p className="text-sm">
-        {skills.length === 0 && update.instructions_changed ? (
-          <>
-            The Orchestrator's instructions for {update.workflow} have changed since this card started. It keeps the ones it started with until you move it
-          </>
-        ) : skills.length > 0 ? (
-          <>
-            {skills.length === 1 ? "The skill" : "The skills"} {skills.join(", ")} {skills.length === 1 ? "has" : "have"} changed since this card started
-            {" "}in {update.workflow}
-            {update.instructions_changed ? ", and so have the Orchestrator's instructions for it" : ""}. It keeps the text it started with until you move it
-          </>
-        ) : (
-          <>The {update.workflow} workflow has changed since this card started. It keeps following the old version until you move it</>
-        )}
-        {same ? <> and stays in {update.lands_in}.</> : <> and lands in {update.lands_in}.</>}
-        {running && <span className="text-muted-foreground"> Wait for the run to stop first.</span>}
-      </p>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy || running}
-        onClick={async () => {
-          setBusy(true);
-          await actions.useCurrentWorkflow(page.card.id);
-          setBusy(false);
-        }}
-      >
-        <RefreshCw /> Move to the new version
-      </Button>
+    <section aria-label="Newer workflow version" className="shrink-0 overflow-hidden rounded-lg border bg-card shadow-card">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+        <div className="flex min-w-64 flex-1 flex-col gap-1">
+          <h3 className="break-words text-sm font-semibold">{title}</h3>
+          <p className="max-w-[70ch] text-sm text-muted-foreground">
+            This card keeps the version it started with until you move it.{" "}
+            {update.lands_in === page.card.phase ? `Moving keeps it in ${update.lands_in}.` : `Moving puts it in ${update.lands_in}.`}
+          </p>
+        </div>
+        <div className="flex flex-col items-end gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || running}
+            aria-describedby={running ? "version-wait" : undefined}
+            onClick={async () => {
+              setBusy(true);
+              await actions.useCurrentWorkflow(page.card.id);
+              setBusy(false);
+            }}
+          >
+            <RefreshCw aria-hidden /> Move to the new version
+          </Button>
+          {running && (
+            <p id="version-wait" className="text-xs text-muted-foreground">
+              Wait for the run to stop first.
+            </p>
+          )}
+        </div>
+      </div>
+      {chips && <div className="border-t px-4 py-2">{chips}</div>}
     </section>
   );
 }
@@ -538,23 +561,6 @@ function BodySkeleton() {
   );
 }
 
-/** The Project skills this card's run was given, so what the agent was told can be explained. */
-function RunSkills({ page }: { page: Page }) {
-  const skills = page.run?.skills ?? [];
-  if (skills.length === 0) return null;
-  return (
-    <section aria-label="Skills given to the run" className="flex flex-wrap items-center gap-2 text-sm">
-      <BookOpenText className="size-4 text-muted-foreground" aria-hidden />
-      <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Run was given</h3>
-      {skills.map((s) => (
-        <span key={s} className="rounded-md border bg-muted px-2 py-0.5 font-mono text-xs">
-          {s}
-        </span>
-      ))}
-    </section>
-  );
-}
-
 type Tab = "brief" | "plan" | "proof" | "route";
 
 /**
@@ -608,7 +614,6 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />
         <HeldForProject card={page.card.id} />
-        <RunSkills page={page} />
         {stoppedAtCap(page, stage) && <CapBanner page={page} />}
         {awaitingRework(page, stage) && <ReworkBanner page={page} />}
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
@@ -618,7 +623,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         <PlanDecision page={page} />
         <ProvingDecision page={page} />
         <PullRequestPanel page={page} />
-        <WorkflowUpdateBanner page={page} />
+        <RunContext page={page} />
       </div>
 
       <div className={cn("flex flex-col", wide && "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(22rem,30rem)] grid-rows-[minmax(0,1fr)]")}>
