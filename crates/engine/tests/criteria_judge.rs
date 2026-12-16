@@ -560,3 +560,40 @@ fn an_image_the_agent_cannot_open_is_cannot_tell_whatever_the_agent_answers() {
     assert!(v.reason.contains("cannot read the image"), "{}", v.reason);
     assert_eq!(state_of(&engine, 1), CriterionState::Pending);
 }
+
+/// A Proof runner whose only evidence is the output of a passing test command.
+struct TestLog;
+impl ProofRunner for TestLog {
+    fn kind(&self) -> ProofKind {
+        ProofKind::Ui
+    }
+    fn prove(&self, ctx: &ProofContext) -> Result<ProofOutcome, EngineError> {
+        let log = ctx.folder.write("behaviour/test-after.log", b"12 pass, 0 fail")?;
+        Ok(ProofOutcome {
+            items: vec![ProofItem {
+                kind: ProofKind::Ui,
+                name: "test".into(),
+                status: ResultStatus::Passed,
+                summary: "Passed".into(),
+                files: vec![log.clone()],
+                failure: None,
+            }],
+            evidence: vec![(Some("a".into()), log)],
+        })
+    }
+}
+
+#[test]
+fn a_test_log_that_is_silent_about_a_criterion_cannot_fail_the_run() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes, "");
+    engine.register_proof_runner(Arc::new(TestLog));
+    script(&fakes, judging(&[(1, Verdict::DoesNotShow, "No test mentions the file")]));
+
+    prove(&mut engine);
+
+    let run = engine.card_page(7).unwrap().proving.unwrap().runs.last().unwrap().clone();
+    assert!(run.passed, "{:?}", run.explanation);
+    assert_eq!(run.verdicts[0].verdict, Verdict::CannotTell);
+    assert!(run.verdicts[0].reason.contains("No test mentions the file"), "{}", run.verdicts[0].reason);
+}

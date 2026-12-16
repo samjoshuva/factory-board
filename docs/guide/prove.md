@@ -14,6 +14,8 @@ An agent saying "done" is not proof. Factory checks the work itself, in this ord
 
 The two agents can only hold work back. They can never pass something that failed a check.
 
+When the only evidence is the output of your tests, the criteria agent can say it shows something or that it cannot tell. It cannot fail the card for what the output leaves out.
+
 Which of these run depends on your steps. The ready-made Software way of working uses all four.
 
 ## The three kinds of proof

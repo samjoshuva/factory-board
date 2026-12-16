@@ -78,6 +78,13 @@ impl JudgeJob {
         }
     }
 
+    /// The output of the Behaviour Proof's test command. A test that fails is Proof's to catch;
+    /// the log of a passing run often names no test at all.
+    fn is_test_log(&self, link: &str) -> bool {
+        link.strip_prefix(&crate::ports::proof_link(self.card, self.run, ""))
+            .is_some_and(|name| name.starts_with("behaviour/") && name.ends_with(".log"))
+    }
+
     /// Where the judge can open a non-text file: only when the store has it on disk and the agent reads images.
     fn image_path(&self, name: &str) -> Option<String> {
         self.agent.can_read_images().then(|| self.store.local_path(self.card, self.run, name)).flatten()
@@ -153,6 +160,10 @@ what you saw.\n\n{list}End with one fenced block exactly like this, one entry pe
             .map(|(number, link)| {
                 let (verdict, reason) = match answer.iter().find(|v| v.number == *number) {
                     _ if self.cannot_see(link).is_some() => (Verdict::CannotTell, self.cannot_see(link).unwrap_or_default()),
+                    // What a test log does not mention it does not disprove, so it cannot fail a card.
+                    Some(v) if v.verdict == Verdict::DoesNotShow && self.is_test_log(link) => {
+                        (Verdict::CannotTell, format!("A test log alone cannot rule this out. {}", v.reason))
+                    }
                     Some(v) => (v.verdict, v.reason.clone()),
                     None => (Verdict::CannotTell, "The criteria judge gave no verdict on this criterion.".to_string()),
                 };

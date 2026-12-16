@@ -854,7 +854,7 @@ all notes passes, and notes never reach the next build prompt. A finding without
 The loop has to converge, so builder and reviewer share one standard (`review::BLOCKING`, in `builder_brief` and the
 review prompt), and a repeat review is given the earlier blocking findings and the person's overrides. Then `settle`
 turns a finding marked `test: true` that repeats no earlier one (`earlier`) into a note; faults in the product still
-block. A card built as written is not asked for a test per criterion.
+block. A card built as written is not asked for a test per criterion. The criteria judge's `does_not_show` on a Behaviour test log alone becomes `cannot_tell`, which never fails a run.
 
 A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
 `ProvingRun.review` is `off` with that reason, the timeline says the reviewer was skipped, and nothing else about the run
