@@ -309,7 +309,7 @@ fn the_reviewer_may_spend_only_what_the_cap_has_left_after_the_judge() {
 #[test]
 fn a_missing_broken_or_unfinished_answer_is_never_a_pass() {
     let pass = ReviewAnswer { result: ReviewResult::Pass, findings: vec![] };
-    let finding = ReviewFinding { location: "a".into(), tried: "b".into(), happened: "c".into() };
+    let finding = ReviewFinding { location: "a".into(), tried: "b".into(), happened: "c".into(), note: false };
     let answered = |messages: Vec<AgentMessage>, outcome: RunOutcome| ScriptedRun { messages, outcome, attempts: vec![] };
     let done = |r: Result<ReviewAnswer, String>| answered(vec![AgentMessage::Review(r)], RunOutcome::Completed);
     let cases = [
@@ -1689,4 +1689,40 @@ fn an_agent_phase_after_the_reviewing_checks_makes_the_review_stale() {
     shows(&fakes);
     prove_reviewed(&fakes, &mut engine);
     assert_eq!(refused_at_review(&mut engine), None);
+}
+
+#[test]
+fn only_a_finding_that_is_not_a_note_fails_a_review_whatever_the_result_word_says() {
+    let noted = r#"{"result": "fail", "findings": [{"where": "a.rs:1", "tried": "t", "happened": "no test", "note": true}]}"#;
+    assert!(parsed(noted).is_ok(), "a fail made only of notes is usable");
+    let passed = r#"{"result": "pass", "findings": [{"where": "a.rs:1", "tried": "t", "happened": "no test", "note": true}]}"#;
+    assert!(parsed(passed).is_ok(), "a pass may carry notes");
+    let torn = r#"{"result": "pass", "findings": [{"where": "a.rs:1", "tried": "t", "happened": "it breaks"}]}"#;
+    assert!(parsed(torn).is_err(), "a pass may not carry a problem");
+}
+
+#[test]
+fn notes_pass_the_card_and_stay_out_of_the_next_build_prompt() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    let mut run = ScriptedRun::reviewing(ReviewResult::Pass, &[FINDING], 0.3);
+    for m in &mut run.messages {
+        if let AgentMessage::Review(Ok(answer)) = m {
+            answer.result = ReviewResult::Fail;
+            answer.findings[0].note = true;
+        }
+    }
+    script(&fakes, run);
+
+    prove(&mut engine);
+
+    let run = last_run(&engine);
+    assert!(run.passed, "{:?}", run.explanation);
+    let review = run.review.unwrap();
+    assert_eq!(review.status, ReviewStatus::Passed);
+    assert_eq!(review.reason, "Nothing that has to be fixed.");
+    assert_eq!(review.findings.len(), 1, "kept for the founder to read");
+    assert!(said(&engine, "Reviewer noted: src/export.rs:3"), "{:?}", timeline(&engine));
+    assert!(!engine.state().unchecked.contains(&7));
 }

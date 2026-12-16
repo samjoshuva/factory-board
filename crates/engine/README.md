@@ -848,6 +848,9 @@ A checks phase takes `review` (false when absent; the built-in software Workflow
 is held to the version it started with, as for `judge_criteria`, so one started before the switch is not reviewed
 until it takes the newer version. A Project that keeps its own `workflow.toml` is reviewed only if its file says so.
 
+A finding with `note: true` is advice: the board decides the status from the findings, so a review whose findings are
+all notes passes, and notes never reach the next build prompt. A finding without the field blocks.
+
 A Project that is a folder without Git has no diff, so no reviewer is started and no end-to-end suite is run:
 `ProvingRun.review` is `off` with that reason, the timeline says the reviewer was skipped, and nothing else about the run
 changes. In a Git Project the reviewer is not skipped for an empty diff: a branch with no commits already fails before

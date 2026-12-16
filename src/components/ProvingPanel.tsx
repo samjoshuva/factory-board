@@ -273,13 +273,24 @@ function ReviewerRow({ card, run, review }: { card: number; run: number; review:
       noteLabel={`Note for overriding the review of run ${run}`}
       onOverride={(note) => actions.overrideReview(card, run, note)}
     >
-      {review.status === "passed" && <p className="text-muted-foreground">The reviewer found nothing wrong. That is not proof the change works.</p>}
+      {review.status === "passed" && (
+        <p className="text-muted-foreground">
+          {review.findings.length > 0 ? "The reviewer found nothing that has to be fixed, only the notes below." : "The reviewer found nothing wrong."} That is not proof the change works.
+        </p>
+      )}
       {explains && <Markdown text={review.reason} className="text-muted-foreground" />}
       {review.findings.length > 0 && (
         <ol aria-label="Findings" className="flex flex-col gap-2">
           {review.findings.map((f, n) => (
             <li key={n} className="flex flex-col gap-1 rounded-md border p-2">
-              <code className="break-words font-mono text-xs">{f.where}</code>
+              <div className="flex flex-wrap items-center gap-2">
+                {f.note && (
+                  <Badge variant="outline" className="border-transparent bg-muted text-muted-foreground">
+                    Note
+                  </Badge>
+                )}
+                <code className="break-words font-mono text-xs">{f.where}</code>
+              </div>
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                 <dt className="font-mono text-xs uppercase leading-5 tracking-wider text-muted-foreground">Tried</dt>
                 <dd className="break-words">{f.tried}</dd>
