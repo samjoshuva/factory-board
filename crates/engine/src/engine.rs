@@ -421,7 +421,8 @@ impl Engine {
             .collect();
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
         let since = all().map(|c| (c.id, self.since_of(c))).collect();
-        Kanban { since, workflow: name, workflows, columns, need_you, conflicts, usage: self.usage_view() }
+        let carries = self.state.carries.clone();
+        Kanban { since, workflow: name, workflows, columns, carries, need_you, conflicts, usage: self.usage_view() }
     }
 
     /// A card's timeline, oldest first.

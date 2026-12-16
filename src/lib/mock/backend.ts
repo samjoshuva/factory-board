@@ -1899,6 +1899,7 @@ export function createMock() {
       const all = cards().filter((c) => c.kind !== "spec");
       const mine = all.filter((c) => conflictCards.has(c.id) || docsCards.has(c.id) === (name === "docs"));
       const conflicts = [...conflictCards].map((card) => ({ card, reason: CONFLICT_REASON }));
+      const carries = Object.fromEntries(mine.filter((c) => get(c.id).carries.length > 0).map((c) => [c.id, get(c.id).carries]));
       if (name === "docs") {
         return delay(
           clone({
@@ -1910,6 +1911,7 @@ export function createMock() {
               cards: mine.filter((c) => (c.phase === "Done" ? i === DOCS_COLUMNS.length - 1 : c.phase === def.phase)),
               waiting: [],
             })),
+            carries,
             need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
             conflicts,
             usage,
@@ -1935,6 +1937,7 @@ export function createMock() {
             waiting: isBuild ? waiting.map((c) => c.id) : [],
           };
         }),
+        carries,
         need_you: all.filter((c) => c.status === "needs_you").length,
         conflicts,
         usage,
