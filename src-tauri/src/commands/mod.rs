@@ -8,3 +8,4 @@ pub mod project;
 pub mod readiness;
 pub mod runs;
 pub mod setup;
+pub mod update;

@@ -9,6 +9,7 @@ import {
   Settings,
   Workflow,
   type LucideIcon,
+  Download,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -19,6 +20,7 @@ import { usePref } from "@/lib/prefs";
 import { isDemo } from "@/lib/engine";
 import { navigate, openSettings, useRoute, type View } from "@/lib/route";
 import { useUi } from "@/lib/ui";
+import { useUpdate } from "@/lib/update";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -59,6 +61,7 @@ export function Sidebar() {
   const hasSpecs = (useBoard().specs?.length ?? 0) > 0;
   const { view } = useRoute();
   const { review, specs } = useBoard();
+  const update = useUpdate();
   const { sidebarCollapsed: collapsed, setSheetOpen } = useUi();
   const [more, setMore] = usePref<"open" | "closed">("sidebar.more", "closed", ["open", "closed"]);
   // The page you are on is never hidden.
@@ -140,6 +143,16 @@ export function Sidebar() {
           </span>
         )}
         <RepoCard collapsed={collapsed} />
+        {update?.available &&
+          (collapsed ? (
+            <IconButton label={`Update available: ${update.available}`} tooltipSide="right" onClick={() => openSettings("computer")}>
+              <Download />
+            </IconButton>
+          ) : (
+            <Button variant="outline" size="sm" className="justify-start px-2" title={`Version ${update.available}`} onClick={() => openSettings("computer")}>
+              <Download aria-hidden /> Update available
+            </Button>
+          ))}
         {collapsed ? (
           <IconButton label="Settings" shortcut="g ," tooltipSide="right" aria-current={view === "settings" ? "page" : undefined} onClick={() => openSettings()}>
             <Settings />

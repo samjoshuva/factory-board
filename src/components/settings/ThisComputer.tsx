@@ -4,8 +4,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { agentState } from "@/components/settings/OrchestratorSettings";
 import { SettingsGroup, SettingsSection } from "@/components/settings/SettingsSection";
-import { browser, onBrowserStatus, orchestrator, type AgentChoice, type BrowserInfo } from "@/lib/engine";
+import { browser, onBrowserStatus, orchestrator, updater, type AgentChoice, type BrowserInfo } from "@/lib/engine";
 import { message } from "@/lib/message";
+import { checkForUpdate, useUpdate } from "@/lib/update";
 
 /** The browser the board takes screenshots with: whether it is there, and the one-time download. */
 function ScreenshotBrowser() {
@@ -52,6 +53,58 @@ function ScreenshotBrowser() {
   );
 }
 
+/** This app's version, and the newer one on the website. */
+function AppVersion() {
+  const info = useUpdate();
+  const [busy, setBusy] = useState<"checking" | "installing" | null>(null);
+
+  const check = async () => {
+    setBusy("checking");
+    try {
+      if (!(await checkForUpdate()).available) toast.success("Factory is up to date");
+    } catch (e) {
+      toast.error("Could not check for updates", { description: message(e) });
+    }
+    setBusy(null);
+  };
+
+  const install = async () => {
+    setBusy("installing");
+    try {
+      await updater.install();
+    } catch (e) {
+      toast.error("Could not install the update", { description: message(e) });
+      setBusy(null);
+    }
+  };
+
+  return (
+    <SettingsGroup title="Factory" id="computer-version">
+      <div className="flex flex-wrap items-center gap-3">
+        <p aria-live="polite" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+          {info ? `Version ${info.current}` : "Version unknown"}
+          {info?.available ? `, ${info.available} is out` : ""}
+        </p>
+        {info?.available ? (
+          <Button size="sm" disabled={busy !== null} onClick={() => void install()}>
+            {busy === "installing" ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Download />}
+            {busy === "installing" ? "Downloading" : "Install and restart"}
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void check()}>
+            {busy === "checking" && <Loader2 className="animate-spin motion-reduce:animate-none" />}
+            Check for updates
+          </Button>
+        )}
+      </div>
+      {info?.available && info.notes && <p className="max-w-[65ch] whitespace-pre-line text-sm">{info.notes}</p>}
+      <p className="max-w-[65ch] text-sm text-muted-foreground">
+        Factory looks at its website for a newer build and installs it only when you press the button. Your board stays. It waits while a card is running, and macOS may ask for folder access again afterwards.
+      </p>
+    </SettingsGroup>
+  );
+}
+
 /** What has to be on this computer: the agent that does the work, and the browser that proves it. */
 export function ThisComputer() {
   const [agents, setAgents] = useState<AgentChoice[] | null>(null);
@@ -88,6 +141,7 @@ export function ThisComputer() {
         </p>
       </SettingsGroup>
       <ScreenshotBrowser />
+      <AppVersion />
     </SettingsSection>
   );
 }

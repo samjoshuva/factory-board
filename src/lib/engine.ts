@@ -1224,6 +1224,23 @@ export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" i
 
 const mock = isDemo ? createMock() : null;
 
+export interface UpdateInfo {
+  current: string;
+  /** The newer version on the website, if there is one. */
+  available: string | null;
+  notes: string | null;
+}
+
+/** A newer build on the website. `?demo=update` pretends there is one. */
+export const updater = {
+  check: (): Promise<UpdateInfo> =>
+    isDemo
+      ? Promise.resolve({ current: "0.1.0-beta.2", available: new URLSearchParams(location.search).get("demo") === "update" ? "0.1.0-beta.3" : null, notes: null })
+      : invoke<UpdateInfo>("check_for_update"),
+  /** Replaces the app and restarts it, so on success this never returns. */
+  install: (): Promise<void> => (isDemo ? Promise.reject("The demo has nothing to install.") : invoke<void>("install_update")),
+};
+
 /** Every command and read goes through here, so `cardRef` knows the number of each card it has seen. */
 export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {
   get(target, key, receiver) {

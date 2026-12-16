@@ -63,6 +63,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
@@ -137,6 +138,8 @@ pub fn run() {
             commands::board::dispatch,
             commands::board::board_state,
             commands::board::merge_in_background,
+            commands::update::check_for_update,
+            commands::update::install_update,
             commands::board::waits_on,
             commands::board::morning_review,
             commands::board::specs,
