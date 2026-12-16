@@ -5,20 +5,15 @@
 # will accept another update.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Rust is not on every shell's PATH (Homebrew rustup, or the rustup installer).
+export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
+command -v cargo >/dev/null || { echo "cargo not found. Install Rust first." >&2; exit 1; }
 
 key="${FACTORY_UPDATE_KEY:-$HOME/.tauri/factory-update.key}"
 [ -f "$key" ] || pnpm tauri signer generate -w "$key"
 
 conf=src-tauri/tauri.conf.json
-node -e '
-  const fs = require("fs");
-  const [conf, pub] = process.argv.slice(1);
-  const text = fs.readFileSync(conf, "utf8");
-  const want = fs.readFileSync(pub, "utf8").trim();
-  const have = JSON.parse(text).plugins.updater.pubkey;
-  if (have && have !== want) { console.error("tauri.conf.json holds a different public key than " + pub); process.exit(1); }
-  if (!have) fs.writeFileSync(conf, text.replace('"pubkey": ""', `"pubkey": "${want}"`));
-' "$conf" "$key.pub"
+node scripts/set-update-key.mjs "$conf" "$key.pub"
 
 version=$(node -p "require('./$conf').version")
 if grep -q "\"version\": \"$version\"" site/download/latest.json 2>/dev/null; then
