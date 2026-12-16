@@ -577,6 +577,10 @@ pub struct ProvingRun {
     /// An agent has worked on the card since this run, so it says nothing about that work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,
+    /// Everything the board runs passed, and only the used-up reviewer cap holds the run: the
+    /// founder, and nobody else, may send the card on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held_for_review: bool,
 }
 
 /// Everything the board keeps about a card's Proving.

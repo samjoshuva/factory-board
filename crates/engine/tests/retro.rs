@@ -73,6 +73,7 @@ fn seeded(fakes: &Fakes) {
         2,
         ProvingRecord {
             runs: vec![ProvingRun {
+                held_for_review: false,
                 phase: String::new(),
                 number: 1,
                 at: 4 * DAY,

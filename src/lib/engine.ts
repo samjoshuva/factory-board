@@ -1032,7 +1032,7 @@ const tauriEngine = {
   runProving: (card: number, repo: string) => invoke("run_proving", { card, repo }),
   /** Send a Proving card to Review. Unproved criteria need `approveUnproved`, recorded on the timeline. */
   sendToReview: (card: number, approveUnproved: boolean) =>
-    invoke("dispatch", { command: { type: "send_to_review", card, approve_unproved: approveUnproved } }),
+    invoke<EngineEvent[]>("dispatch", { command: { type: "send_to_review", card, approve_unproved: approveUnproved } }).then(refusal),
   /** The board pushes the branch and opens the draft pull request for this Ticket and its plan's group. */
   openPullRequest: (card: number, repo: string) =>
     invoke("dispatch", { command: { type: "open_pull_request", card, repo } }),

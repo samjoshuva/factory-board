@@ -748,4 +748,27 @@ fn a_card_whose_last_review_failed_waits_for_a_person_once_the_reviews_are_used_
     assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
     assert_eq!(record.retries_used, spent, "no retry spent");
     assert!(record.stopped.unwrap().contains("max_reviews"));
+
+    // Nothing but the cap holds it, so the founder may still send it on.
+    let events = engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true }).unwrap();
+    assert!(!events.iter().any(|e| matches!(e, Event::MoveRefused { .. })), "{events:?}");
+    assert_eq!(phase(&engine).0, Phase::new("Review"));
+    assert!(!engine.state().unchecked.contains(&7));
+}
+
+#[test]
+fn a_capped_card_whose_suite_fails_cannot_be_sent_on() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card_with(&fakes, &[ProofKind::None], &capped_toml());
+    fakes.worktrees.script_check("pnpm e2e", true, "ok");
+    prove(&mut engine);
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
+    fakes.worktrees.script_check("pnpm e2e", false, "checkout flow broke");
+    prove(&mut engine);
+
+    // It goes back to be rebuilt like any failed run: there is nothing to send on.
+    let sent = engine.dispatch(Command::SendToReview { card: 7, approve_unproved: true });
+
+    assert!(sent.map_or(true, |events| events.iter().any(|e| matches!(e, Event::MoveRefused { .. }))));
+    assert_eq!(phase(&engine).0, Phase::new("Building"));
 }

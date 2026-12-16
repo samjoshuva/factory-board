@@ -230,6 +230,7 @@ impl PreparedProving {
             explanation: None,
             failure: None,
             superseded: false,
+            held_for_review: false,
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
@@ -401,7 +402,7 @@ impl PreparedProving {
                     ));
                 } else if self.capped == Some(true) {
                     held_for_review = true;
-                    why = Some("The reviewer's last look did not pass, and it has used up [review] max_reviews, so nothing has cleared this work. Fix: read its findings on the card, then raise max_reviews and run Proving again, or decide yourself.".to_string());
+                    why = Some("The reviewer's last look did not pass, and it has used up [review] max_reviews, so nothing has cleared this work. Fix: read its findings on the card, then send the card to review to decide yourself, or raise max_reviews and run Proving again.".to_string());
                 }
                 review.e2e = Some(suite.result);
                 review
@@ -432,6 +433,7 @@ impl PreparedProving {
                 review
             }
         });
+        run.held_for_review = held_for_review;
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
@@ -1284,7 +1286,9 @@ impl Engine {
         let Some(to) = next.review_dest(&found) else {
             return Err(EngineError::Invalid(format!("card #{card} is not in the phase before an approval, so there is nothing to send to review")));
         };
-        if let Some(reason) = self.unchecked_refusal(next, &found, &to) {
+        // A run held only by the reviewer cap is the founder's to decide; nothing else skips this.
+        let held = next.proving.get(&card).and_then(|p| p.runs.last()).filter(|r| r.held_for_review && !r.superseded).map(|r| r.phase.clone());
+        if let Some(reason) = self.unchecked_refusal(next, &found, &to).filter(|_| held.is_none()) {
             self.record(
                 next,
                 card,
@@ -1306,6 +1310,11 @@ impl Engine {
                 reason.clone(),
             );
             return Ok(vec![Event::MoveRefused { card, from, to: to.phase, reason }]);
+        }
+        if let Some(phase) = held {
+            next.unchecked.remove(&card);
+            next.clear_review(card, &phase);
+            self.record(next, card, TimelineKind::ProofRecorded, "You sent this on although the reviewer's last look did not pass and nothing has reviewed the work since.".to_string());
         }
         if !unproved.is_empty() {
             self.record(
