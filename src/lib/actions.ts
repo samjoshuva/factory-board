@@ -149,19 +149,25 @@ export function useActions() {
       merge: async (card: number, pr: number) => {
         const repo = needRepo();
         if (!repo) return false;
+        const notice = `merge-${card}`;
         try {
-          const events = await engine.mergePullRequest(card, repo);
+          const events = await engine.mergePullRequest(card, repo, () => {
+            toast.loading(`Merging pull request #${pr}`, { id: notice, description: "Keep working; this says when GitHub answers." });
+            void refresh(true);
+          });
           const refused = events.find((e) => e.type === "merge_refused");
           if (refused) {
+            toast.dismiss(notice);
             fail(card, `GitHub refused the merge of #${pr}`, `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`);
             await refresh(true);
             return false;
           }
           cleared(card);
-          toast.success(`Merged pull request #${pr}`, { description: "Its tickets are Done." });
+          toast.success(`Merged pull request #${pr}`, { id: notice, description: "Its tickets are Done." });
           await refresh(true);
           return true;
         } catch (e) {
+          toast.dismiss(notice);
           fail(card, `Could not merge #${pr}`, `${message(e)} Nothing changed; try again.`);
           return false;
         }

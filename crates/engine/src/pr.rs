@@ -562,6 +562,9 @@ impl Engine {
         card: CardId,
         repo: &str,
     ) -> Result<Vec<Event>, EngineError> {
+        if let Some(pr) = pull_request_of(next, card) {
+            self.not_merging(pr.number)?;
+        }
         let prepared = self.prepare_update_pr(next, card, repo)?;
         let outcome = prepared.execute().outcome?;
         self.finish_update_pr(next, &prepared, outcome)
@@ -777,6 +780,7 @@ impl Engine {
             return Err(EngineError::Invalid("this is a whole Spec. Fix: choose which of its children the note is for.".into()));
         }
         let Some(pr) = pull_request_of(next, card).cloned() else { return self.send_back(next, card, note) };
+        self.not_merging(pr.number)?;
         if next.cards.iter().any(|c| c.id == pr.number && c.phase.is_done()) {
             return Err(EngineError::Invalid(format!("pull request #{} is already merged", pr.number)));
         }

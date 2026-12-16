@@ -28,7 +28,6 @@ export function MergeConfirm({
   page: CardPage;
 }) {
   const actions = useActions();
-  const [busy, setBusy] = useState(false);
   // Read only while the question is open; rows keep this mounted.
   const { verdict, loading } = useProof(page, open);
   const pr = page.pull_request;
@@ -60,12 +59,11 @@ export function MergeConfirm({
         <AlertDialogFooter>
           <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
           <Button
-            disabled={busy || loading}
-            onClick={async () => {
-              setBusy(true);
-              const ok = await actions.merge(page.card.id, pr.number);
-              setBusy(false);
-              if (ok) onOpenChange(false);
+            disabled={loading || page.merging}
+            onClick={() => {
+              // The answer comes as a notice; nothing here waits for GitHub.
+              onOpenChange(false);
+              void actions.merge(page.card.id, pr.number);
             }}
           >
             <GitMerge aria-hidden />

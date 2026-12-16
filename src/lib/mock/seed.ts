@@ -35,6 +35,7 @@ export interface Rec {
   /** Set on a test Card: the Workflow it tries. */
   /** Its delivery saves to a folder; `saveFolder` is the one a person chose, if any. */
   savesToFolder?: boolean;
+  merging?: boolean;
   saveFolder?: string | null;
   /** Files the phases named as evidence, shown at the approval. */
   proofFiles?: PhaseProofFile[];
@@ -781,6 +782,7 @@ export function pageOf(r: Rec): CardPage {
     proving: r.proving,
     run: r.run ?? null,
     pull_request: r.pr,
+    merging: r.merging ?? false,
     merge_gate_approved: r.gated.length === 0 || r.gateApproved,
     retro: r.retro,
     workflow_update: r.workflowUpdate ?? null,

@@ -1120,6 +1120,9 @@ pub struct CardPage {
     pub save_delivery: Option<SaveDelivery>,
     /// The card waits for the founder to merge it into the local base branch (no GitHub repo).
     pub local_merge: bool,
+    /// Its pull request is being merged: GitHub has been asked and has not answered.
+    #[serde(default)]
+    pub merging: bool,
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
