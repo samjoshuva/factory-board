@@ -11,7 +11,7 @@ Nothing is delivered without you. How it is delivered depends on where the work 
 2. Read it in Factory or on GitHub. The pull request gets its own card, and the board draws the tickets it carries inside it.
 3. Press **Merge pull request**. Factory asks GitHub in the background, so you can close the card and keep working. A notice says when it is merged, or why GitHub refused. The issue is then closed and the card moves to Done.
 
-If GitHub finds conflicts with your main branch, press **Fix merge conflicts** on the card. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.
+If GitHub finds conflicts with your main branch, press **Fix merge conflicts**, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.
 
 If you merge or close the pull request on GitHub, the card follows.
 

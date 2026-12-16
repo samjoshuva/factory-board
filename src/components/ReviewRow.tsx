@@ -61,6 +61,7 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
   if (card.status === "failed") return page.proving?.stopped ?? page.timeline[page.timeline.length - 1]?.text ?? null;
   if (page.pull_request) {
     const pr = page.pull_request;
+    if (page.conflicted) return `Pull request #${pr.number} conflicts with ${pr.base}, so GitHub cannot merge it.`;
     return `Pull request #${pr.number}, ${pr.draft ? "draft" : "ready"}: ${pr.branch} into ${pr.base}.`;
   }
   return null;
@@ -156,9 +157,14 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
       </Button>
     ) : (
       <>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => setMergeOpen(true)}>
+        {page.conflicted && (
+          <Button size="sm" aria-label={`Fix merge conflicts on ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.fixConflicts(card.id))}>
+            Fix merge conflicts
+          </Button>
+        )}
+        <Button size="sm" variant="outline" disabled={busy || page.merging} onClick={() => setMergeOpen(true)}>
           <GitMerge aria-hidden />
-          Merge #{page.pull_request.number}
+          {page.merging ? "Merging" : "Merge"} #{page.pull_request.number}
         </Button>
         <MergeConfirm open={mergeOpen} onOpenChange={setMergeOpen} page={page} />
       </>
