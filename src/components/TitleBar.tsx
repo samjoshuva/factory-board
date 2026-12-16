@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+import { Activity, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { LogoMark } from "@/components/LogoMark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,7 @@ function OrchestratorChip() {
  * left end (`titleBarStyle` in tauri.conf.json). Anything that is not a control drags the window.
  */
 export function TitleBar() {
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen } = useUi();
+  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, activityOpen, toggleActivity } = useUi();
   const folder = useRepoFolder();
   const slug = useRepoSlug();
   const buttons = useWindowButtons();
@@ -92,7 +92,10 @@ export function TitleBar() {
           <span className="flex-1 truncate text-left">Say what needs doing, search or jump to</span>
           <Kbd>⌘K</Kbd>
         </Button>
-        <div className="flex min-w-0 items-center justify-end">
+        <div className="flex min-w-0 items-center justify-end gap-1">
+          <IconButton dense label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
+            <Activity />
+          </IconButton>
           <OrchestratorChip />
         </div>
       </header>

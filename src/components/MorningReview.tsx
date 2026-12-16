@@ -4,9 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Hammer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
-import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Activity } from "lucide-react";
 import { QuestionsBand } from "@/components/QuestionsPanel";
 import { ErrorState, RunningDot } from "@/components/card-bits";
 import { ReviewRow, type BandKey } from "@/components/ReviewRow";
@@ -75,7 +73,7 @@ function BandSkeleton({ rows }: { rows: number }) {
 export function MorningReview() {
   const { review, kanban, error, refresh, reorderReady, cardById } = useBoard();
   const actions = useActions();
-  const { toggleActivity, activityOpen, setFocusedId } = useUi();
+  const { setFocusedId } = useUi();
   useRepoFolder();
   const folder = repoForRun();
   const setup = useSetup(folder);
@@ -132,14 +130,6 @@ export function MorningReview() {
             ))
           )}
         </div>
-        {/* Before the project works there is nowhere for work to go. */}
-        {!settingUp && (
-          <>
-            <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
-              <Activity />
-            </IconButton>
-          </>
-        )}
       </header>
 
       {settingUp ? (

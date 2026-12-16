@@ -41,7 +41,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 - **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, the project and its sync state, Settings and Help. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
 - **Content:** one rounded panel. Pages swap at once, with no transition.
-- **Run activity:** a second panel beside the content from 1200px; below that it lies over the page.
+- **Run activity:** opened from the activity button at the right of the title bar (key `a`); a second panel beside the content from 1200px; below that it lies over the page.
 - **Card:** a large dialog over the page, linkable with `?card=`. Esc closes it.
 - **Skip link:** "Skip to content" is the first stop for the keyboard.
 
