@@ -157,6 +157,6 @@ effort = "high"    # default low
 max_reviews = 2    # times the reviewer may look at one card; default 2
 ```
 
-After `max_reviews` the card is proved without the reviewer, and it says so; you still review it at the gate.
+After `max_reviews` the card is proved without the reviewer, and it says so; you still review it at the gate. The end-to-end suite (`e2e`) still runs every time. If the reviewer's last look did not pass, the card does not pass without it: it waits for you.
 
 `ready_label` is the label that marks an issue or Task ready to build as written. Leave it out to use `ready-for-agent`. Case does not matter.

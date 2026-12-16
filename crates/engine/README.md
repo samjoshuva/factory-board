@@ -1112,7 +1112,7 @@ Worker and sends a failed Proving back (`follow`); `take_ready_jobs` starts star
 idle Card and a new ready issue are not raised; a pass wakes it only where `open_pull_request` is on. Tests: `tests/orchestrator_stranded.rs`.
 
 The judge, scorer and reviewer run on `[review] model` (default `haiku`) at `[review] effort` (default `low`), with `RunRequest::lean` (no skills,
-no per-run prompt sections) and, in the runner, no MCP servers. `[review] max_reviews` (default 2) bounds reviewer runs per card.
+no per-run prompt sections) and, in the runner, no MCP servers. `[review] max_reviews` (default 2) bounds reviewer runs per card. The cap bounds the model only: the e2e suite still runs, and a card whose last review did not pass stops for the founder with no retry spent.
 
 Turning the switch off stops it at once: its tool calls are refused and work it queued but had not started is
 dropped (`take_workers`). It never completes a person's task or a wait, approves, merges, passes a gate or approves
