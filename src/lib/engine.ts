@@ -160,6 +160,8 @@ export interface Kanban {
   /** Every Workflow the project has, the default first. */
   workflows: string[];
   columns: KanbanColumn[];
+  /** The Tickets each Review card carries, by the Review card's id. */
+  carries: Record<number, number[]>;
   /** Cards needing the founder, across every Workflow. */
   need_you: number;
   /** Cards the board cannot place; they show in every Workflow's Inbox. */

@@ -1,5 +1,5 @@
 import { cardRef } from "@/lib/engine";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
@@ -41,11 +41,20 @@ const KIND: Record<PhaseKind, { label: string; icon: LucideIcon; column: string;
   terminal: { label: "Terminal", icon: CheckCheck, column: "border-status-success-border bg-status-success-muted", head: "text-status-success-fg" },
 };
 
+/** Each card, with the Tickets it carries that are in the same list taken in under it. */
+function groupByPullRequest(cards: Card[], carries: Record<number, number[]>): { card: Card; tickets: Card[] }[] {
+  const taken = new Set(cards.flatMap((c) => carries[c.id] ?? []));
+  return cards
+    .filter((c) => !taken.has(c.id))
+    .map((card) => ({ card, tickets: cards.filter((t) => carries[card.id]?.includes(t.id)) }));
+}
+
 /**
  * `waitingAt` is the 1-based place in the start order of a card waiting for its turn. `held` is a card
- * Claude's usage limit stopped: it carries on by itself.
+ * Claude's usage limit stopped: it carries on by itself. `carried` are the Tickets of a Review card
+ * that stand in the same column: they are drawn inside it, so a pull request and its work read as one.
  */
-function KanbanCard({ card, since, compact, waitingAt, held }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean }) {
+function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carried }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean; sameTitleAs?: string; carried?: ReactNode }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -57,11 +66,14 @@ function KanbanCard({ card, since, compact, waitingAt, held }: { card: Card; sin
       onPointerEnter={() => prefetchCardPage(card.id)}
       onFocus={() => prefetchCardPage(card.id)}
       onDragStart={(e) => {
+        // A carried Ticket's drag must not be taken over by the Review card around it.
+        e.stopPropagation();
         e.dataTransfer.setData("text/plain", String(card.id));
         e.dataTransfer.effectAllowed = "move";
       }}
       className={cn(
-        "cursor-grab rounded-md border bg-card text-sm text-card-foreground shadow-card active:cursor-grabbing",
+        "cursor-grab rounded-md border text-sm text-card-foreground active:cursor-grabbing",
+        sameTitleAs === undefined ? "bg-card shadow-card" : "bg-muted",
         attention && "border-status-warning-border",
         card.status === "failed" && "border-status-danger-border",
         focusedId === card.id && "ring-2 ring-ring",
@@ -88,10 +100,12 @@ function KanbanCard({ card, since, compact, waitingAt, held }: { card: Card; sin
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <CardNumber id={card.id} />
               <KindChip kind={card.kind} />
-              <span className="flex-1" />
-              <Age since={since ?? card.created_at} />
+              <span className="ml-auto">
+                <Age since={since ?? card.created_at} />
+              </span>
             </span>
-            <span className="line-clamp-3 whitespace-normal break-words">{card.title}</span>
+            {/* A Review card usually takes its Ticket's title: say it once. */}
+            {sameTitleAs === card.title ? null : <span className="line-clamp-3 whitespace-normal break-words">{card.title}</span>}
             <span className={cn("flex items-center gap-1.5 text-xs", s.text)}>
               {attention || card.status === "failed" ? <Icon className="!size-3" aria-hidden /> : null}
               {attention || card.status === "failed" ? s.label : <StatusDot status={card.status} />}
@@ -110,6 +124,7 @@ function KanbanCard({ card, since, compact, waitingAt, held }: { card: Card; sin
           </>
         )}
       </Button>
+      {carried}
     </li>
   );
 }
@@ -127,18 +142,19 @@ export function Kanban() {
   const q = search.trim().toLowerCase().replace(/^#/, "");
   const columns = useMemo(
     () =>
-      (kanban?.columns ?? []).map((col) => ({
-        ...col,
-        cards: col.cards.filter(
+      (kanban?.columns ?? []).map((col) => {
+        const cards = col.cards.filter(
           (c) =>
             (kind === "all" || c.kind === kind) &&
             (status === "all" || c.status === status) &&
             (!q || String(c.id).includes(q) || c.title.toLowerCase().includes(q)),
-        ),
-      })),
+        );
+        return { ...col, cards, groups: groupByPullRequest(cards, kanban?.carries ?? {}) };
+      }),
     [kanban, kind, status, q],
   );
-  useQueue(useMemo(() => columns.flatMap((c) => c.cards.map((x) => x.id)), [columns]));
+  // The keyboard walks the cards in the order they are drawn.
+  useQueue(useMemo(() => columns.flatMap((c) => c.groups.flatMap((g) => [g.card.id, ...g.tickets.map((t) => t.id)])), [columns]));
 
   const total = kanban?.columns.reduce((n, c) => n + c.cards.length, 0) ?? 0;
   const filtering = kind !== "all" || status !== "all" || q !== "";
@@ -347,9 +363,18 @@ export function Kanban() {
                       </p>
                     ) : (
                       <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
-                        {col.cards.map((c) => (
-                          <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} />
-                        ))}
+                        {col.groups.map(({ card, tickets }) => {
+                          const draw = (c: Card, extra?: { sameTitleAs?: string; carried?: ReactNode }) => (
+                            <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} {...extra} />
+                          );
+                          return draw(card, {
+                            carried: tickets.length > 0 && (
+                              <ul aria-label={`Tickets in ${cardRef(card.id)}`} className="flex flex-col gap-1 px-1 pb-1">
+                                {tickets.map((t) => draw(t, { sameTitleAs: card.title }))}
+                              </ul>
+                            ),
+                          });
+                        })}
                       </ul>
                     )}
                   </>

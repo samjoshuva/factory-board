@@ -57,7 +57,7 @@ A row shows the number, kind, title, one line saying why it is here, how long it
 
 ### Board
 
-Columns are the Workflow's phases between Inbox and Done. They share the width (144px to 256px), so a usual Workflow fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
+Columns are the Workflow's phases between Inbox and Done. They share the width (144px to 256px), so a usual Workflow fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
 
 ### Settings
 

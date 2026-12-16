@@ -142,6 +142,8 @@ fn the_board_pushes_the_branch_and_opens_one_draft_pr_that_several_tickets_share
     assert_eq!(page.card.phase, Phase::new("Review"));
     assert_eq!(page.carries.iter().map(|c| c.id).collect::<Vec<_>>(), vec![7, 8]);
     assert_eq!(page.pull_request.unwrap().url, prs[0].url);
+    // The board is told what the Review card carries, so it can draw them as one group.
+    assert_eq!(engine.kanban().carries.get(&review), Some(&vec![7, 8]));
     // Each carried Ticket points at the same PR and has it on its timeline.
     for t in [7, 8] {
         let page = engine.card_page(t).unwrap();

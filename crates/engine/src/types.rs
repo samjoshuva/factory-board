@@ -990,6 +990,9 @@ pub struct Kanban {
     #[serde(default)]
     pub workflows: Vec<String>,
     pub columns: Vec<KanbanColumn>,
+    /// The Tickets each Review card carries, by the Review card's id.
+    #[serde(default)]
+    pub carries: std::collections::BTreeMap<CardId, Vec<CardId>>,
     /// How many cards, across every Workflow, need the founder.
     pub need_you: usize,
     /// Inbox cards the board cannot place; they show in every Workflow's Inbox.
