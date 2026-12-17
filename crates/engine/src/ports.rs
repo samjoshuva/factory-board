@@ -582,6 +582,22 @@ pub trait GitHub: Send + Sync {
     /// with [`NOT_SIGNED_IN`] when there is no login, and with a plain message when GitHub
     /// refuses (a rate limit, no answer).
     fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError>;
+    /// Make a repo on the founder's own account. Only a Factory's Create calls it, and only
+    /// for a home that is a new repo. Fails in plain words when the name is taken.
+    fn create_repo(&self, _name: &str, _private: bool) -> Result<RepoSummary, EngineError> {
+        Err(EngineError::GitHub("this build cannot make a repo on GitHub.".into()))
+    }
+    /// Make `folder` a Git repo (when it is not one), commit `paths` (relative to `folder`) as
+    /// the first commit and push it to the new, empty `repo`'s default branch.
+    fn publish_first_commit(&self, _repo: &str, _folder: &str, _paths: &[String], _message: &str) -> Result<(), EngineError> {
+        Err(EngineError::GitHub("this build cannot push to GitHub.".into()))
+    }
+    /// In the local copy `folder` of `repo`: branch off `spec.base`, commit `paths`, push that
+    /// branch (never `spec.base`) and open a pull request into `spec.base`. The working files
+    /// stay in place, so the Factory runs from them while the pull request is open.
+    fn open_files_pull_request(&self, _repo: &str, _folder: &str, _paths: &[String], _spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        Err(EngineError::GitHub("this build cannot open a pull request.".into()))
+    }
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.

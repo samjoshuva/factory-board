@@ -921,6 +921,8 @@ struct FakeRepo {
     repos: Vec<RepoSummary>,
     repo_listing_failure: Option<String>,
     pr_comments: Vec<(u64, PrComment)>,
+    created_repos: Vec<(String, bool)>,
+    first_commits: Vec<(String, String, Vec<String>)>,
 }
 
 /// A pull request as the fake GitHub holds it.
@@ -968,6 +970,8 @@ impl Default for FakeGitHub {
                 repos: vec![],
                 repo_listing_failure: None,
                 pr_comments: vec![],
+                created_repos: vec![],
+                first_commits: vec![],
             }),
         }
     }
@@ -1020,6 +1024,14 @@ impl FakeGitHub {
     /// Listing repos fails with this message (a rate limit, no answer) until cleared.
     pub fn fail_repo_listing(&self, message: Option<&str>) {
         self.inner.lock().unwrap().repo_listing_failure = message.map(String::from);
+    }
+    /// Repos the board made: name and whether private, in order.
+    pub fn created_repos(&self) -> Vec<(String, bool)> {
+        self.inner.lock().unwrap().created_repos.clone()
+    }
+    /// First commits pushed to a new repo: repo, folder and the files, in order.
+    pub fn first_commits(&self) -> Vec<(String, String, Vec<String>)> {
+        self.inner.lock().unwrap().first_commits.clone()
     }
     /// Pushes the board made: worktree and branch, in order.
     pub fn pushes(&self) -> Vec<(String, String)> {
@@ -1135,6 +1147,71 @@ impl GitHub for FakeGitHub {
     }
     fn cli_login(&self) -> Option<String> {
         self.inner.lock().unwrap().signed_in.then(|| "gh-user".to_string())
+    }
+    fn create_repo(&self, name: &str, private: bool) -> Result<RepoSummary, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if !r.signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let full = format!("gh-user/{name}");
+        if r.repos.iter().any(|x| x.full_name == full) {
+            return Err(EngineError::GitHub(format!("{full} already exists")));
+        }
+        let made = RepoSummary {
+            full_name: full,
+            description: None,
+            private,
+            default_branch: "main".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            permission: crate::ports::RepoPermission::Admin,
+            archived: false,
+        };
+        r.repos.push(made.clone());
+        r.created_repos.push((name.to_string(), private));
+        Ok(made)
+    }
+    fn publish_first_commit(&self, repo: &str, folder: &str, paths: &[String], _message: &str) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_push {
+            return Err(EngineError::GitHub("could not push the first commit".into()));
+        }
+        r.first_commits.push((repo.to_string(), folder.to_string(), paths.to_vec()));
+        Ok(())
+    }
+    fn open_files_pull_request(&self, _repo: &str, folder: &str, paths: &[String], spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if spec.head == spec.base {
+            return Err(EngineError::GitHub(format!("refusing to push {}: it is the default branch", spec.base)));
+        }
+        if r.fail_push {
+            return Err(EngineError::GitHub("could not push the branch".into()));
+        }
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        r.pushes.push((folder.to_string(), spec.head.clone()));
+        let number = r.next_number;
+        r.next_number += 1;
+        let url = format!("https://github.com/fake/repo/pull/{number}");
+        let body = format!("{}\n\nFiles:\n{}", spec.body, paths.join("\n"));
+        r.pull_requests.push(FakePr {
+            number,
+            url: url.clone(),
+            title: spec.title.clone(),
+            body,
+            head: spec.head.clone(),
+            base: spec.base.clone(),
+            draft: false,
+            uploaded: vec![],
+            edits: 0,
+            merged: false,
+            closed: false,
+            merge_method: None,
+        });
+        Ok(PrOutcome { number, url, rejected: vec![] })
     }
     fn connect(&self, repo: &str) -> Result<(), EngineError> {
         let mut r = self.inner.lock().unwrap();

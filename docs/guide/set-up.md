@@ -9,7 +9,7 @@ The first time you open Factory, it fills the window with the steps for making a
 Nothing is written to your computer until the last step. If you close the app part way, your draft is kept. **Discard** removes it.
 
 1. **Start.** Press **From scratch**.
-2. **Home.** Choose the folder on this computer that will hold the Factory's own files. They go in a `.factory` folder there. No account is needed, and Git is optional.
+2. **Home.** Choose where the Factory's own files live. They go in a `.factory` folder. You can pick **This machine** (a folder here; no account needed, and Git is optional), **An existing GitHub repo**, or **A new GitHub repo**. For the two GitHub choices you sign in to GitHub right here, with the same sign-in as everywhere else. Repos that are archived, or that you can only read, are marked with the reason and cannot be picked. For an existing repo you also say where its copy is on this computer (found, picked or cloned). For a new repo you pick a folder for it and whether it is private; it is named after the Factory.
 3. **Factory.** Give it a name and a short description. Then add the Codebases it builds in, as many as you need, and remove any you change your mind about. A Codebase is either a **GitHub repo** or a **folder**. For a repo, sign in to GitHub, pick it, then point at its copy on this computer: Factory looks for one, or you can **Clone** it, or choose its folder yourself. A clone that stops part way says why in plain words, and you can retry or clone somewhere else. A folder can use Git or not.
 
    Each Codebase has a sentence on what it owns, such as "The React app: screens and styles." Press **Draft what each owns** and an agent reads the folder, read-only, and writes the sentence for you. Edit it as you like: a sentence you wrote is never replaced. With two or more Codebases, Factory cannot be created while one has no sentence, because work is sent to the Codebase whose sentence fits.
@@ -17,7 +17,7 @@ Nothing is written to your computer until the last step. If you close the app pa
 5. **Source.** Choose **None**: you write the work in on the board. You can add a Source later in **Settings**.
 6. **Review and create.** Factory shows every file it will write, in full, and every command your phases will run. Read them, then press **Create the Factory**.
 
-Creating writes the Factory's files into the home folder and the Codebase file and skills into the folder it builds in. Commands you read in the review are allowed to run, as if you had allowed each one yourself. If a file changed on disk after you read it, Factory refuses and asks you to read it again. Nothing is committed for you.
+Creating writes the Factory's files into the home folder and the Codebase file and skills into the folder it builds in. Commands you read in the review are allowed to run, as if you had allowed each one yourself. If a file changed on disk after you read it, Factory refuses and asks you to read it again. Nothing is created on GitHub before you press Create. For a new repo, Create makes it and pushes the files as its first commit. For an existing repo, Create opens a pull request with the files; it never pushes the repo's default branch, and the Factory works from the local files while the pull request waits to be merged. If GitHub fails after the files are written, the Factory still works and says why the files are not on GitHub yet. Without GitHub, nothing is committed for you.
 
 When it is done, you land on the new Factory's board.
 

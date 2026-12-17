@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { FolderOpen, GitPullRequest, HardDrive, Inbox, ListChecks, Pencil, Plus, Sparkles } from "lucide-react";
+import { FolderOpen, GitPullRequest, Inbox, ListChecks, Pencil, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -11,6 +11,7 @@ import { usePickFolder } from "@/components/PickFolder";
 import { Files } from "@/components/SetupSteps";
 import { Problems, WaySummary } from "@/components/WaySummary";
 import { CodebasesEditor, codebaseName } from "@/components/newfactory/CodebasesEditor";
+import { HomePicker } from "@/components/newfactory/HomePicker";
 import { engine, factories, type DraftCodebase, type DraftView, type FactoryCommand, type WorkflowTemplate } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { repoName } from "@/lib/repoFolder";
@@ -84,7 +85,7 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
 }
 
 /** A folder, typed or chosen. The pick fills the box; the box is what is kept. */
-function FolderField({ id, value, onChange, label }: { id: string; value: string; onChange: (folder: string) => void; label: string }) {
+export function FolderField({ id, value, onChange, label }: { id: string; value: string; onChange: (folder: string) => void; label: string }) {
   const { pick, dialog } = usePickFolder();
   return (
     <div className="flex flex-col gap-1.5">
@@ -109,39 +110,13 @@ function FolderField({ id, value, onChange, label }: { id: string; value: string
 }
 
 export function HomeStep({ view, setPending }: StepProps & { view: DraftView }) {
-  const [folder, setFolder] = useState(view.draft.home?.folder ?? "");
-  useEffect(() => {
-    setPending(folder.trim() ? [{ type: "set_draft_home", home: { type: "local", folder } }] : []);
-    return () => setPending([]);
-  }, [folder, setPending]);
   return (
     <>
       <Heading title="Where do the Factory's files live?">
         The Factory&apos;s own files (its name, Codebases, Workflows and instructions) are kept in a <span className="font-mono text-xs">.factory</span> folder in one home, so they can be read and
         shared like code.
       </Heading>
-      <div className="grid gap-3">
-        <Later icon={<GitPullRequest aria-hidden />} title="An existing GitHub repo" tag="After sign-in">
-          Create opens a pull request with the files.
-        </Later>
-        <Later icon={<Plus aria-hidden />} title="A new GitHub repo" tag="After sign-in">
-          Made when you press Create, named after the Factory.
-        </Later>
-        <Card className="flex flex-col gap-4 border-primary p-4">
-          <RadioGroup value="local" aria-label="Where the files live">
-            <div className="flex items-start gap-3">
-              <RadioGroupItem value="local" id="home-local" />
-              <div className="min-w-0 flex-1">
-                <Label htmlFor="home-local" className="flex items-center gap-2 text-sm font-medium">
-                  <HardDrive aria-hidden className="size-4 text-muted-foreground" /> This machine
-                </Label>
-                <p className="text-sm text-muted-foreground">A folder here. No account needed, and Git is optional.</p>
-              </div>
-            </div>
-          </RadioGroup>
-          <FolderField id="home-folder" label="Folder for the Factory's files" value={folder} onChange={setFolder} />
-        </Card>
-      </div>
+      <HomePicker view={view} setPending={setPending} />
     </>
   );
 }
@@ -310,6 +285,7 @@ export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }
           <p className="text-muted-foreground">
             Files in <span className="font-mono text-xs">{view.draft.home?.folder}</span>. Source: none.
           </p>
+          {view.home_effect && <p className="text-muted-foreground">{view.home_effect}</p>}
           <ul className="mt-1 flex flex-col gap-0.5">
             {view.draft.codebases.map((c) => (
               <li key={c.name}>

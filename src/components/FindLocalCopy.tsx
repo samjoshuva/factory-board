@@ -31,6 +31,7 @@ export function FindLocalCopy({
   onSwitchRepo,
   repos,
   busy,
+  actionLabel,
 }: {
   repo: RepoChoice;
   folder: string | null;
@@ -40,6 +41,8 @@ export function FindLocalCopy({
   onSwitchRepo: (repo: RepoChoice, folder: string) => void;
   repos: RepoChoice[];
   busy: boolean;
+  /** What the button that takes the folder says. Default: Connect <repo>. */
+  actionLabel?: string;
 }) {
   const [clones, setClones] = useState<LocalClone[] | null>(null);
   const [problem, setProblem] = useState<{ text: string; other?: RepoChoice; path?: string } | null>(null);
@@ -233,7 +236,7 @@ export function FindLocalCopy({
               <div className="flex flex-wrap items-center gap-2">
                 {folder ? (
                   <Button onClick={() => onConnect(folder)} disabled={busy || checking}>
-                    Connect {repo.full_name}
+                    {actionLabel ?? `Connect ${repo.full_name}`}
                   </Button>
                 ) : (
                   <Button onClick={() => void chooseFolder()} disabled={checking}>
