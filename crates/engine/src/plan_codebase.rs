@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::orchestrator::questions::{Addressee, Asker};
-use crate::{BoardState, CardId, Codebase, Engine, EngineError, PlanDraft};
+use crate::{BoardState, CardId, ChildDraft, Codebase, Engine, EngineError, PlanDraft, Write};
 
 /// What a plan says about where its Card is built, as the board keeps it until approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +18,25 @@ pub struct PlanCodebase {
     /// The founder's Question while it is undecided.
     #[serde(default)]
     pub question: Option<u64>,
+}
+
+fn find_codebase(all: &[Codebase], name: &str) -> Option<String> {
+    let name = name.trim();
+    all.iter().find(|c| c.name.eq_ignore_ascii_case(name) || c.folder == name).map(|c| c.folder.clone())
+}
+
+/// Why a split cannot be kept in a Factory with several Codebases: every Ticket must name one.
+pub(crate) fn split_problem(state: &BoardState, split: &[ChildDraft]) -> Option<String> {
+    if state.codebases.len() < 2 {
+        return None;
+    }
+    let names: Vec<&str> = state.codebases.iter().map(|c| c.name.as_str()).collect();
+    split.iter().any(|c| c.codebase.as_deref().and_then(|n| find_codebase(&state.codebases, n)).is_none()).then(|| {
+        format!(
+            "The plan split the ticket without saying which Codebase each Ticket is built in. Each needs one of: {}. Fix: plan again.",
+            names.join(", ")
+        )
+    })
 }
 
 /// The same, as a Card's page shows it.
@@ -53,7 +72,22 @@ impl Engine {
 If you cannot tell, set \"codebase\" to null and say in \"codebase_reason\" what makes it unclear: the founder is asked. Never guess.\n",
             ),
         }
+        out.push_str(
+            "If the work needs more than one Codebase, split it: one ticket per Codebase, each with \"codebase\" (its name) inside \"split\", \
+listed in the order they must be built (a change others use comes first). Each ticket waits for the one before it.\n",
+        );
         out
+    }
+
+    /// A split Ticket was made: it is built in the Codebase the plan names, and waits for the
+    /// Ticket before it (the order the plan gives).
+    pub(crate) fn place_split_ticket(&self, next: &mut BoardState, id: CardId, child: &ChildDraft, before: Option<CardId>) {
+        let Some(folder) = child.codebase.as_deref().and_then(|n| find_codebase(&next.codebases, n)) else { return };
+        next.card_codebase.insert(id, folder);
+        if let Some(blocker) = before {
+            next.github.issues.entry(id).or_default().blocked_by.push(blocker);
+            next.github.outbox.push(Write::AddBlockedBy { issue: id, blocker });
+        }
     }
 
     /// A plan was drafted: keep its choice of Codebase, or ask when it made none.

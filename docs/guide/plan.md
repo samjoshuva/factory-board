@@ -33,6 +33,8 @@ If the request leaves something open, the plan asks you a question first. Your a
 
 The plan may suggest splitting the card into smaller tickets. Press **Create these tickets** to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.
 
+When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. Each later ticket waits for the one before it, then goes through the Workflow in its own Codebase and opens its own pull request in that repo. If the plan does not say a Codebase for every ticket, it is refused and planned again.
+
 ## Skip the plan
 
 If a ticket already says exactly what to do, press **Build as written**. You choose how it will be proved:

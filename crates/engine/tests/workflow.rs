@@ -254,7 +254,7 @@ fn a_proof_settles_only_the_criteria_the_plan_linked_to_it() {
 #[test]
 fn approving_a_split_makes_child_tickets_and_a_spec() {
     let (fakes, mut engine) = ticket_in_planning();
-    let child = |t: &str| ChildDraft { title: t.into(), criteria: vec![format!("{t} works")] };
+    let child = |t: &str| ChildDraft { title: t.into(), criteria: vec![format!("{t} works")], codebase: None };
     plan(&mut engine, &fakes, PlanDraft { summary: "Too big".into(), split: vec![child("Writer"), child("Button")], ..Default::default() });
     assert_eq!(card(&engine, 1).status, Status::NeedsYou);
 

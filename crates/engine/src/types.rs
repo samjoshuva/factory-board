@@ -677,6 +677,10 @@ pub struct ChildDraft {
     pub title: String,
     #[serde(default)]
     pub criteria: Vec<String>,
+    /// In a Factory with several Codebases: the name of the one this Ticket is built in. The
+    /// Tickets of a split are blocked in the order the plan lists them.
+    #[serde(default)]
+    pub codebase: Option<String>,
 }
 
 /// A plan as the planning agent proposes it.

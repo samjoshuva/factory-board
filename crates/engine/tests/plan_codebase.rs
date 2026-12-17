@@ -3,7 +3,7 @@
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
-    Card, Codebase, Command, Engine, Phase, PlanDraft, ProofKind, Status,
+    Card, CardKind, ChildDraft, Codebase, Command, Engine, Event, Phase, PlanDraft, ProofKind, Status,
 };
 
 const API: &str = "/work/api";
@@ -167,4 +167,55 @@ fn a_name_that_is_no_codebase_counts_as_unsure() {
 
     assert_eq!(engine.card_page(7).unwrap().plan_codebase.unwrap().codebase, None);
     assert_eq!(engine.state().orchestrator.questions.len(), 1);
+}
+
+fn child(title: &str, codebase: Option<&str>) -> ChildDraft {
+    ChildDraft { title: title.into(), criteria: vec![format!("{title} works")], codebase: codebase.map(Into::into) }
+}
+
+fn split(fakes: &Fakes, engine: &mut Engine, children: Vec<ChildDraft>) -> Vec<u64> {
+    plan(fakes, engine, PlanDraft { summary: "Needs both".into(), split: children, ..Default::default() });
+    let events = engine.dispatch(Command::ApprovePlan { card: 7 }).unwrap();
+    events
+        .into_iter()
+        .find_map(|e| if let Event::TicketSplit { tickets, .. } = e { Some(tickets) } else { None })
+        .expect("a split")
+}
+
+#[test]
+fn a_plan_touching_two_codebases_makes_a_spec_with_one_ticket_per_codebase() {
+    let (fakes, mut engine) = two();
+
+    let tickets = split(&fakes, &mut engine, vec![child("Export endpoint", Some("api")), child("Export button", Some("ui"))]);
+
+    assert_eq!(tickets.len(), 2);
+    assert_eq!(engine.state().cards.iter().find(|c| c.id == 7).unwrap().kind, CardKind::Spec);
+    assert_eq!(engine.card_codebase(tickets[0]).unwrap().folder, API);
+    assert_eq!(engine.card_codebase(tickets[1]).unwrap().folder, UI);
+}
+
+#[test]
+fn the_tickets_are_blocked_in_the_order_the_plan_gives() {
+    let (fakes, mut engine) = two();
+
+    let t = split(&fakes, &mut engine, vec![child("Export endpoint", Some("api")), child("Export button", Some("ui"))]);
+
+    let blockers = |id: u64| engine.state().github.issues.get(&id).map(|m| m.blocked_by.clone()).unwrap_or_default();
+    assert_eq!(blockers(t[0]), Vec::<u64>::new(), "the API change goes first");
+    assert_eq!(blockers(t[1]), vec![t[0]], "the UI waits for it");
+}
+
+#[test]
+fn a_split_in_several_codebases_must_name_a_known_codebase_for_every_ticket() {
+    let (fakes, mut engine) = two();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning(
+        "p",
+        PlanDraft { summary: "x".into(), split: vec![child("A", Some("api")), child("B", Some("billing"))], ..Default::default() },
+    ));
+
+    let _ = engine.dispatch(Command::PlanCard { card: 7, repo: API.into() });
+
+    assert!(engine.card_page(7).unwrap().plan.is_none(), "a split that names no real Codebase is not kept");
+    let said = engine.timeline(7).iter().map(|e| e.text.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("Codebase"), "{said}");
 }

@@ -62,6 +62,7 @@
 <p>If the request leaves something open, the plan asks you a question first. Your answer goes into the plan and the build.</p>
 <h2 id="when-the-work-is-too-big">When the work is too big</h2>
 <p>The plan may suggest splitting the card into smaller tickets. Press <strong>Create these tickets</strong> to accept. The original card becomes the parent and shows their progress. This needs a connected GitHub repo.</p>
+<p>When the work needs more than one Codebase, the plan splits it into one ticket for each Codebase, in the order they must be built (the API change before the screen that uses it). Each ticket shows its Codebase. Each later ticket waits for the one before it, then goes through the Workflow in its own Codebase and opens its own pull request in that repo. If the plan does not say a Codebase for every ticket, it is refused and planned again.</p>
 <h2 id="skip-the-plan">Skip the plan</h2>
 <p>If a ticket already says exactly what to do, press <strong>Build as written</strong>. You choose how it will be proved:</p>
 <ul>

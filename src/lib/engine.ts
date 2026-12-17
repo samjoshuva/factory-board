@@ -741,6 +741,8 @@ export interface CriterionPlan {
 export interface ChildDraft {
   title: string;
   criteria: string[];
+  /** In a Factory with several Codebases: the name of the one it is built in. Tickets are blocked in list order. */
+  codebase?: string | null;
 }
 
 /** A card's plan: the build reads the summary, later phases the Proof kinds and PR grouping. */

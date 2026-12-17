@@ -121,11 +121,12 @@ export function PlanPanel({ page }: { page: Page }) {
           <Markdown text={plan.summary || "Approved as written: the ticket itself is the plan."} />
           {split.length > 0 && (
             <div>
-              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Too big for one run: split into</h4>
+              <h4 className={cn(heading, "mb-1 text-muted-foreground")}>{split.some((t) => t.codebase) ? "Needs several Codebases: one ticket for each, in this order" : "Too big for one run: split into"}</h4>
               <ol className="list-decimal pl-5 text-sm">
                 {split.map((t) => (
                   <li key={t.title}>
                     <Markdown inline text={t.title} />
+                    {t.codebase && <span className="ml-2 font-mono text-xs uppercase text-muted-foreground">in {t.codebase}</span>}
                     <ul className="list-disc pl-5 text-muted-foreground">
                       {t.criteria.map((c) => (
                         <li key={c}>

@@ -156,7 +156,7 @@ fn proof_label(kind: ProofKind) -> &'static str {
 }
 
 /// Why a drafted plan cannot be stored, if it cannot.
-fn plan_problem(draft: &PlanDraft) -> Option<String> {
+fn plan_problem(state: &BoardState, draft: &PlanDraft) -> Option<String> {
     if !draft.split.is_empty() {
         let whole = draft.split.iter().all(|c| !c.title.trim().is_empty() && c.criteria.iter().any(|x| !x.trim().is_empty()));
         if !(MIN_CHILDREN..=MAX_CHILDREN).contains(&draft.split.len()) || !whole {
@@ -164,7 +164,7 @@ fn plan_problem(draft: &PlanDraft) -> Option<String> {
                 "The plan split the ticket badly: a split needs {MIN_CHILDREN} to {MAX_CHILDREN} tickets, each with a title and acceptance criteria. Fix: plan again."
             ));
         }
-        return None;
+        return crate::plan_codebase::split_problem(state, &draft.split);
     }
     (draft.proof_kinds.is_empty() && draft.criteria.is_empty()).then(|| {
         "The plan did not say which Proof kinds it needs (UI, performance, behaviour or data, or none). Fix: plan again."
@@ -324,7 +324,7 @@ impl Engine {
         let failure = match (&report.failure, &report.plan) {
             (Some(f), _) => Some(f.clone()),
             (None, None) => Some("The agent finished without a plan. Fix: plan again.".to_string()),
-            (None, Some(d)) => plan_problem(d),
+            (None, Some(d)) => plan_problem(&self.state, d),
         };
         let status = match (&failure, &report.plan) {
             (None, Some(draft)) => {
@@ -647,6 +647,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             mirror.parent = Some(card);
             next.github.outbox.push(Write::SetBody { issue: id, body });
             next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
+            self.place_split_ticket(next, id, &child, made.last().copied());
             let made_card = Card {
                 id,
                 title: child.title.trim().to_string(),
