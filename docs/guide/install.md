@@ -23,7 +23,17 @@ Apple has not checked the beta, so macOS will stop it once.
 2. Open **System Settings**, then **Privacy & Security**.
 3. Press **Open Anyway** next to Factory.
 
-You need to do this again after you download a new version. Factory does not update itself yet.
+You only need to do this for the first download. Later versions arrive through Factory itself, see [Keep Factory up to date](#keep-factory-up-to-date).
+
+## Keep Factory up to date
+
+Factory looks for a newer version when it opens and about once a day. It needs no GitHub sign-in. When one is out, a notice at the top of the window says which version and what changed.
+
+- **Install and restart** downloads it, checks that it is signed, and restarts Factory.
+- If a build, a Proving run or the Orchestrator is working, the button says **Install after the current work finishes**. Factory downloads the update, waits, and restarts by itself when the work is done. It never restarts in the middle of work.
+- **Not now** hides the notice for that version. It comes back when a newer version is out.
+
+**Settings**, then **Claude Code and browser**, shows the version you have, when Factory last looked, and **Check now**. If a check or an install fails, Factory says what happened and that nothing changed. Your copy keeps working as it was.
 
 ## Sign in to Claude Code
 

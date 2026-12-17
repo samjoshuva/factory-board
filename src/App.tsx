@@ -13,6 +13,7 @@ import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
 import { TitleBar } from "@/components/TitleBar";
 import { SyncBanner } from "@/components/SyncBanner";
+import { UpdateNotice } from "@/components/UpdateNotice";
 import { UsageBanner } from "@/components/UsageBanner";
 import { SpecsView } from "@/components/SpecsView";
 import { WorkflowProblem } from "@/components/WorkflowProblem";
@@ -63,6 +64,7 @@ function Shell() {
           <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
             <SyncBanner />
             <UsageBanner />
+            <UpdateNotice />
             <WorkflowProblem />
             {view === "review" && <MorningReview />}
             {view === "kanban" && <Kanban />}

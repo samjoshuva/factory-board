@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import { Download, Loader2 } from "lucide-react";
+import { Download, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { agentState } from "@/components/settings/OrchestratorSettings";
 import { SettingsGroup, SettingsSection } from "@/components/settings/SettingsSection";
-import { browser, onBrowserStatus, orchestrator, type AgentChoice, type BrowserInfo } from "@/lib/engine";
+import { installLabel, runUpdate } from "@/components/UpdateNotice";
+import { agoOf } from "@/lib/age";
+import { browser, onBrowserStatus, orchestrator, updates, type AgentChoice, type BrowserInfo } from "@/lib/engine";
 import { message } from "@/lib/message";
+import { useUpdates } from "@/lib/useUpdates";
 
 /** The browser the board takes screenshots with: whether it is there, and the one-time download. */
 function ScreenshotBrowser() {
@@ -52,6 +55,49 @@ function ScreenshotBrowser() {
   );
 }
 
+/** The app's own version, when it last looked for a newer one, and the button to look now. */
+function AppUpdates() {
+  const view = useUpdates();
+  const checking = view?.phase === "checking";
+  const busy = view != null && view.phase !== "idle";
+  const available = view?.available;
+  const state = !view
+    ? "Checking"
+    : view.phase === "waiting"
+      ? `Version ${available?.version} is ready: restarts after the current work finishes`
+      : view.phase === "downloading"
+        ? `Downloading ${available?.version}`
+        : view.phase === "restarting"
+          ? "Restarting"
+          : available
+            ? `Version ${available.version} is out`
+            : "Up to date";
+  return (
+    <SettingsGroup title="Factory updates" id="computer-updates">
+      <div className="flex flex-wrap items-center gap-3">
+        <p aria-live="polite" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+          {state}
+        </p>
+        <Button size="sm" variant="outline" disabled={!view || busy} onClick={() => void runUpdate(() => updates.check(), "Could not check")}>
+          {checking ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <RefreshCw />}
+          Check now
+        </Button>
+        {view && available && view.phase === "idle" && (
+          <Button size="sm" onClick={() => void runUpdate(() => updates.install(), "Could not start the update")}>
+            <Download />
+            {installLabel(view)}
+          </Button>
+        )}
+      </div>
+      {view?.error && <p className="text-sm text-status-danger-fg">{view.error}</p>}
+      <p className="max-w-[65ch] text-sm text-muted-foreground">
+        {view ? `You have version ${view.current}. ` : ""}
+        {view?.last_checked ? `Last checked ${agoOf(view.last_checked)}.` : "Not checked yet."} Factory looks at the public release at launch and about once a day, needs no GitHub sign-in, and never restarts while a build, a Proving run or the Orchestrator is working.
+      </p>
+    </SettingsGroup>
+  );
+}
+
 /** What has to be on this computer: the agent that does the work, and the browser that proves it. */
 export function ThisComputer() {
   const [agents, setAgents] = useState<AgentChoice[] | null>(null);
@@ -68,7 +114,7 @@ export function ThisComputer() {
   }, []);
 
   return (
-    <SettingsSection title="Claude Code and browser" intro="What has to be on this computer. The board installs no agent and never signs in for you.">
+    <SettingsSection title="Claude Code and browser" intro="What has to be on this computer, and the version of Factory itself. The board installs no agent and never signs in for you.">
       <SettingsGroup title="Agents" id="computer-agents">
         {!agents ? (
           <p role="status" className="text-sm text-muted-foreground">Checking</p>
@@ -88,6 +134,7 @@ export function ThisComputer() {
         </p>
       </SettingsGroup>
       <ScreenshotBrowser />
+      <AppUpdates />
     </SettingsSection>
   );
 }
