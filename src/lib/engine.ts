@@ -795,6 +795,8 @@ export interface PullRequest {
   lead: number;
   tickets: number[];
   updates: number;
+  /** How it stands on GitHub, as last seen or as the board left it. */
+  on_github?: "open" | "merged" | "closed";
 }
 
 export type ProposalTarget =
@@ -919,6 +921,10 @@ export interface CardPage {
   save_delivery: SaveDelivery | null;
   /** The card waits for the founder to merge it into the local base branch (no GitHub repo). */
   local_merge: boolean;
+  /** GitHub has been asked to merge its pull request and has not answered. */
+  merging?: boolean;
+  /** GitHub last refused the merge over conflicts. */
+  conflicted?: boolean;
 }
 
 /** One kept version of a Card's folder (a project without Git). */
@@ -1046,8 +1052,25 @@ const tauriEngine = {
    * Merge the pull request (founder's click only). Resolves with the events; a `merge_refused`
    * event carries GitHub's own reason and means nothing changed.
    */
-  mergePullRequest: (card: number, repo: string) =>
-    invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_pull_request", card, repo } }),
+  mergePullRequest: async (card: number, repo: string, started: () => void) => {
+    type Outcome = { type: string; review?: number; reason?: string };
+    let answer: (o: Outcome) => void = () => undefined;
+    const answered = new Promise<Outcome>((resolve) => (answer = resolve));
+    const off = await listen<Outcome>("run-event", ({ payload: p }) => {
+      if (p.review === card && (p.type === "pull_request_merged" || p.type === "merge_refused")) answer(p);
+    });
+    try {
+      // The board asks GitHub in the background, so the window stays usable while it answers.
+      await invoke("merge_in_background", { card, repo });
+      started();
+      return [await answered];
+    } finally {
+      off();
+    }
+  },
+  /** Send the card back to merge the base branch into its work (founder's click only). */
+  fixConflicts: (card: number, repo: string) =>
+    invoke<EngineEvent[]>("dispatch", { command: { type: "fix_conflicts", card, repo } }).then(refusal),
   /** Merge into the local base branch (founder's click only, with no repo connected). */
   mergeLocally: (card: number, repo: string) =>
     invoke<{ type: string; reason?: string }[]>("dispatch", { command: { type: "merge_locally", card, repo } }),
@@ -1200,6 +1223,23 @@ export type Engine = typeof tauriEngine;
 export const isDemo = typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window);
 
 const mock = isDemo ? createMock() : null;
+
+export interface UpdateInfo {
+  current: string;
+  /** The newer version on the website, if there is one. */
+  available: string | null;
+  notes: string | null;
+}
+
+/** A newer build on the website. `?demo=update` pretends there is one. */
+export const updater = {
+  check: (): Promise<UpdateInfo> =>
+    isDemo
+      ? Promise.resolve({ current: "0.1.0-beta.2", available: new URLSearchParams(location.search).get("demo") === "update" ? "0.1.0-beta.3" : null, notes: null })
+      : invoke<UpdateInfo>("check_for_update"),
+  /** Replaces the app and restarts it, so on success this never returns. */
+  install: (): Promise<void> => (isDemo ? Promise.reject("The demo has nothing to install.") : invoke<void>("install_update")),
+};
 
 /** Every command and read goes through here, so `cardRef` knows the number of each card it has seen. */
 export const engine: Engine = new Proxy(mock ? mock.engine : tauriEngine, {

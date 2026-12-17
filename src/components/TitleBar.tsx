@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+import { Activity, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { LogoMark } from "@/components/LogoMark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { clockOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { useOrchestrator } from "@/lib/orchestrator";
 import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
-import { navigate, openSettings } from "@/lib/route";
+import { openSettings } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { useWindowButtons } from "@/lib/windowButtons";
 import { cn } from "@/lib/utils";
@@ -17,10 +17,15 @@ import { cn } from "@/lib/utils";
 /** What the Orchestrator is doing, in two or three words, on every page. */
 function OrchestratorChip() {
   const { status } = useOrchestrator();
-  const until = useBoard().kanban?.usage.pause?.until;
+  const { kanban, review } = useBoard();
+  const until = kanban?.usage.pause?.until;
+  const { orchestratorOpen, toggleOrchestrator } = useUi();
   if (!status) return null;
+  const asked = review?.questions?.length ?? 0;
   const state = status.status.state;
-  const [dot, text] = !status.enabled
+  const [dot, text] = asked
+    ? ["bg-status-warning", asked === 1 ? "1 question for you" : `${asked} questions for you`]
+    : !status.enabled
     ? ["bg-muted-foreground/50", "Orchestrator off"]
     : state === "working"
       ? ["bg-status-info", "Orchestrator working"]
@@ -32,12 +37,18 @@ function OrchestratorChip() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-7 gap-2 px-2 text-xs font-medium text-muted-foreground" onClick={() => navigate("review")}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn("h-7 gap-2 px-2 text-xs font-medium text-muted-foreground", asked > 0 && "border border-status-warning-border bg-status-warning-muted text-status-warning-fg", orchestratorOpen && "bg-accent")}
+          aria-expanded={orchestratorOpen}
+          onClick={toggleOrchestrator}
+        >
           <span className={cn("size-2 rounded-full", dot)} aria-hidden />
           {text}
         </Button>
       </TooltipTrigger>
-      <TooltipContent className="max-w-64 whitespace-normal">{(status.enabled && status.status.reason) || "Open the Orchestrator in Morning review"}</TooltipContent>
+      <TooltipContent className="max-w-64 whitespace-normal">{(status.enabled && status.status.reason) || "Open the Orchestrator"}</TooltipContent>
     </Tooltip>
   );
 }
@@ -47,7 +58,7 @@ function OrchestratorChip() {
  * left end (`titleBarStyle` in tauri.conf.json). Anything that is not a control drags the window.
  */
 export function TitleBar() {
-  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen } = useUi();
+  const { sidebarCollapsed: collapsed, toggleSidebar, setPaletteOpen, activityOpen, toggleActivity } = useUi();
   const folder = useRepoFolder();
   const slug = useRepoSlug();
   const buttons = useWindowButtons();
@@ -81,7 +92,10 @@ export function TitleBar() {
           <span className="flex-1 truncate text-left">Say what needs doing, search or jump to</span>
           <Kbd>⌘K</Kbd>
         </Button>
-        <div className="flex min-w-0 items-center justify-end">
+        <div className="flex min-w-0 items-center justify-end gap-1">
+          <IconButton dense label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
+            <Activity />
+          </IconButton>
           <OrchestratorChip />
         </div>
       </header>

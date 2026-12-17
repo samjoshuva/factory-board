@@ -96,3 +96,13 @@ What a project's commands may reach is set in `[sandbox]` in its `factory.toml`;
 ## Licence
 
 [Apache License 2.0](LICENSE).
+
+## Release a version
+
+Installed apps update themselves from `https://factory.dpaperwork.in/download/latest.json`.
+
+1. Raise `version` in `src-tauri/tauri.conf.json`.
+2. Run `NOTES="What changed" scripts/release.sh`. The first run makes the signing key at `~/.tauri/factory-update.key`, asks for its password and writes the public half into `tauri.conf.json`; commit that. Keep the key and password somewhere safe: without them no installed app accepts another update.
+3. Publish with `cd site && vercel deploy --prod`.
+
+A copy installed before the updater existed has to be downloaded from the website once. The build covers the Mac architecture you build on.

@@ -260,6 +260,9 @@ pub trait Worktrees: Send + Sync {
     /// Merge another card's branch into this worktree's branch (a grouped pull request). On a
     /// conflict nothing changes and the error says so.
     fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
+    /// Bring the base branch up to date from the remote, best effort, and give the ref that now
+    /// stands for it. An agent has no network, so the board does this before it merges.
+    fn update_base(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError>;
     /// Merge each `(branch, commit message)` into the local `base_branch` of `repo` by `method`,
     /// all or nothing: on a conflict, or a base that cannot move, nothing changes. Never pushes.
     fn merge_into_base(

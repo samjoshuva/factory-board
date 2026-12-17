@@ -729,6 +729,9 @@ impl Worktrees for FakeWorktrees {
         s.merged.push((worktree.into(), branch.into()));
         Ok(())
     }
+    fn update_base(&self, _worktree: &str, base_branch: &str) -> Result<String, EngineError> {
+        Ok(format!("origin/{base_branch}"))
+    }
     fn merge_into_base(
         &self,
         _repo: &str,

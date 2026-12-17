@@ -648,6 +648,11 @@ impl Worktrees for GitWorktrees {
         Err(err(format!("could not merge {branch} into this branch, so nothing was changed: {}", said.trim())))
     }
 
+    fn update_base(&self, worktree: &str, base_branch: &str) -> Result<String, EngineError> {
+        fetch_base(worktree, base_branch);
+        Ok(base_ref(worktree, base_branch))
+    }
+
     fn merge_into_base(
         &self,
         repo: &str,

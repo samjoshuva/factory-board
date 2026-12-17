@@ -1346,3 +1346,9 @@ rewritten, so comments and everything the form does not hold stay as written. A 
 through its `override`; adding, renaming, moving and removing steps happen where the Workflow lists its own. A step that
 another step, an approval or the start of the Workflow sends cards to cannot be removed, and a move that would put a
 `back_to` target after its step is refused, each with the reason. Tests: `tests/step_form.rs`.
+
+## Merging in the background
+
+`Command::MergePullRequest` asks GitHub with the engine held. The shell uses `Engine::start_merge` instead: the same
+refusals, then a `Job` that asks GitHub with no engine held, and `finish_job` records the answer as the same events.
+While it runs, `CardPage.merging` is true and another merge, update or request for changes is refused.

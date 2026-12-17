@@ -30,6 +30,15 @@ pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> R
     Ok(events)
 }
 
+/// The founder's merge, asked of GitHub with no engine held. The answer arrives as a
+/// `pull_request_merged` or `merge_refused` event.
+#[tauri::command(async)]
+pub fn merge_in_background(app: AppHandle, engine: State<AppEngine>, card: u64, repo: String) -> Result<(), String> {
+    let job = engine.lock().start_merge(card, &repo).map_err(|e| e.to_string())?;
+    crate::jobs::spawn(app, job);
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn board_state(engine: State<AppEngine>) -> BoardState {
     engine.lock().state().clone()

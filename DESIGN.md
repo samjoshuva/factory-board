@@ -41,7 +41,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 - **Sidebar:** on the canvas, 15rem, collapsible to icons, collapsed by default under 1280px until you choose. It holds navigation, the project and its sync state, Settings and Help. Density is picked in the Board header (and the command palette); it also tightens Morning review rows.
 - **Content:** one rounded panel. Pages swap at once, with no transition.
-- **Run activity:** a second panel beside the content from 1200px; below that it lies over the page.
+- **Run activity:** opened from the activity button at the right of the title bar (key `a`); a second panel beside the content from 1200px; below that it lies over the page.
 - **Card:** a large dialog over the page, linkable with `?card=`. Esc closes it.
 - **Skip link:** "Skip to content" is the first stop for the keyboard.
 
@@ -51,7 +51,7 @@ A founder who plans work, hands it to agents and comes back to decide. The board
 
 Sections in this order: Needs you, Failed, Inbox ideas, Ready, In review, Running. A section with cards is a tray with a heading, a count and a footer such as the oldest wait; an empty section is one quiet line.
 
-The Orchestrator sits in a rail beside the sections (22rem, sticky) when the content is at least 64rem wide, and above them when it is narrower. It is a briefing in one tray: switch, spend, Wake and Settings in one row; what it last said; how many cards wait on you (jumps to Needs you); earlier messages folded away; and one Steer box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). Off and never used, it is the switch and one line.
+The Orchestrator is not part of this page. The indicator at the right of the title bar opens it on every page as a panel beside the content (24rem, in the same place as Run activity; one of the two shows at a time). The panel is a chat: switch, spend, Wake, instructions and Settings in one row; messages oldest first; the questions waiting for you at the end of the thread with their answer boxes; and one message box at the foot (Cmd+Enter sends, and what you send is kept for every later turn). While a question waits, the indicator turns to the warning colour and says how many.
 
 A row shows the number, kind, title, one line saying why it is here, how long it has waited, and its actions. Rows that ask for a decision show the evidence beneath. Row actions are `outline`, with the alternative as `ghost`: a list of filled buttons has no priority.
 

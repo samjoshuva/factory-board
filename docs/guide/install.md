@@ -56,3 +56,7 @@ gh auth login
 You can also sign in from inside Factory. See [Connect a GitHub repo](/docs/set-up#connect-a-github-repo).
 
 Next, [set up your project](/docs/set-up).
+
+## Updates
+
+Factory looks at its website for a newer build. When there is one, **Update available** appears in the sidebar. Press it, then **Install and restart**. Your board stays as it was. You can also look yourself in Settings, under Claude Code and browser.
