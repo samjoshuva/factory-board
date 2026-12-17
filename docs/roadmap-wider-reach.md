@@ -1,4 +1,4 @@
-# Roadmap
+# Roadmap: wider reach (providers, places, kinds of work)
 
 Drafted 2026-12-17 with the founder. This is a plan, not a promise: nothing here may be claimed publicly until it is built (see `docs/positioning.md`). Words for the app are fixed in `GLOSSARY.md`. "Place" below is a proposed word and is not in the glossary yet.
 
