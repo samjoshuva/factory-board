@@ -71,3 +71,31 @@ fn the_open_factory_is_remembered_across_a_restart() {
     assert_eq!(titles(&again), vec!["Fix the login"]);
     assert_eq!(again.list().len(), 2);
 }
+
+#[test]
+fn create_adds_a_factory_and_opens_it_with_an_empty_board() {
+    let (_fakes, f, first, second) = two();
+    assert_eq!(f.list().len(), 2);
+    assert_ne!(first, second);
+    // The second was made last: it is the open one, and its board began empty of the first's cards.
+    assert_eq!(f.open_id(), second);
+    assert_eq!(titles(&f), vec!["Write the pricing article"]);
+    let names: Vec<&str> = f.list().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, vec!["Issue tracker factory", "SEO factory"]);
+}
+
+#[test]
+fn each_factory_keeps_its_own_codebases() {
+    let (_fakes, mut f, first, _second) = two();
+    let seo_folders: Vec<String> = f.list().iter().find(|s| s.name == "SEO factory").unwrap().codebases.iter().map(|c| c.folder.clone()).collect();
+    assert_eq!(seo_folders, vec!["/code/site"]);
+    say(&mut f, FactoryCommand::OpenFactory { id: first });
+    assert_eq!(f.engine().state().project.as_ref().unwrap().folder, "/code/app");
+}
+
+#[test]
+fn opening_a_factory_that_does_not_exist_is_refused_and_keeps_the_open_one() {
+    let (_fakes, mut f, _first, second) = two();
+    assert!(f.dispatch(FactoryCommand::OpenFactory { id: "nope".into() }).is_err());
+    assert_eq!(f.open_id(), second);
+}
