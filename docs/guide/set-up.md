@@ -28,6 +28,14 @@ Creating writes the Factory's files into the home folder and the Codebase file a
 
 When it is done, you land on the new Factory's board.
 
+## Open a Factory someone already made
+
+On **Start**, pick **Link a home that already holds a Factory**: choose the repo checkout or folder that has a `.factory` folder in it, then press **Link it**. If it has none, Factory says so and nothing is started.
+
+The name, description, Codebases, Workflow and Source fill in from the Factory's own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.
+
+The review shows the Workflow's commands, as always. **Create the Factory** opens it and writes only what the home does not have yet: the Factory file and Workflow file already there are never replaced.
+
 ## Use a folder on this computer
 
 If the folder uses Git, each card works in its own copy on its own branch. If it does not, each card gets its own folder next to yours, and your files are read but not changed.

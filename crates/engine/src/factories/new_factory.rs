@@ -22,6 +22,9 @@ use crate::{config, connect, skills, workflow, Command, Engine, EngineError, Sou
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DraftStart {
     Scratch,
+    /// A folder or repo checkout that already holds `.factory/`: the draft fills in from its
+    /// Factory file, and Create writes nothing the home already has.
+    Link { folder: String },
 }
 
 /// Where the Factory's own files live. Whatever the home, the Factory runs from a folder on this
@@ -156,6 +159,17 @@ pub struct FactoryDraft {
     /// The Codebases whose "owns" sentence an agent is drafting now.
     #[serde(default)]
     pub drafting_owns: Vec<String>,
+    /// A linked home's Codebases are the folders its file lists, which are not this machine's
+    /// until the person finds, clones or picks each. False until they have.
+    #[serde(default = "yes")]
+    pub codebases_confirmed: bool,
+    /// A linked home already holds its Workflows file, so no Template is needed.
+    #[serde(default)]
+    pub workflow_in_home: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// The words-and-agent draft of the Workflow, as a person reads it; the files themselves are
@@ -197,6 +211,8 @@ pub struct DraftView {
     pub new_repo_name: Option<String>,
     /// For a home that is a GitHub repo: what Create will do there, in a sentence.
     pub home_effect: Option<String>,
+    /// Codebase folders of a linked home that are not on this machine yet.
+    pub absent_folders: Vec<String>,
 }
 
 fn refuse<T>(text: impl Into<String>) -> Result<T, EngineError> {
@@ -215,8 +231,8 @@ impl FactoryDraft {
         match step {
             DraftStep::Start => true,
             DraftStep::Home => self.home.as_ref().is_some_and(|h| !h.folder().trim().is_empty()),
-            DraftStep::Factory => !self.name.trim().is_empty() && !self.codebases.is_empty(),
-            DraftStep::Workflow => self.workflow_chosen(),
+            DraftStep::Factory => !self.name.trim().is_empty() && !self.codebases.is_empty() && self.codebases_confirmed,
+            DraftStep::Workflow => self.workflow_chosen() || self.workflow_in_home,
             DraftStep::Source => self.source.is_some(),
             DraftStep::Review => self.reviewed.is_some(),
         }
@@ -225,6 +241,10 @@ impl FactoryDraft {
     /// A Template is chosen, or the words have drafted files (an earlier draft stands after a failed one).
     pub(super) fn workflow_chosen(&self) -> bool {
         self.template.is_some() || self.setup.as_ref().is_some_and(|s| s.state != SetupState::Drafting && !s.files.is_empty())
+    }
+
+    fn linked(&self) -> bool {
+        matches!(self.start, DraftStart::Link { .. })
     }
 
     pub(super) fn home_folder(&self) -> &str {
@@ -275,8 +295,8 @@ impl Factories {
         use super::FactoryCommand as C;
         match command {
             C::StartDraft { start } => {
-                self.index.draft = Some(FactoryDraft {
-                    start,
+                let mut draft = FactoryDraft {
+                    start: start.clone(),
                     step: DraftStep::Home,
                     home: None,
                     name: String::new(),
@@ -288,7 +308,13 @@ impl Factories {
                     github: DraftGithub::default(),
                     reviewed: None,
                     drafting_owns: vec![],
-                });
+                    codebases_confirmed: true,
+                    workflow_in_home: false,
+                };
+                if let DraftStart::Link { folder } = &start {
+                    self.fill_from_home(&mut draft, &clean(folder))?;
+                }
+                self.index.draft = Some(draft);
                 self.store.save_index(&self.index)?;
                 Ok(vec![FactoryEvent::DraftChanged { step: DraftStep::Home }])
             }
@@ -316,9 +342,12 @@ impl Factories {
                 if folder.is_empty() {
                     return refuse("the home folder is empty. Fix: pick the folder that will hold the Factory's files.");
                 }
-                let home = home.with_folder(folder);
+                let home = home.with_folder(folder.clone());
                 // Read-only: signed out, an unknown repo, an archived or read-only one are said now.
                 self.check_home_repo(&home)?;
+                if self.draft_mut()?.linked() && folder != self.draft_mut()?.home_folder() {
+                    return refuse("this Factory is linked to the home you chose first. Fix: discard the draft and start again to use another home.");
+                }
                 self.edit(|d| {
                     // Files drafted for another folder are not these.
                     if d.home_folder() != home.folder() {
@@ -364,6 +393,14 @@ impl Factories {
                     }
                     out.push(DraftCodebase { name, folder, repo, owns: c.owns.trim().to_string() });
                 }
+                if self.draft_mut()?.linked() {
+                    if let Some(c) = out.iter().find(|c| self.ports.folders.is_git_repo(&c.folder).is_err()) {
+                        return refuse(format!(
+                            "{} is not a folder on this machine. Fix: find a copy of \"{}\" here, clone it, or pick its folder.",
+                            c.folder, c.name
+                        ));
+                    }
+                }
                 self.edit(|d| {
                     // A draft read from other Codebases is not about these.
                     let same = |a: &[DraftCodebase], b: &[DraftCodebase]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.name == y.name && x.folder == y.folder);
@@ -373,6 +410,7 @@ impl Factories {
                     d.codebases = out;
                     let names: Vec<String> = d.codebases.iter().map(|c| c.name.clone()).collect();
                     d.github.codebase_repos.retain(|n, _| names.contains(n));
+                    d.codebases_confirmed = true;
                     Ok(())
                 })
             }
@@ -445,7 +483,8 @@ impl Factories {
         let Some(draft) = self.index.draft.clone() else { return Ok(None) };
         let mut problems = self.problems(&draft)?;
         problems.extend(self.setup_problems(&draft));
-        let (files, way, notes) = if draft.workflow_chosen() && draft.has(DraftStep::Home) && !draft.codebases.is_empty() {
+        let absent_folders = self.absent_folders(&draft);
+        let (files, way, notes) = if (draft.workflow_chosen() || draft.workflow_in_home) && draft.has(DraftStep::Home) && !draft.codebases.is_empty() {
             let (mut files, notes) = self.planned_files(&draft)?;
             // After review, the file shows what it held then.
             if let Some(reviewed) = &draft.reviewed {
@@ -486,13 +525,14 @@ impl Factories {
             summary: s.summary.clone(),
             cost_usd: s.cost_usd,
         });
-        Ok(Some(DraftView { draft, setup, done, files, way, notes, problems, reviewed, new_repo_name, home_effect }))
+        Ok(Some(DraftView { draft, setup, done, files, way, notes, problems, reviewed, new_repo_name, home_effect, absent_folders }))
     }
 
     /// What stops a Factory being made from this draft.
     fn problems(&self, draft: &FactoryDraft) -> Result<Vec<String>, EngineError> {
         let mut out = vec![];
-        if !draft.home_folder().is_empty()
+        if !draft.linked()
+            && !draft.home_folder().is_empty()
             && self.ports.repo.exists(draft.home_folder(), factory_file::FACTORY_FILE)?
         {
             out.push(format!(
@@ -525,6 +565,9 @@ impl Factories {
             }
             _ => {}
         }
+        if let Some(first) = self.absent_folders(draft).first() {
+            out.push(format!("{first} is not a folder on this machine. Fix: find a copy of it here, clone it, or pick its folder."));
+        }
         if draft.codebases.len() >= 2 {
             for c in draft.codebases.iter().filter(|c| c.owns.trim().is_empty()) {
                 out.push(format!(
@@ -536,9 +579,42 @@ impl Factories {
         Ok(out)
     }
 
+    /// Link: read the home's Factory file into the draft. A home with none says so.
+    fn fill_from_home(&self, draft: &mut FactoryDraft, folder: &str) -> Result<(), EngineError> {
+        if folder.is_empty() {
+            return refuse("the folder to link is empty. Fix: pick the folder or repo checkout that holds the Factory.");
+        }
+        let Some(text) = self.ports.repo.read(folder, factory_file::FACTORY_FILE)? else {
+            return refuse(format!(
+                "{folder} has no Factory: there is no {} in it. Fix: pick the folder that holds a `.factory` folder, or make a new Factory from scratch.",
+                factory_file::FACTORY_FILE
+            ));
+        };
+        let file = factory_file::parse(&text).map_err(EngineError::Invalid)?;
+        draft.home = Some(DraftHome::Local { folder: folder.to_string() });
+        draft.name = file.name.clone();
+        draft.description = file.description.clone();
+        draft.codebases = file.codebases.iter().map(|c| DraftCodebase { name: c.name.clone(), folder: c.folder.clone(), repo: c.repo.clone(), owns: c.owns.clone() }).collect();
+        draft.github.issues_repo = file.issues_repo.clone();
+        draft.source = Some(file.source.clone().unwrap_or(SourceChoice::None));
+        draft.workflow_in_home = self.ports.repo.exists(folder, factory_file::FACTORY_WORKFLOW_FILE)?;
+        // The folders are the ones on the machine that made the file; each needs one here.
+        draft.codebases_confirmed = false;
+        Ok(())
+    }
+
+    /// A linked home's Codebase folders that are not on this machine.
+    fn absent_folders(&self, draft: &FactoryDraft) -> Vec<String> {
+        if !draft.linked() {
+            return vec![];
+        }
+        draft.codebases.iter().filter(|c| self.ports.folders.is_git_repo(&c.folder).is_err()).map(|c| c.folder.clone()).collect()
+    }
+
     /// The files Create would write, and what the board noted while drafting them. Files that
     /// already hold exactly this are left out, as are a Codebase file and skills that exist.
     fn planned_files(&self, draft: &FactoryDraft) -> Result<(Vec<DraftFile>, Vec<String>), EngineError> {
+        let template = draft.template.as_deref().map(template_of).transpose()?;
         let home = draft.home_folder().to_string();
         let mut files = vec![];
         let mut notes = vec![];
@@ -569,13 +645,20 @@ impl Factories {
             orchestrator: None,
         };
         let text = factory_file::render(&file).map_err(EngineError::Invalid)?;
-        put(&home, factory_file::FACTORY_FILE.into(), text, &mut files)?;
+        // A linked home's own files are left as they are, whatever they hold.
+        let keep = |path: &str| -> Result<bool, EngineError> { Ok(draft.linked() && self.ports.repo.exists(&home, path)?) };
+        if !keep(factory_file::FACTORY_FILE)? {
+            put(&home, factory_file::FACTORY_FILE.into(), text, &mut files)?;
+        }
         if let Some(setup) = &draft.setup {
             self.words_files(draft, setup, &mut |folder, path, text| put(folder, path, text, &mut files))?;
             return Ok((files, notes));
         }
-        let template = template_of(draft.template.as_deref().unwrap_or_default())?;
-        put(&home, factory_file::FACTORY_WORKFLOW_FILE.into(), template.text.to_string(), &mut files)?;
+        if let Some(template) = template {
+            if !keep(factory_file::FACTORY_WORKFLOW_FILE)? {
+                put(&home, factory_file::FACTORY_WORKFLOW_FILE.into(), template.text.to_string(), &mut files)?;
+            }
+        }
         for c in &draft.codebases {
             // A Codebase file that exists is the person's: it is left as it is.
             if config::find(self.ports.repo.as_ref(), &c.folder)?.is_none() {
@@ -588,7 +671,7 @@ impl Factories {
                 };
                 put(&c.folder, config::CONFIG_FILE.into(), text, &mut files)?;
             }
-            for skill in template.skills {
+            for skill in template.iter().flat_map(|t| t.skills) {
                 let dir = format!("{}/{}", skills::SKILLS_DIR, skill.name);
                 if self.ports.repo.exists(&c.folder, &dir)? {
                     continue;
@@ -617,6 +700,12 @@ impl Factories {
             };
             if f.folder == first || f.folder == draft.home_folder() {
                 view.insert(path, f.text.clone());
+            }
+        }
+        // A Workflows file already in the home is not written, but its commands are still read.
+        if !view.contains_key(workflow::WORKFLOW_FILE) {
+            if let Ok(Some(text)) = self.ports.repo.read(draft.home_folder(), factory_file::FACTORY_WORKFLOW_FILE) {
+                view.insert(workflow::WORKFLOW_FILE.to_string(), text);
             }
         }
         let (mut way, problems) = self.engine.way_of_files(&first, &view);

@@ -1545,9 +1545,11 @@ export interface DraftGithub {
   codebase_repos: Record<string, string>;
   issues_repo: string | null;
 }
+/** How a draft was started. A link names a home that already holds `.factory/`. */
+export type DraftStart = { type: "scratch" } | { type: "link"; folder: string };
 
 export interface FactoryDraft {
-  start: { type: "scratch" };
+  start: DraftStart;
   step: DraftStep;
   home: DraftHome | null;
   name: string;
@@ -1559,6 +1561,10 @@ export interface FactoryDraft {
   reviewed: DraftFile[] | null;
   /** The Codebases whose sentence an agent is drafting now. */
   drafting_owns: string[];
+  /** A linked home's Codebases are the folders its file lists; false until each has a folder on this machine. */
+  codebases_confirmed: boolean;
+  /** A linked home already holds its Workflows file, so no Template is needed. */
+  workflow_in_home: boolean;
 }
 
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
@@ -1579,10 +1585,12 @@ export interface DraftView {
   new_repo_name: string | null;
   /** For a GitHub home: what Create will do there, in a sentence. */
   home_effect: string | null;
+  /** Codebase folders of a linked home that are not on this machine yet. */
+  absent_folders: string[];
 }
 
 export type FactoryCommand =
-  | { type: "start_draft"; start: { type: "scratch" } }
+  | { type: "start_draft"; start: DraftStart }
   | { type: "go_to_step"; step: DraftStep }
   | { type: "set_draft_home"; home: DraftHome }
   | { type: "set_draft_factory"; name: string; description: string }

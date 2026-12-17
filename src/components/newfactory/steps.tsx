@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
+import { LinkHomeCard } from "@/components/newfactory/LinkHome";
 import { usePickFolder } from "@/components/PickFolder";
 import { WorkflowWords } from "@/components/newfactory/WorkflowWords";
 import { Files } from "@/components/SetupSteps";
@@ -74,9 +75,7 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
             </Button>
           )}
         </Card>
-        <Later icon={<FolderOpen aria-hidden />} title="Link a home that already holds a Factory">
-          Open a Factory a teammate, or you, made earlier.
-        </Later>
+        {!started && <LinkHomeCard busy={busy} act={act} />}
         <Later icon={<Inbox aria-hidden />} title="Import a Bundle file">
           One file that carries a whole Factory.
         </Later>

@@ -48,7 +48,18 @@ const blank = (): FactoryDraft => ({
   github: { codebase_repos: {}, issues_repo: null },
   reviewed: null,
   drafting_owns: [],
+  codebases_confirmed: true,
+  workflow_in_home: false,
 });
+
+/** The demo's pretend home that already holds a Factory (made on a teammate's machine). */
+const LINKABLE = "/Users/demo/shared/issue-tracker";
+const LINKED_CODEBASES: DraftCodebase[] = [
+  { name: "api", folder: "/Users/teammate/work/api", owns: "The HTTP API and its data." },
+  { name: "ui", folder: "/Users/teammate/work/ui", owns: "The React app: screens and styles." },
+];
+/** Folders that exist here: the demo's own. */
+const onThisMachine = (folder: string) => folder.startsWith("/Users/demo/") || folder.startsWith("/demo/");
 
 const REPO = /^[^\s/]+\/[^\s/]+$/;
 const checkRepo = (repo: string): string => {
@@ -72,9 +83,9 @@ const has = (d: FactoryDraft, step: DraftStep): boolean => {
     case "home":
       return !!d.home?.folder.trim();
     case "factory":
-      return !!d.name.trim() && d.codebases.length > 0;
+      return !!d.name.trim() && d.codebases.length > 0 && d.codebases_confirmed;
     case "workflow":
-      return d.template !== null;
+      return d.template !== null || d.workflow_in_home;
     case "source":
       return d.source !== null;
     case "review":
@@ -127,6 +138,9 @@ export function createFactories(deps: Deps) {
     };
   }
 
+  const linked = (d: FactoryDraft) => d.start.type === "link";
+  const absent = (d: FactoryDraft) => (linked(d) ? d.codebases.filter((c) => !onThisMachine(c.folder)).map((c) => c.folder) : []);
+
   // `?demo=multicodebase`: two Codebases at the Factory step, one repo and one folder, one with no sentence yet.
   if (flag === "multicodebase") {
     draft = {
@@ -142,7 +156,7 @@ export function createFactories(deps: Deps) {
       ],
     };
   }
-  const chosen = (d: FactoryDraft) => d.template !== null || (words !== null && words.state !== "drafting" && words.text !== "");
+  const chosen = (d: FactoryDraft) => d.template !== null || d.workflow_in_home || (words !== null && words.state !== "drafting" && words.text !== "");
 
   const hasStep = (d: FactoryDraft, step: DraftStep) => (step === "workflow" ? chosen(d) : has(d, step));
 
@@ -169,11 +183,13 @@ export function createFactories(deps: Deps) {
       ...(src?.kind === "dpaperwork" ? [`address = ${q(src.address)}`, `project_id = ${q(src.project_id)}`, `project_name = ${q(src.project_name)}`] : []),
       "",
     ].join("\n");
-    const out: DraftFile[] = [
-      { folder: home, path: ".factory/factory.toml", text: factoryToml, before: null },
-      { folder: home, path: ".factory/workflow.toml", text: d.template ? t.text : (words?.text ?? t.text), before: null },
-    ];
-    if (!d.template) {
+    const out: DraftFile[] = linked(d)
+      ? []
+      : [
+          { folder: home, path: ".factory/factory.toml", text: factoryToml, before: null },
+          { folder: home, path: ".factory/workflow.toml", text: d.template ? t.text : (words?.text ?? t.text), before: null },
+        ];
+    if (!d.template && !linked(d)) {
       const name = /^\[workflows\.([^\]]+)\]/m.exec(t.text)?.[1] ?? "software";
       out.push({ folder: home, path: `.factory/orchestrator/${name}.md`, text: "Send it back when the checks fail twice. Ask me before anything is delivered.\n", before: null });
     }
@@ -193,6 +209,7 @@ export function createFactories(deps: Deps) {
     ...(d.source?.kind === "dpaperwork" && draftToken === null
       ? ["dpaperwork's token is not on this computer. Fix: connect dpaperwork again on the Source step; a token is never kept in a draft."]
       : []),
+    ...absent(d).slice(0, 1).map((f) => `${f} is not a folder on this machine. Fix: find a copy of it here, clone it, or pick its folder.`),
     ...(d.codebases.length >= 2
       ? d.codebases.filter((c) => !c.owns.trim()).map((c) => `Codebase "${c.name}" has no sentence on what it owns. Fix: say what it owns, so work goes to the right Codebase.`)
       : []),
@@ -210,7 +227,7 @@ export function createFactories(deps: Deps) {
     if (!draft) return null;
     const list = chosen(draft) && hasStep(draft, "home") && draft.codebases.length ? files(draft) : [];
     const first = draft.codebases[0];
-    const text = list.find((f) => f.path === ".factory/workflow.toml")?.text ?? null;
+    const text = list.find((f) => f.path === ".factory/workflow.toml")?.text ?? (draft.workflow_in_home ? (deps.templates[0]?.text ?? null) : null);
     const config = list.find((f) => first && f.folder === first.folder && f.path === "project.toml")?.text ?? null;
     // The first Codebase's own files are where the Workflow's skills are read from.
     const drafted = Object.fromEntries(list.filter((f) => first && f.folder === first.folder).map((f) => [f.path, f.text]));
@@ -228,6 +245,7 @@ export function createFactories(deps: Deps) {
       reviewed: draft.reviewed !== null,
       new_repo_name: draft.home?.type === "new_repo" ? slug(draft.name) || null : null,
       home_effect: homeEffect(draft),
+      absent_folders: absent(draft),
     });
   };
 
@@ -247,6 +265,23 @@ export function createFactories(deps: Deps) {
       case "start_draft":
         draft = blank();
         words = null;
+        if (c.start.type === "link") {
+          const folder = c.start.folder.trim().replace(/\/$/, "");
+          if (folder !== LINKABLE) {
+            draft = null;
+            return fail(`${folder} has no Factory: there is no .factory/factory.toml in it. Fix: pick the folder that holds a \`.factory\` folder, or make a new Factory from scratch.`);
+          }
+          Object.assign(draft, {
+            start: c.start,
+            home: { type: "local", folder },
+            name: "Issue tracker factory",
+            description: "Everything that builds and ships the issue tracker.",
+            codebases: structuredClone(LINKED_CODEBASES),
+            source: { kind: "none" },
+            codebases_confirmed: false,
+            workflow_in_home: true,
+          });
+        }
         return [{ type: "draft_changed", step: "home" }];
       case "discard_draft":
         draft = null;
@@ -264,6 +299,8 @@ export function createFactories(deps: Deps) {
       case "set_draft_home": {
         const folder = c.home.folder.trim().replace(/\/$/, "");
         if (!folder) return fail("the home folder is empty. Fix: pick the folder that will hold the Factory's files.");
+        if (draft && linked(draft) && folder !== draft.home?.folder)
+          return fail("this Factory is linked to the home you chose first. Fix: discard the draft and start again to use another home.");
         const home = { ...c.home, folder };
         // Read-only, as in the engine: signed out, an unknown, archived or read-only repo is said now.
         const rows = await deps.repos();
@@ -299,10 +336,13 @@ export function createFactories(deps: Deps) {
           }
           out.push({ name, folder, ...(repo ? { repo } : {}), owns: x.owns.trim() });
         }
+        const gone = draft && linked(draft) ? out.find((x) => !onThisMachine(x.folder)) : undefined;
+        if (gone) return fail(`${gone.folder} is not a folder on this machine. Fix: find a copy of "${gone.name}" here, clone it, or pick its folder.`);
         const same = draft && draft.codebases.length === out.length && draft.codebases.every((x, i) => x.name === out[i].name && x.folder === out[i].folder);
         if (draft && !same) words = null;
         return edit((d) => {
           d.codebases = out;
+          d.codebases_confirmed = true;
           for (const k of Object.keys(d.github.codebase_repos)) if (!out.some((x) => x.name === k)) delete d.github.codebase_repos[k];
         });
       }
