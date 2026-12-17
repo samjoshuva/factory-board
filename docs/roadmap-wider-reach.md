@@ -46,6 +46,126 @@ See `docs/research/open-factory-spec.md` for what was taken from Warp's Open Fac
 
 Updater and release (#194, #195), the Windows path, and cost limits per Card.
 
+## Adopted from Open Factory
+
+Items chosen from Warp's Open Factory Spec, its docs and its examples repository, in two passes. How each one is built there, what it changes here and what it deletes: `docs/research/open-factory-adaptation.md`. Read it before planning or building any of them.
+
+| Item | What | Track | When |
+| --- | --- | --- | --- |
+| W7 | Cost, time and human stops per delivered Card (#200) | Foundation | Now |
+| W14 | A pre-work check skill for every Ticket (#201) | C | Now |
+| W1 | One harness setting (agent, model, effort, auth), at Project, Workflow and phase level | A | Next |
+| WF1 | A phase picks its own harness and Place | A, B | With W1 and W3 |
+| W2 | Spike: can an ACP client carry the guard and replace per-agent parsers | A | Next, with #198 and #81 |
+| W3 | A Place as a profile an adapter implements; network rule; remote Place rule on credentials | B | Next, with #199 |
+| W4 | Judge, reviewer and Retro prompts become Project rubric files | C | Next |
+| W12 | Newer Templates and skills offered to a Project, never imposed | C | Next |
+| W9 | JSON Schemas for the two files, `x-` keys, CI validation | Foundation | With CI (#194) |
+| WF6 | Refuse a Workflow whose Done cannot be reached (check first) | Foundation | With W9 |
+| W13 | Answer-only work: read-only, cited, escalates to a Ticket | C | Later |
+| W5 | Sampled scoring, starting with efficiency and path choice | C | Later |
+| W6 | Replay a Card on another agent and model, then a suite | A | Later, after W1, W4 and a check of what a Card stores |
+| W8 | Retro: also started by failures, fed by scorers, proposals replayed before accepting | C | Later |
+| WF3 | Check, then optionally continue one session across phases | A | After W7 gives a baseline |
+| W16 | Choose the model by how hard the work is | A | After W6 |
+| W17 | The founder's own Claude Code reaches the board (read and add only) | Foundation | Later |
+| W10, WF2, WF4, W18 | Phase outputs; more approval outcomes; routing across Workflows; reviewing an outside pull request | C | Only on demand |
+
+Deliberately not adopted: hosted shared components, cron and webhook triggers, answering gates in chat, an advisory-only reviewer, a hosted control plane, team and cloud-role features. Reasons are in the adaptation note.
+
+## Milestones from Open Factory
+
+The W items above, grouped into milestones in build order. Each milestone has a test that says it is done, what it deletes, and the tickets it needs. A ticket in brackets is not filed yet. How each item is built at Warp and what it changes here: `docs/research/open-factory-adaptation.md`.
+
+```text
+M1 See where time and money go ──┬──> M2 Your rules in files ──┐
+                                 │                              ├──> M5 Measure and improve
+                                 └──> M3 Any agent, per phase ──┤
+                                                                └──> M4 Run anywhere
+M6 On demand (any time a user asks)
+```
+
+### M1. See where time and money go
+
+Why first: cheap, and its figures decide what M3 to M5 are worth.
+
+| Item | Ticket |
+| --- | --- |
+| W7 cost, time and stops per delivered Card | #200 |
+| W14 pre-work check skill | #201 |
+| CI on pull requests and one version source | #194 |
+| W9 JSON Schemas for `workflow.toml` and `factory.toml`, `x-` keys, validation in CI | #203, blocked by #194 |
+| WF6 refuse a Workflow whose Done cannot be reached | #204 |
+
+Done when: the figures from #200 are read on at least 10 real delivered Cards, and CI runs on every pull request.
+
+Deletes: nothing.
+
+### M2. Your rules in files
+
+Why: the judge, reviewer and Retro are the parts a team most wants to tune, and today they are Rust strings. A friend using the app gets no improvements to their copied skills.
+
+| Item | Ticket |
+| --- | --- |
+| W4 judge, reviewer and Retro prompts become Project rubric files with labels and a pass rule | #205, then #206, then #208 |
+| W12 newer Templates and skills offered beside the Project's copy, merged by an agent on request | #209, then #210 |
+
+Done when: a Project changes what the judge checks by editing a file, with no app release; and a skill improved in an app release reaches an existing Project after one accept.
+
+Deletes: the prompt strings in `judge.rs`, `review.rs` and `retro.rs` (shipped defaults become files).
+
+### M3. Any agent, per phase
+
+Why: the founder's first ask. Depends on M1 for the cost baseline that says which phase should move to a cheaper agent.
+
+| Item | Ticket |
+| --- | --- |
+| Harness contract | #198 |
+| Claude Code on another provider's endpoint | #197 (needs the founder's key) |
+| W2 ACP as the transport | part of #198; then [W2: an ACP runner beside the Claude one] if it holds |
+| W1 one harness setting at Project, Workflow and phase level | #211, then #212 |
+| Codex | #81, against #198 |
+
+Done when: one phase of the Software Workflow runs on a second agent with the guard canary passing, chosen in the file and in Settings through one harness shape, and old keys load with a message saying what replaced them.
+
+Deletes: the scalar `agent`, `model` and `effort` keys, the Workflow-level `agent` string, and the three separate pickers. If W2 holds and parity is shown, the stream-json parser and flags in `claude_runner.rs`.
+
+### M4. Run anywhere
+
+Why: parallel and unattended work without the founder's laptop doing it. Depends on M3 (a phase names its Place the way it names its harness).
+
+| Item | Ticket |
+| --- | --- |
+| Can E2B and Daytona host a run | #199 |
+| W3 Place as a profile; split `Worktrees` into where commands run and git operations | [W3a: a Place port, with the local sandbox and Docker as its first adapters] |
+| Remote Place | [W3b: a Card builds and proves on E2B with a scoped, spend-limited key] |
+| Network rule: any policy denies the rest, deny beats allow | part of W3a |
+
+Done when: a Card builds and proves on E2B with only a scoped key inside, and the local sandbox and Docker still pass their scenarios through the same port.
+
+Deletes: the local-path assumptions in the `Worktrees` port.
+
+### M5. Measure and improve
+
+Why: choose models and accept Retro proposals with evidence. Depends on M2 (rubrics as files) and M3 (harness per phase).
+
+| Item | Ticket |
+| --- | --- |
+| What a Card keeps about its start | [W6-check: does a Card keep its start commit, criteria and versions well enough to replay] |
+| W6 replay one Card on another agent and model, then a suite of a few | [W6a: replay a Card], [W6b: a suite and a comparison] |
+| W5 sampled scoring: efficiency and path choice first | [W5: score a sample of finished Cards] |
+| W8 Retro also starts on a failure count, reads scorer failures, replays a proposal before it is accepted | [W8] |
+| WF3 continue one session across phases, measured against the M1 baseline | [WF3: check how a phase starts its session, then add `session = "continue"`] |
+| W16 choose the model by how hard the work is | [W16], only after W6 shows a cheaper model holds |
+
+Done when: five past Cards are replayed on two models and the comparison shows result, time and cost; and one Retro proposal was replayed before the founder accepted it.
+
+Deletes: nothing.
+
+### M6. On demand
+
+Built only when a user asks: W13 answer-only work, W17 the founder's own Claude Code reaches the board (read and add only), W18 review an outside pull request, W10 phase outputs, WF2 more approval outcomes, WF4 routing across Workflows in words.
+
 ## Order
 
-A1 and B1 first: one is a spike and one is a prefactor, both cheap. Then A2 with #81, and B2 on E2B. Track C interleaves once A3 lands. Foundation does not wait.
+Follow the milestones: M1 first; M2 and M3 can run side by side; M4 after M3; M5 after M2 and M3. Track B's unattended-runs decision (B3) waits for M4. Then W1 and the W2 spike, and the Place profile (W3) with the E2B research. A1 and B1 above are the first spikes. W4 comes before any scoring or replay. Track C interleaves once W1 lands. Foundation does not wait.
