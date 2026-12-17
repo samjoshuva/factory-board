@@ -10,6 +10,7 @@
 //! a thread of its own.
 
 use crate::done_check::{DoneReport, PreparedDoneCheck};
+use crate::merge::{MergeReport, PreparedMerge};
 use crate::readiness::{PreparedReadiness, ReadinessReport};
 use crate::setup::{PreparedSetup, SetupReport};
 use crate::{
@@ -31,6 +32,7 @@ pub(crate) enum Kind {
     Readiness(PreparedReadiness),
     Work(PreparedWork),
     Turn(PreparedTurn),
+    Merge(PreparedMerge),
 }
 
 /// One piece of long work, prepared and marked running, ready to execute without the engine.
@@ -53,6 +55,7 @@ pub enum JobReport {
     Readiness(ReadinessReport),
     Work(WorkReport),
     Turn(TurnReport),
+    Merge(MergeReport),
 }
 
 /// What recording a job brought: its events, and the jobs that follow it, already marked
@@ -83,7 +86,7 @@ impl Job {
             Kind::Work(p) => Some(p.card()),
             Kind::Plan(p) => Some(p.card),
             Kind::Retro(p) => Some(p.card),
-            Kind::Setup(_) | Kind::Readiness(_) | Kind::Turn(_) => None,
+            Kind::Setup(_) | Kind::Readiness(_) | Kind::Turn(_) | Kind::Merge(_) => None,
         }
     }
 
@@ -101,6 +104,7 @@ impl Job {
             Kind::Readiness(p) => JobReport::Readiness(p.execute(&p.stop)),
             Kind::Work(p) => JobReport::Work(p.execute(emit)),
             Kind::Turn(p) => JobReport::Turn(p.execute(emit, call)),
+            Kind::Merge(p) => JobReport::Merge(p.execute()),
         }
     }
 }
@@ -117,6 +121,7 @@ impl std::fmt::Debug for Job {
             Kind::Readiness(_) => "readiness",
             Kind::Work(_) => "work",
             Kind::Turn(_) => "turn",
+            Kind::Merge(_) => "merge",
         };
         write!(f, "Job({kind} for {:?})", self.card())
     }
@@ -126,7 +131,7 @@ macro_rules! kind_from {
     ($($t:ty => $k:ident),*) => {$(impl From<$t> for Kind { fn from(p: $t) -> Self { Kind::$k(p) } })*};
 }
 kind_from!(PreparedRun => Run, PreparedDoneCheck => DoneCheck, PreparedProving => Proving, PreparedPlan => Plan,
-    PreparedRetro => Retro, PreparedSetup => Setup, PreparedReadiness => Readiness, PreparedWork => Work, PreparedTurn => Turn);
+    PreparedRetro => Retro, PreparedSetup => Setup, PreparedReadiness => Readiness, PreparedWork => Work, PreparedTurn => Turn, PreparedMerge => Merge);
 
 impl Engine {
     /// Record how a job ended and prepare the jobs that follow it.
@@ -175,6 +180,7 @@ impl Engine {
             (Kind::Readiness(_), JobReport::Readiness(r)) => self.finish_readiness(r),
             (Kind::Work(p), JobReport::Work(r)) => self.finish_work(p, r),
             (Kind::Turn(_), JobReport::Turn(r)) => self.finish_turn(r),
+            (Kind::Merge(p), JobReport::Merge(r)) => self.finish_merge(p, r),
             _ => Err(EngineError::Invalid("that report is not for this job".into())),
         }
     }

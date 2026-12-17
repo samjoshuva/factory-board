@@ -8,6 +8,7 @@ import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
 import { ImportFilterPanel } from "@/components/ImportFilterPanel";
+import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { RunActivity } from "@/components/RunActivity";
 import { ShortcutSheet } from "@/components/ShortcutSheet";
 import { Sidebar } from "@/components/Sidebar";
@@ -43,7 +44,7 @@ function useRetroClock() {
 
 function Shell() {
   const { view } = useRoute();
-  const { activityOpen } = useUi();
+  const { activityOpen, orchestratorOpen } = useUi();
   const theme = useTheme();
   useRetroClock();
   // Pages swap at once: no transition wrapper around the view.
@@ -75,6 +76,7 @@ function Shell() {
             {view === "workflows" && <HowYouWorkView />}
           </main>
           {activityOpen && <RunActivity />}
+          {orchestratorOpen && <OrchestratorPanel />}
         </div>
       </div>
       <CardDialog />

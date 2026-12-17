@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { useState } from "react";
-import { ArrowRight, ExternalLink, FolderDown, GitMerge, GitPullRequest, RefreshCw, ShieldAlert } from "lucide-react";
+import { ArrowRight, ExternalLink, FolderDown, GitMerge, GitPullRequest, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LocalMergeConfirm, MergeConfirm, NoteDecision, SaveToFolderConfirm } from "@/components/Decisions";
@@ -29,7 +29,10 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
   };
 
   const canMerge = card.kind === "review" && stage === "review" && !!pr;
-  const gated = page.gated_paths.length > 0;
+  const merged = pr?.on_github === "merged";
+  const closed = pr?.on_github === "closed";
+  const over = merged || closed;
+  const gated = page.gated_paths.length > 0 && !over;
 
   // A folder delivery never opens a pull request; it is saved instead, as on the row.
   if (!pr && stage === "review" && page.save_delivery) return <SaveDeliveryPanel page={page} />;
@@ -50,7 +53,7 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
               "No pull request yet"
             )}
           </h3>
-          {pr && <Badge variant="outline">{pr.draft ? "Draft" : "Ready"}</Badge>}
+          {pr && <Badge variant="outline">{merged ? "Merged" : closed ? "Closed" : pr.draft ? "Draft" : "Ready"}</Badge>}
         </div>
         {pr ? (
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -81,8 +84,14 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
           </div>
         )}
       </div>
-      <div className="flex flex-col gap-2 border-t px-4 py-3">
-        {canMerge && changing ? (
+      {/* A finished pull request has nothing left to press. */}
+      {!over && <div className="flex flex-col gap-2 border-t px-4 py-3">
+        {page.merging ? (
+          <p role="status" className="flex min-h-8 items-center gap-2 text-sm">
+            <Loader2 className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden />
+            Merging into {pr?.base}. You can close this card and keep working.
+          </p>
+        ) : canMerge && changing ? (
           <NoteDecision
             id={`changes-${card.id}`}
             label="What should change? New review comments on GitHub are included."
@@ -109,9 +118,15 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
                     Approve gated paths
                   </Button>
                 ) : (
-                  <Button size="sm" disabled={busy} onClick={() => setConfirm(true)}>
+                  <Button size="sm" variant={page.conflicted ? "outline" : "default"} disabled={busy} onClick={() => setConfirm(true)}>
                     <GitMerge aria-hidden />
                     Merge pull request
+                  </Button>
+                )}
+                {page.conflicted && (
+                  <Button size="sm" disabled={busy} onClick={() => void run(() => actions.fixConflicts(card.id))}>
+                    <GitMerge aria-hidden />
+                    Fix merge conflicts
                   </Button>
                 )}
                 <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
@@ -127,12 +142,17 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
             )}
           </div>
         )}
-        {canMerge && !changing && (
+        {canMerge && !changing && !page.merging && page.conflicted && (
+          <p className="text-xs text-status-warning-fg">
+            GitHub found conflicts with {pr.base}. The agent merges it in, the work is proved again, then you update the pull request and merge.
+          </p>
+        )}
+        {canMerge && !changing && !page.merging && !page.conflicted && (
           <p className="text-xs text-muted-foreground">
             Merging uses the method set for {pr.base} in the project file. GitHub branch protection still applies.
           </p>
         )}
-      </div>
+      </div>}
       <MergeConfirm open={confirm} onOpenChange={setConfirm} page={page} />
     </section>
   );

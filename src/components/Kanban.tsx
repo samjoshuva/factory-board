@@ -1,6 +1,6 @@
 import { cardRef } from "@/lib/engine";
 import { useMemo, useState, type ReactNode } from "react";
-import { Activity, CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
+import { CheckCheck, Hand, TriangleAlert, Hourglass, ListFilter, Loader, Pause, Rows3, Search, StretchHorizontal, X, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -131,7 +131,6 @@ function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carrie
 
 export function Kanban() {
   const { kanban, error, refresh, moveToColumn, chooseWorkflow } = useBoard();
-  const { activityOpen, toggleActivity } = useUi();
   const [density, setDensity] = useDensity();
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<CardKind | "all">("all");
@@ -263,9 +262,6 @@ export function Kanban() {
             { value: "compact", label: "Compact", icon: <Rows3 className="size-3.5" />, iconOnly: true },
           ]}
         />
-        <IconButton label={activityOpen ? "Hide run activity" : "Show run activity"} shortcut="a" variant={activityOpen ? "secondary" : "ghost"} aria-pressed={activityOpen} onClick={toggleActivity}>
-          <Activity />
-        </IconButton>
       </header>
 
       {kanban && kanban.conflicts.length > 0 && (

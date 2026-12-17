@@ -1340,13 +1340,24 @@ export function createMock() {
       log(r, { type: "merged_locally" }, "Merged by the founder into main (squash)");
       return delay([{ type: "merged_locally" }]);
     },
-    mergePullRequest: async (card) => {
+    fixConflicts: async (card) => {
+      const r = get(card);
+      r.conflicted = false;
+      log(r, { type: "changes_requested" }, "You asked for changes: merge the base branch and resolve the conflicts.");
+      return delay(undefined);
+    },
+    mergePullRequest: async (card, _repo, started) => {
       const r = get(card);
       if (!r.pr) throw new Error("This card has no pull request");
+      r.merging = true;
+      started();
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      r.merging = false;
       if (r.gated.length > 0 && !r.gateApproved) {
         log(r, { type: "merge_refused" }, "GitHub refused the merge: required status check has not passed.");
         return delay([{ type: "merge_refused", reason: "Required status check has not passed." }]);
       }
+      r.pr = { ...r.pr, draft: false, on_github: "merged" };
       place(r, "shipped", "idle");
       log(r, { type: "pull_request_merged" }, `Merged pull request #${r.pr.number}.`);
       for (const id of r.carries) {

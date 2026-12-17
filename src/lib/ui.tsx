@@ -16,6 +16,9 @@ interface UiState {
   setSheetOpen: (open: boolean) => void;
   activityOpen: boolean;
   toggleActivity: () => void;
+  /** One panel sits beside the page at a time: run activity or the Orchestrator. */
+  orchestratorOpen: boolean;
+  toggleOrchestrator: () => void;
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   focusedId: number | null;
@@ -69,10 +72,11 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
   // Collapsed by default under 1280px until the user picks a state.
   const narrow = typeof window !== "undefined" && window.innerWidth < 1280;
   const [sidebar, setSidebar] = usePref<"open" | "collapsed">("factory-board.sidebar", narrow ? "collapsed" : "open", ["open", "collapsed"]);
-  const [activity, setActivity] = usePref<"open" | "closed">("factory-board.activity", "closed", ["open", "closed"]);
+  const [panel, setPanel] = usePref<"none" | "activity" | "orchestrator">("factory-board.panel", "none", ["none", "activity", "orchestrator"]);
 
   const toggleSidebar = useCallback(() => setSidebar(sidebar === "open" ? "collapsed" : "open"), [sidebar, setSidebar]);
-  const toggleActivity = useCallback(() => setActivity(activity === "open" ? "closed" : "open"), [activity, setActivity]);
+  const toggleActivity = useCallback(() => setPanel(panel === "activity" ? "none" : "activity"), [panel, setPanel]);
+  const toggleOrchestrator = useCallback(() => setPanel(panel === "orchestrator" ? "none" : "orchestrator"), [panel, setPanel]);
   const setQueue = useCallback((ids: number[]) => {
     queue.current = ids;
   }, []);
@@ -154,7 +158,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
           break;
         case "a":
           e.preventDefault();
-          setActivity(activity === "open" ? "closed" : "open");
+          toggleActivity();
           break;
         case "?":
           e.preventDefault();
@@ -168,7 +172,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activity, setActivity]);
+  }, [toggleActivity]);
 
   // Leaving a page clears the row focus; the next page registers its own queue.
   useEffect(() => setFocusedId(null), [route.view]);
@@ -179,15 +183,17 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setPaletteOpen,
       sheetOpen,
       setSheetOpen,
-      activityOpen: activity === "open",
+      activityOpen: panel === "activity",
       toggleActivity,
+      orchestratorOpen: panel === "orchestrator",
+      toggleOrchestrator,
       sidebarCollapsed: sidebar === "collapsed",
       toggleSidebar,
       focusedId,
       setFocusedId,
       setQueue,
     }),
-    [paletteOpen, sheetOpen, activity, toggleActivity, sidebar, toggleSidebar, focusedId, setQueue],
+    [paletteOpen, sheetOpen, panel, toggleActivity, toggleOrchestrator, sidebar, toggleSidebar, focusedId, setQueue],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -24,7 +24,7 @@ Which of these run depends on your steps. The ready-made Software way of working
 - **Performance** runs the same measurement several times on both versions. It fails if the difference is smaller than the normal variation.
 - **Behaviour or data** runs the new test against the old version, where it must fail, and then with the change, where it must pass.
 
-Screenshots use a browser that Factory downloads once. Install it from the Orchestrator's settings in Morning review. You tell Factory how to start your app in [Project settings](/docs/project-settings#proof).
+Screenshots use a browser that Factory downloads once. Install it from the Orchestrator's settings (the Orchestrator panel, then the gear). You tell Factory how to start your app in [Project settings](/docs/project-settings#proof).
 
 ## When something fails
 

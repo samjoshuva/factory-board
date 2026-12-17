@@ -67,6 +67,8 @@ pub struct Engine {
     pub(crate) sending_pr: std::collections::BTreeSet<CardId>,
     /// A try of the Project is running as a Job, so no second one is made.
     pub(crate) readiness_running: bool,
+    /// Pull requests whose merge has been asked of GitHub and not answered.
+    pub(crate) merging: std::collections::BTreeSet<CardId>,
     /// A person stopped the try: held Cards do not start another by themselves.
     pub(crate) readiness_stopped: bool,
     /// The try that is running: when it began, its stop flag and where it is at.
@@ -98,7 +100,7 @@ impl Engine {
         // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, readiness_stopped: false, trying: None, opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -524,6 +526,8 @@ impl Engine {
             waiting_for: self.waiting_for(c),
             save_delivery: self.save_delivery_of(c),
             local_merge: self.state.merges_locally(c),
+            conflicted: self.conflicted(card),
+            merging: self.state.pull_requests.values().any(|p| (p.number == card || p.tickets.contains(&card)) && self.merging.contains(&p.number)),
             proof_files: self.phase_proof_files(c),
             versions: match (&self.state.project, self.state.runs.get(&card).and_then(|r| r.worktree.as_deref())) {
                 (Some(p), Some(folder)) if !p.git => self.ports.folders.versions(folder).unwrap_or_default(),
@@ -1172,6 +1176,7 @@ impl Engine {
             Command::MergeLocally { card, repo } => self.merge_locally(next, card, &repo),
             Command::UpdatePullRequest { card, repo } => self.update_pull_request(next, card, &repo),
             Command::RequestChanges { card, note } => self.request_changes(next, card, &note),
+            Command::FixConflicts { card, repo } => self.fix_conflicts(next, card, &repo),
             Command::SetCardCaps { card, cost_cents, max_turns } => {
                 let cost_usd = cost_cents.map(|c| c as f64 / 100.0);
                 if !next.cards.iter().any(|c| c.id == card) {

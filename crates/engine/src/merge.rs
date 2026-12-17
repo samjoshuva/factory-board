@@ -9,7 +9,9 @@
 //! After a merge the carried Tickets are Shipped, their issues closed (a close that cannot be
 //! sent is queued for the next sync), their worktrees torn down, and the Review card is Shipped.
 
+use crate::config::MergeMethod;
 use crate::placement::{Dest, Stage};
+use crate::pr::PullRequest;
 use crate::ports::{PullState, RemotePull};
 use crate::workflow::StepType;
 use crate::{
@@ -196,6 +198,14 @@ impl Engine {
         review: CardId,
         repo: &str,
     ) -> Result<Vec<Event>, EngineError> {
+        let (pr, method) = self.may_merge(next, review, repo)?;
+        let answer = self.ports.github.merge_pr(review, method);
+        self.record_merge(next, review, repo, &pr, method, answer)
+    }
+
+    /// Whether the founder's merge may be asked of GitHub now, and how.
+    fn may_merge(&self, next: &BoardState, review: CardId, repo: &str) -> Result<(PullRequest, MergeMethod), EngineError> {
+        self.not_merging(review)?;
         let pr = Self::open_review(next, review)?;
         Self::require_in_review(next, &pr.tickets)?;
         if let Some(reason) = self.not_checked_any(next, &pr.tickets) {
@@ -221,8 +231,46 @@ impl Engine {
             ));
         }
         let method = self.project_config(repo)?.repo.merge_method_of(&pr.base);
+        Ok((pr, method))
+    }
 
-        if let Err(e) = self.ports.github.merge_pr(review, method) {
+    pub(crate) fn not_merging(&self, review: CardId) -> Result<(), EngineError> {
+        if self.merging.contains(&review) {
+            return Err(EngineError::Invalid(format!("pull request #{review} is being merged. Wait for GitHub to answer.")));
+        }
+        Ok(())
+    }
+
+    /// Begin a merge as a job, so GitHub is asked with no engine held. Refused for the same
+    /// reasons as the Command, and while that pull request is already being merged.
+    pub fn start_merge(&mut self, review: CardId, repo: &str) -> Result<crate::Job, EngineError> {
+        let (_, method) = self.may_merge(&self.state, review, repo)?;
+        self.merging.insert(review);
+        Ok(crate::Job::new(PreparedMerge { review, repo: repo.to_string(), method, github: self.ports.github.clone() }, repo))
+    }
+
+    pub(crate) fn finish_merge(&mut self, prepared: &PreparedMerge, report: MergeReport) -> Result<Vec<Event>, EngineError> {
+        let PreparedMerge { review, repo, method, .. } = prepared;
+        self.merging.remove(review);
+        let mut next = self.state.clone();
+        let pr = Self::open_review(&next, *review);
+        // A sync may have seen the merge first and moved the cards already.
+        let Ok(pr) = pr else { return Ok(vec![Event::PullRequestMerged { review: *review, method: method.as_str().to_string(), tickets: vec![] }]) };
+        let events = self.record_merge(&mut next, *review, repo, &pr, *method, report.0)?;
+        self.commit(next)?;
+        Ok(events)
+    }
+
+    fn record_merge(
+        &mut self,
+        next: &mut BoardState,
+        review: CardId,
+        repo: &str,
+        pr: &PullRequest,
+        method: MergeMethod,
+        answer: Result<(), EngineError>,
+    ) -> Result<Vec<Event>, EngineError> {
+        if let Err(e) = answer {
             let reason = match e {
                 EngineError::GitHub(m) | EngineError::Invalid(m) => m,
                 other => other.to_string(),
@@ -376,5 +424,22 @@ impl Engine {
         self.record(next, card, kind, text);
         self.record(next, card, TimelineKind::Moved { from: from.clone(), to: to.clone(), by: Mover::Founder }, format!("Moved from {from} to {to}"));
         Some(Event::CardMoved { card, from, to, by: Mover::Founder })
+    }
+}
+
+/// A merge asked for and not yet answered.
+pub(crate) struct PreparedMerge {
+    review: CardId,
+    repo: String,
+    method: MergeMethod,
+    github: std::sync::Arc<dyn crate::ports::GitHub>,
+}
+
+/// What GitHub answered.
+pub struct MergeReport(Result<(), EngineError>);
+
+impl PreparedMerge {
+    pub(crate) fn execute(&self) -> MergeReport {
+        MergeReport(self.github.merge_pr(self.review, self.method))
     }
 }

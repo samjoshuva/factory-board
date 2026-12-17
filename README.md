@@ -96,3 +96,7 @@ What a project's commands may reach is set in `[sandbox]` in its `factory.toml`;
 ## Licence
 
 [Apache License 2.0](LICENSE).
+
+## Release a version
+
+See [docs/releasing.md](docs/releasing.md): one tag, built and signed by CI, published as a GitHub release that installed apps update from.
