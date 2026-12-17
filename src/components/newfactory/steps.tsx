@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { FolderOpen, GitPullRequest, HardDrive, Inbox, ListChecks, Pencil, Plus, Sparkles } from "lucide-react";
+import { FolderOpen, GitPullRequest, HardDrive, Inbox, Pencil, Plus, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -226,39 +226,11 @@ export function WorkflowStep({ view, setPending, busy, act }: StepProps & { view
   );
 }
 
-export function SourceStep({ view, setPending }: StepProps & { view: DraftView }) {
-  const [picked, setPicked] = useState(view.draft.source ? "none" : "");
-  useEffect(() => {
-    setPending(picked === "none" ? [{ type: "choose_draft_source", source: { kind: "none" } }] : []);
-    return () => setPending([]);
-  }, [picked, setPending]);
-  return (
-    <>
-      <Heading title="Where does work come from?">A Source turns what lives elsewhere into Cards. You can add one later in Settings.</Heading>
-      <div className="grid gap-3">
-        <RadioGroup value={picked} onValueChange={setPicked} aria-label="Source">
-          <Label htmlFor="source-none" className={cn("cursor-pointer rounded-lg border bg-card p-4 font-normal shadow-card", picked === "none" && "border-primary")}>
-            <span className="flex items-start gap-3">
-              <RadioGroupItem value="none" id="source-none" />
-              <span className="flex flex-col gap-0.5">
-                <span className="text-sm font-medium">None</span>
-                <span className="text-sm text-muted-foreground">You type the work in on the board. No account needed.</span>
-              </span>
-            </span>
-          </Label>
-        </RadioGroup>
-        <Later icon={<GitPullRequest aria-hidden />} title="GitHub issues" tag="Next">
-          Issues from each Codebase&apos;s repo become Cards.
-        </Later>
-        <Later icon={<ListChecks aria-hidden />} title="dpaperwork" tag="Next">
-          Tasks from a dpaperwork Project become Cards.
-        </Later>
-        <Later icon={<Inbox aria-hidden />} title="Jira, Linear and GitHub Projects" tag="Coming later">
-          Not available yet.
-        </Later>
-      </div>
-    </>
-  );
+export { SourceStep } from "@/components/newfactory/SourceStep";
+
+function sourceName(s: DraftView["draft"]["source"]): string {
+  if (!s) return "none";
+  return s.kind === "github" ? "GitHub issues" : s.kind === "dpaperwork" ? `dpaperwork (${s.project_name})` : "none";
 }
 
 export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }) {
@@ -286,7 +258,7 @@ export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }
           <p className="font-medium">{view.draft.name}</p>
           {view.draft.description && <p className="text-muted-foreground">{view.draft.description}</p>}
           <p className="text-muted-foreground">
-            Files in <span className="font-mono text-xs">{view.draft.home?.folder}</span>. Source: none.
+            Files in <span className="font-mono text-xs">{view.draft.home?.folder}</span>. Source: {sourceName(view.draft.source)}.
           </p>
           {view.home_effect && <p className="text-muted-foreground">{view.home_effect}</p>}
           <ul className="mt-1 flex flex-col gap-0.5">

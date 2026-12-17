@@ -1540,6 +1540,12 @@ export interface DraftSetup {
   cost_usd: number;
 }
 
+/** The GitHub repos the Source reads issues from: each Codebase's (by name) and an optional repo that holds only issues. */
+export interface DraftGithub {
+  codebase_repos: Record<string, string>;
+  issues_repo: string | null;
+}
+
 export interface FactoryDraft {
   start: { type: "scratch" };
   step: DraftStep;
@@ -1549,6 +1555,7 @@ export interface FactoryDraft {
   codebases: DraftCodebase[];
   template: string | null;
   source: SourceChoice | null;
+  github: DraftGithub;
   reviewed: DraftFile[] | null;
   /** The Codebases whose sentence an agent is drafting now. */
   drafting_owns: string[];
@@ -1584,6 +1591,9 @@ export type FactoryCommand =
   | { type: "draft_factory_setup"; words: string }
   | { type: "choose_draft_source"; source: SourceChoice }
   | { type: "draft_owns"; names: string[] }
+  | { type: "set_draft_github_repos"; codebase_repos: Record<string, string>; issues_repo: string | null }
+  /** The token is checked now and kept in memory until Create; it is never saved with the draft. */
+  | { type: "connect_draft_dpaperwork"; address: string; token: string; project_id: string; project_name: string }
   | { type: "review_draft" }
   | { type: "create_factory" }
   | { type: "discard_draft" };

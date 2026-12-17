@@ -1085,6 +1085,11 @@ export function createMock() {
     // Read when asked: the repo list is made further down, and follows the demo's sign-in.
     repos: () => repos.list(),
     login: "samjoshuva",
+    // Creating makes the chosen Source the demo board's.
+    useSource: (choice) => {
+      sourceChoice = choice;
+      syncFilter = choice.kind === "dpaperwork" ? { mode: { labels: ["factory"] }, include_closed: false } : { mode: "inbox", include_closed: false };
+    },
   });
 
   // `?demo=notready`: a Check fails on the base branch and the screenshot browser is missing, so two Ready Cards wait.

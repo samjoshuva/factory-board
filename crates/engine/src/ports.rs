@@ -598,6 +598,11 @@ pub trait GitHub: Send + Sync {
     fn open_files_pull_request(&self, _repo: &str, _folder: &str, _paths: &[String], _spec: &PrSpec) -> Result<PrOutcome, EngineError> {
         Err(EngineError::GitHub("this build cannot open a pull request.".into()))
     }
+    /// The same login, aimed at another repo, for reading and writing its issues. Nothing is
+    /// sent until it is used. A Factory whose Source reads several repos asks for one per repo.
+    fn for_repo(&self, repo: &str) -> Result<std::sync::Arc<dyn GitHub>, EngineError> {
+        Err(EngineError::GitHub(format!("this code host cannot read issues of {repo} beside another repo")))
+    }
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.

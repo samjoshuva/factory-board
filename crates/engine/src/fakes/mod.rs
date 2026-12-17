@@ -895,6 +895,8 @@ const DATABASE_ID_OFFSET: u64 = 5000;
 /// of the [`GitHub`] port act as "someone else on GitHub" (the phone, the web UI).
 pub struct FakeGitHub {
     inner: Mutex<FakeRepo>,
+    /// Other repos read beside this one (`for_repo`), each with its own issues and writes.
+    others: Mutex<std::collections::BTreeMap<String, Arc<FakeGitHub>>>,
 }
 
 struct FakeRepo {
@@ -918,6 +920,8 @@ struct FakeRepo {
     /// Numbers handed out before any repo is connected (the real adapter's counter file).
     local_counter: CardId,
     local_numbers: bool,
+    /// Added to every database id this repo hands out.
+    id_salt: u64,
     repos: Vec<RepoSummary>,
     repo_listing_failure: Option<String>,
     pr_comments: Vec<(u64, PrComment)>,
@@ -967,17 +971,40 @@ impl Default for FakeGitHub {
                 fail_close: false,
                 local_counter: 0,
                 local_numbers: false,
+                id_salt: 0,
                 repos: vec![],
                 repo_listing_failure: None,
                 pr_comments: vec![],
                 created_repos: vec![],
                 first_commits: vec![],
             }),
+            others: Mutex::default(),
         }
     }
 }
 
 impl FakeGitHub {
+    /// Another repo of the same login, with issues of its own. The engine reaches it through
+    /// `for_repo`; a test files and reads its issues here.
+    pub fn repo(&self, name: &str) -> Arc<FakeGitHub> {
+        let signed_in = self.inner.lock().unwrap().signed_in;
+        let mut others = self.others.lock().unwrap();
+        others
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                let one = FakeGitHub::default();
+                {
+                    let mut r = one.inner.lock().unwrap();
+                    r.connected = Some(name.to_string());
+                    r.signed_in = signed_in;
+                    // Database ids differ between repos, as on GitHub.
+                    r.id_salt = others_salt(name);
+                }
+                Arc::new(one)
+            })
+            .clone()
+    }
+
     /// Before a repo is connected, `create_issue` hands out numbers from a local counter
     /// without filing anything, as the real adapter does (its `issue-counter` file).
     pub fn local_issue_numbers(&self, on: bool) {
@@ -1055,9 +1082,10 @@ impl FakeGitHub {
         r.version += 1;
         let number = r.next_number;
         r.next_number += 1;
+        let id = DATABASE_ID_OFFSET + r.id_salt + number;
         r.issues.push(RemoteIssue {
             number,
-            id: DATABASE_ID_OFFSET + number,
+            id,
             parent: None,
             blocked_by: vec![],
             title: title.into(),
@@ -1134,7 +1162,17 @@ impl FakeGitHub {
     }
 }
 
+fn others_salt(name: &str) -> u64 {
+    1_000_000 * name.bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64) % 9_000 + 1)
+}
+
 impl GitHub for FakeGitHub {
+    fn for_repo(&self, repo: &str) -> Result<Arc<dyn GitHub>, EngineError> {
+        if !self.inner.lock().unwrap().signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        Ok(self.repo(repo))
+    }
     fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError> {
         let r = self.inner.lock().unwrap();
         if !r.signed_in {

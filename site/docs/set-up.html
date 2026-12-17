@@ -67,7 +67,13 @@
 <p>Or say how you work in your own words, under <strong>Or say how you work in your own words</strong>, and press <strong>Draft it</strong>. Claude Code reads every folder the Factory builds in (read-only, from a throwaway copy of each Git folder&#x27;s base branch, or the folder itself without Git). It drafts the Workflow, the instructions for the Orchestrator, and a Codebase file (<code>project.toml</code>) for each folder that has none. A Codebase file you already have is left alone. To change one, say so: &quot;also run the e2e tests in the API&quot;. Skills it writes are copied into every folder. It takes about a minute, counts as one agent run, and writes nothing. If something is wrong, write it under <strong>What is wrong with it?</strong> and press <strong>Draft again</strong>; the draft is changed, not started over. Picking a Template instead drops the drafted one. You read every drafted file and command in full on the last step.</p>
 </li>
 <li>
-<p><strong>Source.</strong> Choose <strong>None</strong>: you write the work in on the board. You can add a Source later in <strong>Settings</strong>.</p>
+<p><strong>Source.</strong> Choose where work comes from.</p>
+<ul>
+<li><strong>GitHub issues.</strong> Type the repo (<code>owner/name</code>) of each Codebase. Issues are read from every one of those repos, and from one more repo that holds only issues if you name it. Each card says which repo its issue is in, and changes to it go back to that repo.</li>
+<li><strong>dpaperwork.</strong> Paste the address and token from dpaperwork&#x27;s Settings, MCP page, press <strong>Show Projects</strong>, pick one and press <strong>Connect dpaperwork</strong>. The token is checked now and kept in your keychain only when you create the Factory. It is never saved in the draft, so if you close the app you paste it again.</li>
+<li><strong>None.</strong> You write the work in on the board.</li>
+</ul>
+<p>Jira, Linear and GitHub Projects are listed but cannot be chosen yet. You can change the Source later in <strong>Settings</strong>.</p>
 </li>
 <li>
 <p><strong>Review and create.</strong> Factory shows every file it will write, in full, and every command your phases will run. Read them, then press <strong>Create the Factory</strong>.</p>

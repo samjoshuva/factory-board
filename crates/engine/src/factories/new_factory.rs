@@ -68,6 +68,33 @@ fn repo_slug(name: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
+/// The GitHub repos the Source reads issues from: each Codebase's own and an optional repo that
+/// holds only issues. Kept with the draft; it matters only when the Source is GitHub issues, and
+/// the Factory file records each Codebase's repo whichever Source is chosen.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DraftGithub {
+    /// By Codebase name, as `owner/name`.
+    #[serde(default)]
+    pub codebase_repos: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub issues_repo: Option<String>,
+}
+
+impl DraftGithub {
+    /// Every repo issues are read from, the issues-only one first (new issues are made there).
+    pub fn repos(&self, codebases: &[DraftCodebase]) -> Vec<String> {
+        let mut out: Vec<String> = self.issues_repo.iter().cloned().collect();
+        for c in codebases {
+            if let Some(r) = self.codebase_repos.get(&c.name) {
+                if !out.contains(r) {
+                    out.push(r.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
 /// The steps of the flow, in order. The rail shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,6 +147,8 @@ pub struct FactoryDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<SetupDraft>,
     pub source: Option<SourceChoice>,
+    #[serde(default)]
+    pub github: DraftGithub,
     /// The files as they were read in review, with what each held on disk then. Any change to
     /// the draft clears it.
     #[serde(default)]
@@ -256,6 +285,7 @@ impl Factories {
                     template: None,
                     setup: None,
                     source: None,
+                    github: DraftGithub::default(),
                     reviewed: None,
                     drafting_owns: vec![],
                 });
@@ -341,6 +371,8 @@ impl Factories {
                         d.setup = None;
                     }
                     d.codebases = out;
+                    let names: Vec<String> = d.codebases.iter().map(|c| c.name.clone()).collect();
+                    d.github.codebase_repos.retain(|n, _| names.contains(n));
                     Ok(())
                 })
             }
@@ -358,15 +390,50 @@ impl Factories {
                 self.finish_draft_setup(&job, report)
             }
             C::ChooseDraftSource { source } => {
-                if source != SourceChoice::None {
-                    return refuse("only \"no Source\" can be chosen while a Factory is made. Fix: choose none; add a Source in Settings once the Factory exists.");
+                if matches!(source, SourceChoice::Dpaperwork { .. }) {
+                    return refuse("dpaperwork is connected with its address and token. Fix: use Connect dpaperwork on the Source step.");
                 }
+                self.draft_token = None;
                 self.edit(|d| {
                     d.source = Some(source);
                     Ok(())
                 })
             }
             C::DraftOwns { names } => self.draft_owns(names),
+            C::SetDraftGithubRepos { codebase_repos, issues_repo } => {
+                let mut kept = std::collections::BTreeMap::new();
+                for (name, repo) in codebase_repos {
+                    if !self.draft_mut()?.codebases.iter().any(|c| c.name == name) {
+                        return refuse(format!("there is no Codebase \"{name}\" in the draft. Fix: add it on the Factory step first."));
+                    }
+                    if !repo.trim().is_empty() {
+                        kept.insert(name, crate::source::check_repo(&repo)?);
+                    }
+                }
+                let issues_repo = issues_repo.filter(|r| !r.trim().is_empty()).map(|r| crate::source::check_repo(&r)).transpose()?;
+                self.edit(|d| {
+                    d.github = DraftGithub { codebase_repos: kept, issues_repo };
+                    Ok(())
+                })
+            }
+            C::ConnectDraftDpaperwork { address, token, project_id, project_name } => {
+                self.draft_mut()?;
+                let address = crate::check_address(&address)?;
+                let token = token.0.trim().to_string();
+                if token.is_empty() {
+                    return refuse("paste the token from dpaperwork's Settings, MCP page.");
+                }
+                let account = self.ports.sources.account(&address, &token)?;
+                if !account.projects.iter().any(|p| p.id == project_id) {
+                    return refuse("that token cannot open this Project. Fix: pick one from the list.");
+                }
+                // The token waits in memory for Create; it is never saved with the draft.
+                self.draft_token = Some(crate::Secret(token));
+                self.edit(|d| {
+                    d.source = Some(SourceChoice::Dpaperwork { address, project_id, project_name });
+                    Ok(())
+                })
+            }
             C::ReviewDraft => self.review(),
             C::CreateFactory => self.create(),
             _ => unreachable!("not a draft command"),
@@ -446,6 +513,18 @@ impl Factories {
             }
             _ => {}
         }
+        match &draft.source {
+            Some(SourceChoice::Github) if draft.github.repos(&draft.codebases).is_empty() => out.push(
+                "GitHub issues have no repo to read. Fix: give a Codebase its repo, or name a repo that holds only issues, or choose another Source."
+                    .to_string(),
+            ),
+            Some(SourceChoice::Dpaperwork { address, .. })
+                if self.draft_token.is_none() && self.ports.secrets.get(&crate::source::token_name(address))?.is_none() =>
+            {
+                out.push("dpaperwork's token is not on this computer. Fix: connect dpaperwork again on the Source step; a token is never kept in a draft.".to_string())
+            }
+            _ => {}
+        }
         if draft.codebases.len() >= 2 {
             for c in draft.codebases.iter().filter(|c| c.owns.trim().is_empty()) {
                 out.push(format!(
@@ -478,8 +557,14 @@ impl Factories {
             codebases: draft
                 .codebases
                 .iter()
-                .map(|c| FactoryCodebase { name: c.name.clone(), folder: c.folder.clone(), repo: c.repo.clone(), owns: c.owns.clone() })
+                .map(|c| FactoryCodebase {
+                    name: c.name.clone(),
+                    folder: c.folder.clone(),
+                    repo: draft.github.codebase_repos.get(&c.name).cloned().or_else(|| c.repo.clone()),
+                    owns: c.owns.clone(),
+                })
                 .collect(),
+            issues_repo: draft.github.issues_repo.clone(),
             source: draft.source.clone(),
             orchestrator: None,
         };
@@ -608,8 +693,23 @@ impl Factories {
         let mut engine = Engine::new(self.ports_for(&id))?;
         engine.set_factory_home(Some(home.clone()));
         engine.dispatch(Command::ConnectFolder { folder: first_codebase.clone() })?;
-        if let Some(source) = draft.source.clone() {
-            engine.dispatch(Command::SetSource { source })?;
+        match draft.source.clone() {
+            Some(SourceChoice::Dpaperwork { address, project_id, project_name }) => {
+                // Connecting stores the token in the keychain: the one place a draft's secret goes.
+                let token = self.draft_token.clone().ok_or_else(|| {
+                    EngineError::Invalid("dpaperwork's token is not on this computer. Fix: connect dpaperwork again on the Source step. Nothing was written.".into())
+                })?;
+                engine.dispatch(Command::ConnectTasks { address, token, project_id, project_name })?;
+            }
+            Some(source) => {
+                let github = source == SourceChoice::Github;
+                engine.dispatch(Command::SetSource { source })?;
+                let repos = draft.github.repos(&draft.codebases);
+                if github && !repos.is_empty() {
+                    engine.dispatch(Command::SetIssueRepos { repos })?;
+                }
+            }
+            None => {}
         }
         // Creating approves the commands that were shown in review, as accepting a Setup does.
         for p in engine.command_approvals(&first_codebase) {
@@ -635,6 +735,7 @@ impl Factories {
         self.index.factories.push(FactorySummary { id: id.clone(), name: draft.name.clone(), description: draft.description.clone(), codebases, home: Some(home.clone()), home_repo: None });
         self.index.open = id.clone();
         self.index.draft = None;
+        self.draft_token = None;
         self.engine = engine;
         self.store.save_index(&self.index)?;
         let mut events = vec![FactoryEvent::FactoryCreated { id: id.clone() }];

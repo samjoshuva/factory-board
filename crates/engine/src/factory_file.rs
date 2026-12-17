@@ -39,6 +39,9 @@ pub struct FactoryFile {
     /// The Workflow a new Card starts in. Unset: the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_workflow: Option<String>,
+    /// A repo that holds only issues, read beside each Codebase's repo by the GitHub issues Source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issues_repo: Option<String>,
     #[serde(default, rename = "codebase")]
     pub codebases: Vec<FactoryCodebase>,
     /// Unset: the board's own choice stays.
@@ -61,7 +64,7 @@ pub fn parse(text: &str) -> Result<FactoryFile, String> {
             .filter(|k| !k.is_empty() && !k.starts_with('[') && !k.starts_with('#'));
         let key = key.map(|k| format!(" (setting `{k}`)")).unwrap_or_default();
         format!(
-            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_workflow, [[codebase]], [source] and [orchestrator].",
+            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_workflow, issues_repo, [[codebase]], [source] and [orchestrator].",
             e.message().trim_end_matches('.')
         )
     })?;

@@ -301,11 +301,12 @@ fn two_codebases_need_an_owns_sentence_each_before_create() {
 }
 
 #[test]
-fn only_no_source_can_be_chosen_for_now() {
+fn dpaperwork_cannot_be_chosen_without_its_token() {
     let fakes = Fakes::new();
     let mut f = factories(&fakes);
     say(&mut f, FactoryCommand::StartDraft { start: DraftStart::Scratch });
-    assert!(refused(&mut f, FactoryCommand::ChooseDraftSource { source: SourceChoice::Github }).contains("Fix:"));
+    let tasks = SourceChoice::Dpaperwork { address: "https://work.example".into(), project_id: "p1".into(), project_name: "Acme".into() };
+    assert!(refused(&mut f, FactoryCommand::ChooseDraftSource { source: tasks }).contains("Fix:"));
 }
 
 fn api(repo: Option<&str>, owns: &str) -> DraftCodebase {
