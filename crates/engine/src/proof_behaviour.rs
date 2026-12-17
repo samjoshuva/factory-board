@@ -50,7 +50,7 @@ impl ProofRunner for BehaviourProof {
             return Ok(failed_as(
                 FailureClass::Environment,
                 "failing-first test",
-                "The plan asks for behaviour or data proof but factory.toml has no [proof.behaviour] section. Fix: add one with `test` (use {files} for the changed test files) and `test_paths`.".into(),
+                "The plan asks for behaviour or data proof but the Codebase file has no [proof.behaviour] section. Fix: add one with `test` (use {files} for the changed test files) and `test_paths`.".into(),
                 vec![],
             ));
         };
@@ -64,7 +64,7 @@ impl ProofRunner for BehaviourProof {
             return Ok(failed(
                 "failing-first test",
                 format!(
-                    "No test file was added or changed on this card under test_paths ({}). A failing-first test is needed. Fix: add the test, or correct test_paths in factory.toml.",
+                    "No test file was added or changed on this card under test_paths ({}). A failing-first test is needed. Fix: add the test, or correct test_paths in the Codebase file.",
                     recipe.test_paths.join(", ")
                 ),
                 vec![],

@@ -45,11 +45,11 @@ pub(crate) fn says_unreachable(output: &str) -> bool {
 /// What to tell the founder when a command could not reach a service.
 pub(crate) fn unreachable_fix(config: &ProjectConfig) -> String {
     if config.services.is_empty() {
-        "Fix: add a [[services]] entry to factory.toml with `name`, `ready` and `start`, so the board starts it.".into()
+        "Fix: add a [[services]] entry to the Codebase file with `name`, `ready` and `start`, so the board starts it.".into()
     } else {
         let names: Vec<&str> = config.services.iter().map(|s| s.name.as_str()).collect();
         format!(
-            "The board checked {} first, so either it listens somewhere else or another service is missing from [[services]] in factory.toml. Fix: correct the address or add the service.",
+            "The board checked {} first, so either it listens somewhere else or another service is missing from [[services]] in the Codebase file. Fix: correct the address or add the service.",
             names.join(", ")
         )
     }

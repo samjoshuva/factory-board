@@ -252,7 +252,7 @@ impl PreparedReadiness {
         let config = match &self.config {
             Ok(c) => Some(c),
             Err(e) => {
-                b.failed("Project file", "factory.toml", e, "Fix the line it names in factory.toml, or ask for a fix.");
+                b.failed("Project file", "Codebase file", e, "Fix the line it names in the Codebase file, or ask for a fix.");
                 blocker = Some("Project file".into());
                 None
             }
@@ -266,9 +266,9 @@ impl PreparedReadiness {
                 if !branches.is_empty() && !branches.iter().any(|x| x == base) {
                     b.failed(
                         "Project file",
-                        "factory.toml",
+                        "Codebase file",
                         &format!("The base branch {base} does not exist."),
-                        &format!("Set base_branch in factory.toml to a branch that exists ({}).", branches.join(", ")),
+                        &format!("Set base_branch in the Codebase file to a branch that exists ({}).", branches.join(", ")),
                     );
                     blocker = Some("Project file".into());
                 } else {
@@ -347,11 +347,11 @@ impl PreparedReadiness {
                 Some(dir) => match self.worktrees.run_check(dir, "true", &env) {
                     Ok(out) if out.success => b.ready("Command sandbox", None),
                     Ok(out) => {
-                        b.failed("Command sandbox", "true", &out.output, "Commands cannot start in the sandbox. Check [sandbox] in factory.toml.");
+                        b.failed("Command sandbox", "true", &out.output, "Commands cannot start in the sandbox. Check [sandbox] in the Codebase file.");
                         blocker.get_or_insert_with(|| "Command sandbox".into());
                     }
                     Err(e) => {
-                        b.failed("Command sandbox", "true", &e.to_string(), "Commands cannot start here. Check that a shell is installed and [sandbox] in factory.toml.");
+                        b.failed("Command sandbox", "true", &e.to_string(), "Commands cannot start here. Check that a shell is installed and [sandbox] in the Codebase file.");
                         blocker.get_or_insert_with(|| "Command sandbox".into());
                     }
                 },
@@ -390,7 +390,7 @@ impl PreparedReadiness {
             for command in &config.worktree.setup {
                 let command = expand(command);
                 if let Err(e) = self.worktrees.run_command(dir, &command, &env) {
-                    b.failed("Setup", &command, &e.to_string(), "Fix this setup command in factory.toml, or what it needs, then try again.");
+                    b.failed("Setup", &command, &e.to_string(), "Fix this setup command in the Codebase file, or what it needs, then try again.");
                     failed = true;
                     break;
                 }
@@ -414,7 +414,7 @@ impl PreparedReadiness {
             if files_needed(b, &name) || b.held_back(&name, blocked.as_deref()) {
                 continue;
             }
-            self.run_item(b, &name, dir.as_deref().unwrap_or(""), &expand(&check.command), &env, "This Check already fails on the base branch, so every Card would fail it. Fix it there, or remove it from factory.toml.");
+            self.run_item(b, &name, dir.as_deref().unwrap_or(""), &expand(&check.command), &env, "This Check already fails on the base branch, so every Card would fail it. Fix it there, or remove it from the Codebase file.");
         }
 
         // Commands of a checks phase: only the ones a person approved.
@@ -519,7 +519,7 @@ impl PreparedReadiness {
 
     fn try_recipe(&self, b: &mut Builder, name: &str, recipe: &ScreenshotRecipe, dir: &str, env: &CommandEnv) {
         let theme = recipe.themes.first().cloned().unwrap_or_else(|| "light".into());
-        let fix = "Fix the recipe in factory.toml, or install the browser from How you work.";
+        let fix = "Fix the recipe in the Codebase file, or install the browser from How you work.";
         if let Some(command) = &recipe.capture {
             let request = ScreenshotRequest {
                 scenario: recipe.name.clone(),
@@ -644,7 +644,7 @@ impl Engine {
 
     /// What a result depends on: the project file's text and the checks phases of the Workflows.
     fn readiness_fingerprint(&self, repo: &str) -> String {
-        let file = self.ports.repo.read(repo, crate::config::CONFIG_FILE).ok().flatten().unwrap_or_default();
+        let file = crate::config::find(self.ports.repo.as_ref(), repo).ok().flatten().map(|f| f.text).unwrap_or_default();
         let mut checks = String::new();
         if let Ok(flows) = self.project_workflows(repo) {
             for (name, flow) in &flows.workflows {

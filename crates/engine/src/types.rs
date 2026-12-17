@@ -1372,6 +1372,10 @@ pub struct ConfigFile {
     pub text: String,
     /// False when the repo has no file yet and `text` is a draft.
     pub on_disk: bool,
+    /// The file in use: `project.toml`, or `factory.toml` from before.
+    pub path: String,
+    /// Set when both files exist: says the old one is ignored.
+    pub ignored: Option<String>,
 }
 
 /// A Project's Workflows as a list of phases, for reading. Built from the file the board runs.

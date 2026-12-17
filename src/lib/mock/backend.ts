@@ -161,7 +161,7 @@ export function createMock() {
   }
   const demoConfig =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
-  /** Null when the Project has no factory.toml: a first visit (`?demo=empty`). */
+  /** Null when the Project has no project.toml: a first visit (`?demo=empty`). */
   let projectFile: string | null = empty ? null : demoConfig;
 
   // `?demo=usagelimit`: Claude's usage limit stopped the agents for another two hours.
@@ -826,7 +826,7 @@ export function createMock() {
     const found = reviews && !record.runs.some((x) => x.review?.status === "passed" || x.review?.status === "failed");
     const number = record.runs.length + 1;
     const finding = { where: "src/lib/age.ts:12", tried: "Read a timestamp one second in the future", happened: "It shows \"-1 minutes ago\"." };
-    const e2e: CheckResult = { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in factory.toml)." };
+    const e2e: CheckResult = { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in project.toml)." };
     record.runs.push({
       number,
       at: nowSec(),
@@ -1030,12 +1030,12 @@ export function createMock() {
     commandsOf,
     read: (path) => {
       if (path === "workflow.toml") return workflowFile;
-      if (path === "factory.toml") return projectFile;
+      if (path === "project.toml") return projectFile;
       return skillFiles.get(/^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1] ?? "")?.content ?? null;
     },
     write: async (path, text) => {
       if (path === "workflow.toml") await engine.saveWorkflow("", text, null);
-      else if (path === "factory.toml") projectFile = text;
+      else if (path === "project.toml") projectFile = text;
       else {
         const name = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
         if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
@@ -1561,7 +1561,7 @@ export function createMock() {
       log(get(card), { type: "criterion_updated" }, `Criterion ${number} is now ${state.replace("_", " ")}.`);
       return delay(undefined);
     },
-    readConfig: async () => delay({ text: projectFile ?? demoConfig, on_disk: projectFile !== null }, 80),
+    readConfig: async () => delay({ text: projectFile ?? demoConfig, on_disk: projectFile !== null, path: "project.toml", ignored: null }, 80),
     checkWorkflow: async () =>
       delay(
         new URLSearchParams(window.location.search).get("demo") === "badworkflow"
@@ -1572,7 +1572,7 @@ export function createMock() {
     configOutlineOf: async (text) => delay(configOutline(text), 30),
     editConfigText: async (text, change) => delay(configEdit(text, change), 30),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
-    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null }, 80),
+    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null, path: "workflow.toml", ignored: null }, 80),
     workflowOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),
     workflowTemplates: async () =>
       delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, diagram: outlineOf(t.text).workflows[0].diagram, skills: t.skills.map(([n]) => n) })), 30),

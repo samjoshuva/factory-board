@@ -10,9 +10,9 @@ Open **How you work** in the sidebar. It shows your steps as a summary, a diagra
 
 ## Try the Project
 
-At the top of the Summary, **The Project** lists what a card needs from your project to be built and proved: the project file, the agent, the command sandbox, services, setup, each check, the screenshot recipes and the secrets a delivery step names. Each item says whether it works, what was run, what it printed and what to do about it.
+At the top of the Summary, **The Project** lists what a card needs from your project to be built and proved: the Codebase file, the agent, the command sandbox, services, setup, each check, the screenshot recipes and the secrets a delivery step names. Each item says whether it works, what was run, what it printed and what to do about it.
 
-Factory tries all of it by itself after you accept how you work and after you save the project file. With the Orchestrator on, it also tries again when the file was changed some other way and a card is waiting to start. Press **Try the Project** (or **Try again**) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. **Stop work** ends it after the item it is at and keeps the last whole result.
+Factory tries all of it by itself after you accept how you work and after you save the Codebase file. With the Orchestrator on, it also tries again when the file was changed some other way and a card is waiting to start. Press **Try the Project** (or **Try again**) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. **Stop work** ends it after the item it is at and keeps the last whole result.
 
 It starts no agent and spends nothing. It checks out your base branch to a temporary folder, runs your checks there, and removes the folder.
 
@@ -26,7 +26,7 @@ An item that is not ready has two buttons. **Ask for a fix** drafts a change to 
 
 A Check that fails on your base branch also has **Make a Ticket**. The Ticket's criterion is that the Check passes, and it is Ready at once. It is not held by the Check it repairs, so it can be built while that Check is broken. With GitHub connected this makes an issue, so only you can press it. It works without GitHub too.
 
-Set `before_build` under `[readiness]` in `factory.toml` to `tell` to be told and hold nothing, or `off` to say nothing. The default is `hold`.
+Set `before_build` under `[readiness]` in `project.toml` to `tell` to be told and hold nothing, or `off` to say nothing. The default is `hold`.
 
 ## Change it in words
 

@@ -43,7 +43,7 @@ Nothing is saved in your project until you press **Use this**. After that you wi
 | File | What it holds |
 | --- | --- |
 | `workflow.toml` | The steps your work goes through |
-| `factory.toml` | Your tests, limits and proof. Git projects only |
+| `project.toml` | The Codebase file: your tests, limits and proof. Git projects only |
 | `.claude/skills` | Written instructions the agents follow |
 
 Factory does not commit these files for you. Commit them if you want to share them with your team.

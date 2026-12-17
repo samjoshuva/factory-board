@@ -257,27 +257,28 @@ impl Place {
         let mut out = vec![];
         for (path, text) in files {
             let instructions = path.strip_prefix(crate::orchestrator::instructions::INSTRUCTIONS_DIR).is_some();
-            if path != workflow::WORKFLOW_FILE && path != config::CONFIG_FILE && !instructions && skill_of(path).is_none() {
-                out.push(format!("a setup may not write \"{path}\". Fix: it holds workflow.toml, factory.toml, .claude/skills/<name>/<file> and .claude/orchestrator/<workflow>.md."));
+            if path != workflow::WORKFLOW_FILE && !config::is_file(path) && !instructions && skill_of(path).is_none() {
+                out.push(format!("a setup may not write \"{path}\". Fix: it holds workflow.toml, project.toml, .claude/skills/<name>/<file> and .claude/orchestrator/<workflow>.md."));
             }
             out.extend(skills::credential_problems(text).into_iter().map(|p| format!("{path}: {p}")));
         }
         let over = self.over(files);
         let read = |path: &str| over.read(&self.repo, path).ok().flatten();
-        match read(config::CONFIG_FILE) {
+        let cfg_path = config::path_of(&over, &self.repo).unwrap_or(config::CONFIG_FILE);
+        match read(cfg_path) {
             Some(text) => match config::parse(&text) {
                 Ok(c) if self.git => {
                     let base = c.repo.base_branch;
                     let there = self.worktrees.branches(&self.repo).unwrap_or_default();
                     if !there.is_empty() && !there.contains(&base) {
                         let main = self.worktrees.main_branch(&self.repo).ok().flatten().unwrap_or_else(|| there[0].clone());
-                        out.push(format!("factory.toml: there is no branch \"{base}\" here, so no work could start. Fix: set base_branch to \"{main}\"."));
+                        out.push(format!("{cfg_path}: there is no branch \"{base}\" here, so no work could start. Fix: set base_branch to \"{main}\"."));
                     }
                 }
                 Ok(_) => {}
-                Err(problems) => out.extend(problems.iter().map(|p| format!("factory.toml, {p}"))),
+                Err(problems) => out.extend(problems.iter().map(|p| format!("{cfg_path}, {p}"))),
             },
-            None if self.git => out.push("a Git project needs a factory.toml. Fix: write one.".into()),
+            None if self.git => out.push("a Git project needs a project.toml. Fix: write one.".into()),
             None => {}
         }
         let text = read(workflow::WORKFLOW_FILE).unwrap_or_else(|| workflow::DEFAULT_WORKFLOW.into());
@@ -535,7 +536,7 @@ impl Engine {
     /// The Project's `factory.toml`, drafted from its scripts when it has none. A folder without
     /// Git needs none and gets none.
     fn starting_config(&self, place: &Place) -> Result<Option<connect::Draft>, EngineError> {
-        if !place.git || place.disk.exists(&place.repo, config::CONFIG_FILE)? {
+        if !place.git || config::find(place.disk.as_ref(), &place.repo)?.is_some() {
             return Ok(None);
         }
         Ok(Some(connect::draft(place.disk.as_ref(), &place.repo, &self.main_branch(&place.repo))?))
@@ -564,9 +565,9 @@ impl Engine {
         if let Some(c) = &start {
             draft.files.entry(config::CONFIG_FILE.into()).or_insert_with(|| c.text.clone());
         }
-        // A broken factory.toml is one of the things a setup can put right, so it never stops one.
+        // A broken Codebase file is one of the things a setup can put right, so it never stops one.
         let over = place.over(&draft.files);
-        let text = over.read(repo, config::CONFIG_FILE)?.unwrap_or_default();
+        let text = config::find(&over, repo)?.map(|f| f.text).unwrap_or_default();
         let settings = config::parse(&text).or_else(|_| config::parse(&format!("[repo]\nbase_branch = \"{}\"\n", self.main_branch(repo))));
         let settings = settings.map_err(|p| EngineError::Invalid(config::describe(&p)))?;
         let mut gate = gate_policy(SETUP_RUN, format!("factory/card-{SETUP_RUN}"), &settings, &CardGates::default());
@@ -669,14 +670,15 @@ Turn that into the files the board runs on, so that work goes the way they descr
             Some(t) => section(&mut out, workflow::WORKFLOW_FILE, &t),
             None => out.push_str("There is no workflow.toml yet: write one.\n"),
         }
-        match read(config::CONFIG_FILE)? {
+        let cfg_path = config::path_of(&over, &place.repo)?;
+        match read(cfg_path)? {
             Some(t) => {
-                section(&mut out, config::CONFIG_FILE, &t);
+                section(&mut out, cfg_path, &t);
                 if !notes.is_empty() {
-                    out.push_str(&format!("\nThe board drafted that factory.toml from the project's scripts. Correct what is wrong. Its notes:\n- {}\n", notes.join("\n- ")));
+                    out.push_str(&format!("\nThe board drafted that {cfg_path} from the project's scripts. Correct what is wrong. Its notes:\n- {}\n", notes.join("\n- ")));
                 }
             }
-            None => out.push_str("There is no factory.toml, and a folder without Git needs none. Leave it out unless the person set a limit that only it can hold.\n"),
+            None => out.push_str("There is no project.toml, and a folder without Git needs none. Leave it out unless the person set a limit that only it can hold.\n"),
         }
         if let Some(file) = place.workflows(&draft.files) {
             let mut used: Vec<&String> = file.workflows.values().flat_map(|w| &w.phases).flat_map(|p| &p.skills).collect();
@@ -699,7 +701,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
         out.push_str(&format!(
             "\n# Your answer\n\nEnd with one block in exactly this shape, as plain text, not in a code fence. Write each file you add or change in full; a file you leave out stays as it is.\n\n\
 {START}\n{FILE}{SUMMARY}{FILE_END}\nTwo to four short sentences to the person, as \"you\": how their work will go, and anything you assumed. No file names, no settings.\n\
-{FILE}workflow.toml{FILE_END}\n...\n{FILE}factory.toml{FILE_END}\n...\n{FILE}.claude/skills/<name>/SKILL.md{FILE_END}\n...\n{END}\n"
+{FILE}workflow.toml{FILE_END}\n...\n{FILE}project.toml{FILE_END}\n...\n{FILE}.claude/skills/<name>/SKILL.md{FILE_END}\n...\n{END}\n"
         ));
         Ok(out)
     }

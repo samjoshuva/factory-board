@@ -8,14 +8,14 @@ Factory is in beta, for Macs with Apple silicon. [Download it](https://factory.d
 
 1. **Say where the work is.** A folder on this computer, with or without Git, or a GitHub repo. GitHub is optional.
 2. **Say how you work**, in your own words: "Anything bigger than a typo gets a short plan I read first. It is done when the tests pass. I look at it before it is merged." Claude Code reads the project and drafts the steps, the checks, the skills and where it stops for you. That is one agent run. The ready-made ones, Software and SEO article, cost nothing.
-3. **Read it back** in plain sentences and say what is wrong, until it is right. Nothing is written to your project before you press **Use this**. Then it is a few files in the project: `workflow.toml`, `factory.toml` (Git projects) and `.claude/skills`. They are not committed for you.
+3. **Read it back** in plain sentences and say what is wrong, until it is right. Nothing is written to your project before you press **Use this**. Then it is a few files in the project: `workflow.toml`, `project.toml` (the Codebase file; Git projects) and `.claude/skills`. They are not committed for you.
 4. **Write down the first piece of work.** It goes through those steps.
 
 **How you work** in the sidebar shows the same summary later, with a box to change it in words. The text of `workflow.toml` is there too, and it can be shared and imported. Why it works this way: `docs/adr/0013-setup-is-described-in-words.md`.
 
 The work on Factory itself is charted as a Wayfinder map in this repo's issues (label `wayfinder:map`).
 
-The board's own `factory.toml` has an empty `[worktree] teardown` because this repo has no database: there is no per-card database to drop, so a finished card removes only its worktree. A project with a database sets `setup = ["createdb {db}"]` and `teardown = ["dropdb --if-exists {db}"]` (see `crates/engine/README.md`).
+The board's own `factory.toml` (a Codebase file under its old name) has an empty `[worktree] teardown` because this repo has no database: there is no per-card database to drop, so a finished card removes only its worktree. A project with a database sets `setup = ["createdb {db}"]` and `teardown = ["dropdb --if-exists {db}"]` (see `crates/engine/README.md`).
 
 Design lineage: the phase and gate model is borrowed from Mastra Factory (resting / working / terminal phases, human gates, one skill per column). No Mastra code is used.
 
@@ -82,7 +82,7 @@ Setup, checks and proof commands run inside [`sandbox-runtime`](https://github.c
 npm install -g @anthropic-ai/sandbox-runtime@0.0.83
 ```
 
-If the project needs something running, such as a database, say how to start it in its `factory.toml` and the board does so before a build and before proving. `ready` must succeed only when it answers:
+If the project needs something running, such as a database, say how to start it in its Codebase file (`project.toml`) and the board does so before a build and before proving. `ready` must succeed only when it answers:
 
 ```toml
 [[services]]
@@ -91,7 +91,7 @@ ready = "pg_isready -h localhost -p 5432"
 start = "docker start app-postgres || docker run -d --name app-postgres -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5432:5432 postgres:17"
 ```
 
-What a project's commands may reach is set in `[sandbox]` in its `factory.toml`; see `crates/engine/README.md`.
+What a project's commands may reach is set in `[sandbox]` in its Codebase file (`project.toml`); see `crates/engine/README.md`.
 
 ## Licence
 

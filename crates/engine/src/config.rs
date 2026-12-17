@@ -1,4 +1,4 @@
-//! The per-repo project file (`factory.toml`): types, loading and plain-language validation.
+//! The Codebase file (`project.toml`, or a root `factory.toml` from before): types, loading and plain-language validation.
 //!
 //! The file is versioned with the code. It never holds secret values and never points at a
 //! database that is not on this machine. Every problem names its line and the fix.
@@ -7,7 +7,39 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub const CONFIG_FILE: &str = "factory.toml";
+/// The Codebase file. New files are written here.
+pub const CONFIG_FILE: &str = "project.toml";
+/// The name the Codebase file had before; read when there is no `project.toml`.
+pub const LEGACY_CONFIG_FILE: &str = "factory.toml";
+
+/// A Codebase's file as found on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// `project.toml` or `factory.toml`: the one in use.
+    pub path: &'static str,
+    pub text: String,
+    /// Set when both files exist: `factory.toml` is not read.
+    pub ignored: Option<&'static str>,
+}
+
+/// Read the Codebase file: `project.toml` first, else `factory.toml`; `None` when neither exists.
+pub fn find(files: &dyn crate::ports::RepoFiles, repo: &str) -> Result<Option<Found>, crate::EngineError> {
+    if let Some(text) = files.read(repo, CONFIG_FILE)? {
+        let ignored = files.exists(repo, LEGACY_CONFIG_FILE)?.then_some(LEGACY_CONFIG_FILE);
+        return Ok(Some(Found { path: CONFIG_FILE, text, ignored }));
+    }
+    Ok(files.read(repo, LEGACY_CONFIG_FILE)?.map(|text| Found { path: LEGACY_CONFIG_FILE, text, ignored: None }))
+}
+
+/// Where the Codebase file is (or, when there is none, will be written).
+pub fn path_of(files: &dyn crate::ports::RepoFiles, repo: &str) -> Result<&'static str, crate::EngineError> {
+    Ok(find(files, repo)?.map_or(CONFIG_FILE, |f| f.path))
+}
+
+/// Whether the text of a changed file is a Codebase file's name.
+pub fn is_file(path: &str) -> bool {
+    path == CONFIG_FILE || path == LEGACY_CONFIG_FILE
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -430,7 +462,7 @@ pub struct LimitsSection {
     pub retries: u32,
     /// Cost cap per card, in US dollars.
     pub cost_usd_per_card: Option<f64>,
-    /// Agent turn cap per card. Defaults to `DEFAULT_MAX_TURNS`; raise it in factory.toml for longer work.
+    /// Agent turn cap per card. Defaults to `DEFAULT_MAX_TURNS`; raise it in the Codebase file for longer work.
     #[serde(default = "default_max_turns")]
     pub max_turns_per_card: Option<u32>,
     /// Accepted so project files written for the old Autopilot still load. It no longer starts
@@ -511,7 +543,7 @@ pub fn parse(text: &str) -> Result<ProjectConfig, Vec<ConfigProblem>> {
             problems.push(problem(
                 line,
                 format!(
-                    "{}{at}. Fix: check the spelling and type of this entry against the example in the Factory repo's own factory.toml.",
+                    "{}{at}. Fix: check the spelling and type of this entry against the example in the Factory repo's own project.toml.",
                     e.message().trim_end_matches('.')
                 ),
             ));

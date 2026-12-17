@@ -27,7 +27,7 @@ pub enum Gate {
 
 /// The files that set checks, limits, gated paths and workflows. A change to one is always gated at
 /// merge; no project file can turn this off.
-pub const RULE_FILES: [&str; 2] = [crate::config::CONFIG_FILE, crate::workflow::WORKFLOW_FILE];
+pub const RULE_FILES: [&str; 3] = [crate::config::CONFIG_FILE, crate::config::LEGACY_CONFIG_FILE, crate::workflow::WORKFLOW_FILE];
 
 /// Folders whose every file steers an agent: skills and the Orchestrator's instructions. A change
 /// under one is gated like a rule file, so an agent cannot quietly rewrite its own instructions.

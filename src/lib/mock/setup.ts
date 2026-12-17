@@ -71,7 +71,7 @@ export function createSetup(board: Board) {
     const changed: SetupFile[] = Object.entries(files)
       .filter(([path, text]) => board.read(path) !== text)
       .map(([path, text]) => ({ path, text, before: board.read(path) }));
-    const read = Object.keys(files).length ? way(at("workflow.toml"), at("factory.toml"), files) : null;
+    const read = Object.keys(files).length ? way(at("workflow.toml"), at("project.toml"), files) : null;
     return { ...draft, way: read, files: changed, problems: read?.outline.problems ?? [] };
   };
 
@@ -83,7 +83,7 @@ export function createSetup(board: Board) {
       const path = `.claude/skills/${s.name}/SKILL.md`;
       if (board.read(path) === null) out[path] = s.text;
     }
-    if (board.read("factory.toml") === null && board.hasGit()) out["factory.toml"] = board.defaultConfig;
+    if (board.read("project.toml") === null && board.hasGit()) out["project.toml"] = board.defaultConfig;
     return out;
   };
 
@@ -132,7 +132,7 @@ export function createSetup(board: Board) {
   const engine = {
     wayOfWorking: async () => {
       await wait(80);
-      return way(board.read("workflow.toml"), board.read("factory.toml"));
+      return way(board.read("workflow.toml"), board.read("project.toml"));
     },
     setupView: async () => {
       await wait(40);
@@ -162,7 +162,7 @@ export function createSetup(board: Board) {
         asked: null,
         failure: null,
         summary: "",
-        notes: files["factory.toml"] ? ["Work starts from main. Change it if you start somewhere else."] : [],
+        notes: files["project.toml"] ? ["Work starts from main. Change it if you start somewhere else."] : [],
         cost_usd: draft?.cost_usd ?? 0,
       };
       tell({ type: "changed" });

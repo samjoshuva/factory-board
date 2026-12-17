@@ -342,7 +342,7 @@ impl PreparedTurn {
                 RunOutcome::Completed | RunOutcome::Stopped | RunOutcome::UsageLimit(_) => None,
                 RunOutcome::Failed { reason } => Some(format!("The Orchestrator failed: {reason}. {RETRY}")),
                 RunOutcome::HitTurnCap | RunOutcome::HitCostCap => Some(
-                    "The Orchestrator reached its turn or cost limit before finishing. Fix: raise [limits] in factory.toml, then wake it again.".into(),
+                    "The Orchestrator reached its turn or cost limit before finishing. Fix: raise [limits] in the Codebase file, then wake it again.".into(),
                 ),
             },
         }

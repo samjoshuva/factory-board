@@ -431,7 +431,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <TextSetting id="review.e2e" label="End-to-end suite" help="The command that runs your end-to-end suite. The board runs it before the reviewer starts; leave empty to skip it." value={v.review.e2e ?? ""} placeholder="pnpm e2e" onCommit={optional("review", "e2e")} />
       </Section>
 
-      <Section {...section("gates", "The board stops and asks you before these go ahead. Changes to factory.toml and workflow.toml always ask.")}>
+      <Section {...section("gates", "The board stops and asks you before these go ahead. Changes to the Codebase file and workflow.toml always ask.")}>
         <ListSetting id="gates.migration_paths" label="Migration files" help="Globs of files that change the database shape." value={v.gates.migration_paths} placeholder="For example: db/migrations/**" onCommit={list("gates", "migration_paths")} />
         <ListSetting id="gates.migration_commands" label="Migration commands" help="Commands that run a migration." value={v.gates.migration_commands} placeholder="For example: pnpm db:migrate" onCommit={list("gates", "migration_commands")} />
         <ListSetting id="gates.auth_paths" label="Sign-in and permission files" help="Globs of files that decide who can do what." value={v.gates.auth_paths} placeholder="For example: src/auth/**" onCommit={list("gates", "auth_paths")} />
@@ -460,7 +460,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
   );
 }
 
-/** The project's factory.toml as a form with instructions, or as text. Both edit the same file. */
+/** The Codebase file as a form with instructions, or as text. Both edit the same file. */
 export function ProjectSettingsView() {
   useRepoFolder();
   const folder = repoForRun();
@@ -468,6 +468,8 @@ export function ProjectSettingsView() {
   const [text, setText] = useState("");
   /** What is on disk; `null` when the repo has no file yet, `undefined` until loaded. */
   const [saved, setSaved] = useState<string | null | undefined>(undefined);
+  const [fileName, setFileName] = useState("project.toml");
+  const [ignoredNote, setIgnoredNote] = useState<string | null>(null);
   const [outline, setOutline] = useState<ConfigOutline | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -506,6 +508,8 @@ export function ProjectSettingsView() {
         drafts.delete(folder);
         show(file.text);
         setSaved(file.on_disk ? file.text : null);
+        setFileName(file.path);
+        setIgnoredNote(file.ignored);
         setVersion((n) => n + 1);
       } catch (e) {
         setError(message(e));
@@ -571,7 +575,7 @@ export function ProjectSettingsView() {
       const next = latest.current;
       await engine.saveConfig(folder, next, saved);
       setSaved(next);
-      toast.success("Saved factory.toml", { description: "It applies from the next agent run." });
+      toast.success("Saved the Codebase file", { description: "It applies from the next agent run." });
       return true;
     } catch (e) {
       setError(message(e));
@@ -622,8 +626,8 @@ export function ProjectSettingsView() {
       }}
     >
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
-        <h2 className="text-xl font-semibold">Project file</h2>
-        <span className="font-mono text-xs text-muted-foreground">{folder ? `${repoName(folder)}/factory.toml` : ""}</span>
+        <h2 className="text-xl font-semibold">Codebase file</h2>
+        <span className="font-mono text-xs text-muted-foreground">{folder ? `${repoName(folder)}/${fileName}` : ""}</span>
         <span className="flex-1" />
         {folder && (
           <>
@@ -691,7 +695,7 @@ export function ProjectSettingsView() {
               {error && <ErrorState message={error} onRetry={loaded ? undefined : () => void load(true)} />}
               {!loaded || !outline ? (
                 !error && (
-                  <div role="status" aria-label="Loading factory.toml" className="flex flex-col gap-4">
+                  <div role="status" aria-label="Loading the Codebase file" className="flex flex-col gap-4">
                     <Skeleton className="h-16 w-full" />
                     <Skeleton className="h-40 w-full" />
                   </div>
@@ -705,9 +709,14 @@ export function ProjectSettingsView() {
                     <p className="max-w-[65ch] text-muted-foreground">
                       Never put a secret value or a production database address here.
                     </p>
+                    {ignoredNote && (
+                      <p role="status" className="rounded-md border border-status-warning-border bg-status-warning-muted px-3 py-2 text-status-warning-fg">
+                        {ignoredNote}
+                      </p>
+                    )}
                     {saved === null && (
                       <p className="rounded-md border border-status-info-border bg-status-info-muted px-3 py-2 text-status-info-fg">
-                        This repo has no factory.toml yet. What you see is a draft; nothing is written until you save.
+                        This Codebase has no Codebase file yet. What you see is a draft; nothing is written until you save.
                       </p>
                     )}
                   </div>
@@ -715,7 +724,7 @@ export function ProjectSettingsView() {
                     <div className="flex flex-col gap-2">
                       {problems.length > 0 && <Problems problems={problems.map((p) => p.message)} />}
                       <Textarea
-                        aria-label="factory.toml"
+                        aria-label="Codebase file"
                         className="h-[60vh] resize-y font-mono leading-relaxed md:text-xs"
                         spellCheck={false}
                         autoCapitalize="off"
@@ -763,7 +772,7 @@ export function ProjectSettingsView() {
       <Sheet open={reviewing} onOpenChange={setReviewing}>
         <SheetContent className="flex w-full flex-col gap-4 sm:max-w-xl">
           <SheetHeader>
-            <SheetTitle>Review changes to factory.toml</SheetTitle>
+            <SheetTitle>Review changes to the Codebase file</SheetTitle>
             <SheetDescription>
               {diff && diff.added + diff.removed === 0
                 ? "Nothing differs from the file on disk."
@@ -782,7 +791,7 @@ export function ProjectSettingsView() {
                 if (await save()) setReviewing(false);
               }}
             >
-              Save factory.toml
+              Save the Codebase file
             </Button>
           </SheetFooter>
         </SheetContent>
@@ -791,7 +800,7 @@ export function ProjectSettingsView() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
-            <AlertDialogDescription>Your edits to factory.toml have not been saved.</AlertDialogDescription>
+            <AlertDialogDescription>Your edits to the Codebase file have not been saved.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>

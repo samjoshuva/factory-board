@@ -444,7 +444,7 @@ export interface ConfigCheck {
 }
 /** How hard an agent thinks. More costs more and takes longer. */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
-/** factory.toml with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
+/** The Codebase file (project.toml) with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
 export interface ConfigValues {
   repo: { base_branch: string; merge_method: Record<string, MergeMethod> };
   agent: { model: string | null; effort: Effort | null; api_key_switch: boolean; allowed_env: string[] };
@@ -476,6 +476,10 @@ export interface ConfigChange {
 export interface ConfigFile {
   text: string;
   on_disk: boolean;
+  /** The file in use: project.toml, or factory.toml from before. */
+  path: string;
+  /** Set when both files exist: says the old one is ignored. */
+  ignored: string | null;
 }
 
 /** How a Project works, read from its files: every sentence comes from a setting, so it holds whoever wrote the file. */

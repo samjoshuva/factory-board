@@ -1,4 +1,4 @@
-/** The demo's stand-in for the engine's factory.toml form: single-line values only. */
+/** The demo's stand-in for the engine's project.toml form: single-line values only. */
 import type { ConfigChange, ConfigCheck, ConfigOutline, ConfigValues } from "@/lib/engine";
 
 const HEADER = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$/;
