@@ -6,6 +6,12 @@ nav: Plan
 ---
 A plan is a short list of steps and how each result will be proved. The planning agent can read your project but cannot change it.
 
+## Which Codebase
+
+When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card's header. Until the first run starts you can pick another one from the **Codebase** field; after that it is fixed, so make a new card for work in the other Codebase. The worktree, the Checks, the Services and the Proof all come from that Codebase's file, and the agent can write only inside it.
+
+If one Codebase cannot be built (a Check fails on its base branch), only its cards wait. The others go on. [Try the Project](/docs/how-you-work) once for each Codebase.
+
 ## Get a plan
 
 Open a card in Planning and press **Draft a plan**. The [Orchestrator](/docs/orchestrator) can do this for you.

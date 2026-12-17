@@ -32,6 +32,11 @@ impl AppEngine {
         Self(Mutex::new(factories))
     }
 
+    /// The Factories themselves, for what is above one board (adding a Codebase).
+    pub fn factories(&self) -> MutexGuard<'_, Factories> {
+        self.0.lock().unwrap()
+    }
+
     pub fn lock(&self) -> OpenEngine<'_> {
         OpenEngine(self.0.lock().unwrap())
     }

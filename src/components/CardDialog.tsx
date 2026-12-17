@@ -1,5 +1,5 @@
 import { HeldForProject } from "@/components/ReadinessPanel";
-import { cardRef } from "@/lib/engine";
+import { cardRef, engine } from "@/lib/engine";
 import { Markdown } from "@/components/Markdown";
 import { PromoteForm } from "@/components/PromoteForm";
 import { StartButton } from "@/components/StartButton";
@@ -49,7 +49,7 @@ import { useActivity } from "@/lib/useActivity";
 import { useCardPage } from "@/lib/useCardPage";
 import { useWide } from "@/lib/useWide";
 import { cn } from "@/lib/utils";
-import type { CardPage as Page, Criterion, CriterionState, MoveOption, Phase } from "@/lib/engine";
+import type { CardPage as Page, Codebase, Criterion, CriterionState, MoveOption, Phase } from "@/lib/engine";
 
 const STATES: { value: CriterionState; label: string; tone: string }[] = [
   { value: "pending", label: "Pending", tone: "bg-muted text-muted-foreground" },
@@ -489,6 +489,34 @@ function PromoteIdea({ page }: { page: Page }) {
 }
 
 /** The phase, in the header: only the moves the engine would make. */
+/** Where the card is built, when the Factory has several Codebases. Changeable until its first run starts. */
+function CodebaseField({ page }: { page: Page }) {
+  const actions = useActions();
+  const [all, setAll] = useState<Codebase[]>([]);
+  useEffect(() => {
+    void engine.codebases().then(setAll);
+  }, []);
+  const current = page.codebase;
+  if (!current) return null;
+  const started = page.run !== null && page.run !== undefined;
+  return (
+    <span title={started ? "Its first run has started, so its Codebase is fixed." : current.owns}>
+      <Select value={current.folder} onValueChange={(folder) => void actions.setCardCodebase(page.card.id, folder)} disabled={started}>
+        <SelectTrigger aria-label={started ? `Codebase ${current.name}, fixed` : "Codebase"} className="h-8 w-32">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {(all.length > 0 ? all : [current]).map((c) => (
+            <SelectItem key={c.folder} value={c.folder}>
+              {c.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </span>
+  );
+}
+
 function PhaseField({ page }: { page: Page }) {
   const { card } = page;
   const board = useBoard();
@@ -745,6 +773,7 @@ export function CardDialog() {
               {page && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <PhaseField key={shown} page={page} />
+                  <CodebaseField key={`codebase-${shown}`} page={page} />
                   <StatusDot status={page.card.status} />
                   <StartButton page={page} />
                   {page.card.status === "running" && stage === "building" && <StopRunButton cardId={shown} />}

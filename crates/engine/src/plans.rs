@@ -249,6 +249,7 @@ pub(crate) fn ordered_waiting(state: &BoardState) -> Vec<Card> {
 impl Engine {
     /// Check a card can be planned and mark it running. Saves state.
     pub(crate) fn prepare_plan(&mut self, card: CardId, repo: &str) -> Result<PreparedPlan, EngineError> {
+        let repo = &self.card_folder(card, repo);
         if self.state.work_paused(card) {
             return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
         }

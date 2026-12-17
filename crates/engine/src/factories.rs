@@ -44,6 +44,8 @@ pub struct FactoryIndex {
 pub enum FactoryCommand {
     /// Make another Factory the open one.
     OpenFactory { id: String },
+    /// Add a Codebase to the open Factory. Refused when its folder is already one.
+    AddCodebase { codebase: Codebase },
     /// A command for the open Factory's board.
     Board(Command),
 }
@@ -52,6 +54,7 @@ pub enum FactoryCommand {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FactoryEvent {
     FactoryOpened { id: String },
+    CodebaseAdded { folder: String },
     Board(Vec<Event>),
 }
 
@@ -85,7 +88,18 @@ impl Factories {
             store.save_index(&index)?;
         }
         let engine = Engine::new(engine_ports)?;
-        Ok(Self { ports, store, index, engine })
+        let mut this = Self { ports, store, index, engine };
+        this.tell_the_board_its_codebases()?;
+        Ok(this)
+    }
+
+    /// The board is told the open Factory's Codebases whenever they are not the ones it holds.
+    fn tell_the_board_its_codebases(&mut self) -> Result<(), EngineError> {
+        let codebases = self.index.factories.iter().find(|f| f.id == self.index.open).map(|f| f.codebases.clone()).unwrap_or_default();
+        if self.engine.state().codebases != codebases {
+            self.engine.dispatch(Command::SetCodebases { codebases })?;
+        }
+        Ok(())
     }
 
     pub fn list(&self) -> &[FactorySummary] {
@@ -119,8 +133,23 @@ impl Factories {
                     self.engine = Engine::new(ports)?;
                     self.index.open = id.clone();
                     self.store.save_index(&self.index)?;
+                    self.tell_the_board_its_codebases()?;
                 }
                 Ok(vec![FactoryEvent::FactoryOpened { id }])
+            }
+            FactoryCommand::AddCodebase { codebase } => {
+                let open = self.index.open.clone();
+                let Some(factory) = self.index.factories.iter_mut().find(|f| f.id == open) else {
+                    return Err(EngineError::Invalid("there is no open Factory. Fix: open one first.".into()));
+                };
+                if factory.codebases.iter().any(|c| c.folder == codebase.folder) {
+                    return Err(EngineError::Invalid(format!("{} is already a Codebase of this Factory.", codebase.folder)));
+                }
+                let folder = codebase.folder.clone();
+                factory.codebases.push(codebase);
+                self.store.save_index(&self.index)?;
+                self.tell_the_board_its_codebases()?;
+                Ok(vec![FactoryEvent::CodebaseAdded { folder }])
             }
         }
     }

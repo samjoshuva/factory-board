@@ -429,7 +429,8 @@ impl Engine {
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
         let since = all().map(|c| (c.id, self.since_of(c))).collect();
         let carries = self.state.carries.clone();
-        Kanban { since, workflow: name, workflows, columns, carries, need_you, conflicts, usage: self.usage_view() }
+        let codebases = self.state.cards.iter().filter_map(|c| Some((c.id, self.card_codebase(c.id)?.name))).collect();
+        Kanban { since, workflow: name, workflows, columns, carries, need_you, conflicts, usage: self.usage_view(), codebases }
     }
 
     /// A card's timeline, oldest first.
@@ -459,6 +460,7 @@ impl Engine {
             .unwrap_or_default();
         Ok(CardPage {
             card: c.clone(),
+            codebase: self.card_codebase(card),
             diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
                 workflow: self.flow_name_of(card),
                 diagram: crate::diagram::of(flow),
@@ -799,6 +801,7 @@ impl Engine {
                 self.state.workflows = file.workflows;
             }
         }
+        let command = self.in_cards_codebase(command);
         let mut events = self.dispatch_inner(command, emit).map_err(|e| match e {
             EngineError::Invalid(text) => EngineError::Invalid(self.state.name_cards(&text)),
             other => other,
@@ -1330,6 +1333,8 @@ impl Engine {
             Command::SendSpecBack { card, children, note } => self.send_spec_back(next, card, &children, &note),
             Command::LeaveOut { card, out } => self.leave_out(next, card, out),
             Command::PauseSpec { card, paused } => self.pause_spec(next, card, paused),
+            Command::SetCodebases { codebases } => self.set_codebases(next, codebases),
+            Command::SetCardCodebase { card, folder } => self.set_card_codebase(next, card, &folder),
             Command::ConnectFolder { folder } => {
                 let folder = folder.trim().trim_end_matches('/').to_string();
                 if folder.is_empty() {

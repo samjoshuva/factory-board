@@ -320,6 +320,18 @@ pub struct BoardState {
     /// What the last try of the Project found (Readiness). `None` until the first try.
     #[serde(default)]
     pub readiness: Option<crate::readiness::Readiness>,
+    /// What earlier tries of the Factory's other Codebases found, one per folder: the latest try
+    /// is in `readiness`. Empty for a Factory with one Codebase.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readiness_others: Vec<crate::readiness::Readiness>,
+    /// The Factory's Codebases, as `Factories` keeps them. Empty before any is set; the board then
+    /// works in the one folder it is given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codebases: Vec<crate::Codebase>,
+    /// The Codebase (its folder) each Card is built in, where a person or the plan said. A Card
+    /// not here is built in the first Codebase.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub card_codebase: std::collections::BTreeMap<CardId, String>,
     /// Cards a person said to build although the Project is not ready, with the note they gave.
     /// It lasts until that Card's build has started.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1027,6 +1039,9 @@ pub struct Kanban {
     /// The pause at Claude's usage limit, and the cards that go on by themselves.
     #[serde(default)]
     pub usage: crate::UsageView,
+    /// The name of the Codebase each card is built in. Empty unless the Factory has several.
+    #[serde(default)]
+    pub codebases: std::collections::BTreeMap<CardId, String>,
 }
 
 /// An Inbox card whose labels match more than one Workflow.
@@ -1041,6 +1056,9 @@ pub struct LabelConflict {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardPage {
     pub card: Card,
+    /// The Codebase the card is built in; `None` unless the Factory has several.
+    #[serde(default)]
+    pub codebase: Option<crate::Codebase>,
     pub criteria: Vec<Criterion>,
     pub timeline: Vec<TimelineEntry>,
     /// The Workflow the card follows as a state diagram, with the route it has taken. None when
@@ -1485,6 +1503,11 @@ pub struct FailRoute {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    /// The Factory's Codebases, in order (the first is where a Card with none of its own is built).
+    /// `Factories` sends this; a client does not.
+    SetCodebases { codebases: Vec<crate::Codebase> },
+    /// Say which Codebase a Card is built in. Refused once its first run has started.
+    SetCardCodebase { card: CardId, folder: String },
     /// Start a parent and its children as one piece of work (`repo` is the local checkout).
     StartSpec { card: CardId, repo: String },
     /// Do everything the running Specs can do now.
@@ -1787,6 +1810,8 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    /// Where a Card is built was set (`SetCardCodebase`).
+    CardCodebaseSet { card: CardId, folder: String },
     SpecStarted { spec: CardId, children: Vec<CardId> },
     /// The Project was tried. `not_ready` names the items that failed.
     ProjectTried { repo: String, ready: bool, not_ready: Vec<String> },

@@ -655,6 +655,7 @@ impl Engine {
 
     /// Check a Proving run can start and mark the card running. Saves state.
     pub(crate) fn prepare_proving(&mut self, card: CardId, repo: &str) -> Result<PreparedProving, EngineError> {
+        let repo = &self.card_folder(card, repo);
         if self.state.work_paused(card) {
             return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
         }

@@ -405,6 +405,8 @@ struct FakeWorktreeState {
     merge_conflict: Option<String>,
     /// The base each worktree was made from, as (card name, base branch).
     bases: Vec<(String, String)>,
+    /// Each worktree made, as (card name, the folder it was made in).
+    made_in: Vec<(String, String)>,
     merged: Vec<(String, String)>,
     base_merges: Vec<String>,
     checkouts: Vec<String>,
@@ -421,6 +423,10 @@ struct ScriptedMeasure {
 }
 
 impl FakeWorktrees {
+    /// The folder each worktree was made in, as (card name, folder).
+    pub fn made_in(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().made_in.clone()
+    }
     /// The repo's one branch, which work starts from (none is known by default).
     pub fn set_main_branch(&self, name: &str) {
         self.inner.lock().unwrap().main_branch = Some(name.into());
@@ -615,9 +621,10 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(())
     }
-    fn create(&self, _repo: &str, _card: CardId, card: &str, base: &str) -> Result<WorktreeInfo, EngineError> {
+    fn create(&self, repo: &str, _card: CardId, card: &str, base: &str) -> Result<WorktreeInfo, EngineError> {
         let path = format!("/fake/worktrees/card-{card}");
         let mut s = self.inner.lock().unwrap();
+        s.made_in.push((card.into(), repo.into()));
         s.bases.push((card.into(), base.into()));
         s.worktrees.push(path.clone());
         drop(s);
@@ -1435,8 +1442,17 @@ impl ProofFolder for InMemoryProofFolder {
 #[derive(Default)]
 pub struct FakeRepoFiles {
     files: Mutex<BTreeMap<String, String>>,
+    /// Files of one folder only, as (folder, path): a Factory with several Codebases.
+    scoped: Mutex<BTreeMap<(String, String), String>>,
 }
 impl FakeRepoFiles {
+    /// A file that exists in this folder alone. A folder's own file wins over `put`.
+    pub fn put_in(&self, repo: &str, path: &str, text: &str) {
+        self.scoped.lock().unwrap().insert((repo.into(), path.into()), text.into());
+    }
+    fn own(&self, repo: &str, path: &str) -> Option<String> {
+        self.scoped.lock().unwrap().get(&(repo.to_string(), path.to_string())).cloned()
+    }
     pub fn put(&self, path: &str, text: &str) {
         self.files.lock().unwrap().insert(path.into(), text.into());
     }
@@ -1449,12 +1465,15 @@ impl FakeRepoFiles {
     }
 }
 impl RepoFiles for FakeRepoFiles {
-    fn exists(&self, _repo: &str, path: &str) -> Result<bool, EngineError> {
+    fn exists(&self, repo: &str, path: &str) -> Result<bool, EngineError> {
+        if self.own(repo, path).is_some() {
+            return Ok(true);
+        }
         let prefix = format!("{path}/");
         Ok(self.files.lock().unwrap().keys().any(|k| k == path || k.starts_with(&prefix)))
     }
-    fn read(&self, _repo: &str, path: &str) -> Result<Option<String>, EngineError> {
-        Ok(self.get(path))
+    fn read(&self, repo: &str, path: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.own(repo, path).or_else(|| self.get(path)))
     }
     fn list(&self, _repo: &str, dir: &str) -> Result<Vec<String>, EngineError> {
         let prefix = format!("{dir}/");

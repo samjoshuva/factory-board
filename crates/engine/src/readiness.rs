@@ -685,7 +685,7 @@ impl Engine {
         let was_not_ready = self.readiness_in(&self.state, &readiness.repo).is_none_or(|v| !v.ready || !v.trusted);
         let waiters = self.state.usage.held.values().any(|h| !h.waits.is_empty());
         let now_ready = readiness.ready();
-        next.readiness = Some(readiness);
+        next.keep_readiness(readiness);
         if now_ready && (was_not_ready || waiters) {
             self.wake_for(&mut next, "The Project is ready: what Cards were waiting for works now.".into(), false);
         }
@@ -722,7 +722,7 @@ impl Engine {
 
     /// [`Engine::readiness`] as of `state`, so a transaction can ask it.
     pub(crate) fn readiness_in(&self, state: &crate::BoardState, repo: &str) -> Option<ReadinessView> {
-        let r = state.readiness.as_ref().filter(|r| r.repo == repo)?;
+        let r = state.readiness_of(repo)?;
         let same_files = r.fingerprint == self.readiness_fingerprint(repo);
         let age = self.ports.clock.now_unix().saturating_sub(r.made_at);
         // A merge alone does not ask for another try, but a day-old result is not trusted once the base moved.

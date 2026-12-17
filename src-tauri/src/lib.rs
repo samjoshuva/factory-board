@@ -142,6 +142,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::board::dispatch,
             commands::board::board_state,
+            commands::board::add_codebase,
+            commands::board::codebases,
             commands::board::merge_in_background,
             commands::board::waits_on,
             commands::board::morning_review,

@@ -6,6 +6,7 @@ import buildTicket from "../../../crates/engine/src/template_skills/software/bui
 import readSeoBrief from "../../../crates/engine/src/template_skills/seo-article/read-seo-brief/SKILL.md?raw";
 import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-article/write-seo-article/SKILL.md?raw";
 import type {
+  Codebase,
   Activity,
   Question,
   UsageView,
@@ -713,6 +714,20 @@ export function createMock() {
     return r;
   };
   const cards = () => [...recs.values()].map((r) => r.card);
+  // `?demo=codebases`: one Factory, two Codebases. Each card is built in one; the first by default.
+  const demoCodebases = new URLSearchParams(location.search).get("demo") === "codebases";
+  const codebaseList: Codebase[] = demoCodebases
+    ? [
+        { name: "api", folder: "/demo/acme-api", git: true, owns: "the HTTP API, the database and its migrations" },
+        { name: "ui", folder: "/demo/acme-ui", git: true, owns: "the React app: screens, styles and components" },
+      ]
+    : [];
+  const cardCodebase = new Map<number, string>();
+  if (demoCodebases) cards().forEach((c, i) => cardCodebase.set(c.id, codebaseList[i % 2 === 0 ? 0 : 1].folder));
+  /** The card's Codebase: its own, else the first. Nothing unless the Factory has several. */
+  const codebaseOf = (card: number): Codebase | null =>
+    codebaseList.length < 2 ? null : (codebaseList.find((c) => c.folder === cardCodebase.get(card)) ?? codebaseList[0]);
+  const codebaseNames = (list: Card[]) => Object.fromEntries(list.flatMap((c) => { const cb = codebaseOf(c.id); return cb ? [[c.id, cb.name]] : []; }));
   if (demoWorkflows) {
     const writing = create({ title: "Write the onboarding guide", kind: "idea", status: "idle", phase: "inbox" });
     const drafting = create({ title: "Draft the release notes", kind: "idea", status: "idle", phase: "inbox" });
@@ -1251,6 +1266,21 @@ export function createMock() {
       log(lead, { type: "changes_requested" }, `You asked for changes: ${note}`);
       return delay(undefined);
     },
+    codebases: async () => delay(clone(codebaseList), 40),
+    setCardCodebase: async (card, folder) => {
+      const r = get(card);
+      if (!codebaseList.some((c) => c.folder === folder)) throw new Error(`${folder} is not a Codebase of this Factory. Fix: pick one from the list.`);
+      if (r.run || r.card.status === "running" || r.timeline.some((e) => e.kind.type === "run_started")) {
+        throw new Error(`Card #${card} has had its first run, so its Codebase is fixed. Fix: make a new Card for work in the other Codebase.`);
+      }
+      cardCodebase.set(card, folder);
+      return delay(undefined, 60);
+    },
+    addCodebase: async (codebase) => {
+      if (codebaseList.some((c) => c.folder === codebase.folder)) throw new Error(`${codebase.folder} is already a Codebase of this Factory.`);
+      codebaseList.push(codebase);
+      return delay(undefined, 60);
+    },
     setCardCaps: async (card, costCents, maxTurns) => {
       const parts = [costCents !== null ? `cost $${(costCents / 100).toFixed(2)}` : "", maxTurns !== null ? `${maxTurns} turns` : ""];
       log(get(card), { type: "caps_changed" }, `You set this card's cap: ${parts.filter(Boolean).join(", ")}`);
@@ -1413,6 +1443,7 @@ export function createMock() {
       const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
       page.diagram = flow ? { workflow: flow.name, diagram: flow.diagram, route: routeOf(flow.diagram, r.card.phase, r.timeline) } : null;
       page.waiting_for = waitOf(r.card);
+      page.codebase = codebaseOf(card);
       page.carries = r.carries.map((id) => get(id).card);
       page.questions = questions.filter((q) => q.card === card);
       page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null && !q.withdrawn);
@@ -1927,6 +1958,7 @@ export function createMock() {
             need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
             conflicts,
             usage,
+            codebases: codebaseNames(mine),
           } satisfies Kanban),
           120,
         );
@@ -1953,6 +1985,7 @@ export function createMock() {
         need_you: all.filter((c) => c.status === "needs_you").length,
         conflicts,
         usage,
+        codebases: codebaseNames(mine),
       };
       return delay(clone(k), 120);
     },
