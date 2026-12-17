@@ -14,7 +14,7 @@ struct Draft {
 fn drafted(engine: &mut Engine) -> Draft {
     engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: "software".into() }).unwrap();
     let view = engine.setup_view(REPO).unwrap();
-    let text = view.files.into_iter().find(|f| f.path == "factory.toml").expect("a drafted factory.toml").text;
+    let text = view.files.into_iter().find(|f| f.path == "project.toml").expect("a drafted project.toml").text;
     Draft { text, notes: view.notes }
 }
 
@@ -83,7 +83,7 @@ fn a_valid_file_loads_with_defaults_filled_in() {
 fn a_missing_file_says_how_to_create_one() {
     let (_f, engine) = engine_with(&[]);
     let err = engine.project_config(REPO).unwrap_err().to_string();
-    assert!(err.contains("factory.toml") && err.contains("connect"), "{err}");
+    assert!(err.contains("project.toml") && err.contains("connect"), "{err}");
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn proposing_drafts_from_scripts_ci_and_rules_files_without_writing_anything() {
     let mut engine = Engine::new(fakes.ports(0)).unwrap();
 
     let draft = drafted(&mut engine);
-    assert!(fakes.repo.get("factory.toml").is_none(), "nothing is written before approval");
+    assert!(fakes.repo.get("project.toml").is_none(), "nothing is written before approval");
     assert!(draft.text.contains("pnpm install"));
     assert!(draft.text.contains("pnpm run lint") && draft.text.contains("pnpm run test"));
     assert!(draft.text.contains("cargo test"));
@@ -191,7 +191,7 @@ fn accepting_writes_the_draft_and_it_then_loads() {
     let (fakes, mut engine) = engine_with(&[("package.json", r#"{"scripts":{"build":"vite build"}}"#)]);
     drafted(&mut engine);
     engine.dispatch(Command::AcceptSetup { repo: REPO.into(), number: 1 }).unwrap();
-    assert!(fakes.repo.get("factory.toml").is_some());
+    assert!(fakes.repo.get("project.toml").is_some());
     assert_eq!(engine.project_config(REPO).unwrap().checks[0].command, "npm run build");
 }
 
@@ -200,7 +200,7 @@ fn a_repo_that_already_has_a_file_keeps_it() {
     let (_f, mut engine) = engine_with(&[("factory.toml", VALID)]);
     engine.dispatch(Command::StandardSetup { repo: REPO.into(), template: "software".into() }).unwrap();
     let view = engine.setup_view(REPO).unwrap();
-    assert!(view.files.iter().all(|f| f.path != "factory.toml") && view.notes.is_empty());
+    assert!(view.files.iter().all(|f| f.path != "project.toml") && view.notes.is_empty());
 }
 
 #[test]

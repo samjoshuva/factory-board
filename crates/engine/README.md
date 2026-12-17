@@ -314,7 +314,7 @@ assert on internals or adapter call order beyond what the outcome needs.
 
 ## Project config and connect wizard
 
-Each repo keeps `factory.toml` (this repo's own is at the root). `engine.project_config(repo)` loads
+Each Codebase keeps `project.toml`, its Codebase file (`config::find`: `project.toml` first, else a root `factory.toml` from before; with both, `project.toml` wins and `ConfigFile.ignored` says the old one is ignored; a save writes the file in use, and Setup and Templates write `project.toml` for a Codebase with none). This repo's own is `factory.toml` at the root. `engine.project_config(repo)` loads
 and validates it (`config.rs`); errors name the line and the fix, and the file is rejected if it
 holds a secret value or a database that is not on this machine. For a Project without one the board drafts it as part of
 Setup, from `package.json` (npm, pnpm, yarn or bun by lockfile), `Cargo.toml`, CI workflows (leaving out commands a root

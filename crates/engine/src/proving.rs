@@ -448,7 +448,7 @@ impl PreparedProving {
     fn run_suite(&self, env: &CommandEnv) -> (crate::review::Suite, Option<String>) {
         let result = |command: String, status, log, log_tail| CheckResult { name: "End-to-end suite".into(), command, status, log, log_tail };
         let Some(command) = &self.config.review.e2e else {
-            let why = "No end-to-end command is configured ([review] e2e in factory.toml).".to_string();
+            let why = "No end-to-end command is configured ([review] e2e in the Codebase file).".to_string();
             let result = result(String::new(), ResultStatus::Skipped, String::new(), why);
             return (crate::review::Suite { result, output: String::new(), could_not_start: false }, None);
         };
@@ -1071,7 +1071,7 @@ impl Engine {
                 } else if report.nothing_to_run {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to factory.toml, then run Proving again."
+                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to the Codebase file, then run Proving again."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -1135,7 +1135,7 @@ impl Engine {
                 } else {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped: Proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in factory.toml, or run Proving again.",
+                        "Stopped: Proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in the Codebase file, or run Proving again.",
                         record.runs.len()
                     );
                     record.stopped = Some(stopped.clone());

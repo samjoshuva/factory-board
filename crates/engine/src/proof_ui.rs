@@ -199,7 +199,7 @@ impl ProofRunner for UiProof {
             return Ok(ProofOutcome {
                 items: vec![environment_item(
                     "screenshots",
-                    "The plan asks for UI proof but factory.toml has no [[proof.screenshot]] recipe, so the board does not know how to run this app. Fix: add one with `name`, `url`, `serve` and `ready_url`.".into(),
+                    "The plan asks for UI proof but the Codebase file has no [[proof.screenshot]] recipe, so the board does not know how to run this app. Fix: add one with `name`, `url`, `serve` and `ready_url`.".into(),
                     vec![],
                 )],
                 evidence: vec![],

@@ -29,7 +29,7 @@ const SKILL: &str = "---\nname: build-app\ndescription: Build one screen. Use in
 fn good() -> String {
     answer(&[
         ("workflow.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it\"")),
-        ("factory.toml", CONFIG),
+        ("project.toml", CONFIG),
         (".claude/skills/build-app/SKILL.md", SKILL),
         (".claude/orchestrator/app.md", "Send it back when the phone layout breaks."),
     ])
@@ -72,7 +72,7 @@ fn saying_how_you_work_drafts_the_files_and_writes_none_of_them() {
     let paths: Vec<_> = v.files.iter().map(|f| (f.path.as_str(), f.before.is_some())).collect();
     assert_eq!(
         paths,
-        [(".claude/orchestrator/app.md", false), (".claude/skills/build-app/SKILL.md", false), ("factory.toml", false), ("workflow.toml", false)]
+        [(".claude/orchestrator/app.md", false), (".claude/skills/build-app/SKILL.md", false), ("project.toml", false), ("workflow.toml", false)]
     );
     assert_eq!(v.files[1].text, SKILL, "a skill with a code block arrives as written");
     assert!(fakes.repo.list_all().is_empty());
@@ -96,7 +96,7 @@ fn what_a_person_reads_comes_from_the_drafted_files() {
 fn settings_that_reach_further_are_said_in_words() {
     let wide = "[repo]\nbase_branch = \"main\"\n\n[agent]\napi_key_switch = true\nallowed_env = [\"PATH\", \"HOME\", \"STRIPE_MODE\"]\n\n\
 [gates]\noutward_allow = [\"api.example.com\"]\n\n[sandbox]\nunsandboxed = [\"make all\"]\n\n[autopilot]\nopen_pull_request = true\n\n[limits]\nretries = 0\ncost_usd_per_card = 3.0\n";
-    let (_, engine) = drafted(&[&answer(&[("factory.toml", wide)])]);
+    let (_, engine) = drafted(&[&answer(&[("project.toml", wide)])]);
     let way = view(&engine).way.unwrap();
     let reach = way.reach.join("\n");
     for part in ["api.example.com", "make all", "STRIPE_MODE", "API key"] {
@@ -113,7 +113,7 @@ fn accepting_writes_the_files_and_approves_the_commands_shown() {
     let events = accept(&mut engine).unwrap();
     assert!(matches!(&events[0], Event::SetupAccepted { files, .. } if files.len() == 4), "{events:?}");
     assert_eq!(fakes.repo.get(".claude/skills/build-app/SKILL.md").as_deref(), Some(SKILL));
-    assert_eq!(fakes.repo.get("factory.toml").as_deref(), Some(CONFIG));
+    assert_eq!(fakes.repo.get("project.toml").as_deref(), Some(CONFIG));
     assert!(engine.setup_view("/repo").is_none());
     let way = engine.way_of_working("/repo");
     assert!(way.set_up && way.commands[0].commands[0].approved);
@@ -239,11 +239,11 @@ fn a_project_already_set_up_is_changed_in_words_from_its_files() {
 #[test]
 fn a_file_changed_on_disk_since_the_draft_is_not_overwritten() {
     let (fakes, mut engine) = drafted(&[&good()]);
-    fakes.repo.put("factory.toml", "# mine\n");
+    fakes.repo.put("project.toml", "# mine\n");
     let refused = accept(&mut engine).unwrap_err();
-    assert!(refused.contains("factory.toml changed on disk"), "{refused}");
-    assert_eq!(fakes.repo.list_all(), ["factory.toml"]);
-    assert_eq!(fakes.repo.get("factory.toml").as_deref(), Some("# mine\n"));
+    assert!(refused.contains("project.toml changed on disk"), "{refused}");
+    assert_eq!(fakes.repo.list_all(), ["project.toml"]);
+    assert_eq!(fakes.repo.get("project.toml").as_deref(), Some("# mine\n"));
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn the_standard_setup_needs_no_agent() {
     assert!(v.files.iter().any(|f| f.path == ".claude/skills/plan-ticket/SKILL.md"), "its skills come with it");
     assert!(fakes.agent.requests.lock().unwrap().is_empty() && fakes.repo.list_all().is_empty());
     accept(&mut engine).unwrap();
-    assert!(fakes.repo.get("workflow.toml").is_some() && fakes.repo.get("factory.toml").is_some());
+    assert!(fakes.repo.get("workflow.toml").is_some() && fakes.repo.get("project.toml").is_some());
     assert!(engine.project_workflows("/repo").is_ok() && engine.project_config("/repo").is_ok());
 }
 
@@ -344,7 +344,7 @@ fn an_answer_that_was_cut_off_is_no_answer() {
 fn a_branch_the_repo_does_not_have_is_a_problem_the_agent_gets_to_fix() {
     let fakes = Fakes::new();
     fakes.worktrees.set_main_branch("master");
-    let right = answer(&[("factory.toml", &CONFIG.replace("trunk", "master"))]);
+    let right = answer(&[("project.toml", &CONFIG.replace("trunk", "master"))]);
     script(&fakes, &[&good(), &right]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     draft(&mut engine, WORDS);

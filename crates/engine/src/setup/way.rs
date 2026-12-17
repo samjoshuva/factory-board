@@ -30,7 +30,8 @@ pub struct WayOfWorking {
 
 pub(super) fn read(engine: &Engine, files: &dyn RepoFiles, repo: &str) -> WayOfWorking {
     let own = files.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
-    let settings = files.read(repo, config::CONFIG_FILE).ok().flatten();
+    let found = config::find(files, repo).ok().flatten();
+    let settings = found.as_ref().map(|f| f.text.clone());
     let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
     let mut outline = engine.workflow_outline_of(text);
     outline.on_disk = own.is_some();

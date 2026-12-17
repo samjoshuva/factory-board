@@ -27,8 +27,9 @@ pub enum Gate {
 
 /// The files that set checks, limits, gated paths and workflows. A change to one is always gated at
 /// merge; no project file can turn this off.
-pub const RULE_FILES: [&str; 4] = [
+pub const RULE_FILES: [&str; 5] = [
     crate::config::CONFIG_FILE,
+    crate::config::LEGACY_CONFIG_FILE,
     crate::workflow::WORKFLOW_FILE,
     crate::factory_file::FACTORY_FILE,
     crate::factory_file::FACTORY_WORKFLOW_FILE,

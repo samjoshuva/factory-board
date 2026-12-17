@@ -155,7 +155,7 @@ impl Engine {
 
     /// Load and validate a repo's project file. Problems name their line and the fix.
     pub fn project_config(&self, repo: &str) -> Result<ProjectConfig, EngineError> {
-        let own = self.ports.repo.read(repo, config::CONFIG_FILE)?;
+        let own = config::find(self.ports.repo.as_ref(), repo)?.map(|f| f.text);
         // A folder that is not a Git repository needs no project file: there is no branch,
         // merge or worktree for it to describe.
         if own.is_none() && self.is_card_folder_project(repo) {
@@ -163,7 +163,7 @@ impl Engine {
         }
         let text = own.ok_or_else(|| {
             EngineError::Invalid(format!(
-                "{} is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
+                "The Codebase file ({}) is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
                 config::CONFIG_FILE
             ))
         })?;
@@ -306,9 +306,10 @@ impl Engine {
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
     pub fn workflow_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
+        let path: String = self.workflow_path(repo).into();
         Ok(match self.read_workflow_text(repo)? {
-            Some(text) => ConfigFile { text, on_disk: true },
-            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false },
+            Some(text) => ConfigFile { text, on_disk: true, path, ignored: None },
+            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false, path, ignored: None },
         })
     }
 
@@ -345,9 +346,14 @@ impl Engine {
 
     /// The project file as it is on disk (`on_disk`), or a draft for a repo that has none.
     pub fn config_file(&self, repo: &str) -> Result<ConfigFile, EngineError> {
-        Ok(match self.ports.repo.read(repo, config::CONFIG_FILE)? {
-            Some(text) => ConfigFile { text, on_disk: true },
-            None => ConfigFile { text: connect::draft(self.ports.repo.as_ref(), repo, &self.main_branch(repo))?.text, on_disk: false },
+        Ok(match config::find(self.ports.repo.as_ref(), repo)? {
+            Some(f) => ConfigFile { text: f.text, on_disk: true, path: f.path.into(), ignored: f.ignored.map(|old| ignored_note(old, f.path)) },
+            None => ConfigFile {
+                text: connect::draft(self.ports.repo.as_ref(), repo, &self.main_branch(repo))?.text,
+                on_disk: false,
+                path: config::CONFIG_FILE.into(),
+                ignored: None,
+            },
         })
     }
 
@@ -1021,15 +1027,15 @@ impl Engine {
                 Ok(vec![Event::CardMoved { card, from, to, by }])
             }
             Command::SaveConfig { repo, text, previous } => {
-                if self.ports.repo.read(&repo, config::CONFIG_FILE)? != previous {
+                let path = config::path_of(self.ports.repo.as_ref(), &repo)?;
+                if self.ports.repo.read(&repo, path)? != previous {
                     return Err(EngineError::Invalid(format!(
-                        "{} changed on disk since you opened it. Fix: reload it, then make your edit again.",
-                        config::CONFIG_FILE
+                        "{path} changed on disk since you opened it. Fix: reload it, then make your edit again."
                     )));
                 }
                 config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
-                self.ports.repo.write(&repo, config::CONFIG_FILE, &text)?;
-                Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
+                self.ports.repo.write(&repo, path, &text)?;
+                Ok(vec![Event::ConfigApproved { repo, path: path.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
             Command::SaveOrchestratorInstructions { repo, workflow, text, previous } => {
@@ -1631,4 +1637,9 @@ pub(crate) fn parse_criteria(body: &str) -> Vec<String> {
 /// Why a card cannot be moved while something runs on it.
 pub(crate) fn running_refusal(card: CardId) -> String {
     format!("card #{card} has a run going. Fix: stop it or wait for it to end, then move it.")
+}
+
+/// What the board says when both Codebase files exist.
+pub(crate) fn ignored_note(old: &str, used: &str) -> String {
+    format!("This Codebase has both {used} and {old}. {used} is used and {old} is ignored. Fix: delete {old}.")
 }

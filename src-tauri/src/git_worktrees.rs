@@ -383,7 +383,7 @@ fn start_service(dir: &str, service: &Service, env: &CommandEnv) -> Result<(), E
     let _ = std::fs::remove_file(&log_path);
     let said = if said.is_empty() { String::new() } else { format!(": {said}") };
     Err(EngineError::Environment(format!(
-        "{why}{said}. Fix: run that command yourself to see why, then correct `start` or `ready` of \"{}\" in factory.toml.",
+        "{why}{said}. Fix: run that command yourself to see why, then correct `start` or `ready` of \"{}\" in the Codebase file.",
         service.name
     )))
 }

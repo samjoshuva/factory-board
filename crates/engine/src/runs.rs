@@ -255,7 +255,7 @@ impl PreparedRun {
         };
         if self.card_folder.is_some() && self.config.sandbox.agent.is_some() {
             report.failure = Some(
-                "This project runs its agent in a sandbox, which needs a Git project. Fix: put the folder under Git, or remove `agent` from [sandbox] in factory.toml."
+                "This project runs its agent in a sandbox, which needs a Git project. Fix: put the folder under Git, or remove `agent` from [sandbox] in the Codebase file."
                     .into(),
             );
             return report;
@@ -439,7 +439,7 @@ impl PreparedRun {
 
 pub(crate) fn cost_cap_reason(cap: f64, spent: f64) -> String {
     format!(
-        "Stopped at the cost cap: this card has spent {} of its {} limit. Fix: raise this card's cap, or cost_usd_per_card in factory.toml, then resume.",
+        "Stopped at the cost cap: this card has spent {} of its {} limit. Fix: raise this card's cap, or cost_usd_per_card in the Codebase file, then resume.",
         money(spent),
         money(cap)
     )
@@ -447,7 +447,7 @@ pub(crate) fn cost_cap_reason(cap: f64, spent: f64) -> String {
 
 pub(crate) fn turn_cap_reason(cap: u32) -> String {
     format!(
-        "Stopped at the turn cap: this card used its {cap} agent turns. Fix: raise this card's cap, or max_turns_per_card in factory.toml, then resume."
+        "Stopped at the turn cap: this card used its {cap} agent turns. Fix: raise this card's cap, or max_turns_per_card in the Codebase file, then resume."
     )
 }
 
@@ -999,7 +999,7 @@ impl Engine {
                 .run_command(&path, &command, &command_env(&config, card, &database))
                 .map_err(|e| {
                     EngineError::Invalid(format!(
-                        "Teardown step `{command}` failed: {e}. The worktree is kept. Fix the step in factory.toml, then try again."
+                        "Teardown step `{command}` failed: {e}. The worktree is kept. Fix the step in the Codebase file, then try again."
                     ))
                 })?;
         }

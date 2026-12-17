@@ -28,10 +28,10 @@ fn slug(command: &str) -> String {
 }
 
 pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, EngineError> {
-    if files.exists(repo, config::CONFIG_FILE)? {
+    if let Some(found) = config::find(files, repo)? {
         return Err(EngineError::Invalid(format!(
             "{} already exists in this repo. Edit it directly; the connect wizard only drafts a new one.",
-            config::CONFIG_FILE
+            found.path
         )));
     }
     let mut notes = vec![format!("Work starts from {branch} and is merged into it with a squash merge. Change it if the repo differs.")];

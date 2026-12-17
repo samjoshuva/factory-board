@@ -82,7 +82,7 @@ fn read_block(rest: &str) -> Result<ReviewAnswer, String> {
 }
 
 /// The fix for an answer that cannot be used.
-const UNUSABLE: &str = "Fix: if it happens again, set another model under [agent] in factory.toml.";
+const UNUSABLE: &str = "Fix: if it happens again, set another model under [agent] in the Codebase file.";
 
 /// A result and its findings must agree, and a finding must say all three things.
 fn check(answer: ReviewAnswer) -> Result<ReviewAnswer, String> {
@@ -308,7 +308,7 @@ saw):\n\
     pub(crate) fn run(&self, already: f64, suite: Suite, evidence: &[&str]) -> Reviewed {
         let mut done = if suite.could_not_start {
             let reason = format!(
-                "The end-to-end suite could not start: `{}`. {} Fix: install what it runs, make it executable, or correct [review] e2e in factory.toml.",
+                "The end-to-end suite could not start: `{}`. {} Fix: install what it runs, make it executable, or correct [review] e2e in the Codebase file.",
                 suite.result.command,
                 suite.output.trim()
             );
@@ -358,11 +358,11 @@ saw):\n\
                 return nothing(format!("The reviewer had nothing to read: the branch changes nothing against {}. Fix: move the card back to the build phase so the change is committed on its branch.", self.base_branch))
             }
             Ok(d) => d,
-            Err(e) => return nothing(format!("The reviewer could not read the change: {e}. Fix: check that the base branch in factory.toml exists and the card's worktree is intact.")),
+            Err(e) => return nothing(format!("The reviewer could not read the change: {e}. Fix: check that the base branch in the Codebase file exists and the card's worktree is intact.")),
         };
         let tests: Vec<String> = match self.worktrees.changed_files(&self.request.cwd, &self.base_branch) {
             Ok(files) => files.into_iter().filter(|f| is_test_file(f, &self.test_paths)).collect(),
-            Err(e) => return nothing(format!("The reviewer could not list the changed files: {e}. Fix: check that the base branch in factory.toml exists and the card's worktree is intact.")),
+            Err(e) => return nothing(format!("The reviewer could not list the changed files: {e}. Fix: check that the base branch in the Codebase file exists and the card's worktree is intact.")),
         };
         let (suite_text, suite_log) = self.suite_text(suite);
         let mut request = self.request.clone();
@@ -410,8 +410,8 @@ saw):\n\
                     },
                     RunOutcome::Failed { reason } => Err(format!("The reviewer failed: {}. Fix: check that the agent is signed in and has usage left.", reason.trim_end_matches('.'))),
                     RunOutcome::UsageLimit(_) => Err("Claude's usage limit stopped the reviewer.".into()),
-                    RunOutcome::HitTurnCap => Err("The reviewer hit the turn limit before it finished. Fix: raise max_turns_per_card in factory.toml.".into()),
-                    RunOutcome::HitCostCap => Err("The reviewer hit the cost limit before it finished. Fix: raise cost_usd_per_card in factory.toml.".into()),
+                    RunOutcome::HitTurnCap => Err("The reviewer hit the turn limit before it finished. Fix: raise max_turns_per_card in the Codebase file.".into()),
+                    RunOutcome::HitCostCap => Err("The reviewer hit the cost limit before it finished. Fix: raise cost_usd_per_card in the Codebase file.".into()),
                     RunOutcome::Stopped => Err("The reviewer was stopped before it finished. Fix: let it run until it answers.".into()),
                 }
             }
