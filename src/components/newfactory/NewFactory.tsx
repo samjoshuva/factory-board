@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorState } from "@/components/card-bits";
 import { LogoMark } from "@/components/LogoMark";
+import { LinkedCodebasesStep, LinkedSourceStep, LinkedWorkflowStep } from "@/components/newfactory/LinkedSteps";
 import { HomeStep, FactoryStep, ReviewStep, SourceStep, StartStep, WorkflowStep, type StepProps } from "@/components/newfactory/steps";
 import { DRAFT_STEPS, type DraftStep, type DraftView, type FactoryCommand } from "@/lib/engine";
 import { message } from "@/lib/message";
@@ -142,12 +143,13 @@ export function NewFactory({ firstVisit, onCreated }: { firstVisit: boolean; onC
   };
 
   const props: StepProps = { busy, act, setPending };
+  const linked = view?.draft.start.type === "link";
   const body: Record<DraftStep, ReactNode> = {
     start: <StartStep {...props} started={!!view} />,
     home: view && <HomeStep key="home" {...props} view={view} />,
-    factory: view && <FactoryStep key="factory" {...props} view={view} />,
-    workflow: view && <WorkflowStep key="workflow" {...props} view={view} />,
-    source: view && <SourceStep key="source" {...props} view={view} />,
+    factory: view && (linked ? <LinkedCodebasesStep key="factory" {...props} view={view} /> : <FactoryStep key="factory" {...props} view={view} />),
+    workflow: view && (view.draft.workflow_in_home ? <LinkedWorkflowStep key="workflow" {...props} view={view} /> : <WorkflowStep key="workflow" {...props} view={view} />),
+    source: view && (linked ? <LinkedSourceStep key="source" {...props} view={view} /> : <SourceStep key="source" {...props} view={view} />),
     review: view && <ReviewStep key="review" {...props} view={view} />,
   };
 

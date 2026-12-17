@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
+import { LinkHomeCard } from "@/components/newfactory/LinkHome";
 import { usePickFolder } from "@/components/PickFolder";
 import { Files } from "@/components/SetupSteps";
 import { Problems, WaySummary } from "@/components/WaySummary";
@@ -70,9 +71,7 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
             </Button>
           )}
         </Card>
-        <Later icon={<FolderOpen aria-hidden />} title="Link a home that already holds a Factory">
-          Open a Factory a teammate, or you, made earlier.
-        </Later>
+        {!started && <LinkHomeCard busy={busy} act={act} />}
         <Later icon={<Inbox aria-hidden />} title="Import a Bundle file">
           One file that carries a whole Factory.
         </Later>
@@ -82,7 +81,7 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
 }
 
 /** A folder, typed or chosen. The pick fills the box; the box is what is kept. */
-function FolderField({ id, value, onChange, label }: { id: string; value: string; onChange: (folder: string) => void; label: string }) {
+export function FolderField({ id, value, onChange, label }: { id: string; value: string; onChange: (folder: string) => void; label: string }) {
   const { pick, dialog } = usePickFolder();
   return (
     <div className="flex flex-col gap-1.5">

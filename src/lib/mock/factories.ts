@@ -33,7 +33,18 @@ const blank = (): FactoryDraft => ({
   template: null,
   source: null,
   reviewed: null,
+  codebases_confirmed: true,
+  workflow_in_home: false,
 });
+
+/** The demo's pretend home that already holds a Factory (made on a teammate's machine). */
+const LINKABLE = "/Users/demo/shared/issue-tracker";
+const LINKED_CODEBASES: DraftCodebase[] = [
+  { name: "api", folder: "/Users/teammate/work/api", owns: "The HTTP API and its data." },
+  { name: "ui", folder: "/Users/teammate/work/ui", owns: "The React app: screens and styles." },
+];
+/** Folders that exist here: the demo's own. */
+const onThisMachine = (folder: string) => folder.startsWith("/Users/demo/") || folder.startsWith("/demo/");
 
 const has = (d: FactoryDraft, step: DraftStep): boolean => {
   switch (step) {
@@ -42,9 +53,9 @@ const has = (d: FactoryDraft, step: DraftStep): boolean => {
     case "home":
       return !!d.home?.folder.trim();
     case "factory":
-      return !!d.name.trim() && d.codebases.length > 0;
+      return !!d.name.trim() && d.codebases.length > 0 && d.codebases_confirmed;
     case "workflow":
-      return d.template !== null;
+      return d.template !== null || d.workflow_in_home;
     case "source":
       return d.source !== null;
     case "review":
@@ -80,8 +91,12 @@ export function createFactories(deps: Deps) {
     };
   }
 
+  const linked = (d: FactoryDraft) => d.start.type === "link";
+  const absent = (d: FactoryDraft) => (linked(d) ? d.codebases.filter((c) => !onThisMachine(c.folder)).map((c) => c.folder) : []);
+
   const files = (d: FactoryDraft): DraftFile[] => {
-    const t = deps.templates.find((x) => x.id === d.template);
+    // A linked home's own Workflows file is not written, so the demo reads the first Template in its place.
+    const t = deps.templates.find((x) => x.id === d.template) ?? (d.workflow_in_home ? deps.templates[0] : undefined);
     if (!t || !d.home) return [];
     const home = d.home.folder;
     const factoryToml = [
@@ -93,10 +108,13 @@ export function createFactories(deps: Deps) {
       'kind = "none"',
       "",
     ].join("\n");
-    const out: DraftFile[] = [
-      { folder: home, path: ".factory/factory.toml", text: factoryToml, before: null },
-      { folder: home, path: ".factory/workflow.toml", text: t.text, before: null },
-    ];
+    // A linked home keeps the files it already has.
+    const out: DraftFile[] = linked(d)
+      ? []
+      : [
+          { folder: home, path: ".factory/factory.toml", text: factoryToml, before: null },
+          { folder: home, path: ".factory/workflow.toml", text: t.text, before: null },
+        ];
     for (const c of d.codebases) {
       out.push({ folder: c.folder, path: "project.toml", text: deps.defaultConfig, before: null });
       for (const s of t.skills) out.push({ folder: c.folder, path: `.claude/skills/${s.name}/SKILL.md`, text: s.text, before: null });
@@ -104,16 +122,18 @@ export function createFactories(deps: Deps) {
     return out;
   };
 
-  const problems = (d: FactoryDraft): string[] =>
-    d.codebases.length >= 2
+  const problems = (d: FactoryDraft): string[] => [
+    ...absent(d).slice(0, 1).map((f) => `${f} is not a folder on this machine. Fix: find a copy of it here, clone it, or pick its folder.`),
+    ...(d.codebases.length >= 2
       ? d.codebases.filter((c) => !c.owns.trim()).map((c) => `Codebase "${c.name}" has no sentence on what it owns. Fix: say what it owns, so work goes to the right Codebase.`)
-      : [];
+      : []),
+  ];
 
   const view = (): DraftView | null => {
     if (!draft) return null;
-    const list = draft.template && has(draft, "home") && draft.codebases.length ? files(draft) : [];
+    const list = (draft.template || draft.workflow_in_home) && has(draft, "home") && draft.codebases.length ? files(draft) : [];
     const first = draft.codebases[0];
-    const text = list.find((f) => f.path === ".factory/workflow.toml")?.text ?? null;
+    const text = list.find((f) => f.path === ".factory/workflow.toml")?.text ?? (draft.workflow_in_home ? (deps.templates[0]?.text ?? null) : null);
     const config = list.find((f) => first && f.folder === first.folder && f.path === "project.toml")?.text ?? null;
     // The first Codebase's own files are where the Workflow's skills are read from.
     const drafted = Object.fromEntries(list.filter((f) => first && f.folder === first.folder).map((f) => [f.path, f.text]));
@@ -128,6 +148,7 @@ export function createFactories(deps: Deps) {
       notes: [],
       problems: problems(draft),
       reviewed: draft.reviewed !== null,
+      absent_folders: absent(draft),
     });
   };
 
@@ -146,6 +167,23 @@ export function createFactories(deps: Deps) {
     switch (c.type) {
       case "start_draft":
         draft = blank();
+        if (c.start.type === "link") {
+          const folder = c.start.folder.trim().replace(/\/$/, "");
+          if (folder !== LINKABLE) {
+            draft = null;
+            return fail(`${folder} has no Factory: there is no .factory/factory.toml in it. Fix: pick the folder that holds a \`.factory\` folder, or make a new Factory from scratch.`);
+          }
+          Object.assign(draft, {
+            start: c.start,
+            home: { type: "local", folder },
+            name: "Issue tracker factory",
+            description: "Everything that builds and ships the issue tracker.",
+            codebases: structuredClone(LINKED_CODEBASES),
+            source: { kind: "none" },
+            codebases_confirmed: false,
+            workflow_in_home: true,
+          });
+        }
         return [{ type: "draft_changed", step: "home" }];
       case "discard_draft":
         draft = null;
@@ -161,6 +199,8 @@ export function createFactories(deps: Deps) {
       case "set_draft_home": {
         const folder = c.home.folder.trim().replace(/\/$/, "");
         if (!folder) return fail("the home folder is empty. Fix: pick the folder that will hold the Factory's files.");
+        if (draft && linked(draft) && folder !== draft.home?.folder)
+          return fail("this Factory is linked to the home you chose first. Fix: discard the draft and start again to use another home.");
         return edit((d) => void (d.home = { type: "local", folder }));
       }
       case "set_draft_factory":
@@ -180,7 +220,12 @@ export function createFactories(deps: Deps) {
           seen.add(name);
           out.push({ name, folder, owns: x.owns.trim() });
         }
-        return edit((d) => void (d.codebases = out));
+        const gone = draft && linked(draft) ? out.find((x) => !onThisMachine(x.folder)) : undefined;
+        if (gone) return fail(`${gone.folder} is not a folder on this machine. Fix: find a copy of "${gone.name}" here, clone it, or pick its folder.`);
+        return edit((d) => {
+          d.codebases = out;
+          d.codebases_confirmed = true;
+        });
       }
       case "choose_draft_template":
         if (!deps.templates.some((t) => t.id === c.template)) return fail(`there is no template "${c.template}". Fix: pick one from the list.`);
