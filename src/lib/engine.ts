@@ -1519,7 +1519,7 @@ export interface DraftFile {
 }
 
 export interface FactoryDraft {
-  start: { type: "scratch" };
+  start: { type: "scratch" } | { type: "bundle"; text: string };
   step: DraftStep;
   home: DraftHome | null;
   name: string;
@@ -1527,7 +1527,23 @@ export interface FactoryDraft {
   codebases: DraftCodebase[];
   template: string | null;
   source: SourceChoice | null;
+  /** The Bundle imported at Start, as text. Its Workflow stands in for a Template. */
+  bundle?: string | null;
   reviewed: DraftFile[] | null;
+}
+
+/** The Factory section of a Bundle. Folders are not shared: they belong to one machine. */
+export interface BundleFactory {
+  name: string;
+  description: string;
+  source?: SourceChoice | null;
+  codebase: { name: string; repo?: string | null; owns: string }[];
+}
+
+/** A Bundle as you read it before it is added: the Factory it carries (none for a Workflow only), and every phase, command, skill and instruction. */
+export interface BundleImportView {
+  factory: BundleFactory | null;
+  workflow: WorkflowImportPreview;
 }
 
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
@@ -1542,10 +1558,12 @@ export interface DraftView {
   problems: string[];
   /** The files were read in review and nothing changed since. */
   reviewed: boolean;
+  /** The imported Bundle in full; null when there is not one. */
+  import?: BundleImportView | null;
 }
 
 export type FactoryCommand =
-  | { type: "start_draft"; start: { type: "scratch" } }
+  | { type: "start_draft"; start: { type: "scratch" } | { type: "bundle"; text: string } }
   | { type: "go_to_step"; step: DraftStep }
   | { type: "set_draft_home"; home: DraftHome }
   | { type: "set_draft_factory"; name: string; description: string }
@@ -1574,6 +1592,10 @@ export const factories = {
   /** One step of the flow. Nothing is written until `create_factory`. */
   dispatch: (command: FactoryCommand): Promise<FactoryEvent[]> => (mock ? mock.factories.dispatch(command) : invoke<FactoryEvent[]>("factory_dispatch", { command })),
   list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
+  /** What adding this Bundle would do. Writes nothing. */
+  previewBundle: (text: string): Promise<BundleImportView> => (mock ? mock.factories.previewBundle(text) : invoke<BundleImportView>("factory_preview_bundle", { text })),
+  /** The open Factory as one Bundle file's text. */
+  exportFactory: (): Promise<string> => (mock ? mock.factories.exportFactory() : invoke<string>("factory_export")),
 };
 
 // --- GitHub sync status and import filter (additive) ---

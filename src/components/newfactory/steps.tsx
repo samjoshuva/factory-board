@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { usePickFolder } from "@/components/PickFolder";
 import { Files } from "@/components/SetupSteps";
 import { Problems, WaySummary } from "@/components/WaySummary";
+import { BundleContents, BundleStart } from "@/components/newfactory/BundleImport";
 import { engine, type DraftView, type FactoryCommand, type WorkflowTemplate } from "@/lib/engine";
 import { repoName } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
@@ -73,9 +74,7 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
         <Later icon={<FolderOpen aria-hidden />} title="Link a home that already holds a Factory">
           Open a Factory a teammate, or you, made earlier.
         </Later>
-        <Later icon={<Inbox aria-hidden />} title="Import a Bundle file">
-          One file that carries a whole Factory.
-        </Later>
+        <BundleStart busy={busy} act={act} started={started} />
       </div>
     </>
   );
@@ -209,6 +208,14 @@ export function WorkflowStep({ view, setPending }: StepProps & { view: DraftView
       <Heading title="How does work go through the Factory?">
         Start from a Template. It runs no agent and costs nothing, and you read every phase and command before anything is written.
       </Heading>
+      {view.draft.bundle && view.import && (
+        <section aria-label="The imported Bundle" className="flex flex-col gap-2">
+          <p className="text-sm text-muted-foreground">
+            This Workflow came with the Bundle you imported, and it is what Create writes. Choosing a Template below replaces it.
+          </p>
+          <BundleContents view={view.import} />
+        </section>
+      )}
       <RadioGroup value={picked ?? ""} onValueChange={setPicked} aria-label="Template" className="gap-3">
         {(all ?? []).map((t) => (
           <Label key={t.id} htmlFor={`template-${t.id}`} className={cn("cursor-pointer rounded-lg border bg-card p-4 font-normal shadow-card", picked === t.id && "border-primary")}>

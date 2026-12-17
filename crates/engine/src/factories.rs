@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::factory_file::{self, FactoryFile};
 
+mod bundle;
 mod new_factory;
+pub use bundle::BundleImportView;
 pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, FactoryDraft};
 use crate::ports::FactoryStore;
 use crate::{BoardState, Command, Engine, EngineError, Event, Ports};

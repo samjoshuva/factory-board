@@ -8,7 +8,7 @@ The first time you open Factory, it fills the window with the steps for making a
 
 Nothing is written to your computer until the last step. If you close the app part way, your draft is kept. **Discard** removes it.
 
-1. **Start.** Press **From scratch**.
+1. **Start.** Press **From scratch**, or press **Choose a Bundle** to start from a file someone sent you (see below).
 2. **Home.** Choose the folder on this computer that will hold the Factory's own files. They go in a `.factory` folder there. No account is needed, and Git is optional.
 3. **Factory.** Give it a name and a short description. Then choose the folder it builds in and say, in a sentence, what that folder owns. The folder can use Git or not.
 4. **Workflow.** Pick a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and **SEO article** are included. Using one costs nothing and runs no agent.
@@ -18,6 +18,22 @@ Nothing is written to your computer until the last step. If you close the app pa
 Creating writes the Factory's files into the home folder and the Codebase file and skills into the folder it builds in. Commands you read in the review are allowed to run, as if you had allowed each one yourself. If a file changed on disk after you read it, Factory refuses and asks you to read it again. Nothing is committed for you.
 
 When it is done, you land on the new Factory's board.
+
+## Start from a Bundle
+
+A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Workflow, skills and instructions) or only a Workflow, as files shared before this did.
+
+1. On **Start**, press **Choose a Bundle**, then choose the file or paste its text.
+2. Read what is in it. Factory shows the Factory, every phase, every command, every skill and every instruction before anything is added. Commands show as not approved.
+3. If it has skills or instructions, tick that you have read them, then press **Start from this Factory**.
+
+Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle's Workflow.
+
+A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle's copy is left out.
+
+### Share your own Factory
+
+Open **Settings**, find **Share this Factory** and press **Export as a Bundle**. You get one file with the Factory's name, Codebases, Source, Workflow, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.
 
 ## Use a folder on this computer
 

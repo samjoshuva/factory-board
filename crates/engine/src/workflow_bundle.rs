@@ -10,7 +10,12 @@
 //! ...
 //! === file: skills/<name>/<other file> ===
 //! === file: instructions.md ===
+//! === file: factory.toml ===
 //! ```
+//!
+//! `factory.toml` is optional: a Bundle that carries a whole Factory holds the Factory's name,
+//! description, Codebases (each with the repo it came from and what it owns) and Source. A
+//! Bundle without it is a Workflow, as before. Folders are not shared: they are this machine's.
 //!
 //! A line starting `=== file: ` begins the next file; everything up to the next such line is
 //! that file's text. A plain Workflow file (no header line) is the older way of sharing and is
@@ -34,6 +39,55 @@ pub struct Bundle {
     pub workflow: String,
     pub skills: BTreeMap<String, BundleSkill>,
     pub instructions: Option<String>,
+    /// The Factory section (`factory.toml`), as text. Read with [`parse_factory`].
+    pub factory: Option<String>,
+}
+
+/// One Codebase as a Bundle shares it: no folder, because a folder belongs to one machine.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleCodebase {
+    pub name: String,
+    /// `owner/name` on GitHub, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// One sentence on what it owns.
+    #[serde(default)]
+    pub owns: String,
+}
+
+/// The Factory section of a Bundle.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleFactory {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::SourceChoice>,
+    #[serde(default, rename = "codebase")]
+    pub codebases: Vec<BundleCodebase>,
+}
+
+/// Read the Factory section's text, saying what is wrong in plain words.
+pub fn parse_factory(text: &str) -> Result<BundleFactory, String> {
+    let f: BundleFactory = toml::from_str(text).map_err(|e| {
+        format!(
+            "the bundle's factory.toml cannot be read: {}. Fix: ask whoever shared it for a fresh export.",
+            e.message().trim_end_matches('.')
+        )
+    })?;
+    let mut seen = std::collections::BTreeSet::new();
+    for c in &f.codebases {
+        if c.name.trim().is_empty() || !seen.insert(c.name.trim().to_string()) {
+            return Err("the bundle's factory.toml lists a Codebase with no name, or two with the same name. Fix: ask whoever shared it for a fresh export.".into());
+        }
+    }
+    Ok(f)
+}
+
+pub fn render_factory(f: &BundleFactory) -> Result<String, String> {
+    toml::to_string_pretty(f).map_err(|e| format!("the Factory section could not be written: {e}"))
 }
 
 fn simple(name: &str) -> bool {
@@ -75,6 +129,10 @@ pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
                 have_workflow = true;
             }
             ["instructions.md"] => out.instructions = Some(body),
+            ["factory.toml"] => match parse_factory(&body) {
+                Ok(_) => out.factory = Some(body),
+                Err(p) => problems.push(p),
+            },
             ["skills", name, file] if crate::skills::valid_name(name) && simple(file) => {
                 let skill = out.skills.entry((*name).to_string()).or_default();
                 if *file == "SKILL.md" {
@@ -84,7 +142,7 @@ pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
                 }
             }
             _ => problems.push(format!(
-                "the bundle holds a file \"{path}\" it may not. Fix: a bundle holds workflow.toml, instructions.md and skills/<name>/<file>; ask whoever shared it for a fresh export."
+                "the bundle holds a file \"{path}\" it may not. Fix: a bundle holds workflow.toml, instructions.md, factory.toml and skills/<name>/<file>; ask whoever shared it for a fresh export."
             )),
         }
     }
@@ -129,6 +187,9 @@ pub fn write(bundle: &Bundle) -> Result<String, String> {
     }
     if let Some(i) = &bundle.instructions {
         add("instructions.md".into(), i)?;
+    }
+    if let Some(f) = &bundle.factory {
+        add("factory.toml".into(), f)?;
     }
     Ok(out)
 }
