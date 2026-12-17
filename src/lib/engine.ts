@@ -1574,6 +1574,8 @@ export const factories = {
   /** One step of the flow. Nothing is written until `create_factory`. */
   dispatch: (command: FactoryCommand): Promise<FactoryEvent[]> => (mock ? mock.factories.dispatch(command) : invoke<FactoryEvent[]>("factory_dispatch", { command })),
   list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
+  /** Open another Factory: its board replaces this one's. Refused while work is running. */
+  open: (id: string): Promise<void> => (mock ? mock.factories.open(id) : invoke<void>("factory_open", { id })),
 };
 
 // --- GitHub sync status and import filter (additive) ---

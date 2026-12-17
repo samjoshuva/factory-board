@@ -19,6 +19,15 @@ Creating writes the Factory's files into the home folder and the Codebase file a
 
 When it is done, you land on the new Factory's board.
 
+## Several Factories
+
+You can have as many Factories as you have scopes of work, for example an issue tracker and an SEO pipeline. Each keeps its own cards, Workflows, Source and Orchestrator. Nothing is shared.
+
+- The name of the open Factory sits at the top left of the window. Press it to see the others and open one. The board you were looking at is replaced by the other Factory's.
+- Choose **New factory** in that list, or in the command palette, to open the steps above at any time. Your draft is kept if you leave part way.
+- Factory remembers which one was open and opens it again next time.
+- Only the open Factory pulls from its Source and runs work. When you switch, the new one pulls at once. You cannot switch while work is running in the open Factory. Wait for it to finish or stop it first.
+
 ## Use a folder on this computer
 
 If the folder uses Git, each card works in its own copy on its own branch. If it does not, each card gets its own folder next to yours, and your files are read but not changed.

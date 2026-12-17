@@ -16,6 +16,10 @@ interface Deps {
   /** Put a file in the demo board's Project. */
   write: (path: string, text: string) => Promise<void>;
   approve: (commands: PhaseCommands[]) => void;
+  /** Put another Factory's board in place of the open one's (`fresh`: a Factory just made, with an empty board). */
+  switchBoard: (from: string, to: string, fresh?: boolean) => void;
+  /** `?demo=factories`: a second Factory exists from the start. */
+  several: boolean;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,7 +70,16 @@ const q = (s: string) => JSON.stringify(s);
 export function createFactories(deps: Deps) {
   let draft: FactoryDraft | null = null;
   let created = false;
-  const made: FactorySummary[] = [];
+  // The demo board is the first Factory. `?demo=factories` has a second one with a board of its own.
+  const made: FactorySummary[] = deps.empty
+    ? []
+    : [
+        { id: "factory-1", name: deps.several ? "Issue tracker factory" : "Factory demo", description: "Everything that builds and ships the issue tracker.", codebases: [{ name: "factory-demo", folder: "/demo/factory-demo", git: true, owns: "" }], home: null },
+        ...(deps.several
+          ? [{ id: "factory-2", name: "SEO/AEO factory", description: "Articles that answer what people ask.", codebases: [{ name: "site", folder: "/demo/seo-site", git: false, owns: "The articles and their images." }], home: "/demo/seo-site" }]
+          : []),
+      ];
+  let open = made[0]?.id ?? "";
 
   // `?demo=newfactory`: a draft part way, at the Workflow step.
   if (new URLSearchParams(location.search).get("demo") === "newfactory") {
@@ -206,6 +219,9 @@ export function createFactories(deps: Deps) {
         }
         deps.approve(view()?.way?.commands ?? []);
         const id = `factory-${made.length + 1}`;
+        // A Factory made beside others has a board of its own, empty; the first one is the demo board.
+        if (open) deps.switchBoard(open, id, true);
+        open = id;
         made.push({
           id,
           name: draft.name,
@@ -227,6 +243,14 @@ export function createFactories(deps: Deps) {
       return view();
     },
     dispatch,
-    list: async (): Promise<[FactorySummary[], string]> => [made, made[made.length - 1]?.id ?? ""],
+    list: async (): Promise<[FactorySummary[], string]> => [structuredClone(made), open],
+    open: async (id: string) => {
+      await wait(60);
+      if (!made.some((f) => f.id === id)) fail(`There is no Factory ${id}. Fix: pick one from the list.`);
+      if (id !== open) {
+        deps.switchBoard(open, id);
+        open = id;
+      }
+    },
   };
 }

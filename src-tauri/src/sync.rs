@@ -74,6 +74,17 @@ pub fn run_sync_pass(app: &AppHandle, fresh: bool) -> SyncSnapshot {
     snapshot
 }
 
+/// Whether a pull is running now. The shell asks this before it switches Factory.
+pub fn pass_running() -> bool {
+    SYNC_BUSY.load(Ordering::SeqCst)
+}
+
+/// A different Factory is open: say what its sync row shows, from its own board.
+pub fn announce_open_factory(app: &AppHandle) {
+    let snapshot = snapshot_of(&app.state::<AppEngine>().lock(), false);
+    announce_sync(app, snapshot);
+}
+
 /// How often a read the board overtook is done again before it is finished as it is.
 const READS: u32 = 3;
 

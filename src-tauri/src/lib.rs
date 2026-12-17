@@ -145,6 +145,7 @@ pub fn run() {
             commands::factories::factory_draft,
             commands::factories::factory_first_visit,
             commands::factories::factories_list,
+            commands::factories::factory_open,
             commands::board::board_state,
             commands::board::add_codebase,
             commands::board::codebases,
