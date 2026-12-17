@@ -807,6 +807,19 @@ impl Factories {
             return nothing("the files to write are not the ones you reviewed: something in a folder changed. Fix: go back to the review and read them again.");
         }
 
+        // The dpaperwork token is found before anything is made or written: the one typed into
+        // the draft, else the one already in the keychain for that address.
+        let tasks_token = match &draft.source {
+            Some(SourceChoice::Dpaperwork { address, .. }) => match self.draft_token.clone() {
+                Some(t) => Some(t),
+                None => match self.ports.secrets.get(&crate::source::token_name(address))? {
+                    Some(t) => Some(crate::Secret(t)),
+                    None => return nothing("dpaperwork's token is not on this computer. Fix: connect dpaperwork again on the Source step."),
+                },
+            },
+            _ => None,
+        };
+
         // A new repo is made first: if GitHub refuses (the name, the sign-in), nothing is written.
         let home_repo = match self.home_repo_now(&draft) {
             Ok(r) => r,
@@ -826,21 +839,27 @@ impl Factories {
         // The Factory file goes last: until it is there, the home is not a Factory.
         let (last, first): (Vec<_>, Vec<_>) = reviewed.iter().partition(|f| f.path == factory_file::FACTORY_FILE);
         for f in first.into_iter().chain(last) {
-            self.ports.repo.write(&f.folder, &f.path, &f.text)?;
+            if let Err(e) = self.ports.repo.write(&f.folder, &f.path, &f.text) {
+                let made_note = made.as_ref().map(|r| format!(" The new GitHub repo {} was made and is empty.", r.full_name)).unwrap_or_default();
+                return refuse(format!(
+                    "writing {} in {} failed: {e}. Some files may already be written there, and no Factory was made.{made_note} Fix: check the folder, then review and create again.",
+                    f.path, f.folder
+                ));
+            }
         }
 
         let id = self.next_id();
         let home = draft.home_folder().to_string();
         let first_codebase = draft.codebases[0].folder.clone();
-        let mut engine = Engine::new(self.ports_of(&id))?;
+        let ports = self.ports_of(&id);
+        let setup = || -> Result<Engine, EngineError> {
+        let mut engine = Engine::new(ports)?;
         engine.set_factory_home(Some(home.clone()));
         engine.dispatch(Command::ConnectFolder { folder: first_codebase.clone() })?;
         match draft.source.clone() {
             Some(SourceChoice::Dpaperwork { address, project_id, project_name }) => {
                 // Connecting stores the token in the keychain: the one place a draft's secret goes.
-                let token = self.draft_token.clone().ok_or_else(|| {
-                    EngineError::Invalid("dpaperwork's token is not on this computer. Fix: connect dpaperwork again on the Source step. Nothing was written.".into())
-                })?;
+                let token = tasks_token.clone().expect("found before anything was written");
                 engine.dispatch(Command::ConnectTasks { address, token, project_id, project_name })?;
             }
             Some(source) => {
@@ -858,6 +877,15 @@ impl Factories {
             let commands = p.commands.iter().map(|c| c.command.clone()).collect();
             engine.dispatch(Command::ApproveCommands { repo: first_codebase.clone(), workflow: p.workflow, phase: p.phase, commands })?;
         }
+        Ok(engine)
+        };
+        let engine = match setup() {
+            Ok(e) => e,
+            Err(e) => {
+                let made_note = made.as_ref().map(|r| format!(" The new GitHub repo {} was made and is empty.", r.full_name)).unwrap_or_default();
+                return refuse(format!("the files are written in {home}, but the Factory could not be opened: {e}.{made_note} Fix: create again; the files are read as they are."));
+            }
+        };
 
         let codebases = draft
             .codebases

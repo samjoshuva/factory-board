@@ -259,3 +259,26 @@ fn no_source_still_works() {
     create(&mut f);
     assert_eq!(f.engine().state().github.source, SourceChoice::None);
 }
+
+#[test]
+fn a_token_already_in_the_keychain_lets_a_reloaded_draft_create() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    two_codebases(&mut f);
+    say(
+        &mut f,
+        FactoryCommand::ConnectDraftDpaperwork {
+            address: "https://work.example".into(),
+            token: Secret("tok".into()),
+            project_id: "p1".into(),
+            project_name: "Acme".into(),
+        },
+    );
+    drop(f);
+    // The token is now on this computer from an earlier connection, so the reloaded draft may go on.
+    fakes.secrets.set("source:https://work.example", "tok").unwrap();
+    let mut again = factories(&fakes);
+    say(&mut again, FactoryCommand::ReviewDraft);
+    say(&mut again, FactoryCommand::CreateFactory);
+    assert!(matches!(again.engine().state().github.source, SourceChoice::Dpaperwork { .. }));
+}

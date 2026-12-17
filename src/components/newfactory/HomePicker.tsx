@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { GitPullRequest, HardDrive, Plus } from "lucide-react";
+import { HardDrive } from "lucide-react";
+import { GithubMark } from "@/components/BrandMarks";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -59,11 +60,11 @@ export function HomePicker({ view, setPending }: Pick<StepProps, "setPending"> &
     <div className="grid gap-3">
       <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="Where the files live" className="gap-3">
         <Card className={cn("flex flex-col gap-4 p-4", kind === "existing_repo" && "border-primary")}>
-          {option("existing_repo", "home-existing", <GitPullRequest aria-hidden className="size-4 text-muted-foreground" />, "An existing GitHub repo", "Create opens a pull request with the files. Nothing is pushed to its default branch, and the Factory works from the local files until it is merged.")}
+          {option("existing_repo", "home-existing", <GithubMark className="size-4 text-foreground" />, "An existing GitHub repo", "Create opens a pull request with the files. Nothing is pushed to its default branch, and the Factory works from the local files until it is merged.")}
           {kind === "existing_repo" && body()}
         </Card>
         <Card className={cn("flex flex-col gap-4 p-4", kind === "new_repo" && "border-primary")}>
-          {option("new_repo", "home-new", <Plus aria-hidden className="size-4 text-muted-foreground" />, "A new GitHub repo", "Made when you press Create, named after the Factory, with the files as its first commit.")}
+          {option("new_repo", "home-new", <GithubMark className="size-4 text-foreground" />, "A new GitHub repo", "Made when you press Create, named after the Factory, with the files as its first commit.")}
           {kind === "new_repo" && body()}
         </Card>
         <Card className={cn("flex flex-col gap-4 p-4", kind === "local" && "border-primary")}>

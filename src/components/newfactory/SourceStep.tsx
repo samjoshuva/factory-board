@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { GitPullRequest, Inbox, ListChecks, Loader2, Ban } from "lucide-react";
+import { Inbox, Loader2, Ban } from "lucide-react";
+import { DpaperworkMark, GithubMark, JiraMark, LinearMark } from "@/components/BrandMarks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,6 +15,11 @@ import { cn } from "@/lib/utils";
 
 type Kind = "github" | "dpaperwork" | "none";
 
+/** The logo of a Source, in a quiet tile so every mark sits at the same size. */
+function Tile({ children }: { children: ReactNode }) {
+  return <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background text-foreground [&_svg]:size-5">{children}</span>;
+}
+
 /** One Source you can take. */
 function Choice({ value, picked, icon, title, children, body }: { value: Kind; picked: string; icon: ReactNode; title: string; children: ReactNode; body?: ReactNode }) {
   return (
@@ -21,7 +27,7 @@ function Choice({ value, picked, icon, title, children, body }: { value: Kind; p
       <Label htmlFor={`source-${value}`} className="cursor-pointer font-normal">
         <span className="flex items-start gap-3">
           <RadioGroupItem value={value} id={`source-${value}`} />
-          <span className="mt-0.5 text-muted-foreground [&_svg]:size-4">{icon}</span>
+          <Tile>{icon}</Tile>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-sm font-medium">{title}</span>
             <span className="text-sm text-muted-foreground">{children}</span>
@@ -34,10 +40,11 @@ function Choice({ value, picked, icon, title, children, body }: { value: Kind; p
 }
 
 /** A Source that is shown but cannot be taken yet. */
-function Coming({ title }: { title: string }) {
+function Coming({ title, icon }: { title: string; icon: ReactNode }) {
   return (
     <div className="flex items-center gap-3 rounded-lg border bg-card p-4 opacity-60" aria-disabled>
       <RadioGroupItem value={title} id={`source-${title}`} disabled />
+      <Tile>{icon}</Tile>
       <Label htmlFor={`source-${title}`} className="flex flex-1 items-center gap-2 text-sm font-medium">
         {title}
         <Badge variant="outline" className="font-normal text-muted-foreground">Coming later</Badge>
@@ -186,18 +193,18 @@ export function SourceStep({ view, act, busy, setPending }: StepProps & { view: 
         <p className="max-w-[65ch] text-sm text-muted-foreground">A Source turns what lives elsewhere into Cards. You can change it later in Settings.</p>
       </div>
       <RadioGroup value={picked} onValueChange={setPicked} aria-label="Source" className="gap-3">
-        <Choice value="github" picked={picked} icon={<GitPullRequest aria-hidden />} title="GitHub issues" body={<GithubBody view={view} repos={repos} setRepos={setRepos} issues={issues} setIssues={setIssues} />}>
+        <Choice value="github" picked={picked} icon={<GithubMark />} title="GitHub issues" body={<GithubBody view={view} repos={repos} setRepos={setRepos} issues={issues} setIssues={setIssues} />}>
           Issues from each Codebase&apos;s repo, and from a repo that holds only issues.
         </Choice>
-        <Choice value="dpaperwork" picked={picked} icon={<ListChecks aria-hidden />} title="dpaperwork" body={<DpaperworkBody view={view} act={act} busy={busy} />}>
+        <Choice value="dpaperwork" picked={picked} icon={<DpaperworkMark />} title="dpaperwork" body={<DpaperworkBody view={view} act={act} busy={busy} />}>
           Tasks from a dpaperwork Project become Cards.
         </Choice>
         <Choice value="none" picked={picked} icon={<Ban aria-hidden />} title="None">
           You type the work in on the board. No account needed.
         </Choice>
-        <Coming title="Jira" />
-        <Coming title="Linear" />
-        <Coming title="GitHub Projects" />
+        <Coming title="Jira" icon={<JiraMark />} />
+        <Coming title="Linear" icon={<LinearMark />} />
+        <Coming title="GitHub Projects" icon={<GithubMark />} />
       </RadioGroup>
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
         <Inbox aria-hidden className="size-3.5" />

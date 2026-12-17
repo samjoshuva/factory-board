@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Folder, GitPullRequest } from "lucide-react";
+import { Folder } from "lucide-react";
+import { GithubMark } from "@/components/BrandMarks";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -79,7 +80,7 @@ export function ConnectProject({ onConnected }: { onConnected?: (folder: string)
           </Card>
           <Card className="flex flex-col items-start gap-2 p-4">
             <h3 className="flex items-center gap-2 text-sm font-medium">
-              <GitPullRequest className="size-4 text-muted-foreground" aria-hidden /> A GitHub repo
+              <GithubMark className="size-4 text-foreground" /> A GitHub repo
             </h3>
             <p className="flex-1 text-sm text-muted-foreground">Its issues become cards and finished work becomes pull requests. You sign in to GitHub.</p>
             <Button variant="outline" disabled={busy} onClick={() => setGithub(true)}>
