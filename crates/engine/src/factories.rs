@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::factory_file::{self, FactoryFile};
 
 mod new_factory;
-pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, FactoryDraft};
+pub use new_factory::{DraftGithub, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, FactoryDraft};
 use crate::ports::FactoryStore;
 use crate::{BoardState, Command, Engine, EngineError, Event, Ports};
 
@@ -74,6 +74,12 @@ pub enum FactoryCommand {
     SetDraftCodebases { codebases: Vec<DraftCodebase> },
     ChooseDraftTemplate { template: String },
     ChooseDraftSource { source: crate::SourceChoice },
+    /// The GitHub repo of each Codebase (by name) and an optional repo that holds only issues:
+    /// what the GitHub issues Source reads. Writes nothing.
+    SetDraftGithubRepos { codebase_repos: std::collections::BTreeMap<String, String>, issues_repo: Option<String> },
+    /// Choose one dpaperwork Project as the Source. The token is checked now and kept in memory
+    /// until Create, which stores it in the keychain; it is never saved with the draft.
+    ConnectDraftDpaperwork { address: String, token: crate::Secret, project_id: String, project_name: String },
     /// Read every file and command the draft would write, and note what each file holds now.
     ReviewDraft,
     /// The only command that writes: the files, then the Factory, opened.
@@ -99,6 +105,8 @@ pub struct Factories {
     store: Arc<dyn FactoryStore>,
     index: FactoryIndex,
     engine: Engine,
+    /// The dpaperwork token typed into the draft. Not saved: a reload asks for it again.
+    draft_token: Option<crate::Secret>,
 }
 
 /// The id the first Factory gets, whether it is new or made from an old board.
@@ -124,7 +132,7 @@ impl Factories {
         }
         let mut engine = Engine::new(engine_ports)?;
         engine.set_factory_home(index.factories.iter().find(|f| f.id == open).and_then(|f| f.home.clone()));
-        let mut this = Self { ports, store, index, engine };
+        let mut this = Self { ports, store, index, engine, draft_token: None };
         this.tell_the_board_its_codebases()?;
         Ok(this)
     }
@@ -213,6 +221,8 @@ impl Factories {
             | FactoryCommand::SetDraftCodebases { .. }
             | FactoryCommand::ChooseDraftTemplate { .. }
             | FactoryCommand::ChooseDraftSource { .. }
+            | FactoryCommand::SetDraftGithubRepos { .. }
+            | FactoryCommand::ConnectDraftDpaperwork { .. }
             | FactoryCommand::ReviewDraft
             | FactoryCommand::CreateFactory
             | FactoryCommand::DiscardDraft) => self.dispatch_draft(command),

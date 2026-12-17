@@ -239,6 +239,117 @@ impl Source for GitHubIssues {
     }
 }
 
+/// A repo written `owner/name`.
+pub fn check_repo(repo: &str) -> Result<String, EngineError> {
+    let repo = repo.trim().trim_matches('/').to_string();
+    let mut parts = repo.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(o), Some(n), None) if !o.is_empty() && !n.is_empty() && !repo.contains(char::is_whitespace) => Ok(repo),
+        _ => Err(EngineError::Invalid(format!("\"{repo}\" is not a repo. Fix: write it owner/name, for example me/app."))),
+    }
+}
+
+/// GitHub issues of several repos at once: every Codebase's repo and an optional repo that holds
+/// only issues. An item's key is `owner/name#12`, so the same number in two repos is two items,
+/// and a write goes to the repo the issue is in.
+pub(crate) struct GitHubRepos(pub Vec<(String, Arc<dyn GitHub>)>);
+
+impl GitHubRepos {
+    fn key(repo: &str, number: CardId) -> String {
+        format!("{repo}#{number}")
+    }
+
+    /// The repo's handle and the issue's number, from a key.
+    fn at(&self, key: &str) -> Result<(&Arc<dyn GitHub>, CardId), EngineError> {
+        let (repo, number) = key.rsplit_once('#').ok_or_else(|| EngineError::Invalid(format!("{key} is not an issue of a repo")))?;
+        let host = self
+            .0
+            .iter()
+            .find(|(r, _)| r == repo)
+            .map(|(_, h)| h)
+            .ok_or_else(|| EngineError::Invalid(format!("{repo} is not one of this Factory's repos. Fix: add it in the Factory's Source.")))?;
+        Ok((host, GitHubIssues::number(number)?))
+    }
+
+    fn item(repo: &str, number: CardId) -> SourceItem {
+        let name = repo.rsplit('/').next().unwrap_or(repo);
+        SourceItem {
+            key: Self::key(repo, number),
+            label: format!("{name}#{number}"),
+            url: Some(format!("https://github.com/{repo}/issues/{number}")),
+            ..Default::default()
+        }
+    }
+}
+
+impl Source for GitHubRepos {
+    fn info(&self) -> SourceInfo {
+        GitHubIssues(self.0[0].1.clone()).info()
+    }
+
+    /// The cursor holds each repo's ETag. A repo that changed makes every repo be read in full,
+    /// because a list that is `Modified` is every item there is.
+    fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError> {
+        let sent: std::collections::BTreeMap<String, String> = cursor.and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+        let mut lists = vec![];
+        for (repo, host) in &self.0 {
+            lists.push(host.list_issues(sent.get(repo).map(String::as_str))?);
+        }
+        if lists.iter().all(|l| matches!(l, IssueList::NotModified)) && sent.len() == self.0.len() {
+            return Ok(SourceList::Unchanged);
+        }
+        let mut etags = std::collections::BTreeMap::new();
+        let mut items = vec![];
+        for ((repo, host), list) in self.0.iter().zip(lists) {
+            let list = match list {
+                IssueList::NotModified => host.list_issues(None)?,
+                modified => modified,
+            };
+            let IssueList::Modified { etag, issues, .. } = list else { continue };
+            etags.extend(etag.map(|e| (repo.clone(), e)));
+            for i in issues {
+                items.push(SourceItem {
+                    reference: i.id,
+                    parent: i.parent.map(|p| Self::key(repo, p)),
+                    blocked_by: i.blocked_by.iter().map(|b| Self::key(repo, *b)).collect(),
+                    title: i.title,
+                    body: i.body,
+                    labels: i.labels,
+                    state: i.state,
+                    not_planned: i.not_planned,
+                    ..Self::item(repo, i.number)
+                });
+            }
+        }
+        let cursor = serde_json::to_string(&etags).ok();
+        Ok(SourceList::Modified { cursor, items, pulls: vec![] })
+    }
+
+    /// New issues are made in the first repo: the issues-only one when there is one.
+    fn create(&self, new: &NewItem) -> Result<Created, EngineError> {
+        let (repo, host) = &self.0[0];
+        Ok(Created::Made(Self::item(repo, host.create_issue(&new.title)?)))
+    }
+
+    fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError> {
+        match write {
+            SourceWrite::SetStatus { .. } | SourceWrite::PostResult { .. } => Ok(()),
+            SourceWrite::AddLabel { key, label } => self.at(key).and_then(|(h, n)| h.add_label(n, label)),
+            SourceWrite::RemoveLabel { key, label } => self.at(key).and_then(|(h, n)| h.remove_label(n, label)),
+            SourceWrite::SetText { key, text } => self.at(key).and_then(|(h, n)| h.set_body(n, text)),
+            SourceWrite::AddChild { parent, child_reference, .. } => {
+                self.at(parent).and_then(|(h, n)| h.add_sub_issue(n, *child_reference))
+            }
+            SourceWrite::AddBlocker { key, blocker_reference, .. } => {
+                self.at(key).and_then(|(h, n)| h.add_blocked_by(n, *blocker_reference))
+            }
+            SourceWrite::Close { key } => self.at(key).and_then(|(h, n)| h.close_issue(n)),
+            SourceWrite::Reopen { key } => self.at(key).and_then(|(h, n)| h.reopen_issue(n)),
+        }
+        .map(|()| Sent::Done)
+    }
+}
+
 /// An address a token may be sent to: https, or http on this computer only.
 pub fn check_address(address: &str) -> Result<String, EngineError> {
     let address = address.trim().trim_end_matches('/');
@@ -278,7 +389,7 @@ impl BoardState {
     /// The kind of Source the Project reads now, if any.
     pub fn source_kind(&self) -> Option<&'static str> {
         match &self.github.source {
-            SourceChoice::Github => self.github.repo.as_ref().map(|_| GITHUB_SOURCE),
+            SourceChoice::Github => (self.github.repo.is_some() || !self.github.issue_repos.is_empty()).then_some(GITHUB_SOURCE),
             SourceChoice::Dpaperwork { .. } => Some(TASKS_SOURCE),
             SourceChoice::None => None,
         }
@@ -286,7 +397,8 @@ impl BoardState {
 
     /// The board's id for a Source's key, giving out a new one the first time.
     pub(crate) fn id_for(&mut self, kind: &str, key: &str) -> Result<CardId, EngineError> {
-        if kind == GITHUB_SOURCE {
+        // An issue of one repo is its number; with several repos the key says which repo too.
+        if kind == GITHUB_SOURCE && !key.contains('#') {
             return GitHubIssues::number(key);
         }
         let full = format!("{kind}:{key}");
@@ -372,6 +484,16 @@ impl Engine {
     /// The Project's Source, ready to read. `None` when it has none.
     pub(crate) fn source(&self) -> Result<Option<Arc<dyn Source>>, EngineError> {
         Ok(match &self.state.github.source {
+            SourceChoice::Github if !self.state.github.issue_repos.is_empty() => {
+                let repos = self
+                    .state
+                    .github
+                    .issue_repos
+                    .iter()
+                    .map(|r| Ok((r.clone(), self.ports.github.for_repo(r)?)))
+                    .collect::<Result<Vec<_>, EngineError>>()?;
+                Some(Arc::new(GitHubRepos(repos)) as Arc<dyn Source>)
+            }
             SourceChoice::Github => self
                 .state
                 .github

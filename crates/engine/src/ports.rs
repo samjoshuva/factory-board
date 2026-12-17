@@ -582,6 +582,11 @@ pub trait GitHub: Send + Sync {
     /// with [`NOT_SIGNED_IN`] when there is no login, and with a plain message when GitHub
     /// refuses (a rate limit, no answer).
     fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError>;
+    /// The same login, aimed at another repo, for reading and writing its issues. Nothing is
+    /// sent until it is used. A Factory whose Source reads several repos asks for one per repo.
+    fn for_repo(&self, repo: &str) -> Result<std::sync::Arc<dyn GitHub>, EngineError> {
+        Err(EngineError::GitHub(format!("this code host cannot read issues of {repo} beside another repo")))
+    }
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.

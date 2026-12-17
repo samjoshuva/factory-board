@@ -22,7 +22,7 @@ use crate::file_store::LocalIssues;
 pub struct GhCli {
     repo: Mutex<Option<String>>,
     /// Used for new Ideas while no repo is connected.
-    local: LocalIssues,
+    local: Arc<LocalIssues>,
     /// Where the founder's OAuth token lives, if they signed in with GitHub.
     tokens: Arc<dyn TokenStore>,
 }
@@ -46,7 +46,7 @@ fn redact(text: &str, token: Option<&str>) -> String {
 
 impl GhCli {
     pub fn new(local: LocalIssues, tokens: Arc<dyn TokenStore>) -> Self {
-        Self { repo: Mutex::new(None), local, tokens }
+        Self { repo: Mutex::new(None), local: Arc::new(local), tokens }
     }
 
     pub fn token(&self) -> Option<String> {
@@ -100,6 +100,11 @@ impl GitHub for GhCli {
         let out = cmd.args(["api", "user", "--jq", ".login"]).output().ok()?;
         let login = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !login.is_empty()).then_some(login)
+    }
+
+    /// Another repo, with the same login and token. Nothing is asked of GitHub until it is used.
+    fn for_repo(&self, repo: &str) -> Result<Arc<dyn GitHub>, EngineError> {
+        Ok(Arc::new(GhCli { repo: Mutex::new(Some(repo.to_string())), local: self.local.clone(), tokens: self.tokens.clone() }))
     }
 
     fn connect(&self, repo: &str) -> Result<(), EngineError> {

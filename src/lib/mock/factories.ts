@@ -4,7 +4,7 @@
  * steps before it, a change clears the review, two Codebases each say what they own) so the
  * flow can be exercised in a plain browser.
  */
-import type { DraftCodebase, FactoryEvent, PhaseCommands, DraftFile, DraftStep, DraftView, FactoryCommand, FactoryDraft, FactorySummary, WayOfWorking } from "@/lib/engine";
+import type { SourceChoice, DraftCodebase, FactoryEvent, PhaseCommands, DraftFile, DraftStep, DraftView, FactoryCommand, FactoryDraft, FactorySummary, WayOfWorking } from "@/lib/engine";
 import { DRAFT_STEPS } from "@/lib/engine";
 
 interface Deps {
@@ -16,6 +16,8 @@ interface Deps {
   /** Put a file in the demo board's Project. */
   write: (path: string, text: string) => Promise<void>;
   approve: (commands: PhaseCommands[]) => void;
+  /** Make this the demo board's Source. */
+  useSource: (source: SourceChoice) => void;
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,8 +34,24 @@ const blank = (): FactoryDraft => ({
   codebases: [],
   template: null,
   source: null,
+  github: { codebase_repos: {}, issues_repo: null },
   reviewed: null,
 });
+
+const REPO = /^[^\s/]+\/[^\s/]+$/;
+const checkRepo = (repo: string): string => {
+  const r = repo.trim().replace(/^\/|\/$/g, "");
+  return REPO.test(r) ? r : fail(`"${r}" is not a repo. Fix: write it owner/name, for example me/app.`);
+};
+/** Every repo issues are read from, the issues-only one first. */
+const repos = (d: FactoryDraft): string[] => {
+  const out = d.github.issues_repo ? [d.github.issues_repo] : [];
+  for (const c of d.codebases) {
+    const r = d.github.codebase_repos[c.name];
+    if (r && !out.includes(r)) out.push(r);
+  }
+  return out;
+};
 
 const has = (d: FactoryDraft, step: DraftStep): boolean => {
   switch (step) {
@@ -66,6 +84,8 @@ const q = (s: string) => JSON.stringify(s);
 export function createFactories(deps: Deps) {
   let draft: FactoryDraft | null = null;
   let created = false;
+  /** The dpaperwork token, held for Create only; a real draft never saves it. */
+  let draftToken: string | null = null;
   const made: FactorySummary[] = [];
 
   // `?demo=newfactory`: a draft part way, at the Workflow step.
@@ -84,13 +104,23 @@ export function createFactories(deps: Deps) {
     const t = deps.templates.find((x) => x.id === d.template);
     if (!t || !d.home) return [];
     const home = d.home.folder;
+    const src = d.source;
     const factoryToml = [
       `name = ${q(d.name)}`,
       `description = ${q(d.description)}`,
+      ...(d.github.issues_repo ? [`issues_repo = ${q(d.github.issues_repo)}`] : []),
       "",
-      ...d.codebases.flatMap((c) => ["[[codebase]]", `name = ${q(c.name)}`, `folder = ${q(c.folder)}`, `owns = ${q(c.owns)}`, ""]),
+      ...d.codebases.flatMap((c) => [
+        "[[codebase]]",
+        `name = ${q(c.name)}`,
+        `folder = ${q(c.folder)}`,
+        ...(d.github.codebase_repos[c.name] ? [`repo = ${q(d.github.codebase_repos[c.name])}`] : []),
+        `owns = ${q(c.owns)}`,
+        "",
+      ]),
       "[source]",
-      'kind = "none"',
+      `kind = ${q(src?.kind ?? "none")}`,
+      ...(src?.kind === "dpaperwork" ? [`address = ${q(src.address)}`, `project_id = ${q(src.project_id)}`, `project_name = ${q(src.project_name)}`] : []),
       "",
     ].join("\n");
     const out: DraftFile[] = [
@@ -104,10 +134,17 @@ export function createFactories(deps: Deps) {
     return out;
   };
 
-  const problems = (d: FactoryDraft): string[] =>
-    d.codebases.length >= 2
+  const problems = (d: FactoryDraft): string[] => [
+    ...(d.source?.kind === "github" && repos(d).length === 0
+      ? ["GitHub issues have no repo to read. Fix: give a Codebase its repo, or name a repo that holds only issues, or choose another Source."]
+      : []),
+    ...(d.source?.kind === "dpaperwork" && draftToken === null
+      ? ["dpaperwork's token is not on this computer. Fix: connect dpaperwork again on the Source step; a token is never kept in a draft."]
+      : []),
+    ...(d.codebases.length >= 2
       ? d.codebases.filter((c) => !c.owns.trim()).map((c) => `Codebase "${c.name}" has no sentence on what it owns. Fix: say what it owns, so work goes to the right Codebase.`)
-      : [];
+      : []),
+  ];
 
   const view = (): DraftView | null => {
     if (!draft) return null;
@@ -180,14 +217,34 @@ export function createFactories(deps: Deps) {
           seen.add(name);
           out.push({ name, folder, owns: x.owns.trim() });
         }
-        return edit((d) => void (d.codebases = out));
+        return edit((d) => {
+          d.codebases = out;
+          for (const k of Object.keys(d.github.codebase_repos)) if (!out.some((x) => x.name === k)) delete d.github.codebase_repos[k];
+        });
       }
       case "choose_draft_template":
         if (!deps.templates.some((t) => t.id === c.template)) return fail(`there is no template "${c.template}". Fix: pick one from the list.`);
         return edit((d) => void (d.template = c.template));
       case "choose_draft_source":
-        if (c.source.kind !== "none") return fail('only "no Source" can be chosen while a Factory is made. Fix: choose none; add a Source in Settings once the Factory exists.');
+        if (c.source.kind === "dpaperwork") return fail("dpaperwork is connected with its address and token. Fix: use Connect dpaperwork on the Source step.");
+        draftToken = null;
         return edit((d) => void (d.source = c.source));
+      case "set_draft_github_repos": {
+        const kept: Record<string, string> = {};
+        for (const [name, repo] of Object.entries(c.codebase_repos)) {
+          if (!draft?.codebases.some((x) => x.name === name)) return fail(`there is no Codebase "${name}" in the draft. Fix: add it on the Factory step first.`);
+          if (repo.trim()) kept[name] = checkRepo(repo);
+        }
+        const issues = c.issues_repo?.trim() ? checkRepo(c.issues_repo) : null;
+        return edit((d) => void (d.github = { codebase_repos: kept, issues_repo: issues }));
+      }
+      case "connect_draft_dpaperwork": {
+        if (!draft) return fail("there is no new Factory being made. Fix: start one first.");
+        if (!c.address.trim().startsWith("https://")) return fail(`${c.address.trim()} is not an https address. Fix: copy it from dpaperwork's Settings, MCP page.`);
+        if (c.token.trim() === "wrong") return fail("dpaperwork did not accept the token. Fix: make a new one in dpaperwork's Settings, MCP page, and connect again.");
+        draftToken = c.token.trim();
+        return edit((d) => void (d.source = { kind: "dpaperwork", address: c.address.trim(), project_id: c.project_id, project_name: c.project_name }));
+      }
       case "review_draft": {
         const v = view();
         if (!v) return fail("there is no new Factory being made. Fix: start one first.");
@@ -205,6 +262,8 @@ export function createFactories(deps: Deps) {
           else if (f.path === ".factory/workflow.toml") await deps.write("workflow.toml", f.text);
         }
         deps.approve(view()?.way?.commands ?? []);
+        if (draft.source) deps.useSource(draft.source);
+        draftToken = null;
         const id = `factory-${made.length + 1}`;
         made.push({
           id,

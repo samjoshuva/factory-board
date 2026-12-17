@@ -1305,6 +1305,20 @@ impl Engine {
                 self.choose_source(next, source)?;
                 Ok(vec![])
             }
+            Command::SetIssueRepos { repos } => {
+                let mut kept: Vec<String> = vec![];
+                for r in repos {
+                    let r = crate::source::check_repo(&r)?;
+                    if !kept.contains(&r) {
+                        kept.push(r);
+                    }
+                }
+                if kept != next.github.issue_repos {
+                    next.github.issue_repos = kept;
+                    next.github.etag = None;
+                }
+                Ok(vec![])
+            }
             Command::ConnectTasks { address, token, project_id, project_name } => {
                 let address = crate::check_address(&address)?;
                 let token = token.0.trim().to_string();

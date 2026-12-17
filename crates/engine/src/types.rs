@@ -1322,6 +1322,10 @@ pub struct GithubSync {
     /// be issues that are not cards).
     #[serde(default)]
     pub issue_states: std::collections::BTreeMap<CardId, IssueState>,
+    /// The repos whose issues are the Source, as `owner/name`: every Codebase's repo and an
+    /// optional repo that holds only issues. Empty: the connected `repo` alone, as before.
+    #[serde(default)]
+    pub issue_repos: Vec<String>,
     /// The OAuth App's client id, saved from the connect dialog. A public value, not a secret.
     /// (The OAuth token itself is never here: it lives only in the token store.)
     #[serde(default)]
@@ -1571,6 +1575,9 @@ pub enum Command {
     SetSource {
         source: crate::SourceChoice,
     },
+    /// Read the Source's issues from these repos (`owner/name`) instead of the one connected
+    /// repo. Empty goes back to the connected repo alone. The next pull reads everything again.
+    SetIssueRepos { repos: Vec<String> },
     /// Make one dpaperwork Project the Source. The token goes to the keychain.
     ConnectTasks {
         address: String,

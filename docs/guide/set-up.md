@@ -12,7 +12,12 @@ Nothing is written to your computer until the last step. If you close the app pa
 2. **Home.** Choose the folder on this computer that will hold the Factory's own files. They go in a `.factory` folder there. No account is needed, and Git is optional.
 3. **Factory.** Give it a name and a short description. Then choose the folder it builds in and say, in a sentence, what that folder owns. The folder can use Git or not.
 4. **Workflow.** Pick a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and **SEO article** are included. Using one costs nothing and runs no agent.
-5. **Source.** Choose **None**: you write the work in on the board. You can add a Source later in **Settings**.
+5. **Source.** Choose where work comes from.
+   - **GitHub issues.** Type the repo (`owner/name`) of each Codebase. Issues are read from every one of those repos, and from one more repo that holds only issues if you name it. Each card says which repo its issue is in, and changes to it go back to that repo.
+   - **dpaperwork.** Paste the address and token from dpaperwork's Settings, MCP page, press **Show Projects**, pick one and press **Connect dpaperwork**. The token is checked now and kept in your keychain only when you create the Factory. It is never saved in the draft, so if you close the app you paste it again.
+   - **None.** You write the work in on the board.
+
+   Jira, Linear and GitHub Projects are listed but cannot be chosen yet. You can change the Source later in **Settings**.
 6. **Review and create.** Factory shows every file it will write, in full, and every command your phases will run. Read them, then press **Create the Factory**.
 
 Creating writes the Factory's files into the home folder and the Codebase file and skills into the folder it builds in. Commands you read in the review are allowed to run, as if you had allowed each one yourself. If a file changed on disk after you read it, Factory refuses and asks you to read it again. Nothing is committed for you.

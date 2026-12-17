@@ -99,6 +99,7 @@ fn sample_file() -> FactoryFile {
             FactoryCodebase { name: "ui".into(), folder: "/work/ui".into(), repo: None, owns: "The React app".into() },
         ],
         source: Some(SourceChoice::None),
+        issues_repo: None,
         orchestrator: None,
     }
 }
