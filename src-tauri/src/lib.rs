@@ -29,11 +29,11 @@ mod updates;
 use std::sync::Arc;
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::Engine;
+use factory_board_engine::Factories;
 use tauri::Manager;
 
 use claude_runner::ClaudeRunner;
-use file_store::{FileStore, LocalIssues};
+use file_store::{FileFactoryStore, LocalIssues};
 use gh_cli::GhCli;
 use git_worktrees::GitWorktrees;
 use host::{publish, AppEngine};
@@ -68,7 +68,6 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let mut ports = Fakes::new().ports(0);
-            ports.store = Arc::new(FileStore::new(dir.join("board.json")));
             ports.before_build = factory_board_engine::config::BeforeBuild::Hold;
             // The OAuth token lives only in the Keychain; the gh adapter reads it per command.
             // An expiring token is renewed as it is read.
@@ -102,15 +101,17 @@ pub fn run() {
             // Proof lives in the app data folder, never in a project repo.
             ports.proof = Arc::new(proof_folder::FsProofFolder::new(dir.join("proof")));
             app.manage(runner);
-            let engine = Engine::new(ports)?;
+            // Each Factory's board is saved on its own; a `board.json` from before is read once.
+            let mut factories = Factories::new(ports, Arc::new(FileFactoryStore::new(dir.clone())))?;
+            let engine = factories.engine_mut();
             app.manage(engine.github_auth());
-            let initial = snapshot_of(&engine, false);
+            let initial = snapshot_of(engine, false);
             app.manage(SyncShared::new(initial));
             app.manage(engine.github());
             // Looks for a newer version at launch and about once a day; the engine is not involved.
             app.manage(updates::Updates::new(&app.package_info().version.to_string(), &dir));
             updates::spawn_clock(app.handle().clone());
-            app.manage(AppEngine::new(engine));
+            app.manage(AppEngine::new(factories));
             // Pull loop: once a minute, sync if a repo is connected. A failure is recorded in the
             // board (and shown in the sidebar) by the same path as the Sync now button; nothing
             // is retried faster than the interval. The UI hears `sync-status` after every pass.

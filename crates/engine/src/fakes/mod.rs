@@ -1337,6 +1337,42 @@ impl Store for InMemoryStore {
     }
 }
 
+/// Factories in memory. The old single board is the `InMemoryStore` it is built on, so a test
+/// saves a board there as the app did before Factories.
+pub struct InMemoryFactoryStore {
+    legacy: Arc<InMemoryStore>,
+    index: Mutex<Option<crate::FactoryIndex>>,
+    boards: Mutex<BTreeMap<String, Arc<InMemoryStore>>>,
+}
+impl InMemoryFactoryStore {
+    pub fn new(legacy: Arc<InMemoryStore>) -> Self {
+        Self { legacy, index: Mutex::default(), boards: Mutex::default() }
+    }
+    fn slot(&self, id: &str) -> Arc<InMemoryStore> {
+        self.boards.lock().unwrap().entry(id.to_string()).or_default().clone()
+    }
+    /// What one Factory has saved, for assertions.
+    pub fn board_of(&self, id: &str) -> BoardState {
+        self.slot(id).saved.lock().unwrap().clone()
+    }
+}
+impl crate::ports::FactoryStore for InMemoryFactoryStore {
+    fn load_index(&self) -> Result<Option<crate::FactoryIndex>, EngineError> {
+        Ok(self.index.lock().unwrap().clone())
+    }
+    fn save_index(&self, index: &crate::FactoryIndex) -> Result<(), EngineError> {
+        *self.index.lock().unwrap() = Some(index.clone());
+        Ok(())
+    }
+    fn board(&self, id: &str) -> Arc<dyn Store> {
+        self.slot(id)
+    }
+    fn load_legacy(&self) -> Result<Option<BoardState>, EngineError> {
+        let saved = self.legacy.saved.lock().unwrap().clone();
+        Ok((saved != BoardState::default()).then_some(saved))
+    }
+}
+
 pub struct FixedClock(pub u64);
 impl Clock for FixedClock {
     fn now_unix(&self) -> u64 {
@@ -1617,6 +1653,7 @@ pub struct Fakes {
     pub agent: Arc<FakeAgentRunner>,
     pub github: Arc<FakeGitHub>,
     pub store: Arc<InMemoryStore>,
+    pub factory_store: Arc<InMemoryFactoryStore>,
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
     pub installed: Arc<FakeInstalledSkills>,
@@ -1631,11 +1668,13 @@ pub struct Fakes {
 
 impl Fakes {
     pub fn new() -> Self {
+        let store: Arc<InMemoryStore> = Arc::default();
         Self {
             folders: Arc::default(),
             agent: Arc::default(),
             github: Arc::default(),
-            store: Arc::default(),
+            factory_store: Arc::new(InMemoryFactoryStore::new(store.clone())),
+            store,
             proof: Arc::default(),
             repo: Arc::default(),
             installed: Arc::default(),
