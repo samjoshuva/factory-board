@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { FolderOpen, GitPullRequest, HardDrive, Inbox, Pencil, Plus, Sparkles } from "lucide-react";
+import { ArrowRight, FolderOpen, GitPullRequest, HardDrive, Inbox, Pencil, Plus, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -61,23 +61,28 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
         A Factory is one board for one scope of work, named after it, such as &ldquo;Issue tracker factory&rdquo;. It groups the folders it builds in. Nothing is written
         until the last step.
       </Heading>
-      <div className="grid gap-3">
-        <Card className="flex items-start gap-3 p-4">
-          <Sparkles aria-hidden className="mt-0.5 size-4 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium">From scratch</p>
+      <div className="flex flex-col gap-2">
+        <Card className="flex flex-wrap items-center gap-4 p-5">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-foreground [&_svg]:size-5">
+            <Sparkles aria-hidden />
+          </span>
+          <div className="min-w-[14rem] flex-1">
+            <p className="text-base font-medium">From scratch</p>
             <p className="text-sm text-muted-foreground">
               {started ? "You are making a Factory from scratch. What you entered is kept." : "Name it, say which folders it builds in, and start from a Template."}
             </p>
           </div>
           {!started && (
-            <Button disabled={busy} onClick={() => void act({ type: "start_draft", start: { type: "scratch" } })}>
-              Start
+            <Button size="lg" disabled={busy} onClick={() => void act({ type: "start_draft", start: { type: "scratch" } })}>
+              Start <ArrowRight aria-hidden />
             </Button>
           )}
         </Card>
-        {!started && <LinkHomeCard busy={busy} act={act} />}
-        <BundleStart busy={busy} act={act} started={started} />
+        {!started && <p className="px-1 pt-3 text-sm font-medium text-muted-foreground">Or start from something that already exists</p>}
+        <div className="divide-y rounded-lg border bg-card">
+          {!started && <LinkHomeCard busy={busy} act={act} />}
+          <BundleStart busy={busy} act={act} started={started} />
+        </div>
       </div>
     </>
   );

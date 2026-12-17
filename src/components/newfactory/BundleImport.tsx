@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { FileUp, Inbox } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -145,10 +144,10 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
   const ready = !!view && view.workflow.problems.length === 0 && (!needsReading || accepted);
 
   return (
-    <Card className="flex flex-col gap-3 p-4">
-      <div className="flex items-start gap-3">
+    <div className="flex flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-start gap-3">
         <Inbox aria-hidden className="mt-0.5 size-4 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[14rem] flex-1">
           <p className="text-sm font-medium">Import a Bundle file</p>
           <p className="text-sm text-muted-foreground">
             One file that carries a whole Factory, or only a Workflow. You read every phase, command, skill and instruction before anything is added, and nothing you already have is replaced.
@@ -193,6 +192,6 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
         </>
       )}
       {started && <p className="text-sm text-muted-foreground">Discard the draft to start from a Bundle instead.</p>}
-    </Card>
+    </div>
   );
 }

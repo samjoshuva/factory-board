@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, Loader2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Loader2, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -46,8 +46,31 @@ const NEXT: Record<DraftStep, string> = {
   review: "Create the Factory",
 };
 
+/** What a step holds so far, in a few words, so the rail reads as the Factory taking shape. */
+function held(step: DraftStep, view: DraftView | null): string | null {
+  if (!view) return null;
+  const d = view.draft;
+  const folder = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
+  switch (step) {
+    case "start":
+      return d.start.type === "link" ? "Linked home" : d.start.type === "bundle" ? "From a Bundle" : "From scratch";
+    case "home":
+      if (!d.home) return null;
+      return d.home.type === "local" ? `On this machine: ${folder(d.home.folder)}` : d.home.type === "existing_repo" ? d.home.repo : view.new_repo_name ? `New repo ${view.new_repo_name}` : "New repo";
+    case "factory":
+      if (!d.name.trim()) return null;
+      return `${d.name.trim()}, ${d.codebases.length} ${d.codebases.length === 1 ? "Codebase" : "Codebases"}`;
+    case "workflow":
+      return view.setup ? "In your own words" : d.workflow_in_home ? "From the home" : d.bundle ? "From the Bundle" : d.template;
+    case "source":
+      return d.source ? (d.source.kind === "github" ? "GitHub issues" : d.source.kind === "dpaperwork" ? "dpaperwork" : "None") : null;
+    case "review":
+      return view.problems.length ? `${view.problems.length} to fix` : null;
+  }
+}
+
 /** The step rail: where you are, what is done, and a way back to any step already reachable. */
-function Rail({ at, done, started, go }: { at: DraftStep; done: DraftStep[]; started: boolean; go: (step: DraftStep) => Promise<void> }) {
+function Rail({ at, done, started, go, view }: { at: DraftStep; done: DraftStep[]; started: boolean; go: (step: DraftStep) => Promise<void>; view: DraftView | null }) {
   const reachable = (i: number) => DRAFT_STEPS.slice(0, i).every((s) => done.includes(s));
   return (
     <ol aria-label="New factory steps" className="flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-visible">
@@ -62,7 +85,7 @@ function Rail({ at, done, started, go }: { at: DraftStep; done: DraftStep[]; sta
               disabled={!canGo}
               onClick={() => void go(step)}
               className={cn(
-                "h-auto w-full justify-start gap-3 whitespace-nowrap px-2.5 py-2 text-sm font-normal disabled:opacity-100",
+                "h-auto w-full justify-start gap-3 whitespace-nowrap px-2.5 py-2 text-sm font-normal disabled:opacity-100 [&>span:first-child]:self-start [&>span:first-child]:mt-0.5",
                 current ? "bg-accent font-medium" : "text-muted-foreground",
               )}
             >
@@ -74,7 +97,10 @@ function Rail({ at, done, started, go }: { at: DraftStep; done: DraftStep[]; sta
               >
                 {finished ? <Check className="size-3" aria-label="Done" /> : i + 1}
               </span>
-              {LABEL[step]}
+              <span className="flex min-w-0 flex-col items-start text-left">
+                {LABEL[step]}
+                {finished && held(step, view) && <span className="max-w-full truncate text-xs font-normal text-muted-foreground">{held(step, view)}</span>}
+              </span>
             </Button>
           </li>
         );
@@ -181,8 +207,8 @@ export function NewFactory({ firstVisit, onCreated }: { firstVisit: boolean; onC
         )}
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-2 px-2 pb-2 md:flex-row">
-        <nav aria-label="Progress" className="shrink-0 rounded-xl border bg-background p-2 shadow-card md:w-56 md:p-3">
-          <Rail at={at} done={done} started={!!view} go={go} />
+        <nav aria-label="Progress" className="shrink-0 rounded-xl border bg-background p-2 shadow-card md:w-64 md:p-3">
+          <Rail at={at} done={done} started={!!view} go={go} view={view} />
         </nav>
         <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-card">
           {loadError && !view ? (
@@ -199,7 +225,8 @@ export function NewFactory({ firstVisit, onCreated }: { firstVisit: boolean; onC
               <footer className="flex flex-wrap items-center gap-3 border-t bg-background px-4 py-3 sm:px-8">
                 <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-3">
                   {error && <p role="alert" className="min-w-0 flex-1 basis-full whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
-                  <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                  <p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-muted-foreground">
+                    <ShieldCheck aria-hidden className="size-4 shrink-0" />
                     {view ? "Nothing is written anywhere until you press Create." : "Nothing is written until you create the Factory."}
                   </p>
                   {view && (

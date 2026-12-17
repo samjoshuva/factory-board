@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { FolderField } from "@/components/newfactory/steps";
 import type { FactoryCommand } from "@/lib/engine";
 
@@ -12,24 +11,34 @@ import type { FactoryCommand } from "@/lib/engine";
  */
 export function LinkHomeCard({ busy, act }: { busy: boolean; act: (...commands: FactoryCommand[]) => Promise<boolean> }) {
   const [folder, setFolder] = useState("");
+  const [open, setOpen] = useState(false);
   return (
-    <Card className="flex flex-col gap-3 p-4">
-      <div className="flex items-start gap-3">
+    <div className="flex flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-start gap-3">
         <FolderOpen aria-hidden className="mt-0.5 size-4 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[14rem] flex-1">
           <p className="text-sm font-medium">Link a home that already holds a Factory</p>
           <p className="text-sm text-muted-foreground">
             Pick a repo checkout or a folder with a <span className="font-mono text-xs">.factory</span> folder in it. Its name, Codebases, Workflow and Source fill in, and you
             confirm each step. Nothing already there is written again.
           </p>
         </div>
+        {!open && (
+          <Button variant="outline" disabled={busy} onClick={() => setOpen(true)}>
+            Choose a folder
+          </Button>
+        )}
       </div>
-      <FolderField id="link-folder" label="Folder that holds the Factory" value={folder} onChange={setFolder} />
-      <div>
-        <Button disabled={busy || !folder.trim()} onClick={() => void act({ type: "start_draft", start: { type: "link", folder } })}>
-          Link it
-        </Button>
-      </div>
-    </Card>
+      {open && (
+        <>
+          <FolderField id="link-folder" label="Folder that holds the Factory" value={folder} onChange={setFolder} />
+          <div>
+            <Button disabled={busy || !folder.trim()} onClick={() => void act({ type: "start_draft", start: { type: "link", folder } })}>
+              Link it
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
