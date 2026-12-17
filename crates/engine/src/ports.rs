@@ -657,6 +657,17 @@ pub trait Store: Send + Sync {
     fn save(&self, state: &BoardState) -> Result<(), EngineError>;
 }
 
+/// Where Factories keep what is above one board: which exist, which is open, and each one's own
+/// board. A board saved before Factories (one file) is read once as the first Factory's start.
+pub trait FactoryStore: Send + Sync {
+    fn load_index(&self) -> Result<Option<crate::FactoryIndex>, EngineError>;
+    fn save_index(&self, index: &crate::FactoryIndex) -> Result<(), EngineError>;
+    /// The saved board of one Factory.
+    fn board(&self, id: &str) -> std::sync::Arc<dyn Store>;
+    /// The board saved before Factories, if any. Never written.
+    fn load_legacy(&self) -> Result<Option<BoardState>, EngineError>;
+}
+
 /// Time source, so tests are deterministic.
 pub trait Clock: Send + Sync {
     fn now_unix(&self) -> u64;

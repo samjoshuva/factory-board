@@ -15,6 +15,10 @@ let state: &BoardState = engine.state();         // current board
 - `BoardState`: the whole board, serialisable.
 - `dispatch` is atomic: on error nothing changes and nothing is saved.
 
+## Factories (`factories.rs`, `docs/adr/0016`)
+
+`Factories::new(ports, factory_store)` sits above `Engine`: `list()`, `open_id()`, `engine()` / `engine_mut()` (the open Factory's engine) and `dispatch(FactoryCommand) -> Vec<FactoryEvent>` (`OpenFactory`, `Board(Command)`). Each Factory has its own `Engine` and board, saved through the `FactoryStore` port (index of Factories, one board each). A board saved before Factories (`load_legacy`) is read once: it becomes the first Factory with one Codebase named after its folder, and the old file is never written. Proof folders are not yet per Factory. Tests: `tests/factories.rs`.
+
 ## Adapters (`ports.rs`)
 
 `AgentRunner`, `Worktrees`, `CardFolders`, `GitHub`, `GitHubAuth`, `TokenStore`, `Store`, `Clock`, `ProofFolder`, `RepoFiles` are traits, injected

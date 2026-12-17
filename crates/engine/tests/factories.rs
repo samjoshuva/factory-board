@@ -1,0 +1,86 @@
+//! The Factories seam above one Engine: listing, opening, and an old board loading as a Factory.
+
+use factory_board_engine::fakes::Fakes;
+use factory_board_engine::{Command, Event, FactoryCommand, FactoryEvent, Factories};
+
+/// A board saved before Factories: one folder, one card.
+fn old_board() -> Fakes {
+    let fakes = Fakes::new();
+    let mut engine = factory_board_engine::Engine::new(fakes.ports(1_000)).unwrap();
+    engine.dispatch(Command::ConnectFolder { folder: "/work/acme-app".into() }).unwrap();
+    engine.dispatch(Command::CaptureIdea { title: "Keep me".into() }).unwrap();
+    fakes
+}
+
+fn factories(fakes: &Fakes) -> Factories {
+    Factories::new(fakes.ports(2_000), fakes.factory_store.clone()).unwrap()
+}
+
+#[test]
+fn an_old_board_loads_as_one_factory_with_one_codebase_named_after_its_folder() {
+    let fakes = old_board();
+    let f = factories(&fakes);
+
+    let list = f.list();
+    assert_eq!(list.len(), 1);
+    assert_eq!(f.open_id(), list[0].id);
+    assert_eq!(list[0].codebases.len(), 1);
+    assert_eq!(list[0].codebases[0].name, "acme-app");
+    assert_eq!(list[0].codebases[0].folder, "/work/acme-app");
+}
+
+#[test]
+fn the_old_boards_cards_and_folder_are_unchanged() {
+    let fakes = old_board();
+    let f = factories(&fakes);
+
+    let state = f.engine().state();
+    assert_eq!(state.cards.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), vec!["Keep me"]);
+    assert_eq!(state.project.as_ref().unwrap().folder, "/work/acme-app");
+}
+
+#[test]
+fn a_fresh_install_has_one_empty_factory() {
+    let fakes = Fakes::new();
+    let f = factories(&fakes);
+    assert_eq!(f.list().len(), 1);
+    assert!(f.list()[0].codebases.is_empty());
+    assert!(f.engine().state().cards.is_empty());
+}
+
+#[test]
+fn board_commands_go_through_the_open_factory_and_are_saved_on_its_own() {
+    let fakes = old_board();
+    let mut f = factories(&fakes);
+
+    let events = f.dispatch(FactoryCommand::Board(Command::CaptureIdea { title: "Second".into() })).unwrap();
+    assert!(matches!(&events[0], FactoryEvent::Board(e) if matches!(e.first(), Some(Event::CardCaptured { .. }))), "{events:?}");
+
+    let id = f.open_id().to_string();
+    let saved = fakes.factory_store.board_of(&id);
+    assert_eq!(saved.cards.len(), 2);
+    // The old board is read once and left as it was.
+    assert_eq!(fakes.store.saved.lock().unwrap().cards.len(), 1);
+}
+
+#[test]
+fn the_old_board_is_read_once_then_the_factorys_own_board_wins() {
+    let fakes = old_board();
+    let mut f = factories(&fakes);
+    f.dispatch(FactoryCommand::Board(Command::CaptureIdea { title: "Second".into() })).unwrap();
+    drop(f);
+
+    let again = factories(&fakes);
+    assert_eq!(again.list().len(), 1);
+    assert_eq!(again.engine().state().cards.len(), 2);
+}
+
+#[test]
+fn opening_a_factory_that_does_not_exist_is_refused() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    assert!(f.dispatch(FactoryCommand::OpenFactory { id: "nope".into() }).is_err());
+    let id = f.open_id().to_string();
+    let events = f.dispatch(FactoryCommand::OpenFactory { id: id.clone() }).unwrap();
+    assert_eq!(events, vec![FactoryEvent::FactoryOpened { id }]);
+}
