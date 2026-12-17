@@ -171,3 +171,15 @@ fn saving_a_factory_file_with_no_name_writes_nothing() {
     assert!(save_file(&mut f, file).unwrap_err().contains("name"));
     assert!(fakes.repo.get(".factory/factory.toml").is_none());
 }
+
+#[test]
+fn a_codebase_entry_with_no_folder_names_its_line() {
+    let fakes = old_board();
+    fakes.repo.put(".factory/factory.toml", "name = \"Hand\"\n\n[[codebase]]\nname = \"a\"\nfolder = \"/x\"\n\n[[codebase]]\nname = \"b\"\nfolder = \"\"\n");
+    let err = factories(&fakes).factory_file().unwrap_err().to_string();
+    assert!(err.contains("line 7"), "the entry starts on line 7: {err}");
+
+    fakes.repo.put(".factory/factory.toml", "name = \"Hand\"\n\n[[codebase]]\nname = \"a\"\n");
+    let err = factories(&fakes).factory_file().unwrap_err().to_string();
+    assert!(err.contains("line "), "a missing folder is placed too: {err}");
+}

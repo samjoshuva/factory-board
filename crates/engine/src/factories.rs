@@ -149,7 +149,7 @@ pub struct Factories {
 }
 
 /// The id the first Factory gets, whether it is new or made from an old board.
-const FIRST: &str = "factory-1";
+pub const FIRST_FACTORY_ID: &str = "factory-1";
 
 impl Factories {
     /// Load the index, or make it. With none saved, a board saved before Factories (read once,
@@ -214,7 +214,7 @@ impl Factories {
 
     /// The ports one Factory's engine uses: the shared adapters, with its own saved board and
     /// its own proof folder, so Card numbers that repeat in another Factory do not meet.
-    fn ports_for(&self, id: &str) -> Ports {
+    fn ports_of(&self, id: &str) -> Ports {
         ports_for(&self.ports, self.store.as_ref(), id)
     }
 
@@ -301,7 +301,7 @@ impl Factories {
                     return Err(EngineError::Invalid(format!("There is no Factory {id}. Fix: pick one from the list.")));
                 }
                 if id != self.index.open {
-                    self.engine = Engine::new(self.ports_for(&id))?;
+                    self.engine = Engine::new(self.ports_of(&id))?;
                     self.engine.set_factory_home(self.summary(&id).and_then(|f| f.home.clone()));
                     self.index.open = id.clone();
                     self.store.save_index(&self.index)?;
@@ -344,8 +344,8 @@ fn index_for(old: &BoardState) -> FactoryIndex {
         .collect();
     let name = codebases.first().map(|c| c.name.clone()).unwrap_or_else(|| "Factory".to_string());
     FactoryIndex {
-        factories: vec![FactorySummary { id: FIRST.into(), name, description: String::new(), codebases, home: None, home_repo: None }],
-        open: FIRST.into(),
+        factories: vec![FactorySummary { id: FIRST_FACTORY_ID.into(), name, description: String::new(), codebases, home: None, home_repo: None }],
+        open: FIRST_FACTORY_ID.into(),
         draft: None,
     }
 }

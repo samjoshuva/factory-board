@@ -86,9 +86,12 @@ pub fn problems(file: &FactoryFile, text: &str) -> Vec<String> {
         out.push(format!("{FACTORY_FILE}, {}the Factory's name is empty. Fix: give it a name after its scope of work, for example \"Issue tracker factory\".", line_of("name")));
     }
     let mut seen = std::collections::BTreeSet::new();
-    for c in &file.codebases {
+    let entry_lines: Vec<usize> =
+        text.lines().enumerate().filter(|(_, l)| l.trim() == "[[codebase]]").map(|(i, _)| i + 1).collect();
+    for (n, c) in file.codebases.iter().enumerate() {
         if c.name.trim().is_empty() || c.folder.trim().is_empty() {
-            out.push(format!("{FACTORY_FILE}, a [[codebase]] needs a name and a folder. Fix: fill both in or remove the entry."));
+            let at = entry_lines.get(n).map(|l| format!("line {l}: ")).unwrap_or_default();
+            out.push(format!("{FACTORY_FILE}, {at}a [[codebase]] needs a name and a folder. Fix: fill both in or remove the entry."));
         } else if !seen.insert(c.name.trim().to_string()) {
             out.push(format!(
                 "{FACTORY_FILE}, {}two Codebases are called \"{}\". Fix: give each its own name.",

@@ -208,3 +208,52 @@ fn a_single_codebase_board_keeps_using_the_folder_it_is_given() {
     assert!(engine.card_page(7).unwrap().codebase.is_none());
     assert!(engine.kanban().codebases.is_empty(), "one Codebase is not worth saying on every card");
 }
+
+#[test]
+fn each_ticket_of_a_cross_codebase_spec_opens_its_own_pull_request_from_its_own_codebase() {
+    let (fakes, engine) = factory(&[7, 8]);
+    drop(engine);
+    fakes.agent.reviewer_finds_nothing();
+    let mut state = fakes.store.saved.lock().unwrap().clone();
+    for id in [7u64, 8] {
+        state.github.issues.entry(id).or_default().body = "Do it.\n\n## Acceptance criteria\n\n1. It works\n".into();
+        state.plans.insert(
+            id,
+            factory_board_engine::Plan {
+                summary: "p".into(),
+                proof_kinds: vec![factory_board_engine::ProofKind::None],
+                criteria: vec![],
+                split: Default::default(),
+                pr_group: vec![id],
+                state: factory_board_engine::PlanState::Approved,
+                notes: vec![],
+                approved_at: Some(1),
+            },
+        );
+        state.cards.iter_mut().find(|c| c.id == id).unwrap().kind = factory_board_engine::CardKind::Ticket;
+    }
+    *fakes.store.saved.lock().unwrap() = state;
+    let mut engine = Engine::new(fakes.ports(100)).unwrap();
+    set(&mut engine, 7, API).unwrap();
+    set(&mut engine, 8, UI).unwrap();
+    for id in [7u64, 8] {
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built"], 0.1, 2));
+        run(&mut engine, id).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+        engine.dispatch(Command::RunProving { card: id, repo: API.into() }).unwrap();
+        engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
+    }
+
+    engine.dispatch(Command::OpenPullRequest { card: 7, repo: API.into() }).unwrap();
+    engine.dispatch(Command::OpenPullRequest { card: 8, repo: API.into() }).unwrap();
+
+    assert_eq!(fakes.github.pull_requests().len(), 2, "one pull request per Ticket, not one shared");
+    assert_eq!(
+        fakes.github.pushes(),
+        vec![
+            ("/fake/worktrees/card-7".to_string(), "factory/card-7".to_string()),
+            ("/fake/worktrees/card-8".to_string(), "factory/card-8".to_string()),
+        ]
+    );
+    assert_eq!(fakes.worktrees.made_in(), vec![("7".to_string(), API.to_string()), ("8".to_string(), UI.to_string())]);
+}

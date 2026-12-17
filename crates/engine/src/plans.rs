@@ -359,6 +359,9 @@ impl Engine {
             _ => {
                 let f = failure.clone().unwrap_or_default();
                 self.record(&mut next, card, TimelineKind::RunEnded, format!("Planning failed: {f}"));
+                if report.failure.is_none() && report.plan.as_ref().is_some_and(|d| !d.split.is_empty()) && crate::plan_codebase::split_problem(&next, &report.plan.as_ref().unwrap().split).is_some() {
+                    self.ask_split_codebases(&mut next, card);
+                }
                 Status::Failed
             }
         };

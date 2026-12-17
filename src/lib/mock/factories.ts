@@ -1,3 +1,5 @@
+/** The engine's first Factory id (`FIRST_FACTORY_ID` in the engine). */
+const FIRST_FACTORY_ID = "factory-1";
 /**
  * The demo's stand-in for the engine's `Factories`: the new-factory draft, read into files and
  * commands, and nothing "written" before Create. It follows the engine's rules (a step needs the

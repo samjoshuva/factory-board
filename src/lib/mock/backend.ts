@@ -1136,6 +1136,8 @@ export function createMock() {
   const readinessDemo = createReadiness({
     broken: new URLSearchParams(location.search).get("demo") === "notready",
     holdable: () => [...readyOrder],
+    // `?demo=codebases`: the API fails on its base branch; the UI is fine, so only the API's Cards wait.
+    codebases: demoCodebases ? { folderOf: (card) => codebaseOf(card)?.folder ?? null, broken: [codebaseList[0].folder] } : undefined,
     browserInstalled: () => browserInfo.installed,
     draft: (words) => setup.engine.draftSetup("/demo/board", words),
     makeTicket: (item, output) => {

@@ -1499,7 +1499,7 @@ impl crate::ports::FactoryStore for InMemoryFactoryStore {
         Ok((saved != BoardState::default()).then_some(saved))
     }
     fn proof(&self, id: &str) -> Option<Arc<dyn crate::ports::ProofFolder>> {
-        (id != "factory-1").then(|| self.proof_of(id) as Arc<dyn crate::ports::ProofFolder>)
+        (id != crate::FIRST_FACTORY_ID).then(|| self.proof_of(id) as Arc<dyn crate::ports::ProofFolder>)
     }
 }
 

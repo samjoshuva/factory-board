@@ -39,6 +39,10 @@ pub(crate) fn split_problem(state: &BoardState, split: &[ChildDraft]) -> Option<
     })
 }
 
+fn choices(codebases: &[Codebase]) -> String {
+    codebases.iter().map(|c| format!("{} ({})", c.name, c.owns.trim())).collect::<Vec<_>>().join("; ")
+}
+
 /// The same, as a Card's page shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanCodebaseView {
@@ -108,17 +112,27 @@ listed in the order they must be built (a change others use comes first). Each t
             (None, Some(folder)) => PlanCodebase { folder: Some(folder), reason: draft.codebase_reason.trim().to_string(), question: None },
             (None, None) => {
                 let why = draft.codebase_reason.trim();
-                let owns: Vec<String> = next.codebases.iter().map(|c| format!("{} ({})", c.name, c.owns.trim())).collect();
                 let text = format!(
                     "Which Codebase is this Card built in? The plan could not tell{}. The choices: {}. Pick one on the plan, or answer here with its name.",
                     if why.is_empty() { String::new() } else { format!(": {why}") },
-                    owns.join("; ")
+                    choices(&next.codebases)
                 );
                 let id = self.ask(next, card, Asker::Orchestrator, Addressee::Founder, &text, None);
                 PlanCodebase { folder: None, reason: why.to_string(), question: Some(id) }
             }
         };
         next.plan_codebase.insert(card, kept);
+    }
+
+    /// A split was refused because a Ticket names no known Codebase: the Orchestrator cannot tell
+    /// where the Tickets are built, so it asks the founder.
+    pub(crate) fn ask_split_codebases(&self, next: &mut BoardState, card: CardId) {
+        let text = format!(
+            "This ticket needs more than one Codebase, but the plan did not say which Codebase each Ticket is built in. \
+Which Codebases does it touch, and in what order? The choices: {}. Answer here with their names in build order; the ticket is planned again with it.",
+            choices(&next.codebases)
+        );
+        self.ask(next, card, Asker::Orchestrator, Addressee::Founder, &text, None);
     }
 
     fn withdraw(&self, next: &mut BoardState, question: u64) {
@@ -160,6 +174,16 @@ listed in the order they must be built (a change others use comes first). Each t
         if let [one] = hits.as_slice() {
             let folder = one.folder.clone();
             next.plan_codebase.insert(card, PlanCodebase { folder: Some(folder), reason: format!("You answered: {}", answer.trim()), question: Some(question) });
+        } else {
+            // Naming none or several is no answer: ask again, with the choices.
+            let text = format!(
+                "That did not name exactly one Codebase. Which one is this Card built in? The choices: {}. Answer with one name.",
+                choices(&next.codebases)
+            );
+            let again = self.ask(next, card, Asker::Orchestrator, Addressee::Founder, &text, None);
+            if let Some(kept) = next.plan_codebase.get_mut(&card) {
+                kept.question = Some(again);
+            }
         }
     }
 }

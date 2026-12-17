@@ -832,7 +832,7 @@ impl Factories {
         let id = self.next_id();
         let home = draft.home_folder().to_string();
         let first_codebase = draft.codebases[0].folder.clone();
-        let mut engine = Engine::new(self.ports_for(&id))?;
+        let mut engine = Engine::new(self.ports_of(&id))?;
         engine.set_factory_home(Some(home.clone()));
         engine.dispatch(Command::ConnectFolder { folder: first_codebase.clone() })?;
         match draft.source.clone() {

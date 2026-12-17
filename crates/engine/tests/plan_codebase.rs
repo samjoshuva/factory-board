@@ -219,3 +219,46 @@ fn a_split_in_several_codebases_must_name_a_known_codebase_for_every_ticket() {
     let said = engine.timeline(7).iter().map(|e| e.text.clone()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("Codebase"), "{said}");
 }
+
+#[test]
+fn a_split_whose_ticket_names_no_known_codebase_asks_the_founder_which_one() {
+    let (fakes, mut engine) = two();
+    fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning(
+        "p",
+        PlanDraft { summary: "x".into(), split: vec![child("A", Some("api")), child("B", None)], ..Default::default() },
+    ));
+
+    let _ = engine.dispatch(Command::PlanCard { card: 7, repo: API.into() });
+
+    let open: Vec<_> = engine.state().orchestrator.questions.iter().filter(|q| q.card == 7 && q.open()).collect();
+    assert_eq!(open.len(), 1, "one open Question for the founder");
+    assert!(open[0].text.contains("api") && open[0].text.contains("ui"), "{}", open[0].text);
+}
+
+#[test]
+fn an_answer_that_names_no_single_codebase_is_asked_again_with_the_choices() {
+    let (fakes, mut engine) = two();
+    plan(&fakes, &mut engine, drafted(None, "Cannot tell."));
+    let id = engine.state().orchestrator.questions.iter().find(|q| q.card == 7).unwrap().id;
+
+    engine.dispatch(Command::AnswerQuestion { question: id, text: "whichever is quicker".into() }).unwrap();
+
+    let open: Vec<(u64, String)> =
+        engine.state().orchestrator.questions.iter().filter(|q| q.card == 7 && q.open()).map(|q| (q.id, q.text.clone())).collect();
+    assert_eq!(open.len(), 1, "asked again");
+    assert!(open[0].1.contains("api") && open[0].1.contains("ui"), "{}", open[0].1);
+    assert!(engine.dispatch(Command::ApprovePlan { card: 7 }).is_err());
+
+    // Answering the new Question settles it.
+    let again = open[0].0;
+    engine.dispatch(Command::AnswerQuestion { question: again, text: "ui".into() }).unwrap();
+    engine.dispatch(Command::ApprovePlan { card: 7 }).unwrap();
+    assert_eq!(engine.card_codebase(7).unwrap().folder, UI);
+
+    // Naming both is no answer either.
+    let (fakes, mut engine) = two();
+    plan(&fakes, &mut engine, drafted(None, "Cannot tell."));
+    let id = engine.state().orchestrator.questions.iter().find(|q| q.card == 7).unwrap().id;
+    engine.dispatch(Command::AnswerQuestion { question: id, text: "api and ui".into() }).unwrap();
+    assert_eq!(engine.state().orchestrator.questions.iter().filter(|q| q.card == 7 && q.open()).count(), 1);
+}

@@ -54,42 +54,57 @@ export function createReadiness(opts: {
   /** What the demo does to start a Card: used for "Start anyway". */
   start: (card: number, note: string) => Promise<void>;
   browserInstalled: () => boolean;
+  /** With several Codebases: the folder each Card is built in, and which folders fail. Each Codebase is tried on its own. */
+  codebases?: { folderOf: (card: number) => string | null; broken: string[] };
   /** Make the Ticket that repairs a Check; its number. */
   makeTicket: (item: string, output: string) => number;
   /** Draft a setup from these words, as Setup does. */
   draft: (words: string) => Promise<void>;
 }) {
   const repairs = new Map<number, string>();
-  let items = opts.broken ? BROKEN : WORKING;
+  // One list of items per Codebase folder; a single Project keeps one list under "".
+  const lists = new Map<string, ReadinessItem[]>();
+  const keyOf = (repo: string) => (opts.codebases ? repo : "");
+  const itemsOf = (repo: string): ReadinessItem[] =>
+    lists.get(keyOf(repo)) ?? ((opts.codebases ? opts.codebases.broken.includes(repo) : opts.broken) ? BROKEN : WORKING);
+  const setItems = (repo: string, next: ReadinessItem[]) => lists.set(keyOf(repo), next);
+  let current = "";
   let madeAt = nowSec() - 240;
   let trying: TryingView | null = null;
   let stopped = false;
   const released = new Set<number>();
   let timers: ReturnType<typeof setTimeout>[] = [];
 
-  const waiting = (): WaitingCard[] => {
-    const bad = items.filter((i) => i.state === "not_ready").map((i) => i.name);
+  const waiting = (repo: string): WaitingCard[] => {
+    const bad = itemsOf(repo).filter((i) => i.state === "not_ready").map((i) => i.name);
     if (bad.length === 0) return [];
     // A Ticket made to repair an item is not held by it.
-    return opts.holdable().filter((c) => !released.has(c) && !repairs.has(c)).slice(0, 2).map((card) => ({ card, waits: bad }));
+    // Only the Cards built in this Codebase wait for it.
+    const mine = (c: number) => !opts.codebases || opts.codebases.folderOf(c) === repo;
+    return opts.holdable().filter((c) => mine(c) && !released.has(c) && !repairs.has(c)).slice(0, 2).map((card) => ({ card, waits: bad }));
   };
 
-  const view = (): ReadinessView => ({ items, base_commit: "a1b2c3d4e5f6", made_at: madeAt, ready: !items.some((i) => i.state === "not_ready"), trusted: true });
+  const view = (repo: string): ReadinessView => {
+    const items = itemsOf(repo);
+    return {
+      items, base_commit: "a1b2c3d4e5f6", made_at: madeAt, ready: !items.some((i) => i.state === "not_ready"), trusted: true };
+  };
 
   const finish = () => {
     trying = null;
     madeAt = nowSec();
     // The screenshot browser that was missing is there now, so that item works.
-    items = items.map((i) => (i.name.startsWith("Screenshot") && i.state === "not_ready" && opts.browserInstalled() ? ready(i.name) : i));
+    setItems(current, itemsOf(current).map((i) => (i.name.startsWith("Screenshot") && i.state === "not_ready" && opts.browserInstalled() ? ready(i.name) : i)));
   };
 
   return {
-    read: async (_repo: string): Promise<ProjectReadiness> => delay({ view: view(), trying, waiting: waiting(), now: nowSec() }),
-    tryNow: async (_repo: string): Promise<void> => {
+    read: async (repo: string): Promise<ProjectReadiness> => delay({ view: view(repo), trying: trying && current === repo ? trying : null, waiting: waiting(repo), now: nowSec() }),
+    tryNow: async (repo: string): Promise<void> => {
       if (trying) return;
+      current = repo;
       stopped = false;
       const start = nowSec();
-      const names = items.map((i) => i.name);
+      const names = itemsOf(repo).map((i) => i.name);
       trying = { started_at: start, item: names[0] ?? null, item_since: start };
       names.forEach((name, i) => {
         timers.push(
@@ -115,19 +130,19 @@ export function createReadiness(opts: {
       released.add(card);
       await opts.start(card, note.trim());
     },
-    askForFix: async (_repo: string, names: string[]): Promise<void> => {
-      const bad = items.filter((i) => i.state === "not_ready" && (names.length === 0 || names.includes(i.name)));
+    askForFix: async (repo: string, names: string[]): Promise<void> => {
+      const bad = itemsOf(repo).filter((i) => i.state === "not_ready" && (names.length === 0 || names.includes(i.name)));
       if (bad.length === 0) throw new Error("nothing named is not ready, so there is nothing to fix. Fix: try the Project again.");
       await opts.draft(bad.map((i) => `Not ready: ${i.name}\nRan: ${i.ran ?? ""}\n${i.output ?? ""}`).join("\n\n"));
     },
-    makeTicket: async (_repo: string, item: string): Promise<void> => {
-      const bad = items.find((i) => i.name === item && i.state === "not_ready" && i.name.startsWith("Check "));
+    makeTicket: async (repo: string, item: string): Promise<void> => {
+      const bad = itemsOf(repo).find((i) => i.name === item && i.state === "not_ready" && i.name.startsWith("Check "));
       if (!bad) throw new Error(`"${item}" is not a Check that fails. Fix: only a Check that failed on the base branch can be made a Ticket.`);
       if ([...repairs.values()].includes(item)) throw new Error(`a Ticket already repairs ${item}. Fix: open it.`);
       repairs.set(opts.makeTicket(item, bad.output ?? ""), item);
       return delay(undefined);
     },
     /** Whether a Card's first start is held, and for what. */
-    holds: (card: number): string[] | null => waiting().find((w) => w.card === card)?.waits ?? null,
+    holds: (card: number): string[] | null => waiting(opts.codebases?.folderOf(card) ?? "").find((w) => w.card === card)?.waits ?? null,
   };
 }
