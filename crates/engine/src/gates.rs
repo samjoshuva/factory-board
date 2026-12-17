@@ -128,6 +128,9 @@ pub struct GatePolicy {
     /// another session, such as the transcripts and memory under the agent's home.
     #[serde(default)]
     pub read_within: Option<String>,
+    /// More folders `read_within` also allows: a Setup that reads every Codebase of a Factory.
+    #[serde(default)]
+    pub read_also: Vec<String>,
 }
 
 /// The guard's answer.
@@ -370,7 +373,7 @@ fn outside_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &se
     if !matches!(tool, "Read" | "Glob" | "Grep" | "LS" | "NotebookRead") {
         return None;
     }
-    let roots = path_forms(root, None);
+    let roots: Vec<String> = std::iter::once(root).chain(policy.read_also.iter().map(String::as_str)).flat_map(|r| path_forms(r, None)).collect();
     let readable: Vec<String> = policy.proof_readable.iter().flat_map(|p| path_forms(p, None)).collect();
     let get = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let deny = |value: &str| {

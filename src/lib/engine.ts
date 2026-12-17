@@ -1527,6 +1527,19 @@ export interface DraftFile {
   before: string | null;
 }
 
+/** The Workflow said in words, as the Factory draft holds it: the agent's account, never what the files do. */
+export interface DraftSetup {
+  number: number;
+  state: "drafting" | "ready" | "failed";
+  /** What you wrote that the files answer: how you work, then each change asked for. */
+  words: string[];
+  /** What you wrote last, until a draft answers it. */
+  asked: string | null;
+  failure: string | null;
+  summary: string;
+  cost_usd: number;
+}
+
 export interface FactoryDraft {
   start: { type: "scratch" };
   step: DraftStep;
@@ -1544,6 +1557,8 @@ export interface FactoryDraft {
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
 export interface DraftView {
   draft: FactoryDraft;
+  /** The Workflow said in words, when it was; the drafted files are in `files`. */
+  setup: DraftSetup | null;
   /** The steps whose answers are in. */
   done: DraftStep[];
   files: DraftFile[];
@@ -1566,6 +1581,7 @@ export type FactoryCommand =
   | { type: "set_draft_factory"; name: string; description: string }
   | { type: "set_draft_codebases"; codebases: DraftCodebase[] }
   | { type: "choose_draft_template"; template: string }
+  | { type: "draft_factory_setup"; words: string }
   | { type: "choose_draft_source"; source: SourceChoice }
   | { type: "draft_owns"; names: string[] }
   | { type: "review_draft" }
@@ -1599,6 +1615,10 @@ export const factories = {
   /** Have an agent read the named Codebases (every one without a sentence when none) and draft what each owns. Runs as a job. */
   draftOwns: (names: string[]): Promise<FactoryEvent[]> =>
     mock ? mock.factories.dispatch({ type: "draft_owns", names }) : invoke<FactoryEvent[]>("factory_draft_owns", { names }),
+  /** Say how you work, or what is wrong with the draft: an agent reads every Codebase and drafts the Workflow. Runs in the background; `onSetup` says how it goes. */
+  draftSetup: (words: string): Promise<void> => (mock ? mock.factories.draftSetup(words) : invoke<void>("factory_draft_setup", { words })),
+  /** Stop the agent that is drafting. False when none is. */
+  stopSetup: (): Promise<boolean> => (mock ? mock.factories.stopSetup() : invoke<boolean>("stop_setup")),
   list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
 };
 

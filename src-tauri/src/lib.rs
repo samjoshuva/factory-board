@@ -143,6 +143,7 @@ pub fn run() {
             commands::board::dispatch,
             commands::factories::factory_dispatch,
             commands::factories::factory_draft,
+            commands::factories::factory_draft_setup,
             commands::factories::factory_first_visit,
             commands::factories::factory_draft_owns,
             commands::factories::factories_list,

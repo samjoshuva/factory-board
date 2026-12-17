@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{Codebase, Factories, FactoryEvent, FactorySummary, HomeRepo};
 use crate::factory_file::{self, FactoryCodebase, FactoryFile};
 use crate::ports::{PrSpec, RepoSummary};
-use crate::setup::{SetupFiles, WayOfWorking};
+use crate::setup::{SetupDraft, SetupFiles, SetupState, WayOfWorking};
 use crate::{config, connect, skills, workflow, Command, Engine, EngineError, SourceChoice};
 
 /// How a draft was started. Linking a home that holds a Factory and importing a Bundle come later.
@@ -106,7 +106,7 @@ pub struct DraftFile {
 }
 
 /// The new Factory being worked out. One at a time.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FactoryDraft {
     pub start: DraftStart,
     pub step: DraftStep,
@@ -115,6 +115,10 @@ pub struct FactoryDraft {
     pub description: String,
     pub codebases: Vec<DraftCodebase>,
     pub template: Option<String>,
+    /// The Workflow said in words instead of taken from a Template: the drafting agent's files
+    /// for the whole Factory, kept in the paths a Setup uses. Set or `template`, never both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<SetupDraft>,
     pub source: Option<SourceChoice>,
     /// The files as they were read in review, with what each held on disk then. Any change to
     /// the draft clears it.
@@ -125,10 +129,28 @@ pub struct FactoryDraft {
     pub drafting_owns: Vec<String>,
 }
 
+/// The words-and-agent draft of the Workflow, as a person reads it; the files themselves are
+/// [`DraftView::files`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DraftSetupView {
+    pub number: u32,
+    pub state: SetupState,
+    /// What was said that the files answer: how they work, then each change asked for.
+    pub words: Vec<String>,
+    /// What was said last, until a draft answers it.
+    pub asked: Option<String>,
+    pub failure: Option<String>,
+    /// The agent's own account. Shown as that, never as what the files do.
+    pub summary: String,
+    pub cost_usd: f64,
+}
+
 /// The draft as a person reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DraftView {
     pub draft: FactoryDraft,
+    /// The Workflow said in words, when it was.
+    pub setup: Option<DraftSetupView>,
     /// The steps whose answers are in. A step can be gone to once every step before it is done.
     pub done: Vec<DraftStep>,
     /// Every file Create would write, in full, from the drafted files. Empty until there is
@@ -165,13 +187,18 @@ impl FactoryDraft {
             DraftStep::Start => true,
             DraftStep::Home => self.home.as_ref().is_some_and(|h| !h.folder().trim().is_empty()),
             DraftStep::Factory => !self.name.trim().is_empty() && !self.codebases.is_empty(),
-            DraftStep::Workflow => self.template.is_some(),
+            DraftStep::Workflow => self.workflow_chosen(),
             DraftStep::Source => self.source.is_some(),
             DraftStep::Review => self.reviewed.is_some(),
         }
     }
 
-    fn home_folder(&self) -> &str {
+    /// A Template is chosen, or the words have drafted files (an earlier draft stands after a failed one).
+    pub(super) fn workflow_chosen(&self) -> bool {
+        self.template.is_some() || self.setup.as_ref().is_some_and(|s| s.state != SetupState::Drafting && !s.files.is_empty())
+    }
+
+    pub(super) fn home_folder(&self) -> &str {
         self.home.as_ref().map(|h| h.folder()).unwrap_or_default()
     }
 }
@@ -204,7 +231,7 @@ impl Factories {
     }
 
     /// Change the draft and keep it. On a refusal the draft is as it was.
-    fn edit(&mut self, change: impl FnOnce(&mut FactoryDraft) -> Result<(), EngineError>) -> Result<Vec<FactoryEvent>, EngineError> {
+    pub(super) fn edit(&mut self, change: impl FnOnce(&mut FactoryDraft) -> Result<(), EngineError>) -> Result<Vec<FactoryEvent>, EngineError> {
         let draft = self.draft_mut()?;
         let mut next = draft.clone();
         change(&mut next)?;
@@ -227,6 +254,7 @@ impl Factories {
                     description: String::new(),
                     codebases: vec![],
                     template: None,
+                    setup: None,
                     source: None,
                     reviewed: None,
                     drafting_owns: vec![],
@@ -262,6 +290,10 @@ impl Factories {
                 // Read-only: signed out, an unknown repo, an archived or read-only one are said now.
                 self.check_home_repo(&home)?;
                 self.edit(|d| {
+                    // Files drafted for another folder are not these.
+                    if d.home_folder() != home.folder() {
+                        d.setup = None;
+                    }
                     d.home = Some(home);
                     Ok(())
                 })
@@ -303,6 +335,11 @@ impl Factories {
                     out.push(DraftCodebase { name, folder, repo, owns: c.owns.trim().to_string() });
                 }
                 self.edit(|d| {
+                    // A draft read from other Codebases is not about these.
+                    let same = |a: &[DraftCodebase], b: &[DraftCodebase]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.name == y.name && x.folder == y.folder);
+                    if !same(&d.codebases, &out) {
+                        d.setup = None;
+                    }
                     d.codebases = out;
                     Ok(())
                 })
@@ -311,8 +348,14 @@ impl Factories {
                 template_of(&template)?;
                 self.edit(|d| {
                     d.template = Some(template);
+                    d.setup = None;
                     Ok(())
                 })
+            }
+            C::DraftFactorySetup { words } => {
+                let job = self.start_draft_setup(&words)?;
+                let report = job.execute(&mut |_| {});
+                self.finish_draft_setup(&job, report)
             }
             C::ChooseDraftSource { source } => {
                 if source != SourceChoice::None {
@@ -334,7 +377,8 @@ impl Factories {
     pub fn draft_view(&self) -> Result<Option<DraftView>, EngineError> {
         let Some(draft) = self.index.draft.clone() else { return Ok(None) };
         let mut problems = self.problems(&draft)?;
-        let (files, way, notes) = if draft.template.is_some() && draft.has(DraftStep::Home) && !draft.codebases.is_empty() {
+        problems.extend(self.setup_problems(&draft));
+        let (files, way, notes) = if draft.workflow_chosen() && draft.has(DraftStep::Home) && !draft.codebases.is_empty() {
             let (mut files, notes) = self.planned_files(&draft)?;
             // After review, the file shows what it held then.
             if let Some(reviewed) = &draft.reviewed {
@@ -365,7 +409,17 @@ impl Factories {
             )),
             _ => None,
         };
-        Ok(Some(DraftView { draft, done, files, way, notes, problems, reviewed, new_repo_name, home_effect }))
+
+        let setup = draft.setup.as_ref().map(|s| DraftSetupView {
+            number: s.number,
+            state: s.state,
+            words: s.words.clone(),
+            asked: s.asked.clone(),
+            failure: s.failure.clone(),
+            summary: s.summary.clone(),
+            cost_usd: s.cost_usd,
+        });
+        Ok(Some(DraftView { draft, setup, done, files, way, notes, problems, reviewed, new_repo_name, home_effect }))
     }
 
     /// What stops a Factory being made from this draft.
@@ -406,7 +460,6 @@ impl Factories {
     /// The files Create would write, and what the board noted while drafting them. Files that
     /// already hold exactly this are left out, as are a Codebase file and skills that exist.
     fn planned_files(&self, draft: &FactoryDraft) -> Result<(Vec<DraftFile>, Vec<String>), EngineError> {
-        let template = template_of(draft.template.as_deref().unwrap_or_default())?;
         let home = draft.home_folder().to_string();
         let mut files = vec![];
         let mut notes = vec![];
@@ -432,6 +485,11 @@ impl Factories {
         };
         let text = factory_file::render(&file).map_err(EngineError::Invalid)?;
         put(&home, factory_file::FACTORY_FILE.into(), text, &mut files)?;
+        if let Some(setup) = &draft.setup {
+            self.words_files(draft, setup, &mut |folder, path, text| put(folder, path, text, &mut files))?;
+            return Ok((files, notes));
+        }
+        let template = template_of(draft.template.as_deref().unwrap_or_default())?;
         put(&home, factory_file::FACTORY_WORKFLOW_FILE.into(), template.text.to_string(), &mut files)?;
         for c in &draft.codebases {
             // A Codebase file that exists is the person's: it is left as it is.
@@ -465,12 +523,15 @@ impl Factories {
         let mut view = SetupFiles::new();
         for f in files {
             let path = match f.path.as_str() {
-                factory_file::FACTORY_WORKFLOW_FILE => workflow::WORKFLOW_FILE,
+                factory_file::FACTORY_WORKFLOW_FILE => workflow::WORKFLOW_FILE.to_string(),
                 factory_file::FACTORY_FILE => continue,
-                p => p,
+                p => match p.strip_prefix(&format!("{}/", factory_file::FACTORY_INSTRUCTIONS_DIR)) {
+                    Some(rest) => format!("{}/{rest}", crate::orchestrator::instructions::INSTRUCTIONS_DIR),
+                    None => p.to_string(),
+                },
             };
             if f.folder == first || f.folder == draft.home_folder() {
-                view.insert(path.to_string(), f.text.clone());
+                view.insert(path, f.text.clone());
             }
         }
         let (mut way, problems) = self.engine.way_of_files(&first, &view);

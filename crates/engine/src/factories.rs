@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::factory_file::{self, FactoryFile};
 
+mod draft_words;
 mod new_factory;
 mod owns;
 pub use owns::{OwnsJob, OwnsReport};
-pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, FactoryDraft};
+pub use draft_words::FactorySetupJob;
+pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftSetupView, DraftStart, DraftStep, DraftView, FactoryDraft};
 use crate::ports::FactoryStore;
 use crate::{BoardState, Command, Engine, EngineError, Event, Ports};
 
@@ -60,7 +62,7 @@ pub struct FactorySummary {
 }
 
 /// What `Factories` saves apart from each Factory's board: which ones exist and which is open.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FactoryIndex {
     pub factories: Vec<FactorySummary>,
     pub open: String,
@@ -92,6 +94,12 @@ pub enum FactoryCommand {
     /// The draft's Codebases, all of them. Each has a folder and a sentence on what it owns.
     SetDraftCodebases { codebases: Vec<DraftCodebase> },
     ChooseDraftTemplate { template: String },
+    /// Say how you work in your own words, or what is wrong with the draft: the drafting agent
+    /// reads every Codebase and drafts the Workflow, the Orchestrator's instructions and a
+    /// Codebase file for each Codebase that has none. Runs the agent inside the call; the shell
+    /// uses [`Factories::start_draft_setup`] and [`Factories::finish_draft_setup`] instead, so
+    /// that nothing is held while it works.
+    DraftFactorySetup { words: String },
     ChooseDraftSource { source: crate::SourceChoice },
     /// Have an agent read these Codebases (every one without a sentence when none are named) and
     /// draft what each owns. Waits for it; the shell runs it as a job instead
@@ -155,6 +163,7 @@ impl Factories {
         engine.set_factory_home(index.factories.iter().find(|f| f.id == open).and_then(|f| f.home.clone()));
         let mut this = Self { ports, store, index, engine };
         this.tell_the_board_its_codebases()?;
+        this.recover_draft_setup()?;
         Ok(this)
     }
 
@@ -247,6 +256,7 @@ impl Factories {
             | FactoryCommand::SetDraftFactory { .. }
             | FactoryCommand::SetDraftCodebases { .. }
             | FactoryCommand::ChooseDraftTemplate { .. }
+            | FactoryCommand::DraftFactorySetup { .. }
             | FactoryCommand::ChooseDraftSource { .. }
             | FactoryCommand::DraftOwns { .. }
             | FactoryCommand::ReviewDraft
