@@ -11,8 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Codebase, Factories, FactoryEvent, FactorySummary};
+use super::{Codebase, Factories, FactoryEvent, FactorySummary, HomeRepo};
 use crate::factory_file::{self, FactoryCodebase, FactoryFile};
+use crate::ports::{PrSpec, RepoSummary};
 use crate::setup::{SetupFiles, WayOfWorking};
 use crate::{config, connect, skills, workflow, Command, Engine, EngineError, SourceChoice};
 
@@ -23,20 +24,48 @@ pub enum DraftStart {
     Scratch,
 }
 
-/// Where the Factory's own files live. A repo, existing or new, comes later.
+/// Where the Factory's own files live. Whatever the home, the Factory runs from a folder on this
+/// machine; a GitHub repo is where those files are published at Create, never before.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DraftHome {
     /// A folder on this machine.
     Local { folder: String },
+    /// A repo that exists, with its local copy. Create opens a pull request; the default
+    /// branch is never pushed.
+    ExistingRepo { repo: String, folder: String },
+    /// A repo named after the Factory, made at Create, with a first commit. `folder` is the
+    /// folder on this machine that becomes its local copy.
+    NewRepo { folder: String, private: bool },
 }
 
 impl DraftHome {
-    fn folder(&self) -> &str {
+    pub(super) fn folder(&self) -> &str {
         match self {
-            DraftHome::Local { folder } => folder,
+            DraftHome::Local { folder } | DraftHome::ExistingRepo { folder, .. } | DraftHome::NewRepo { folder, .. } => folder,
         }
     }
+
+    fn with_folder(&self, folder: String) -> DraftHome {
+        match self {
+            DraftHome::Local { .. } => DraftHome::Local { folder },
+            DraftHome::ExistingRepo { repo, .. } => DraftHome::ExistingRepo { repo: repo.clone(), folder },
+            DraftHome::NewRepo { private, .. } => DraftHome::NewRepo { folder, private: *private },
+        }
+    }
+}
+
+/// A repo's name as a Factory's name makes it: lower case, words joined by dashes.
+fn repo_slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
 }
 
 /// The steps of the flow, in order. The rail shows them.
@@ -107,6 +136,10 @@ pub struct DraftView {
     pub problems: Vec<String>,
     /// The files have been read in review and nothing changed since.
     pub reviewed: bool,
+    /// For a home that is a new repo: the name it will be made with.
+    pub new_repo_name: Option<String>,
+    /// For a home that is a GitHub repo: what Create will do there, in a sentence.
+    pub home_effect: Option<String>,
 }
 
 fn refuse<T>(text: impl Into<String>) -> Result<T, EngineError> {
@@ -212,8 +245,11 @@ impl Factories {
                 if folder.is_empty() {
                     return refuse("the home folder is empty. Fix: pick the folder that will hold the Factory's files.");
                 }
+                let home = home.with_folder(folder);
+                // Read-only: signed out, an unknown repo, an archived or read-only one are said now.
+                self.check_home_repo(&home)?;
                 self.edit(|d| {
-                    d.home = Some(DraftHome::Local { folder });
+                    d.home = Some(home);
                     Ok(())
                 })
             }
@@ -290,7 +326,19 @@ impl Factories {
         problems.dedup();
         let done = STEPS.iter().copied().filter(|s| draft.has(*s)).collect();
         let reviewed = draft.reviewed.is_some();
-        Ok(Some(DraftView { draft, done, files, way, notes, problems, reviewed }))
+        let new_repo_name = matches!(draft.home, Some(DraftHome::NewRepo { .. })).then(|| repo_slug(&draft.name)).filter(|n| !n.is_empty());
+        let home_effect = match &draft.home {
+            Some(DraftHome::NewRepo { private, .. }) => Some(format!(
+                "Create makes the {} repo {} on your GitHub account and pushes the Factory's files to it as its first commit.",
+                if *private { "private" } else { "public" },
+                new_repo_name.as_deref().unwrap_or("named after the Factory")
+            )),
+            Some(DraftHome::ExistingRepo { repo, .. }) => Some(format!(
+                "Create pushes a new branch of {repo} and opens a pull request with the Factory's files. Its default branch is never pushed. The Factory works from the local files until the pull request is merged."
+            )),
+            _ => None,
+        };
+        Ok(Some(DraftView { draft, done, files, way, notes, problems, reviewed, new_repo_name, home_effect }))
     }
 
     /// What stops a Factory being made from this draft.
@@ -304,6 +352,15 @@ impl Factories {
                 draft.home_folder(),
                 factory_file::FACTORY_FILE
             ));
+        }
+        match &draft.home {
+            Some(DraftHome::ExistingRepo { repo, folder }) if self.ports.folders.is_git_repo(folder) != Ok(true) => {
+                out.push(format!("{folder} is not a Git copy of {repo}. Fix: pick the folder where you cloned it, or clone it first."));
+            }
+            Some(DraftHome::NewRepo { folder, .. }) if self.ports.folders.is_git_repo(folder) == Ok(true) => {
+                out.push(format!("{folder} is already a Git repo. Fix: pick an empty folder, or choose that repo as an existing home."));
+            }
+            _ => {}
         }
         if draft.codebases.len() >= 2 {
             for c in draft.codebases.iter().filter(|c| c.owns.trim().is_empty()) {
@@ -402,6 +459,7 @@ impl Factories {
         if !view.problems.is_empty() {
             return refuse(format!("the Factory cannot be made as it is:\n{}", view.problems.join("\n")));
         }
+        self.home_repo_now(&view.draft)?;
         let draft = self.draft_mut()?;
         draft.reviewed = Some(view.files);
         draft.step = DraftStep::Review;
@@ -430,6 +488,22 @@ impl Factories {
         if now != reviewed {
             return nothing("the files to write are not the ones you reviewed: something in a folder changed. Fix: go back to the review and read them again.");
         }
+
+        // A new repo is made first: if GitHub refuses (the name, the sign-in), nothing is written.
+        let home_repo = match self.home_repo_now(&draft) {
+            Ok(r) => r,
+            Err(e) => return nothing(&e.to_string()),
+        };
+        let made = match &draft.home {
+            Some(DraftHome::NewRepo { private, .. }) => {
+                let name = repo_slug(&draft.name);
+                match self.ports.github.create_repo(&name, *private) {
+                    Ok(r) => Some(r),
+                    Err(e) => return nothing(&format!("GitHub did not make the repo {name}: {e}. Fix: try again, or keep the files on this machine.")),
+                }
+            }
+            _ => None,
+        };
 
         // The Factory file goes last: until it is there, the home is not a Factory.
         let (last, first): (Vec<_>, Vec<_>) = reviewed.iter().partition(|f| f.path == factory_file::FACTORY_FILE);
@@ -467,12 +541,96 @@ impl Factories {
         if self.index.factories.iter().any(|f| f.id == open && f.codebases.is_empty() && f.home.is_none()) && self.engine.state().cards.is_empty() {
             self.index.factories.retain(|f| f.id != open);
         }
-        self.index.factories.push(FactorySummary { id: id.clone(), name: draft.name.clone(), description: draft.description.clone(), codebases, home: Some(home) });
+        self.index.factories.push(FactorySummary { id: id.clone(), name: draft.name.clone(), description: draft.description.clone(), codebases, home: Some(home.clone()), home_repo: None });
         self.index.open = id.clone();
         self.index.draft = None;
         self.engine = engine;
         self.store.save_index(&self.index)?;
-        Ok(vec![FactoryEvent::FactoryCreated { id }])
+        let mut events = vec![FactoryEvent::FactoryCreated { id: id.clone() }];
+
+        // Publishing comes last and never undoes the Factory: it works from the local files.
+        let paths: Vec<String> = reviewed.iter().filter(|f| f.folder == home).map(|f| f.path.clone()).collect();
+        let published = match (&draft.home, made, home_repo) {
+            (Some(DraftHome::NewRepo { .. }), Some(repo), _) => self
+                .ports
+                .github
+                .publish_first_commit(&repo.full_name, &home, &paths, &format!("Add the {} Factory", draft.name))
+                .map(|_| (repo.full_name, None)),
+            (Some(DraftHome::ExistingRepo { repo, .. }), _, Some(summary)) => {
+                let spec = PrSpec {
+                    title: format!("Add the {} Factory", draft.name),
+                    body: format!(
+                        "{}\n\nThe Factory's files, opened by the Factory board. It runs from the local files until this is merged.",
+                        if draft.description.is_empty() { draft.name.as_str() } else { draft.description.as_str() }
+                    ),
+                    head: format!("factory/{}", Some(repo_slug(&draft.name)).filter(|s| !s.is_empty()).unwrap_or_else(|| "new".into())),
+                    base: summary.default_branch,
+                    attachments: vec![],
+                };
+                self.ports.github.open_files_pull_request(repo, &home, &paths, &spec).map(|o| (repo.clone(), Some(o.url)))
+            }
+            _ => return Ok(events),
+        };
+        let repo_name = match &draft.home {
+            Some(DraftHome::ExistingRepo { repo, .. }) => repo.clone(),
+            _ => format!("{}/{}", self.engine.github_auth_status().login.unwrap_or_default(), repo_slug(&draft.name)),
+        };
+        let (event, record) = match published {
+            Ok((repo, pull_request)) => (
+                FactoryEvent::HomePublished { repo: repo.clone(), pull_request: pull_request.clone() },
+                HomeRepo { repo, pull_request, problem: None },
+            ),
+            Err(e) => {
+                let reason = format!("{e}. The Factory works from the files in {home}. Fix: check your GitHub sign-in, then publish them yourself.");
+                (FactoryEvent::HomePublishFailed { reason: reason.clone() }, HomeRepo { repo: repo_name, pull_request: None, problem: Some(reason) })
+            }
+        };
+        self.summary_mut(&id).home_repo = Some(record);
+        self.store.save_index(&self.index)?;
+        events.push(event);
+        Ok(events)
+    }
+
+    /// A GitHub home must be usable as chosen. Read-only; makes nothing.
+    fn check_home_repo(&self, home: &DraftHome) -> Result<(), EngineError> {
+        match home {
+            DraftHome::Local { .. } => Ok(()),
+            DraftHome::ExistingRepo { repo, .. } => self.usable_repo(repo).map(|_| ()),
+            DraftHome::NewRepo { .. } => self.ports.github.list_repos(None).map(|_| ()),
+        }
+    }
+
+    fn usable_repo(&self, repo: &str) -> Result<RepoSummary, EngineError> {
+        let choices = self.home_repo_choices(None)?;
+        let Some(choice) = choices.into_iter().find(|c| c.repo.full_name.eq_ignore_ascii_case(repo)) else {
+            return refuse(format!("{repo} is not one of your repos on GitHub. Fix: pick one from the list, or sign in as the account that has it."));
+        };
+        match choice.reason {
+            Some(reason) => refuse(format!("{repo} cannot be the Factory's home. {reason} Fix: choose another repo, or keep the files on this machine.")),
+            None => Ok(choice.repo),
+        }
+    }
+
+    /// The GitHub home as it stands now: an existing repo still usable (returned, for its default
+    /// branch), a new repo's name still free. Read-only.
+    fn home_repo_now(&self, draft: &FactoryDraft) -> Result<Option<RepoSummary>, EngineError> {
+        match &draft.home {
+            Some(DraftHome::ExistingRepo { repo, .. }) => self.usable_repo(repo).map(Some),
+            Some(DraftHome::NewRepo { .. }) => {
+                let name = repo_slug(&draft.name);
+                if name.is_empty() {
+                    return refuse("the new repo has no name yet. Fix: name the Factory first; the repo is named after it.");
+                }
+                let repos = self.ports.github.list_repos(None)?;
+                let login = self.engine.github_auth_status().login.unwrap_or_default();
+                let taken = repos.iter().any(|r| r.full_name.eq_ignore_ascii_case(&format!("{login}/{name}")));
+                if taken {
+                    return refuse(format!("a repo called {name} already exists on your account. Fix: rename the Factory, or choose that repo as an existing home."));
+                }
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
     }
 
     fn next_id(&self) -> String {

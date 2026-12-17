@@ -1082,6 +1082,9 @@ export function createMock() {
     // Creating writes the first Codebase's files into the demo board and approves what was shown.
     write: writeProjectFile,
     approve: approveCommandList,
+    // Read when asked: the repo list is made further down, and follows the demo's sign-in.
+    repos: () => repos.list(),
+    login: "samjoshuva",
   });
 
   // `?demo=notready`: a Check fails on the base branch and the screenshot browser is missing, so two Ready Cards wait.

@@ -1508,7 +1508,14 @@ export interface DraftCodebase {
   owns: string;
 }
 
-export type DraftHome = { type: "local"; folder: string };
+/**
+ * Where the Factory's files live. Each runs from a folder on this machine; a repo is where
+ * Create publishes them (a new repo with a first commit, or a pull request on an existing one).
+ */
+export type DraftHome =
+  | { type: "local"; folder: string }
+  | { type: "existing_repo"; repo: string; folder: string }
+  | { type: "new_repo"; folder: string; private: boolean };
 
 /** One file Create writes. `folder` is where it goes: the home, or a Codebase. `before` is what it holds now; null when new. */
 export interface DraftFile {
@@ -1542,6 +1549,10 @@ export interface DraftView {
   problems: string[];
   /** The files were read in review and nothing changed since. */
   reviewed: boolean;
+  /** For a new-repo home: the name the repo will be made with (the Factory's name, as a repo name). */
+  new_repo_name: string | null;
+  /** For a GitHub home: what Create will do there, in a sentence. */
+  home_effect: string | null;
 }
 
 export type FactoryCommand =
@@ -1562,9 +1573,14 @@ export interface FactorySummary {
   description: string;
   codebases: { name: string; folder: string; git: boolean; owns: string }[];
   home?: string | null;
+  /** The GitHub repo the files were published to, when the home is one. */
+  home_repo?: { repo: string; pull_request?: string | null; problem?: string | null } | null;
 }
 
-export type FactoryEvent = { type: "draft_changed"; step: DraftStep } | { type: "draft_discarded" } | { type: "factory_created"; id: string } | { type: string };
+export type FactoryEvent =
+  | { type: "home_published"; repo: string; pull_request: string | null }
+  | { type: "home_publish_failed"; reason: string }
+  | { type: "draft_changed"; step: DraftStep } | { type: "draft_discarded" } | { type: "factory_created"; id: string } | { type: string };
 
 export const factories = {
   /** Nothing is set up yet: the app opens the new-factory flow. */
