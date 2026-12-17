@@ -21,7 +21,7 @@ Set it up once:
 2. Add two repository secrets (Settings, Secrets and variables, Actions): `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 3. Put the public key (the `.pub` file's contents) in `src-tauri/tauri.conf.json` as `plugins.updater.pubkey`, replacing the placeholder, and release.
 
-Until the real public key is in the config, an installed app cannot verify any update: it says so and stays as it is.
+The public key is in the config. A build signed with any other key cannot be verified by installed apps: they say so and stay as they are.
 
 ## If the key is lost
 

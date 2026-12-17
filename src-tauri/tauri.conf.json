@@ -33,7 +33,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE WITH THE UPDATER PUBLIC KEY (see docs/releasing.md)",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA5MThGMjAwMUIwNzU3QjMKUldTelZ3Y2JBUElZQ2VsV1pDTkljWHMwRk8wMFNsM21CL3ZsemtKdWhMbTRZS1pBSEYzV3VKejcK",
       "endpoints": ["https://github.com/samjoshuva/factory-board/releases/latest/download/latest.json"]
     }
   }
