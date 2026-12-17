@@ -163,7 +163,7 @@ fn checks_services_and_proof_are_read_from_the_cards_codebase_file() {
 
 #[test]
 fn trying_each_codebase_holds_only_the_cards_of_the_one_that_fails() {
-    let (fakes, mut engine) = factory(&[7, 8]);
+    let (fakes, engine) = factory(&[7, 8]);
     for (folder, file) in [(API, api_file()), (UI, ui_file())] {
         fakes.repo.put_in(folder, "factory.toml", &format!("{file}\n[readiness]\nbefore_build = \"hold\"\n"));
     }
