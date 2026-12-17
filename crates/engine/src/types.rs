@@ -332,6 +332,10 @@ pub struct BoardState {
     /// not here is built in the first Codebase.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub card_codebase: std::collections::BTreeMap<CardId, String>,
+    /// Where a Card's plan says it is built (`plan_codebase.rs`): kept from the plan's draft until
+    /// the plan is approved, which sets the Card's Codebase. Only for a Factory with several.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plan_codebase: std::collections::BTreeMap<CardId, crate::plan_codebase::PlanCodebase>,
     /// Cards a person said to build although the Project is not ready, with the note they gave.
     /// It lasts until that Card's build has started.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -692,6 +696,13 @@ pub struct PlanDraft {
     /// Empty means this card ships alone.
     #[serde(default)]
     pub pr_group: Vec<CardId>,
+    /// In a Factory with several Codebases: the name of the one the Card is built in, read from
+    /// what each owns. Left out when the model cannot tell.
+    #[serde(default)]
+    pub codebase: Option<String>,
+    /// Why that Codebase, or what makes the choice unclear.
+    #[serde(default)]
+    pub codebase_reason: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1091,6 +1102,9 @@ pub struct CardPage {
     pub gated_paths: Vec<GatedPath>,
     /// The card's plan, once one has been drafted.
     pub plan: Option<Plan>,
+    /// Where the plan says the card is built, and why. `None` unless the Factory has several Codebases.
+    #[serde(default)]
+    pub plan_codebase: Option<crate::plan_codebase::PlanCodebaseView>,
     /// When the card entered its current phase and status.
     #[serde(default)]
     pub since: u64,

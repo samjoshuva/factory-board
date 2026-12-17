@@ -92,6 +92,7 @@ impl Engine {
             )));
         }
         next.card_codebase.insert(card, folder.to_string());
+        self.plan_follows_pick(next, card, folder);
         Ok(vec![Event::CardCodebaseSet { card, folder: folder.to_string() }])
     }
 }

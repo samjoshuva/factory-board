@@ -8,7 +8,11 @@ A plan is a short list of steps and how each result will be proved. The planning
 
 ## Which Codebase
 
-When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card's header. Until the first run starts you can pick another one from the **Codebase** field; after that it is fixed, so make a new card for work in the other Codebase. The worktree, the Checks, the Services and the Proof all come from that Codebase's file, and the agent can write only inside it.
+When a Factory has several Codebases (the API and the UI, say), each card is built in exactly one of them. It shows on the card in the board and in the card's header.
+
+The plan chooses it. The planning agent reads what each Codebase owns and the plan shows the one it picked under **Built in**, with its reason. You see it before you approve, and you can pick another one there; your pick is kept. Approving the plan sets the card's Codebase. If the agent cannot tell, it does not guess: it asks you a Question, the plan says it could not tell, and **Approve plan** waits until you pick a Codebase on the plan or answer the Question with a Codebase's name. A Factory with one Codebase skips all of this.
+
+Until the first run starts you can also pick another one from the **Codebase** field; after that it is fixed, so make a new card for work in the other Codebase. The worktree, the Checks, the Services and the Proof all come from that Codebase's file, and the agent can write only inside it.
 
 If one Codebase cannot be built (a Check fails on its base branch), only its cards wait. The others go on. [Try the Project](/docs/how-you-work) once for each Codebase.
 

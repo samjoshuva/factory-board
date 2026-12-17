@@ -885,8 +885,18 @@ export interface RunSummary {
   brief: string | null;
 }
 
+/** Where a plan says its card is built, and why. */
+export interface PlanCodebase {
+  /** The Codebase; null while the plan could not tell (a Question waits for you). */
+  codebase: Codebase | null;
+  reason: string;
+  question: number | null;
+}
+
 export interface CardPage {
   card: Card;
+  /** Where the plan says the card is built; null unless the Factory has several Codebases. */
+  plan_codebase?: PlanCodebase | null;
   /** The Codebase the card is built in; null unless the Factory has several. */
   codebase?: Codebase | null;
   /** Its Workflow as a state diagram, with the route it has taken. */

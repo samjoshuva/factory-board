@@ -727,6 +727,8 @@ export function createMock() {
   /** The card's Codebase: its own, else the first. Nothing unless the Factory has several. */
   const codebaseOf = (card: number): Codebase | null =>
     codebaseList.length < 2 ? null : (codebaseList.find((c) => c.folder === cardCodebase.get(card)) ?? codebaseList[0]);
+  /** What each plan says about its card's Codebase: the folder (null when it could not tell), why, and its Question. */
+  const planCodebase = new Map<number, { folder: string | null; reason: string; question: number | null }>();
   const codebaseNames = (list: Card[]) => Object.fromEntries(list.flatMap((c) => { const cb = codebaseOf(c.id); return cb ? [[c.id, cb.name]] : []; }));
   if (demoWorkflows) {
     const writing = create({ title: "Write the onboarding guide", kind: "idea", status: "idle", phase: "inbox" });
@@ -1189,12 +1191,30 @@ export function createMock() {
         };
         r.card.status = "needs_you";
         log(r, { type: "plan_drafted" }, "The planning agent drafted a plan.");
+        if (codebaseList.length > 1) {
+          // As the engine does: a person's earlier pick stands; else the plan reads what each owns, or asks.
+          const earlier = planCodebase.get(card)?.question;
+          const q = earlier ? questions.find((x) => x.id === earlier) : undefined;
+          if (q && q.answer === null) q.withdrawn = true;
+          const words = r.card.title.toLowerCase().split(/\W+/);
+          const hit = codebaseList.find((c) => c.owns.toLowerCase().split(/\W+/).some((w) => w.length > 3 && words.includes(w)));
+          if (hit) planCodebase.set(card, { folder: hit.folder, reason: `The title is about what ${hit.name} owns: ${hit.owns}.`, question: null });
+          else {
+            const id = Math.max(100, ...questions.map((x) => x.id)) + 1;
+            const text = `Which Codebase is this Card built in? The plan could not tell. The choices: ${codebaseList.map((c) => `${c.name} (${c.owns})`).join("; ")}. Pick one on the plan, or answer here with its name.`;
+            questions.push({ id, card, from: "orchestrator", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
+            planCodebase.set(card, { folder: null, reason: "Nothing in the Card says which Codebase owns it.", question: id });
+          }
+        }
       }, 1800);
       return delay(undefined);
     },
     approvePlan: async (card) => {
       const r = get(card);
       if (!r.plan) throw new Error("This card has no plan to approve");
+      const where = planCodebase.get(card);
+      if (where && where.folder === null) throw new Error(`Card #${card}'s plan does not say which Codebase it is built in. Fix: pick one on the plan, or answer the Question.`);
+      if (where?.folder) cardCodebase.set(card, where.folder);
       r.plan.state = "approved";
       r.plan.approved_at = nowSec();
       place(r, "ready", "idle");
@@ -1274,6 +1294,12 @@ export function createMock() {
         throw new Error(`Card #${card} has had its first run, so its Codebase is fixed. Fix: make a new Card for work in the other Codebase.`);
       }
       cardCodebase.set(card, folder);
+      const where = planCodebase.get(card);
+      if (where) {
+        const q = questions.find((x) => x.id === where.question);
+        if (q && q.answer === null) q.withdrawn = true;
+        planCodebase.set(card, { folder, reason: "You chose it.", question: null });
+      }
       return delay(undefined, 60);
     },
     addCodebase: async (codebase) => {
@@ -1444,6 +1470,8 @@ export function createMock() {
       page.diagram = flow ? { workflow: flow.name, diagram: flow.diagram, route: routeOf(flow.diagram, r.card.phase, r.timeline) } : null;
       page.waiting_for = waitOf(r.card);
       page.codebase = codebaseOf(card);
+      const where = planCodebase.get(card);
+      page.plan_codebase = where ? { codebase: codebaseList.find((c) => c.folder === where.folder) ?? null, reason: where.reason, question: where.question } : null;
       page.carries = r.carries.map((id) => get(id).card);
       page.questions = questions.filter((q) => q.card === card);
       page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null && !q.withdrawn);
@@ -1496,6 +1524,12 @@ export function createMock() {
       q.answer = text.trim();
       q.answered_at = nowSec();
       log(get(q.card), { type: "question_answered", id: q.id }, `The founder answered: ${q.answer}`);
+      const asked = planCodebase.get(q.card);
+      if (asked && asked.question === q.id && asked.folder === null) {
+        const words = q.answer.toLowerCase().split(/[^a-z0-9]+/);
+        const hits = codebaseList.filter((c) => words.includes(c.name.toLowerCase()));
+        if (hits.length === 1) planCodebase.set(q.card, { folder: hits[0].folder, reason: `You answered: ${q.answer}`, question: q.id });
+      }
       const r = get(q.card);
       if (q.from === "phase" && r.card.status === "needs_you") r.card.status = statusBefore.get(q.id) ?? "idle";
       orchestrator.hear();

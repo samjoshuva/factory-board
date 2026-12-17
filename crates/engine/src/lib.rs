@@ -19,6 +19,8 @@ mod merge;
 pub mod orchestrator;
 mod phase_commands;
 mod codebases;
+mod plan_codebase;
+pub use plan_codebase::PlanCodebaseView;
 mod readiness;
 mod readiness_hold;
 mod save_delivery;

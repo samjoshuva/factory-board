@@ -464,6 +464,7 @@ impl Engine {
         Ok(CardPage {
             card: c.clone(),
             codebase: self.card_codebase(card),
+            plan_codebase: self.plan_codebase_view(card),
             diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
                 workflow: self.flow_name_of(card),
                 diagram: crate::diagram::of(flow),
