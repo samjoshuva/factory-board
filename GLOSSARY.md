@@ -4,12 +4,16 @@ A desktop board where a founder captures work, approves a plan, and lets agents 
 
 ## Language
 
+**Factory**:
+A board set up for one scope of work, named after it: an issue tracker factory, an SEO/AEO factory. It has its own name, description, Workflows and Source, and groups the Codebases that scope covers, for example one for the API and one for the UI. Its files live in one home: a repo or a folder on this machine. One person can have several Factories and works in one at a time.
+_Avoid_: Workspace, organisation (as a container of boards)
+
 **Card**:
 One piece of work on the board, from a Source or captured on the board. Where a Source owns a fact about it, the Card shows that fact and keeps no copy of its own.
 _Avoid_: Task, item
 
 **Idea**:
-A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue or Task carries the project's ready label (`ready-for-agent` unless changed) and the project file allows that.
+A card captured as a thought, before it has acceptance criteria. Becomes a Ticket when promoted, when the founder says Start, or when the Orchestrator starts it because its issue or Task carries the Factory's ready label (`ready-for-agent` unless changed) and the Factory allows that.
 _Avoid_: Inbox item
 
 **Done check**:
@@ -47,12 +51,12 @@ _Avoid_: Transition, edge, branch, Gate (a founder-only move)
 Something the founder is asked on a Card, which stays where it is until they answer. A phase may carry one in the Workflow, with an optional condition in plain words; the Orchestrator may ask its own. It only ever adds a stop: an answer is never an approval.
 _Avoid_: Gate, prompt
 
-**Project**:
-A folder the board works in, with its Workflows. It may or may not be a Git repository.
-_Avoid_: Workspace, repo (when Git is not meant)
+**Codebase**:
+One folder a Factory works in, with a sentence saying what it owns ("the React app, screens and styles"). It may or may not be a Git repository. A Factory has one or more; each Card is built in exactly one, chosen by reading what each Codebase owns. Work that needs several is split into a Spec with a Ticket per Codebase.
+_Avoid_: Project (people say it for the whole product, which is the Factory), repo (when Git is not meant)
 
 **Setup**:
-How a Project comes to work the way its person does: they say it in their own words, an agent drafts the Workflow, project file and skills, and nothing is written until they accept. The app calls the result "How you work". Saying what to change later is the same Setup.
+How a Factory comes to work the way its person does: they say it in their own words, an agent reads every Codebase and drafts the Workflow, each Codebase's file and skills, and nothing is written until they accept. The app calls the result "How you work". Saying what to change later is the same Setup.
 _Avoid_: Onboarding, configuration, wizard
 
 **Template**:
@@ -65,14 +69,14 @@ One of the kinds of work a Workflow's phases are built from: agent run, checks a
 _Avoid_: Node, action
 
 **Skill**:
-A folder in the Project with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Project (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission. A skill installed on the machine can be copied into the Project; the copy never replaces a Project skill of the same name and is not kept in step with the original.
+A folder in a Codebase with a SKILL.md, in the format Claude Code uses: a name, a description and the instructions that say how one kind of work is done. Kept in the Codebase (`.claude/skills`), with or without Git, so what an agent is told is a file anyone can read. A skill only says how to work; it never grants permission. A skill installed on the machine can be copied into a Codebase; the copy never replaces a Codebase skill of the same name and is not kept in step with the original.
 _Avoid_: Prompt, plugin, slash command
 
 **Bundle**:
-One text file that shares a Workflow whole: the Workflow file, the skills its phases name with their supporting files, and its Orchestrator instructions. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Project is never replaced. A Workflow file shared on its own still imports.
+One text file that shares a Workflow whole, or a whole Factory: the Workflow file, the skills its phases name with their supporting files, and its Orchestrator instructions, and for a Factory also its name, description, Codebases and Source. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Factory or a Codebase is never replaced. A Workflow file shared on its own still imports.
 
 **Source**:
-A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Project can have either without the other.
+A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Factory can have either without the other.
 _Avoid_: Integration, tracker
 
 **Deliver**:
@@ -104,11 +108,11 @@ A move between phases that only the founder can approve.
 _Avoid_: Checkpoint, approval step
 
 **Check**:
-A named command a project declares as part of done. It passes or fails, and its result is stored on the Review card.
+A named command a Codebase declares as part of done. It passes or fails, and its result is stored on the Review card.
 _Avoid_: Test, gate
 
 **Service**:
-Something a Project needs running on this machine before its commands can work, such as a database. The project file says how to tell it is up and how to start it. The board starts what is down before a build and before Proving, shares it between Cards and leaves it running. One that will not start is the machine's problem, never the work's.
+Something a Codebase needs running on this machine before its commands can work, such as a database. The Codebase's file says how to tell it is up and how to start it. The board starts what is down before a build and before Proving, shares it between Cards and leaves it running. One that will not start is the machine's problem, never the work's.
 _Avoid_: Dependency, container
 
 **Proof kind**:
@@ -144,14 +148,14 @@ The card for a look back at the board's own records, made every two weeks or on 
 _Avoid_: Review, post-mortem
 
 **Proposal**:
-One change a Retro suggests. It names exactly one target (a rules-file entry, a project setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
+One change a Retro suggests. It names exactly one target (a rules-file entry, a Factory or Codebase setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
 _Avoid_: Suggestion, recommendation
 
 **Orchestrator instructions**:
-A file per Workflow in the Project (`.claude/orchestrator/<workflow>.md`) saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
+A file per Workflow in the Factory's home saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
-A Project's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, routes a Ticket from the Inbox and moves a Card on along one of its declared Paths, never through a gate, with its reason on the Card, judges whether the condition on a phase's Question holds, and opens or updates the draft pull request only where the project file lets it. It never promotes an Idea, except one labelled `ready-for-agent` with acceptance criteria where the project file lets it build those as written, and never completes a person's task or a wait. The Project's switch for it is off by default.
+A Factory's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, routes a Ticket from the Inbox and moves a Card on along one of its declared Paths, never through a gate, with its reason on the Card, judges whether the condition on a phase's Question holds, and opens or updates the draft pull request only where the Factory lets it. It never promotes an Idea, except one labelled `ready-for-agent` with acceptance criteria where the Factory lets it build those as written, and never completes a person's task or a wait. The Factory's switch for it is off by default.
 _Avoid_: Manager, lead agent, supervisor
 
 **Worker**:
@@ -163,7 +167,7 @@ One piece of long work the board does without a person: a build, a done check, p
 _Avoid_: Task (a person's, or dpaperwork's), run (a build's record)
 
 **Readiness**:
-Whether a Project can build and prove a Card today, found by trying it on the base branch with no Card and no agent. The app says "Try the Project", never "readiness check": a Check keeps its own meaning.
+Whether a Codebase can build and prove a Card today, found by trying it on the base branch with no Card and no agent. The app says "Try the Codebase", never "readiness check": a Check keeps its own meaning.
 _Avoid_: Doctor, health check, preflight
 
 **Brief**:
