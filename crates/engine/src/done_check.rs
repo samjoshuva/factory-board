@@ -98,6 +98,7 @@ impl BoardState {
 impl Engine {
     /// Gather what checking the card's finished work needs. `None` when no check is due.
     pub(crate) fn prepare_done_check(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedDoneCheck>, EngineError> {
+        let repo = &self.card_folder(card, repo);
         let Some(c) = self.state.cards.iter().find(|c| c.id == card && c.status == Status::Idle).cloned() else { return Ok(None) };
         let Some(run) = self.state.runs.get(&card).filter(|r| r.check_due && r.state == RunState::Completed).cloned() else { return Ok(None) };
         let Some(done) = self.state.unproven_done_when(&c) else { return Ok(None) };

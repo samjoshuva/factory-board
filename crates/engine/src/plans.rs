@@ -249,6 +249,7 @@ pub(crate) fn ordered_waiting(state: &BoardState) -> Vec<Card> {
 impl Engine {
     /// Check a card can be planned and mark it running. Saves state.
     pub(crate) fn prepare_plan(&mut self, card: CardId, repo: &str) -> Result<PreparedPlan, EngineError> {
+        let repo = &self.card_folder(card, repo);
         if self.state.work_paused(card) {
             return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
         }
@@ -350,6 +351,7 @@ impl Engine {
                 }
                 let notes = next.plans.get(&card).map(|p| p.notes.clone()).unwrap_or_default();
                 next.plans.insert(card, Plan { notes, ..plan });
+                self.keep_plan_codebase(&mut next, card, draft);
                 self.record(&mut next, card, TimelineKind::PlanDrafted, text);
                 events.push(Event::PlanDrafted { card });
                 Status::NeedsYou
@@ -488,6 +490,7 @@ use behaviour_or_data for what needs a click, a failure or a moment in time.\n",
                 prompt.push_str(&format!("- {n}\n"));
             }
         }
+        prompt.push_str(&self.codebase_prompt(card));
         prompt.push_str(
             "\nIf this is too big for one agent run, do not plan it: put 2 to 6 smaller tickets in \"split\", each with a title and \
 its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
@@ -506,6 +509,10 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         let plan = next.plans.get_mut(&card).filter(|p| p.state == PlanState::Proposed).ok_or_else(|| {
             EngineError::Invalid(format!("card #{card} has no proposed plan to approve. Fix: plan it first."))
         })?;
+        if plan.split.is_empty() {
+            self.apply_plan_codebase(next, card)?;
+        }
+        let plan = next.plans.get_mut(&card).expect("checked above");
         plan.state = PlanState::Approved;
         plan.approved_at = Some(at);
         if !plan.split.is_empty() {

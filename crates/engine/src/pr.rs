@@ -573,6 +573,7 @@ impl Engine {
     /// Check a Card can have its draft pull request opened and build what GitHub is asked to
     /// show. Reads state and the proof folder; pushes nothing.
     pub(crate) fn prepare_open_pr(&self, next: &BoardState, card: CardId, repo: &str) -> Result<PreparedPr, EngineError> {
+        let repo = &self.card_folder(card, repo);
         if let Some(pr) = pull_request_of(next, card) {
             return Err(EngineError::Invalid(format!(
                 "card #{card} already has pull request #{}. Fix: use UpdatePullRequest after a rework.",
@@ -611,6 +612,7 @@ impl Engine {
     }
 
     pub(crate) fn prepare_update_pr(&self, next: &BoardState, card: CardId, repo: &str) -> Result<PreparedPr, EngineError> {
+        let repo = &self.card_folder(card, repo);
         let pr = pull_request_of(next, card).cloned().ok_or_else(|| {
             EngineError::Invalid(format!("card #{card} has no pull request. Fix: open one with OpenPullRequest."))
         })?;

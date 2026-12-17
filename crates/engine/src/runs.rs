@@ -475,6 +475,7 @@ impl Engine {
         brief: Option<&str>,
         by_orchestrator: bool,
     ) -> Result<PreparedRun, EngineError> {
+        let repo = &self.card_folder(card, repo);
         if self.state.work_paused(card) {
             return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
         }
@@ -886,6 +887,7 @@ impl Engine {
     /// prepared to run. Autopilot does the same on its next tick; this is for a build the founder
     /// started. Does nothing (`None`) unless the card is idle in Building after a completed run.
     pub(crate) fn prepare_follow_up(&mut self, card: CardId, repo: &str) -> Result<Option<crate::PreparedProving>, EngineError> {
+        let repo = &self.card_folder(card, repo);
         let finished = self
             .state
             .cards
@@ -927,6 +929,7 @@ impl Engine {
     /// failure text. `None` when there is nothing to rebuild (passed, stopped for the founder, or
     /// a run is already going). The retry limit is Proving's, which stops sending cards back.
     pub(crate) fn prepare_rebuild(&mut self, card: CardId, repo: &str) -> Result<Option<PreparedRun>, EngineError> {
+        let repo = &self.card_folder(card, repo);
         let sent_back = self
             .state
             .cards

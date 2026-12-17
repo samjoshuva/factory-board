@@ -72,6 +72,14 @@ export interface SentResult {
   link: string | null;
 }
 
+/** A folder a Factory builds in, Git or not, with a sentence on what it owns. */
+export interface Codebase {
+  name: string;
+  folder: string;
+  git: boolean;
+  owns: string;
+}
+
 export interface Card {
   /** The board's own key. Show `cardRef(id)`, never this. */
   id: number;
@@ -167,6 +175,8 @@ export interface Kanban {
   /** Cards the board cannot place; they show in every Workflow's Inbox. */
   conflicts: LabelConflict[];
   usage: UsageView;
+  /** The name of the Codebase each card is built in, by card; empty unless the Factory has several. */
+  codebases?: Record<number, string>;
 }
 
 /** The pause at Claude's usage limit. */
@@ -875,8 +885,20 @@ export interface RunSummary {
   brief: string | null;
 }
 
+/** Where a plan says its card is built, and why. */
+export interface PlanCodebase {
+  /** The Codebase; null while the plan could not tell (a Question waits for you). */
+  codebase: Codebase | null;
+  reason: string;
+  question: number | null;
+}
+
 export interface CardPage {
   card: Card;
+  /** Where the plan says the card is built; null unless the Factory has several Codebases. */
+  plan_codebase?: PlanCodebase | null;
+  /** The Codebase the card is built in; null unless the Factory has several. */
+  codebase?: Codebase | null;
   /** Its Workflow as a state diagram, with the route it has taken. */
   diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
@@ -1094,6 +1116,13 @@ const tauriEngine = {
   restoreVersion: (card: number, repo: string, version: string) =>
     invoke("dispatch", { command: { type: "restore_version", card, repo, version } }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
+  /** The Factory's Codebases, in order. One only (or none) for a board with a single folder. */
+  codebases: () => invoke<Codebase[]>("codebases"),
+  /** Say which Codebase a card is built in. Rejects once its first run has started. */
+  setCardCodebase: (card: number, folder: string) =>
+    invoke("dispatch", { command: { type: "set_card_codebase", card, folder } }),
+  /** Add a Codebase to the open Factory. Rejects when its folder is already one. */
+  addCodebase: (codebase: Codebase) => invoke<void>("add_codebase", { codebase }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>
     invoke("decide_gate", { card, repo, decision }),

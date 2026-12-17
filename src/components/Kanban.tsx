@@ -54,7 +54,7 @@ function groupByPullRequest(cards: Card[], carries: Record<number, number[]>): {
  * Claude's usage limit stopped: it carries on by itself. `carried` are the Tickets of a Review card
  * that stand in the same column: they are drawn inside it, so a pull request and its work read as one.
  */
-function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carried }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean; sameTitleAs?: string; carried?: ReactNode }) {
+function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carried, codebase }: { card: Card; since?: number; compact: boolean; waitingAt?: number; held: boolean; sameTitleAs?: string; carried?: ReactNode; codebase?: string }) {
   const { focusedId } = useUi();
   const s = STATUS_META[card.status];
   const Icon = s.icon;
@@ -100,6 +100,7 @@ function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carrie
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <CardNumber id={card.id} />
               <KindChip kind={card.kind} />
+              {codebase ? <span className="rounded border px-1.5 font-mono text-xs uppercase text-muted-foreground" title="The Codebase this card is built in">{codebase}</span> : null}
               <span className="ml-auto">
                 <Age since={since ?? card.created_at} />
               </span>
@@ -361,7 +362,7 @@ export function Kanban() {
                       <ul className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", compact ? "gap-1" : "gap-2")}>
                         {col.groups.map(({ card, tickets }) => {
                           const draw = (c: Card, extra?: { sameTitleAs?: string; carried?: ReactNode }) => (
-                            <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} {...extra} />
+                            <KanbanCard key={c.id} card={c} since={kanban?.since[c.id]} compact={compact} waitingAt={col.waiting.indexOf(c.id) + 1 || undefined} held={kanban?.usage.held.includes(c.id) ?? false} codebase={kanban?.codebases?.[c.id]} {...extra} />
                           );
                           return draw(card, {
                             carried: tickets.length > 0 && (

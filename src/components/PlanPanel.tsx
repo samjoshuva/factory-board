@@ -1,6 +1,7 @@
-import { cardRef } from "@/lib/engine";
+import { cardRef, engine } from "@/lib/engine";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Markdown } from "@/components/Markdown";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ClipboardList, Hand, RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import { NoteDecision } from "@/components/Decisions";
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import { cn } from "@/lib/utils";
-import type { CardPage as Page, ProofKind } from "@/lib/engine";
+import type { CardPage as Page, Codebase, ProofKind } from "@/lib/engine";
 
 export const PROOF_LABEL: Record<ProofKind, string> = {
   ui: "UI",
@@ -18,6 +19,44 @@ export const PROOF_LABEL: Record<ProofKind, string> = {
 };
 
 const heading = "font-mono text-xs uppercase tracking-widest";
+
+/** Where the plan says the card is built, and why. Changeable here until approval; undecided asks for a pick. */
+function PlanCodebaseRow({ page, changeable }: { page: Page; changeable: boolean }) {
+  const actions = useActions();
+  const [all, setAll] = useState<Codebase[]>([]);
+  useEffect(() => {
+    void engine.codebases().then(setAll);
+  }, []);
+  const where = page.plan_codebase;
+  if (!where) return null;
+  const undecided = where.codebase === null;
+  return (
+    <div>
+      <h4 className={cn(heading, "mb-1 text-muted-foreground")}>Built in</h4>
+      {changeable ? (
+        <Select value={where.codebase?.folder ?? ""} onValueChange={(folder) => void actions.setCardCodebase(page.card.id, folder)}>
+          <SelectTrigger aria-label="Codebase the card is built in" className="h-8 w-40">
+            <SelectValue placeholder="Pick a Codebase" />
+          </SelectTrigger>
+          <SelectContent>
+            {all.map((c) => (
+              <SelectItem key={c.folder} value={c.folder}>
+                {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        <p className="text-sm font-medium">{where.codebase?.name}</p>
+      )}
+      <p className={cn("mt-1 text-sm", undecided ? "text-status-warning-fg" : "text-muted-foreground")}>
+        {undecided ? "The plan could not tell which Codebase owns this. " : ""}
+        {where.reason}
+        {undecided && changeable ? " Pick one to approve the plan." : ""}
+      </p>
+    </div>
+  );
+}
 
 /** The plan as a document: summary, Proof kinds and PR grouping. Approving it is `PlanDecision`. */
 export function PlanPanel({ page }: { page: Page }) {
@@ -99,6 +138,7 @@ export function PlanPanel({ page }: { page: Page }) {
               </ol>
             </div>
           )}
+          {split.length === 0 && <PlanCodebaseRow page={page} changeable={waiting} />}
           {links.length > 0 && (
             <div>
               <h4 className={cn(heading, "mb-1 text-muted-foreground")}>What proves each criterion</h4>
@@ -218,7 +258,7 @@ export function PlanDecision({ page }: { page: Page }) {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            disabled={busy}
+            disabled={busy || (split.length === 0 && page.plan_codebase?.codebase === null)}
             onClick={async () => {
               setBusy(true);
               await actions.approvePlan(card.id);

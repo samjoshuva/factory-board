@@ -130,7 +130,7 @@ impl Engine {
             return Ok(());
         }
         let mut next = self.state.clone();
-        if let Some(r) = next.readiness.as_mut() {
+        if let Some(r) = next.readiness_of_mut(repo) {
             if let Some(i) = r.items.iter_mut().find(|i| i.name == "Agent") {
                 match now {
                     Some((output, ran, fix)) => {
@@ -203,7 +203,7 @@ impl Engine {
     /// What Proving found out about the Project: the item becomes `not_ready` at once, so the next
     /// Card that needs it waits instead of finding out for itself.
     pub(crate) fn learn_from_proving(&self, next: &mut BoardState, repo: &str, item: &str, output: &str, class: FailureClass) {
-        let Some(r) = next.readiness.as_mut().filter(|r| r.repo == repo) else { return };
+        let Some(r) = next.readiness_of_mut(repo) else { return };
         let Some(i) = r.items.iter_mut().find(|i| i.name == item) else { return };
         i.state = ReadyState::NotReady;
         i.output = Some(output.chars().take(4_000).collect());

@@ -39,6 +39,18 @@ pub fn merge_in_background(app: AppHandle, engine: State<AppEngine>, card: u64, 
     Ok(())
 }
 
+/// Add a Codebase to the open Factory (a folder, Git or not, and what it owns).
+#[tauri::command(async)]
+pub fn add_codebase(engine: State<AppEngine>, codebase: factory_board_engine::Codebase) -> Result<(), String> {
+    engine.factories().dispatch(factory_board_engine::FactoryCommand::AddCodebase { codebase }).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// The open Factory's Codebases, in order.
+#[tauri::command(async)]
+pub fn codebases(engine: State<AppEngine>) -> Vec<factory_board_engine::Codebase> {
+    engine.lock().state().codebases.clone()
+}
+
 #[tauri::command(async)]
 pub fn board_state(engine: State<AppEngine>) -> BoardState {
     engine.lock().state().clone()
