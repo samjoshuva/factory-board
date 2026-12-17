@@ -141,6 +141,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::board::dispatch,
+            commands::factories::factory_dispatch,
+            commands::factories::factory_draft,
+            commands::factories::factory_first_visit,
+            commands::factories::factories_list,
             commands::board::board_state,
             commands::board::merge_in_background,
             commands::board::waits_on,

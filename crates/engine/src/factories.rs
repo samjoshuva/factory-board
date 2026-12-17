@@ -7,6 +7,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::factory_file::{self, FactoryFile};
+
+mod new_factory;
+pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, FactoryDraft};
 use crate::ports::FactoryStore;
 use crate::{BoardState, Command, Engine, EngineError, Event, Ports};
 
@@ -42,6 +45,9 @@ pub struct FactorySummary {
 pub struct FactoryIndex {
     pub factories: Vec<FactorySummary>,
     pub open: String,
+    /// The new Factory being made, kept until Create or Discard. Nothing of it is written elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<FactoryDraft>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +62,21 @@ pub enum FactoryCommand {
     SaveFactoryFile { file: FactoryFile },
     /// A command for the open Factory's board.
     Board(Command),
+    /// Begin a new Factory. Replaces any draft. Writes nothing.
+    StartDraft { start: DraftStart },
+    /// Go to a step of the new-factory flow. A step needs every step before it done.
+    GoToStep { step: DraftStep },
+    SetDraftHome { home: DraftHome },
+    SetDraftFactory { name: String, description: String },
+    /// The draft's Codebases, all of them. Each has a folder and a sentence on what it owns.
+    SetDraftCodebases { codebases: Vec<DraftCodebase> },
+    ChooseDraftTemplate { template: String },
+    ChooseDraftSource { source: crate::SourceChoice },
+    /// Read every file and command the draft would write, and note what each file holds now.
+    ReviewDraft,
+    /// The only command that writes: the files, then the Factory, opened.
+    CreateFactory,
+    DiscardDraft,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +86,9 @@ pub enum FactoryEvent {
     FactoryHomeSet { folder: String },
     FactoryFileSaved { id: String },
     Board(Vec<Event>),
+    DraftChanged { step: DraftStep },
+    DraftDiscarded,
+    FactoryCreated { id: String },
 }
 
 pub struct Factories {
@@ -89,8 +113,7 @@ impl Factories {
             }
         };
         let open = index.open.clone();
-        let mut engine_ports = ports.clone();
-        engine_ports.store = store.board(&open);
+        let engine_ports = ports_for(&ports, store.as_ref(), &open);
         if let Some(old) = fresh {
             // The Factory's own board starts as the old one; the old file stays as it was.
             engine_ports.store.save(&old)?;
@@ -119,6 +142,12 @@ impl Factories {
             Some(text) => factory_file::parse(&text).map(Some).map_err(EngineError::Invalid),
             None => Ok(None),
         }
+    }
+
+    /// The ports one Factory's engine uses: the shared adapters, with its own saved board and
+    /// its own proof folder, so Card numbers that repeat in another Factory do not meet.
+    fn ports_for(&self, id: &str) -> Ports {
+        ports_for(&self.ports, self.store.as_ref(), id)
     }
 
     fn summary(&self, id: &str) -> Option<&FactorySummary> {
@@ -163,6 +192,16 @@ impl Factories {
 
     pub fn dispatch(&mut self, command: FactoryCommand) -> Result<Vec<FactoryEvent>, EngineError> {
         match command {
+            command @ (FactoryCommand::StartDraft { .. }
+            | FactoryCommand::GoToStep { .. }
+            | FactoryCommand::SetDraftHome { .. }
+            | FactoryCommand::SetDraftFactory { .. }
+            | FactoryCommand::SetDraftCodebases { .. }
+            | FactoryCommand::ChooseDraftTemplate { .. }
+            | FactoryCommand::ChooseDraftSource { .. }
+            | FactoryCommand::ReviewDraft
+            | FactoryCommand::CreateFactory
+            | FactoryCommand::DiscardDraft) => self.dispatch_draft(command),
             FactoryCommand::Board(command) => Ok(vec![FactoryEvent::Board(self.engine.dispatch(command)?)]),
             FactoryCommand::SetFactoryHome { folder } => {
                 if folder.trim().is_empty() {
@@ -189,9 +228,7 @@ impl Factories {
                     return Err(EngineError::Invalid(format!("There is no Factory {id}. Fix: pick one from the list.")));
                 }
                 if id != self.index.open {
-                    let mut ports = self.ports.clone();
-                    ports.store = self.store.board(&id);
-                    self.engine = Engine::new(ports)?;
+                    self.engine = Engine::new(self.ports_for(&id))?;
                     self.engine.set_factory_home(self.summary(&id).and_then(|f| f.home.clone()));
                     self.index.open = id.clone();
                     self.store.save_index(&self.index)?;
@@ -200,6 +237,15 @@ impl Factories {
             }
         }
     }
+}
+
+fn ports_for(ports: &Ports, store: &dyn FactoryStore, id: &str) -> Ports {
+    let mut out = ports.clone();
+    out.store = store.board(id);
+    if let Some(proof) = store.proof(id) {
+        out.proof = proof;
+    }
+    out
 }
 
 fn index_for(old: &BoardState) -> FactoryIndex {
@@ -212,6 +258,7 @@ fn index_for(old: &BoardState) -> FactoryIndex {
     FactoryIndex {
         factories: vec![FactorySummary { id: FIRST.into(), name, description: String::new(), codebases, home: None }],
         open: FIRST.into(),
+        draft: None,
     }
 }
 

@@ -77,6 +77,14 @@ impl FactoryStore for FileFactoryStore {
         Arc::new(FileStore::new(self.dir.join("factories").join(id).join("board.json")))
     }
 
+    /// The first Factory keeps its proof where it always was (`proof/`, shared); every later one
+    /// has a folder of its own, because Card numbers start again in each Factory.
+    fn proof(&self, id: &str) -> Option<Arc<dyn factory_board_engine::ports::ProofFolder>> {
+        (id != "factory-1").then(|| {
+            Arc::new(crate::proof_folder::FsProofFolder::new(self.dir.join("factories").join(id).join("proof"))) as Arc<dyn factory_board_engine::ports::ProofFolder>
+        })
+    }
+
     fn load_legacy(&self) -> Result<Option<BoardState>, EngineError> {
         let path = self.dir.join("board.json");
         if !path.exists() {

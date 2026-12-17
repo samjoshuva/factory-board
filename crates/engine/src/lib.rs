@@ -59,7 +59,7 @@ mod usage;
 
 pub use engine::{Engine, Ports};
 pub use factory_file::{FactoryCodebase, FactoryFile, FACTORY_FILE};
-pub use factories::{Codebase, Factories, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary};
+pub use factories::{Codebase, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryDraft, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary};
 pub use job::{Finished, Job, JobReport, Ready};
 pub(crate) use {
     orchestrator::{PreparedTurn, TurnReport},

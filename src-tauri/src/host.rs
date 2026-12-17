@@ -35,6 +35,11 @@ impl AppEngine {
     pub fn lock(&self) -> OpenEngine<'_> {
         OpenEngine(self.0.lock().unwrap())
     }
+
+    /// The Factories themselves, for the commands that list, switch and make them.
+    pub fn factories(&self) -> MutexGuard<'_, Factories> {
+        self.0.lock().unwrap()
+    }
 }
 
 /// Raise a native notification for a `needs_you` event (the engine says it once per card
