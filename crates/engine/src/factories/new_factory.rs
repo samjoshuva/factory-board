@@ -17,7 +17,7 @@ use crate::ports::{PrSpec, RepoSummary};
 use crate::setup::{SetupDraft, SetupFiles, SetupState, WayOfWorking};
 use crate::{config, connect, skills, workflow, Command, Engine, EngineError, SourceChoice};
 
-/// How a draft was started. Linking a home that holds a Factory and importing a Bundle come later.
+/// How a draft was started. Linking a home that holds a Factory comes later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DraftStart {
@@ -25,6 +25,8 @@ pub enum DraftStart {
     /// A folder or repo checkout that already holds `.factory/`: the draft fills in from its
     /// Factory file, and Create writes nothing the home already has.
     Link { folder: String },
+    /// A Bundle file's text: a whole Factory, or only a Workflow.
+    Bundle { text: String },
 }
 
 /// Where the Factory's own files live. Whatever the home, the Factory runs from a folder on this
@@ -47,6 +49,10 @@ impl DraftHome {
         match self {
             DraftHome::Local { folder } | DraftHome::ExistingRepo { folder, .. } | DraftHome::NewRepo { folder, .. } => folder,
         }
+    }
+
+    pub(super) fn folder_str(&self) -> &str {
+        self.folder()
     }
 
     fn with_folder(&self, folder: String) -> DraftHome {
@@ -152,6 +158,9 @@ pub struct FactoryDraft {
     pub source: Option<SourceChoice>,
     #[serde(default)]
     pub github: DraftGithub,
+    /// The Bundle imported at Start, as text. Its Workflow stands in for a Template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
     /// The files as they were read in review, with what each held on disk then. Any change to
     /// the draft clears it.
     #[serde(default)]
@@ -213,6 +222,8 @@ pub struct DraftView {
     pub home_effect: Option<String>,
     /// Codebase folders of a linked home that are not on this machine yet.
     pub absent_folders: Vec<String>,
+    /// The imported Bundle, every phase, command, skill and instruction in full; none when there is not one.
+    pub import: Option<super::bundle::BundleImportView>,
 }
 
 fn refuse<T>(text: impl Into<String>) -> Result<T, EngineError> {
@@ -231,16 +242,22 @@ impl FactoryDraft {
         match step {
             DraftStep::Start => true,
             DraftStep::Home => self.home.as_ref().is_some_and(|h| !h.folder().trim().is_empty()),
-            DraftStep::Factory => !self.name.trim().is_empty() && !self.codebases.is_empty() && self.codebases_confirmed,
+            DraftStep::Factory => {
+                !self.name.trim().is_empty()
+                    && !self.codebases.is_empty()
+                    && self.codebases_confirmed
+                    && self.codebases.iter().all(|c| !c.folder.trim().is_empty())
+            }
             DraftStep::Workflow => self.workflow_chosen() || self.workflow_in_home,
             DraftStep::Source => self.source.is_some(),
             DraftStep::Review => self.reviewed.is_some(),
         }
     }
 
-    /// A Template is chosen, or the words have drafted files (an earlier draft stands after a failed one).
+    /// A Template is chosen, the words have drafted files (an earlier draft stands after a failed
+    /// one), or a Bundle was imported.
     pub(super) fn workflow_chosen(&self) -> bool {
-        self.template.is_some() || self.setup.as_ref().is_some_and(|s| s.state != SetupState::Drafting && !s.files.is_empty())
+        self.template.is_some() || self.bundle.is_some() || self.setup.as_ref().is_some_and(|s| s.state != SetupState::Drafting && !s.files.is_empty())
     }
 
     fn linked(&self) -> bool {
@@ -306,6 +323,7 @@ impl Factories {
                     setup: None,
                     source: None,
                     github: DraftGithub::default(),
+                    bundle: None,
                     reviewed: None,
                     drafting_owns: vec![],
                     codebases_confirmed: true,
@@ -313,6 +331,9 @@ impl Factories {
                 };
                 if let DraftStart::Link { folder } = &start {
                     self.fill_from_home(&mut draft, &clean(folder))?;
+                }
+                if let DraftStart::Bundle { text } = &start {
+                    self.fill_from_bundle(&mut draft, text)?;
                 }
                 self.index.draft = Some(draft);
                 self.store.save_index(&self.index)?;
@@ -419,6 +440,8 @@ impl Factories {
                 self.edit(|d| {
                     d.template = Some(template);
                     d.setup = None;
+                    // A Template replaces the Workflow of an imported Bundle.
+                    d.bundle = None;
                     Ok(())
                 })
             }
@@ -484,7 +507,11 @@ impl Factories {
         let mut problems = self.problems(&draft)?;
         problems.extend(self.setup_problems(&draft));
         let absent_folders = self.absent_folders(&draft);
-        let (files, way, notes) = if (draft.workflow_chosen() || draft.workflow_in_home) && draft.has(DraftStep::Home) && !draft.codebases.is_empty() {
+        let (files, way, notes) = if (draft.workflow_chosen() || draft.workflow_in_home)
+            && draft.has(DraftStep::Home)
+            && !draft.codebases.is_empty()
+            && draft.codebases.iter().all(|c| !c.folder.trim().is_empty())
+        {
             let (mut files, notes) = self.planned_files(&draft)?;
             // After review, the file shows what it held then.
             if let Some(reviewed) = &draft.reviewed {
@@ -503,6 +530,7 @@ impl Factories {
         problems.dedup();
         let done = STEPS.iter().copied().filter(|s| draft.has(*s)).collect();
         let reviewed = draft.reviewed.is_some();
+        let import = self.draft_import(&draft);
         let new_repo_name = matches!(draft.home, Some(DraftHome::NewRepo { .. })).then(|| repo_slug(&draft.name)).filter(|n| !n.is_empty());
         let home_effect = match &draft.home {
             Some(DraftHome::NewRepo { private, .. }) => Some(format!(
@@ -525,7 +553,7 @@ impl Factories {
             summary: s.summary.clone(),
             cost_usd: s.cost_usd,
         });
-        Ok(Some(DraftView { draft, setup, done, files, way, notes, problems, reviewed, new_repo_name, home_effect, absent_folders }))
+        Ok(Some(DraftView { draft, setup, done, files, way, notes, problems, reviewed, new_repo_name, home_effect, absent_folders, import }))
     }
 
     /// What stops a Factory being made from this draft.
@@ -567,6 +595,14 @@ impl Factories {
         }
         if let Some(first) = self.absent_folders(draft).first() {
             out.push(format!("{first} is not a folder on this machine. Fix: find a copy of it here, clone it, or pick its folder."));
+        }
+        // An imported Workflow is never laid over one that is there.
+        if draft.bundle.is_some() && !draft.home_folder().is_empty() && self.ports.repo.exists(draft.home_folder(), factory_file::FACTORY_WORKFLOW_FILE)? {
+            out.push(format!(
+                "{} already holds a Workflow ({}). Fix: choose another folder, so nothing of it is replaced.",
+                draft.home_folder(),
+                factory_file::FACTORY_WORKFLOW_FILE
+            ));
         }
         if draft.codebases.len() >= 2 {
             for c in draft.codebases.iter().filter(|c| c.owns.trim().is_empty()) {
@@ -614,7 +650,12 @@ impl Factories {
     /// The files Create would write, and what the board noted while drafting them. Files that
     /// already hold exactly this are left out, as are a Codebase file and skills that exist.
     fn planned_files(&self, draft: &FactoryDraft) -> Result<(Vec<DraftFile>, Vec<String>), EngineError> {
-        let template = draft.template.as_deref().map(template_of).transpose()?;
+        // A Template, a Bundle or a linked home's own Workflow: only the words (drafted files) need none.
+        let material = if draft.setup.is_some() || (draft.workflow_in_home && draft.template.is_none() && draft.bundle.is_none()) {
+            None
+        } else {
+            Some(self.material(draft)?)
+        };
         let home = draft.home_folder().to_string();
         let mut files = vec![];
         let mut notes = vec![];
@@ -636,7 +677,7 @@ impl Factories {
                 .map(|c| FactoryCodebase {
                     name: c.name.clone(),
                     folder: c.folder.clone(),
-                    repo: draft.github.codebase_repos.get(&c.name).cloned().or_else(|| c.repo.clone()),
+                    repo: draft.github.codebase_repos.get(&c.name).cloned().or_else(|| c.repo.clone()).or_else(|| Self::bundle_repo(draft, &c.name)),
                     owns: c.owns.clone(),
                 })
                 .collect(),
@@ -654,9 +695,18 @@ impl Factories {
             self.words_files(draft, setup, &mut |folder, path, text| put(folder, path, text, &mut files))?;
             return Ok((files, notes));
         }
-        if let Some(template) = template {
+        if let Some(material) = &material {
             if !keep(factory_file::FACTORY_WORKFLOW_FILE)? {
-                put(&home, factory_file::FACTORY_WORKFLOW_FILE.into(), template.text.to_string(), &mut files)?;
+                put(&home, factory_file::FACTORY_WORKFLOW_FILE.into(), material.workflow.clone(), &mut files)?;
+            }
+        }
+        if let Some((workflow, text)) = material.as_ref().and_then(|m| m.instructions.as_ref()) {
+            // Instructions that are there are the person's: kept, and the Bundle's left out.
+            let path = super::bundle::instructions_path(workflow);
+            if self.ports.repo.exists(&home, &path)? {
+                notes.push(format!("{path} is already there, so the Bundle's instructions for {workflow} are not written. Yours are kept."));
+            } else {
+                put(&home, path, text.clone(), &mut files)?;
             }
         }
         for c in &draft.codebases {
@@ -671,13 +721,16 @@ impl Factories {
                 };
                 put(&c.folder, config::CONFIG_FILE.into(), text, &mut files)?;
             }
-            for skill in template.iter().flat_map(|t| t.skills) {
-                let dir = format!("{}/{}", skills::SKILLS_DIR, skill.name);
+            for (skill, skill_files) in material.iter().flat_map(|m| &m.skills) {
+                let dir = format!("{}/{skill}", skills::SKILLS_DIR);
                 if self.ports.repo.exists(&c.folder, &dir)? {
+                    if draft.bundle.is_some() {
+                        notes.push(format!("{}: the skill \"{skill}\" is already there, so the Bundle's is not written. Yours is kept.", c.name));
+                    }
                     continue;
                 }
-                for (name, text) in skill.files {
-                    put(&c.folder, format!("{dir}/{name}"), text.to_string(), &mut files)?;
+                for (name, text) in skill_files {
+                    put(&c.folder, format!("{dir}/{name}"), text.clone(), &mut files)?;
                 }
             }
         }

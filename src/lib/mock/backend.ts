@@ -234,8 +234,8 @@ export function createMock() {
   /** Reads a bundle like the engine does; a plain Workflow file is a bundle of one file. */
   const parseBundle = (
     text: string,
-  ): { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null } | { problems: string[] } => {
-    const out = { workflow: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null };
+  ): { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null; factory: string | null } | { problems: string[] } => {
+    const out = { workflow: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null, factory: null as string | null };
     if (!text.replace(/^\uFEFF/, "").trimStart().startsWith(BUNDLE_HEADER)) return out;
     const files: [string, string][] = [];
     for (const line of text.split("\n")) {
@@ -257,6 +257,7 @@ export function createMock() {
         out.workflow = body;
         haveWorkflow = true;
       } else if (path === "instructions.md") out.instructions = body;
+      else if (path === "factory.toml") out.factory = body;
       else if (parts.length === 3 && parts[0] === "skills" && skillName.test(parts[1]) && parts[2] && !parts[2].startsWith(".") && !parts[2].includes("\\")) {
         const k = out.skills.get(parts[1]) ?? { content: "", files: new Map<string, string>() };
         if (parts[2] === "SKILL.md") k.content = body;
@@ -264,7 +265,7 @@ export function createMock() {
         out.skills.set(parts[1], k);
       } else
         problems.push(
-          `the bundle holds a file "${path}" it may not. Fix: a bundle holds workflow.toml, instructions.md and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
+          `the bundle holds a file "${path}" it may not. Fix: a bundle holds workflow.toml, instructions.md, factory.toml and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
         );
     }
     if (!haveWorkflow) problems.push("the bundle has no workflow.toml. Fix: ask whoever shared it for a fresh export.");
@@ -1078,6 +1079,16 @@ export function createMock() {
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
     way: setup.way,
     defaultConfig: demoConfig,
+    // Bundles: the same reading the Workflow import uses, and the open Workflow as a bundle to export.
+    bundle: {
+      preview: (text) => engine.previewWorkflowImport("", text),
+      parse: parseBundle,
+      exportWorkflow: () => {
+        const text = workflowFile ?? defaultWorkflowFull();
+        const name = /^default\s*=\s*"(.+)"/m.exec(text)?.[1] ?? outlineOf(text).workflows[0]?.name ?? "";
+        return engine.exportWorkflow("", name);
+      },
+    },
     empty,
     // Creating writes the first Codebase's files into the demo board and approves what was shown.
     write: writeProjectFile,

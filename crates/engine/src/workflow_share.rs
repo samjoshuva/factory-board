@@ -136,7 +136,7 @@ impl Engine {
         let instructions = self.read_instructions_text(repo, name)?.filter(|t| !t.trim().is_empty());
         let out = WorkflowFile { version: file.version, default: name.to_string(), workflows: BTreeMap::from([(name.to_string(), w)]) };
         let workflow = toml::to_string(&out).map_err(|e| EngineError::Invalid(format!("the workflow could not be written as a file: {e}")))?;
-        let text = bundle::write(&Bundle { workflow, skills, instructions }).map_err(EngineError::Invalid)?;
+        let text = bundle::write(&Bundle { workflow, skills, instructions, factory: None }).map_err(EngineError::Invalid)?;
         // What leaves this machine is checked like what arrives: never a credential.
         if let Err(p) = self.bundle_credentials(&bundle::parse(&text).expect("just written")) {
             return Err(EngineError::Invalid(format!("the bundle was not made: {}", p.join(" "))));
@@ -161,6 +161,9 @@ impl Engine {
         }
         if let Some(i) = &b.instructions {
             scan("instructions.md".into(), i);
+        }
+        if let Some(f) = &b.factory {
+            scan("factory.toml".into(), f);
         }
         if out.is_empty() {
             Ok(())

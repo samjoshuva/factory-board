@@ -53,7 +53,7 @@
 <p>Nothing is written to your computer until the last step. If you close the app part way, your draft is kept. <strong>Discard</strong> removes it.</p>
 <ol>
 <li>
-<p><strong>Start.</strong> Press <strong>From scratch</strong>.</p>
+<p><strong>Start.</strong> Press <strong>From scratch</strong>, press <strong>Choose a Bundle</strong> to start from a file someone sent you (see below), or link a home that already holds a Factory (see below).</p>
 </li>
 <li>
 <p><strong>Home.</strong> Choose where the Factory&#x27;s own files live. They go in a <code>.factory</code> folder. You can pick <strong>This machine</strong> (a folder here; no account needed, and Git is optional), <strong>An existing GitHub repo</strong>, or <strong>A new GitHub repo</strong>. For the two GitHub choices you sign in to GitHub right here, with the same sign-in as everywhere else. Repos that are archived, or that you can only read, are marked with the reason and cannot be picked. For an existing repo you also say where its copy is on this computer (found, picked or cloned). For a new repo you pick a folder for it and whether it is private; it is named after the Factory.</p>
@@ -85,6 +85,17 @@
 <p>On <strong>Start</strong>, pick <strong>Link a home that already holds a Factory</strong>: choose the repo checkout or folder that has a <code>.factory</code> folder in it, then press <strong>Link it</strong>. If it has none, Factory says so and nothing is started.</p>
 <p>The name, description, Codebases, Workflow and Source fill in from the Factory&#x27;s own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.</p>
 <p>The review shows the Workflow&#x27;s commands, as always. <strong>Create the Factory</strong> opens it and writes only what the home does not have yet: the Factory file and Workflow file already there are never replaced.</p>
+<h2 id="start-from-a-bundle">Start from a Bundle</h2>
+<p>A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Workflow, skills and instructions) or only a Workflow, as files shared before this did.</p>
+<ol>
+<li>On <strong>Start</strong>, press <strong>Choose a Bundle</strong>, then choose the file or paste its text.</li>
+<li>Read what is in it. Factory shows the Factory, every phase, every command, every skill and every instruction before anything is added. Commands show as not approved.</li>
+<li>If it has skills or instructions, tick that you have read them, then press <strong>Start from this Factory</strong>.</li>
+</ol>
+<p>Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle&#x27;s Workflow.</p>
+<p>A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle&#x27;s copy is left out.</p>
+<h3>Share your own Factory</h3>
+<p>Open <strong>Settings</strong>, find <strong>Share this Factory</strong> and press <strong>Export as a Bundle</strong>. You get one file with the Factory&#x27;s name, Codebases, Source, Workflow, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.</p>
 <h2 id="use-a-folder-on-this-computer">Use a folder on this computer</h2>
 <p>If the folder uses Git, each card works in its own copy on its own branch. If it does not, each card gets its own folder next to yours, and your files are read but not changed.</p>
 <p>To use a different folder later, open <strong>Settings</strong> and press <strong>Choose a folder</strong>.</p>
@@ -119,7 +130,7 @@
 <a class="next" href="/docs/first-task"><span>Next</span>Your first task</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#open-a-factory-someone-already-made">Open a Factory someone already made</a><a href="#use-a-folder-on-this-computer">Use a folder on this computer</a><a href="#connect-a-github-repo">Connect a GitHub repo</a><a href="#say-how-you-work-in-your-own-words">Say how you work in your own words</a><a href="#read-it-back">Read it back</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#open-a-factory-someone-already-made">Open a Factory someone already made</a><a href="#start-from-a-bundle">Start from a Bundle</a><a href="#use-a-folder-on-this-computer">Use a folder on this computer</a><a href="#connect-a-github-repo">Connect a GitHub repo</a><a href="#say-how-you-work-in-your-own-words">Say how you work in your own words</a><a href="#read-it-back">Read it back</a></nav>
 </div>
 <footer>
 <div class="wrap">

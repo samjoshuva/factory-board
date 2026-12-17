@@ -6,8 +6,18 @@
  */
 import type { SourceChoice, RepoChoice, DraftCodebase, DraftSetup, FactoryEvent, SetupNews, PhaseCommands, DraftFile, DraftStep, DraftView, FactoryCommand, FactoryDraft, FactorySummary, WayOfWorking } from "@/lib/engine";
 import { DRAFT_STEPS } from "@/lib/engine";
+import type { BundleImportView, WorkflowImportPreview } from "@/lib/engine";
+import { parseFactorySection, renderFactorySection } from "@/lib/mock/bundle";
+
+type ParsedBundle = { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null; factory: string | null };
 
 interface Deps {
+  bundle: {
+    preview: (text: string) => Promise<WorkflowImportPreview>;
+    parse: (text: string) => ParsedBundle | { problems: string[] };
+    /** The open Workflow as a bundle, for export. */
+    exportWorkflow: () => Promise<string>;
+  };
   templates: { id: string; text: string; skills: { name: string; text: string }[] }[];
   way: (workflow: string | null, config: string | null, drafted?: Record<string, string>) => WayOfWorking;
   defaultConfig: string;
@@ -46,6 +56,7 @@ const blank = (): FactoryDraft => ({
   template: null,
   source: null,
   github: { codebase_repos: {}, issues_repo: null },
+  bundle: null,
   reviewed: null,
   drafting_owns: [],
   codebases_confirmed: true,
@@ -83,9 +94,9 @@ const has = (d: FactoryDraft, step: DraftStep): boolean => {
     case "home":
       return !!d.home?.folder.trim();
     case "factory":
-      return !!d.name.trim() && d.codebases.length > 0 && d.codebases_confirmed;
+      return !!d.name.trim() && d.codebases.length > 0 && d.codebases_confirmed && d.codebases.every((c) => !!c.folder.trim());
     case "workflow":
-      return d.template !== null || d.workflow_in_home;
+      return d.template !== null || d.workflow_in_home || !!d.bundle;
     case "source":
       return d.source !== null;
     case "review":
@@ -123,6 +134,8 @@ export function createFactories(deps: Deps) {
   let created = false;
   /** The dpaperwork token, held for Create only; a real draft never saves it. */
   let draftToken: string | null = null;
+  /** What the imported Bundle shows: read once, when it is imported. */
+  let imported: BundleImportView | null = null;
   const made: FactorySummary[] = [];
   const flag = new URLSearchParams(location.search).get("demo");
 
@@ -156,12 +169,17 @@ export function createFactories(deps: Deps) {
       ],
     };
   }
-  const chosen = (d: FactoryDraft) => d.template !== null || d.workflow_in_home || (words !== null && words.state !== "drafting" && words.text !== "");
+  const chosen = (d: FactoryDraft) => d.template !== null || d.workflow_in_home || !!d.bundle || (words !== null && words.state !== "drafting" && words.text !== "");
 
   const hasStep = (d: FactoryDraft, step: DraftStep) => (step === "workflow" ? chosen(d) : has(d, step));
 
   const files = (d: FactoryDraft): DraftFile[] => {
-    const t = deps.templates.find((x) => x.id === (d.template ?? "software"));
+    const b = d.bundle ? deps.bundle.parse(d.bundle) : null;
+    const theirs = b && !("problems" in b) ? b : null;
+    // A linked home's own Workflows file is not written, so the demo reads the first Template in its place.
+    const t = theirs
+      ? { text: theirs.workflow, skills: [...theirs.skills.entries()].map(([name, k]) => ({ name, text: k.content })) }
+      : deps.templates.find((x) => x.id === (d.template ?? "software"));
     if (!t || !d.home || !chosen(d)) return [];
     const home = d.home.folder;
     const src = d.source;
@@ -183,16 +201,19 @@ export function createFactories(deps: Deps) {
       ...(src?.kind === "dpaperwork" ? [`address = ${q(src.address)}`, `project_id = ${q(src.project_id)}`, `project_name = ${q(src.project_name)}`] : []),
       "",
     ].join("\n");
+    // A linked home keeps the files it already has.
     const out: DraftFile[] = linked(d)
       ? []
       : [
           { folder: home, path: ".factory/factory.toml", text: factoryToml, before: null },
-          { folder: home, path: ".factory/workflow.toml", text: d.template ? t.text : (words?.text ?? t.text), before: null },
+          { folder: home, path: ".factory/workflow.toml", text: d.template || theirs ? t.text : (words?.text ?? t.text), before: null },
         ];
-    if (!d.template && !linked(d)) {
+    if (!d.template && !theirs && !linked(d)) {
       const name = /^\[workflows\.([^\]]+)\]/m.exec(t.text)?.[1] ?? "software";
       out.push({ folder: home, path: `.factory/orchestrator/${name}.md`, text: "Send it back when the checks fail twice. Ask me before anything is delivered.\n", before: null });
     }
+    const wf = theirs && /^default\s*=\s*"(.+)"/m.exec(theirs.workflow)?.[1];
+    if (theirs?.instructions && wf && !linked(d)) out.push({ folder: home, path: `.factory/orchestrator/${wf.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}.md`, text: theirs.instructions, before: null });
     for (const c of d.codebases) {
       out.push({ folder: c.folder, path: "project.toml", text: deps.defaultConfig, before: null });
       for (const s of t.skills) out.push({ folder: c.folder, path: `.claude/skills/${s.name}/SKILL.md`, text: s.text, before: null });
@@ -225,7 +246,7 @@ export function createFactories(deps: Deps) {
 
   const view = (): DraftView | null => {
     if (!draft) return null;
-    const list = chosen(draft) && hasStep(draft, "home") && draft.codebases.length ? files(draft) : [];
+    const list = chosen(draft) && hasStep(draft, "home") && draft.codebases.length && draft.codebases.every((c) => c.folder) ? files(draft) : [];
     const first = draft.codebases[0];
     const text = list.find((f) => f.path === ".factory/workflow.toml")?.text ?? (draft.workflow_in_home ? (deps.templates[0]?.text ?? null) : null);
     const config = list.find((f) => first && f.folder === first.folder && f.path === "project.toml")?.text ?? null;
@@ -246,6 +267,7 @@ export function createFactories(deps: Deps) {
       new_repo_name: draft.home?.type === "new_repo" ? slug(draft.name) || null : null,
       home_effect: homeEffect(draft),
       absent_folders: absent(draft),
+      import: draft.bundle ? imported : null,
     });
   };
 
@@ -259,20 +281,30 @@ export function createFactories(deps: Deps) {
     return [{ type: "draft_changed", step: next.step }];
   };
 
+  const previewBundle = async (text: string): Promise<BundleImportView> => {
+    const workflow = await deps.bundle.preview(text);
+    // The Workflow is going to a new Factory: names and labels of the open one do not clash.
+    workflow.name_taken = false;
+    workflow.label_conflicts = [];
+    const b = deps.bundle.parse(text);
+    if ("problems" in b) return { factory: null, workflow };
+    const factory = b.factory ? parseFactorySection(b.factory) : null;
+    if (factory && "problems" in factory) return { factory: null, workflow: { ...workflow, problems: [...workflow.problems, ...factory.problems] } };
+    return { factory, workflow };
+  };
+
   const dispatch = async (c: FactoryCommand): Promise<FactoryEvent[]> => {
     await wait(60);
     switch (c.type) {
-      case "start_draft":
-        draft = blank();
+      case "start_draft": {
+        const next = blank();
+        next.start = c.start;
+        imported = null;
         words = null;
         if (c.start.type === "link") {
           const folder = c.start.folder.trim().replace(/\/$/, "");
-          if (folder !== LINKABLE) {
-            draft = null;
-            return fail(`${folder} has no Factory: there is no .factory/factory.toml in it. Fix: pick the folder that holds a \`.factory\` folder, or make a new Factory from scratch.`);
-          }
-          Object.assign(draft, {
-            start: c.start,
+          if (folder !== LINKABLE) return fail(`${folder} has no Factory: there is no .factory/factory.toml in it. Fix: pick the folder that holds a \`.factory\` folder, or make a new Factory from scratch.`);
+          Object.assign(next, {
             home: { type: "local", folder },
             name: "Issue tracker factory",
             description: "Everything that builds and ships the issue tracker.",
@@ -282,7 +314,21 @@ export function createFactories(deps: Deps) {
             workflow_in_home: true,
           });
         }
+        if (c.start.type === "bundle") {
+          const view = await previewBundle(c.start.text);
+          if (view.workflow.problems.length) return fail(`the Bundle cannot be added:\n${view.workflow.problems.join("\n")}`);
+          imported = view;
+          next.bundle = c.start.text;
+          if (view.factory) {
+            next.name = view.factory.name;
+            next.description = view.factory.description;
+            next.codebases = view.factory.codebase.map((x) => ({ name: x.name, folder: "", owns: x.owns }));
+            next.source = view.factory.source ?? null;
+          }
+        }
+        draft = next;
         return [{ type: "draft_changed", step: "home" }];
+      }
       case "discard_draft":
         draft = null;
         words = null;
@@ -376,7 +422,10 @@ export function createFactories(deps: Deps) {
       case "choose_draft_template":
         if (!deps.templates.some((t) => t.id === c.template)) return fail(`there is no template "${c.template}". Fix: pick one from the list.`);
         words = null;
-        return edit((d) => void (d.template = c.template));
+        return edit((d) => {
+          d.template = c.template;
+          d.bundle = null;
+        });
       case "draft_factory_setup":
         return fail("the demo drafts in the background. Fix: use the Draft button.");
       case "choose_draft_source":
@@ -513,6 +562,23 @@ export function createFactories(deps: Deps) {
       return view();
     },
     dispatch,
+    previewBundle: async (text: string) => {
+      await wait(40);
+      return previewBundle(text);
+    },
+    /** The open Factory as one Bundle: its Workflow with its skills and instructions, and the Factory section. */
+    exportFactory: async (): Promise<string> => {
+      const open = made[made.length - 1];
+      if (!open) return fail("there is no open Factory. Fix: open one first.");
+      const text = await deps.bundle.exportWorkflow();
+      const section = renderFactorySection({
+        name: open.name,
+        description: open.description,
+        source: { kind: "none" },
+        codebase: open.codebases.map((c) => ({ name: c.name, owns: c.owns, repo: null })),
+      });
+      return `${text.trimEnd()}\n=== file: factory.toml ===\n${section}`;
+    },
     list: async (): Promise<[FactorySummary[], string]> => [made, made[made.length - 1]?.id ?? ""],
   };
 }

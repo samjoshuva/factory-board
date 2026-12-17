@@ -1,7 +1,7 @@
 //! The Factories: listing them, and the new-factory flow. Every command goes through
 //! `Factories::dispatch`; nothing here decides anything.
 
-use factory_board_engine::{DraftView, FactoryCommand, FactoryEvent, FactorySummary};
+use factory_board_engine::{BundleImportView, DraftView, FactoryCommand, FactoryEvent, FactorySummary};
 use tauri::{AppHandle, Manager, State};
 
 use crate::host::{publish, publish_all, AppEngine};
@@ -61,4 +61,16 @@ pub async fn factory_draft_owns(engine: State<'_, AppEngine>, names: Vec<String>
     };
     let report = tauri::async_runtime::spawn_blocking(move || job.execute()).await.map_err(|e| e.to_string())?;
     engine.factories().finish_owns(report).map_err(|e| e.to_string())
+}
+
+/// What adding a Bundle (a whole Factory, or only a Workflow) would do. Writes nothing.
+#[tauri::command(async)]
+pub fn factory_preview_bundle(engine: State<AppEngine>, text: String) -> BundleImportView {
+    engine.factories().preview_bundle(&text)
+}
+
+/// The open Factory as one Bundle file's text.
+#[tauri::command(async)]
+pub fn factory_export(engine: State<AppEngine>) -> Result<String, String> {
+    engine.factories().export_factory().map_err(|e| e.to_string())
 }

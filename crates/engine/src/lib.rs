@@ -61,6 +61,8 @@ mod types;
 mod usage;
 
 pub use engine::{Engine, Ports};
+pub use factories::BundleImportView;
+pub use workflow_bundle::{BundleCodebase, BundleFactory};
 pub use factory_file::{FactoryCodebase, FactoryFile, FACTORY_FILE};
 pub use factories::{Codebase, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryDraft, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary, HomeRepo};
 pub use factories::{DraftSetupView, FactorySetupJob};

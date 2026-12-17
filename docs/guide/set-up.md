@@ -8,7 +8,7 @@ The first time you open Factory, it fills the window with the steps for making a
 
 Nothing is written to your computer until the last step. If you close the app part way, your draft is kept. **Discard** removes it.
 
-1. **Start.** Press **From scratch**.
+1. **Start.** Press **From scratch**, press **Choose a Bundle** to start from a file someone sent you (see below), or link a home that already holds a Factory (see below).
 2. **Home.** Choose where the Factory's own files live. They go in a `.factory` folder. You can pick **This machine** (a folder here; no account needed, and Git is optional), **An existing GitHub repo**, or **A new GitHub repo**. For the two GitHub choices you sign in to GitHub right here, with the same sign-in as everywhere else. Repos that are archived, or that you can only read, are marked with the reason and cannot be picked. For an existing repo you also say where its copy is on this computer (found, picked or cloned). For a new repo you pick a folder for it and whether it is private; it is named after the Factory.
 3. **Factory.** Give it a name and a short description. Then add the Codebases it builds in, as many as you need, and remove any you change your mind about. A Codebase is either a **GitHub repo** or a **folder**. For a repo, sign in to GitHub, pick it, then point at its copy on this computer: Factory looks for one, or you can **Clone** it, or choose its folder yourself. A clone that stops part way says why in plain words, and you can retry or clone somewhere else. A folder can use Git or not.
 
@@ -35,6 +35,22 @@ On **Start**, pick **Link a home that already holds a Factory**: choose the repo
 The name, description, Codebases, Workflow and Source fill in from the Factory's own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.
 
 The review shows the Workflow's commands, as always. **Create the Factory** opens it and writes only what the home does not have yet: the Factory file and Workflow file already there are never replaced.
+
+## Start from a Bundle
+
+A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Workflow, skills and instructions) or only a Workflow, as files shared before this did.
+
+1. On **Start**, press **Choose a Bundle**, then choose the file or paste its text.
+2. Read what is in it. Factory shows the Factory, every phase, every command, every skill and every instruction before anything is added. Commands show as not approved.
+3. If it has skills or instructions, tick that you have read them, then press **Start from this Factory**.
+
+Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle's Workflow.
+
+A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle's copy is left out.
+
+### Share your own Factory
+
+Open **Settings**, find **Share this Factory** and press **Export as a Bundle**. You get one file with the Factory's name, Codebases, Source, Workflow, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.
 
 ## Use a folder on this computer
 

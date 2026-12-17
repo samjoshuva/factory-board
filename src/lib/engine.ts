@@ -1546,7 +1546,7 @@ export interface DraftGithub {
   issues_repo: string | null;
 }
 /** How a draft was started. A link names a home that already holds `.factory/`. */
-export type DraftStart = { type: "scratch" } | { type: "link"; folder: string };
+export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string };
 
 export interface FactoryDraft {
   start: DraftStart;
@@ -1558,6 +1558,8 @@ export interface FactoryDraft {
   template: string | null;
   source: SourceChoice | null;
   github: DraftGithub;
+  /** The Bundle imported at Start, as text. Its Workflow stands in for a Template. */
+  bundle?: string | null;
   reviewed: DraftFile[] | null;
   /** The Codebases whose sentence an agent is drafting now. */
   drafting_owns: string[];
@@ -1565,6 +1567,20 @@ export interface FactoryDraft {
   codebases_confirmed: boolean;
   /** A linked home already holds its Workflows file, so no Template is needed. */
   workflow_in_home: boolean;
+}
+
+/** The Factory section of a Bundle. Folders are not shared: they belong to one machine. */
+export interface BundleFactory {
+  name: string;
+  description: string;
+  source?: SourceChoice | null;
+  codebase: { name: string; repo?: string | null; owns: string }[];
+}
+
+/** A Bundle as you read it before it is added: the Factory it carries (none for a Workflow only), and every phase, command, skill and instruction. */
+export interface BundleImportView {
+  factory: BundleFactory | null;
+  workflow: WorkflowImportPreview;
 }
 
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
@@ -1587,6 +1603,8 @@ export interface DraftView {
   home_effect: string | null;
   /** Codebase folders of a linked home that are not on this machine yet. */
   absent_folders: string[];
+  /** The imported Bundle in full; null when there is not one. */
+  import?: BundleImportView | null;
 }
 
 export type FactoryCommand =
@@ -1638,6 +1656,10 @@ export const factories = {
   /** Stop the agent that is drafting. False when none is. */
   stopSetup: (): Promise<boolean> => (mock ? mock.factories.stopSetup() : invoke<boolean>("stop_setup")),
   list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
+  /** What adding this Bundle would do. Writes nothing. */
+  previewBundle: (text: string): Promise<BundleImportView> => (mock ? mock.factories.previewBundle(text) : invoke<BundleImportView>("factory_preview_bundle", { text })),
+  /** The open Factory as one Bundle file's text. */
+  exportFactory: (): Promise<string> => (mock ? mock.factories.exportFactory() : invoke<string>("factory_export")),
 };
 
 // --- GitHub sync status and import filter (additive) ---
