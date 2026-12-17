@@ -1660,6 +1660,8 @@ export const factories = {
   previewBundle: (text: string): Promise<BundleImportView> => (mock ? mock.factories.previewBundle(text) : invoke<BundleImportView>("factory_preview_bundle", { text })),
   /** The open Factory as one Bundle file's text. */
   exportFactory: (): Promise<string> => (mock ? mock.factories.exportFactory() : invoke<string>("factory_export")),
+  /** Open another Factory: its board replaces this one's. Refused while work is running. */
+  open: (id: string): Promise<void> => (mock ? mock.factories.open(id) : invoke<void>("factory_open", { id })),
 };
 
 // --- GitHub sync status and import filter (additive) ---

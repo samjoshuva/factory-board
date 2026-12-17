@@ -32,6 +32,10 @@ interface Deps {
   login: string;
   /** Make this the demo board's Source. */
   useSource: (source: SourceChoice) => void;
+  /** Put another Factory's board in place of the open one's (`fresh`: a Factory just made, with an empty board). */
+  switchBoard: (from: string, to: string, fresh?: boolean) => void;
+  /** `?demo=factories`: a second Factory exists from the start. */
+  several: boolean;
 }
 
 /** A repo's name as a Factory's name makes it, as the engine does. */
@@ -136,7 +140,16 @@ export function createFactories(deps: Deps) {
   let draftToken: string | null = null;
   /** What the imported Bundle shows: read once, when it is imported. */
   let imported: BundleImportView | null = null;
-  const made: FactorySummary[] = [];
+  // The demo board is the first Factory. `?demo=factories` has a second one with a board of its own.
+  const made: FactorySummary[] = deps.empty
+    ? []
+    : [
+        { id: "factory-1", name: deps.several ? "Issue tracker factory" : "Factory demo", description: "Everything that builds and ships the issue tracker.", codebases: [{ name: "factory-demo", folder: "/demo/factory-demo", git: true, owns: "" }], home: null },
+        ...(deps.several
+          ? [{ id: "factory-2", name: "SEO/AEO factory", description: "Articles that answer what people ask.", codebases: [{ name: "site", folder: "/demo/seo-site", git: false, owns: "The articles and their images." }], home: "/demo/seo-site" }]
+          : []),
+      ];
+  let open = made[0]?.id ?? "";
   const flag = new URLSearchParams(location.search).get("demo");
 
   // `?demo=newfactory`: a draft part way, at the Workflow step.
@@ -485,6 +498,9 @@ export function createFactories(deps: Deps) {
           home_repo = { repo: home.repo, pull_request: url, problem: null };
           events.push({ type: "home_published", repo: home.repo, pull_request: url });
         }
+        // A Factory made beside others has a board of its own, empty; the first one is the demo board.
+        if (open) deps.switchBoard(open, id, true);
+        open = id;
         made.push({
           id,
           name: draft.name,
@@ -568,17 +584,25 @@ export function createFactories(deps: Deps) {
     },
     /** The open Factory as one Bundle: its Workflow with its skills and instructions, and the Factory section. */
     exportFactory: async (): Promise<string> => {
-      const open = made[made.length - 1];
-      if (!open) return fail("there is no open Factory. Fix: open one first.");
+      const cur = made.find((f) => f.id === open);
+      if (!cur) return fail("there is no open Factory. Fix: open one first.");
       const text = await deps.bundle.exportWorkflow();
       const section = renderFactorySection({
-        name: open.name,
-        description: open.description,
+        name: cur.name,
+        description: cur.description,
         source: { kind: "none" },
-        codebase: open.codebases.map((c) => ({ name: c.name, owns: c.owns, repo: null })),
+        codebase: cur.codebases.map((c) => ({ name: c.name, owns: c.owns, repo: null })),
       });
       return `${text.trimEnd()}\n=== file: factory.toml ===\n${section}`;
     },
-    list: async (): Promise<[FactorySummary[], string]> => [made, made[made.length - 1]?.id ?? ""],
+    list: async (): Promise<[FactorySummary[], string]> => [structuredClone(made), open],
+    open: async (id: string) => {
+      await wait(60);
+      if (!made.some((f) => f.id === id)) fail(`There is no Factory ${id}. Fix: pick one from the list.`);
+      if (id !== open) {
+        deps.switchBoard(open, id);
+        open = id;
+      }
+    },
   };
 }

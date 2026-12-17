@@ -14,6 +14,7 @@ import { Workflow,
   Lightbulb,
   Palette,
   Play,
+  Plus,
   RefreshCw,
   Repeat2,
   Rows3,
@@ -149,6 +150,10 @@ export function CommandPalette() {
           <CommandItem value="toggle orchestrator on off" onSelect={done(() => orchestrator.set(!(orchestrator.status?.enabled ?? false)))}>
             <Bot aria-hidden />
             Toggle the Orchestrator (now {orchestrator.status?.enabled ? "on" : "off"})
+          </CommandItem>
+          <CommandItem value="new factory create another factory board" onSelect={done(() => navigate("new-factory"))}>
+            <Plus aria-hidden />
+            New factory
           </CommandItem>
           <CommandItem value="show activity spend runs" onSelect={done(() => navigate("activity"))}>
             <ChartColumnBig aria-hidden />

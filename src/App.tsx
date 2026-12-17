@@ -21,6 +21,7 @@ import { WorkflowProblem } from "@/components/WorkflowProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { AppTooltipProvider } from "@/components/ui/tooltip";
+import { useFactoryEpoch } from "@/lib/useFactories";
 import { NewFactory } from "@/components/newfactory/NewFactory";
 import { NeedsYouNotices } from "@/lib/needsYou";
 import { BoardProvider } from "@/lib/board";
@@ -96,10 +97,11 @@ function Shell() {
 function Root() {
   const { view } = useRoute();
   const { first, read } = useFirstVisit();
+  const epoch = useFactoryEpoch();
   if (first === null) return <div className="h-screen bg-canvas" role="status" aria-label="Opening Factory" />;
   if (first || view === "new-factory") return <NewFactory firstVisit={first} onCreated={read} />;
   return (
-    <BoardProvider>
+    <BoardProvider key={epoch}>
       <UiProvider>
         <NeedsYouNotices />
         <Shell />

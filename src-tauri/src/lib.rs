@@ -149,6 +149,7 @@ pub fn run() {
             commands::factories::factories_list,
             commands::factories::factory_preview_bundle,
             commands::factories::factory_export,
+            commands::factories::factory_open,
             commands::board::board_state,
             commands::board::add_codebase,
             commands::board::codebases,

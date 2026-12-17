@@ -1074,8 +1074,37 @@ export function createMock() {
     defaultConfig: demoConfig,
   });
 
+  // Several Factories: each keeps its own Cards. Opening one puts its board in place of the open
+  // one's; nothing is shared. `?demo=factories` has a second Factory with a board of its own.
+  const boards = new Map<string, { recs: [number, Rec][]; readyOrder: number[]; nextId: number }>();
+  const switchBoard = (from: string, to: string, fresh = false) => {
+    boards.set(from, { recs: [...recs], readyOrder: [...readyOrder], nextId });
+    const next = boards.get(to) ?? { recs: [], readyOrder: [], nextId: fresh ? 9000 + boards.size * 1000 : 1 };
+    recs.clear();
+    next.recs.forEach(([k, v]) => recs.set(k, v));
+    readyOrder = [...next.readyOrder];
+    nextId = next.nextId;
+  };
+  if (demoFlag === "factories") {
+    // The second Factory's board, made now and put aside until it is opened.
+    const home = { recs: [...recs], readyOrder: [...readyOrder], nextId };
+    recs.clear();
+    readyOrder = [];
+    nextId = 8000;
+    create({ title: "Write the pricing page article", kind: "idea", status: "idle", phase: "inbox" });
+    create({ title: "Find questions people ask about issue trackers", kind: "ticket", status: "idle", phase: "ready" });
+    create({ title: "Publish the getting-started article", kind: "ticket", status: "idle", phase: "shipped" });
+    boards.set("factory-2", { recs: [...recs], readyOrder: [...readyOrder], nextId });
+    recs.clear();
+    home.recs.forEach(([k, v]) => recs.set(k, v));
+    readyOrder = home.readyOrder;
+    nextId = home.nextId;
+  }
+
   // The new-factory flow: the draft, read into files and commands, and nothing written before Create.
   const factories = createFactories({
+    switchBoard,
+    several: demoFlag === "factories",
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
     way: setup.way,
     defaultConfig: demoConfig,

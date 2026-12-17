@@ -23,6 +23,7 @@ import { message } from "@/lib/message";
 import { navigate } from "@/lib/route";
 import { repoName, writeConnection } from "@/lib/repoFolder";
 import { useTheme } from "@/lib/theme";
+import { factoryOpened } from "@/lib/useFactories";
 import { useFactoryDraft } from "@/lib/useFactoryDraft";
 import { useWindowButtons } from "@/lib/windowButtons";
 import { cn } from "@/lib/utils";
@@ -138,6 +139,7 @@ export function NewFactory({ firstVisit, onCreated }: { firstVisit: boolean; onC
     else if (published) toast.success(`Made ${published.repo}`, { description: "The Factory's files are its first commit." });
     toast.success(`${view?.draft.name ?? "The Factory"} is ready`, { description: "Write down the first piece of work and it goes through the phases you read." });
     navigate("review");
+    factoryOpened();
     onCreated();
   };
 
