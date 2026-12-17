@@ -2532,7 +2532,10 @@ export function createMock() {
 
   return {
     engine,
-    onSetup: setup.subscribe,
+    onSetup: (cb: Parameters<typeof setup.subscribe>[0]) => {
+      const offs = [setup.subscribe(cb), factories.subscribe(cb)];
+      return () => offs.forEach((off) => off());
+    },
     factories,
     browser,
     updates,

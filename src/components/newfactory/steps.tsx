@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { FolderOpen, GitPullRequest, HardDrive, Inbox, ListChecks, Pencil, Plus, Sparkles } from "lucide-react";
+import { FolderOpen, GitPullRequest, HardDrive, Inbox, ListChecks, Plus, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { usePickFolder } from "@/components/PickFolder";
+import { WorkflowWords } from "@/components/newfactory/WorkflowWords";
 import { Files } from "@/components/SetupSteps";
 import { Problems, WaySummary } from "@/components/WaySummary";
 import { engine, type DraftView, type FactoryCommand, type WorkflowTemplate } from "@/lib/engine";
@@ -194,12 +195,16 @@ export function FactoryStep({ view, setPending }: StepProps & { view: DraftView 
   );
 }
 
-export function WorkflowStep({ view, setPending }: StepProps & { view: DraftView }) {
+export function WorkflowStep({ view, setPending, busy, act }: StepProps & { view: DraftView }) {
   const [all, setAll] = useState<WorkflowTemplate[] | null>(null);
   const [picked, setPicked] = useState<string | null>(view.draft.template);
   useEffect(() => {
     void engine.workflowTemplates().then(setAll, () => setAll([]));
   }, []);
+  // Words that drafted the Workflow replace the Template that was picked, and the other way round.
+  useEffect(() => {
+    if (!view.draft.template && view.setup) setPicked(null);
+  }, [view.draft.template, view.setup]);
   useEffect(() => {
     setPending(picked ? [{ type: "choose_draft_template", template: picked }] : []);
     return () => setPending([]);
@@ -207,7 +212,7 @@ export function WorkflowStep({ view, setPending }: StepProps & { view: DraftView
   return (
     <>
       <Heading title="How does work go through the Factory?">
-        Start from a Template. It runs no agent and costs nothing, and you read every phase and command before anything is written.
+        Start from a Template, or say how you work in your own words. A Template runs no agent and costs nothing. Either way you read every phase and command before anything is written.
       </Heading>
       <RadioGroup value={picked ?? ""} onValueChange={setPicked} aria-label="Template" className="gap-3">
         {(all ?? []).map((t) => (
@@ -227,9 +232,7 @@ export function WorkflowStep({ view, setPending }: StepProps & { view: DraftView
           </Label>
         ))}
       </RadioGroup>
-      <Later icon={<Pencil aria-hidden />} title="Say how you work in your own words" tag="Next">
-        An agent reads every Codebase and drafts the Workflow for you.
-      </Later>
+      <WorkflowWords view={view} busy={busy} act={act} />
     </>
   );
 }

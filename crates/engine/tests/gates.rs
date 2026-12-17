@@ -891,6 +891,28 @@ fn a_run_given_proof_files_reads_those_and_nothing_else_in_the_proof_folder() {
 }
 
 #[test]
+fn a_run_that_reads_several_folders_reads_those_and_nothing_else() {
+    let policy = GatePolicy {
+        read_only: true,
+        read_within: Some("/checkouts/api".into()),
+        read_also: vec!["/checkouts/ui".into()],
+        ..Default::default()
+    };
+    let read = |tool: &str, key: &str, path: &str| guard(&policy, &call(tool, serde_json::json!({ key: path })));
+    assert_eq!(read("Read", "file_path", "/checkouts/api/src/main.rs"), Verdict::Allow);
+    assert_eq!(read("Read", "file_path", "/checkouts/ui/src/App.tsx"), Verdict::Allow);
+    assert_eq!(read("Glob", "path", "/checkouts/ui"), Verdict::Allow);
+    for (tool, key, path) in [
+        ("Read", "file_path", "/checkouts/other/x.rs"),
+        ("Read", "file_path", "/checkouts/ui/../other/x.rs"),
+        ("Glob", "path", "/checkouts"),
+        ("Grep", "path", "/Users/me"),
+    ] {
+        assert!(matches!(read(tool, key, path), Verdict::Deny { .. }), "{tool} {path}");
+    }
+}
+
+#[test]
 fn the_proof_folder_guard_resists_dotdot_relative_paths_and_searches_from_above() {
     let policy = GatePolicy {
         read_only: true,

@@ -106,6 +106,7 @@ pub(crate) fn gate_policy(card: CardId, branch: String, config: &ProjectConfig, 
         proof_root: None,
         proof_readable: vec![],
         read_within: None,
+        read_also: vec![],
     }
 }
 
