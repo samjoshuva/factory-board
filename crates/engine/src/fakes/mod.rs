@@ -1350,10 +1350,15 @@ pub struct InMemoryFactoryStore {
     legacy: Arc<InMemoryStore>,
     index: Mutex<Option<crate::FactoryIndex>>,
     boards: Mutex<BTreeMap<String, Arc<InMemoryStore>>>,
+    proofs: Mutex<BTreeMap<String, Arc<InMemoryProofFolder>>>,
 }
 impl InMemoryFactoryStore {
     pub fn new(legacy: Arc<InMemoryStore>) -> Self {
-        Self { legacy, index: Mutex::default(), boards: Mutex::default() }
+        Self { legacy, index: Mutex::default(), boards: Mutex::default(), proofs: Mutex::default() }
+    }
+    /// The proof folder a Factory other than the first keeps, for assertions.
+    pub fn proof_of(&self, id: &str) -> Arc<InMemoryProofFolder> {
+        self.proofs.lock().unwrap().entry(id.to_string()).or_default().clone()
     }
     fn slot(&self, id: &str) -> Arc<InMemoryStore> {
         self.boards.lock().unwrap().entry(id.to_string()).or_default().clone()
@@ -1377,6 +1382,9 @@ impl crate::ports::FactoryStore for InMemoryFactoryStore {
     fn load_legacy(&self) -> Result<Option<BoardState>, EngineError> {
         let saved = self.legacy.saved.lock().unwrap().clone();
         Ok((saved != BoardState::default()).then_some(saved))
+    }
+    fn proof(&self, id: &str) -> Option<Arc<dyn crate::ports::ProofFolder>> {
+        (id != "factory-1").then(|| self.proof_of(id) as Arc<dyn crate::ports::ProofFolder>)
     }
 }
 

@@ -191,6 +191,7 @@ export function createSetup(board: Board) {
 
   return {
     engine,
+    way,
     subscribe: (cb: (news: SetupNews) => void) => {
       listeners.add(cb);
       return () => void listeners.delete(cb);

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-export type View = "review" | "kanban" | "specs" | "activity" | "retro" | "workflows" | "settings";
-export const VIEWS: readonly View[] = ["review", "kanban", "specs", "activity", "retro", "workflows", "settings"];
+export type View = "review" | "kanban" | "specs" | "activity" | "retro" | "workflows" | "settings" | "new-factory";
+export const VIEWS: readonly View[] = ["review", "kanban", "specs", "activity", "retro", "workflows", "settings", "new-factory"];
 
 /** The parts of the Settings page, in the order its list shows them. */
 export type SettingsSection = "project" | "file" | "skills" | "secrets" | "orchestrator" | "computer" | "appearance";

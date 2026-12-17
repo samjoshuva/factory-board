@@ -494,6 +494,13 @@ impl Engine {
         way::read(self, &place.over(&SetupFiles::new()), repo)
     }
 
+    /// How `files` would work as a Project's files, and what stops them being used: the same
+    /// reading a Setup draft gets, for files that are not a Setup's (a new Factory's).
+    pub(crate) fn way_of_files(&self, repo: &str, files: &SetupFiles) -> (WayOfWorking, Vec<String>) {
+        let place = self.place(repo);
+        (way::read(self, &place.over(files), repo), place.problems(files))
+    }
+
     /// The draft for a person to read, or none.
     pub fn setup_view(&self, repo: &str) -> Option<SetupView> {
         let d = self.state.setup.as_ref().filter(|d| d.repo == repo)?;

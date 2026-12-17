@@ -666,6 +666,11 @@ pub trait FactoryStore: Send + Sync {
     fn board(&self, id: &str) -> std::sync::Arc<dyn Store>;
     /// The board saved before Factories, if any. Never written.
     fn load_legacy(&self) -> Result<Option<BoardState>, EngineError>;
+    /// The proof folder of one Factory, when it has one of its own. None: the shared one, which
+    /// is where the first Factory (a board from before Factories) keeps its proof.
+    fn proof(&self, _id: &str) -> Option<std::sync::Arc<dyn ProofFolder>> {
+        None
+    }
 }
 
 /// Time source, so tests are deterministic.

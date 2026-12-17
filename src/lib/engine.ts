@@ -1495,6 +1495,87 @@ export const githubAuth = {
   openInBrowser: (url: string): Promise<void> => (mock ? mock.githubAuth.openInBrowser(url) : invoke<void>("open_in_browser", { url })),
 };
 
+// --- Factories and the new-factory flow ---
+
+/** The steps of the new-factory flow, in order. The rail shows them. */
+export type DraftStep = "start" | "home" | "factory" | "workflow" | "source" | "review";
+export const DRAFT_STEPS: readonly DraftStep[] = ["start", "home", "factory", "workflow", "source", "review"];
+
+export interface DraftCodebase {
+  name: string;
+  folder: string;
+  /** One sentence on what it owns. */
+  owns: string;
+}
+
+export type DraftHome = { type: "local"; folder: string };
+
+/** One file Create writes. `folder` is where it goes: the home, or a Codebase. `before` is what it holds now; null when new. */
+export interface DraftFile {
+  folder: string;
+  path: string;
+  text: string;
+  before: string | null;
+}
+
+export interface FactoryDraft {
+  start: { type: "scratch" };
+  step: DraftStep;
+  home: DraftHome | null;
+  name: string;
+  description: string;
+  codebases: DraftCodebase[];
+  template: string | null;
+  source: SourceChoice | null;
+  reviewed: DraftFile[] | null;
+}
+
+/** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
+export interface DraftView {
+  draft: FactoryDraft;
+  /** The steps whose answers are in. */
+  done: DraftStep[];
+  files: DraftFile[];
+  way: WayOfWorking | null;
+  notes: string[];
+  /** Why Create cannot be used yet. */
+  problems: string[];
+  /** The files were read in review and nothing changed since. */
+  reviewed: boolean;
+}
+
+export type FactoryCommand =
+  | { type: "start_draft"; start: { type: "scratch" } }
+  | { type: "go_to_step"; step: DraftStep }
+  | { type: "set_draft_home"; home: DraftHome }
+  | { type: "set_draft_factory"; name: string; description: string }
+  | { type: "set_draft_codebases"; codebases: DraftCodebase[] }
+  | { type: "choose_draft_template"; template: string }
+  | { type: "choose_draft_source"; source: SourceChoice }
+  | { type: "review_draft" }
+  | { type: "create_factory" }
+  | { type: "discard_draft" };
+
+export interface FactorySummary {
+  id: string;
+  name: string;
+  description: string;
+  codebases: { name: string; folder: string; git: boolean; owns: string }[];
+  home?: string | null;
+}
+
+export type FactoryEvent = { type: "draft_changed"; step: DraftStep } | { type: "draft_discarded" } | { type: "factory_created"; id: string } | { type: string };
+
+export const factories = {
+  /** Nothing is set up yet: the app opens the new-factory flow. */
+  firstVisit: (): Promise<boolean> => (mock ? mock.factories.firstVisit() : invoke<boolean>("factory_first_visit")),
+  /** The Factory being made, read from its drafted files, or null. */
+  draft: (): Promise<DraftView | null> => (mock ? mock.factories.draft() : invoke<DraftView | null>("factory_draft")),
+  /** One step of the flow. Nothing is written until `create_factory`. */
+  dispatch: (command: FactoryCommand): Promise<FactoryEvent[]> => (mock ? mock.factories.dispatch(command) : invoke<FactoryEvent[]>("factory_dispatch", { command })),
+  list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
+};
+
 // --- GitHub sync status and import filter (additive) ---
 
 /** The number people see, by card id, for places that hold only the id. */
