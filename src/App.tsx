@@ -21,11 +21,13 @@ import { WorkflowProblem } from "@/components/WorkflowProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { AppTooltipProvider } from "@/components/ui/tooltip";
+import { NewFactory } from "@/components/newfactory/NewFactory";
 import { NeedsYouNotices } from "@/lib/needsYou";
 import { BoardProvider } from "@/lib/board";
 import { engine } from "@/lib/engine";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { useRoute } from "@/lib/route";
+import { useFirstVisit } from "@/lib/useFactoryDraft";
 import { useTheme } from "@/lib/theme";
 import { UiProvider, useUi } from "@/lib/ui";
 
@@ -87,15 +89,29 @@ function Shell() {
   );
 }
 
+/**
+ * Nothing is set up on a first visit, so the app opens the new-factory flow in the whole window:
+ * no Sidebar, no board. Once a Factory exists the flow is reached from its own address.
+ */
+function Root() {
+  const { view } = useRoute();
+  const { first, read } = useFirstVisit();
+  if (first === null) return <div className="h-screen bg-canvas" role="status" aria-label="Opening Factory" />;
+  if (first || view === "new-factory") return <NewFactory firstVisit={first} onCreated={read} />;
+  return (
+    <BoardProvider>
+      <UiProvider>
+        <NeedsYouNotices />
+        <Shell />
+      </UiProvider>
+    </BoardProvider>
+  );
+}
+
 export function App() {
   return (
     <AppTooltipProvider>
-      <BoardProvider>
-        <UiProvider>
-          <NeedsYouNotices />
-          <Shell />
-        </UiProvider>
-      </BoardProvider>
+      <Root />
     </AppTooltipProvider>
   );
 }

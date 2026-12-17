@@ -2,6 +2,7 @@ import softwareToml from "../../../crates/engine/src/software.toml?raw";
 import { applyStep, reshapeStep } from "@/lib/mock/stepEdit";
 import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
+import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
 import readSeoBrief from "../../../crates/engine/src/template_skills/seo-article/read-seo-brief/SKILL.md?raw";
 import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-article/write-seo-article/SKILL.md?raw";
@@ -52,6 +53,7 @@ import type {
 import { diagramOf, inboxIn, routeOf } from "./diagram";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createSetup } from "./setup";
+import { createFactories } from "./factories";
 import { writePref } from "@/lib/prefs";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
@@ -123,7 +125,9 @@ const LOCAL_ID_BASE = 1_000_000_000_000;
 
 export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
-  const empty = new URLSearchParams(location.search).get("demo") === "empty";
+  const demoFlag = new URLSearchParams(location.search).get("demo");
+  // `?demo=newfactory` is a first visit with a new-factory draft part way.
+  const empty = demoFlag === "empty" || demoFlag === "newfactory";
   // The first visit has no project either, whatever an earlier visit chose.
   if (empty) {
     writePref("factory-board.repo-folder", "");
@@ -360,7 +364,7 @@ export function createMock() {
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
   const TEMPLATES = [
-    { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
+    { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["triage-bug", triageBug, []], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
     { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
   /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
@@ -1023,6 +1027,18 @@ export function createMock() {
     });
   };
 
+  /** A file of the Project as a setup, or a new Factory, writes it. */
+  const writeProjectFile = async (path: string, text: string) => {
+    if (path === "workflow.toml") await engine.saveWorkflow("", text, null);
+    else if (path === "project.toml") projectFile = text;
+    else {
+      const name = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
+      if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
+    }
+  };
+  const approveCommandList = (list: PhaseCommands[]) =>
+    list.forEach((p) => p.commands.forEach((c) => approvedCommands.add(`${p.workflow}\n${p.phase}\n${c.command}`)));
+
   // --- Setup: say how you work, read the draft, accept it ---
   const setup = createSetup({
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
@@ -1033,18 +1049,22 @@ export function createMock() {
       if (path === "project.toml") return projectFile;
       return skillFiles.get(/^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1] ?? "")?.content ?? null;
     },
-    write: async (path, text) => {
-      if (path === "workflow.toml") await engine.saveWorkflow("", text, null);
-      else if (path === "project.toml") projectFile = text;
-      else {
-        const name = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
-        if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
-      }
-    },
-    approve: (list) => list.forEach((p) => p.commands.forEach((c) => approvedCommands.add(`${p.workflow}\n${p.phase}\n${c.command}`))),
+    write: writeProjectFile,
+    approve: approveCommandList,
     defaultWorkflow: defaultWorkflowFull,
     hasGit: () => demoFolderSlug(readRepoFolder()) !== null || !empty,
     defaultConfig: demoConfig,
+  });
+
+  // The new-factory flow: the draft, read into files and commands, and nothing written before Create.
+  const factories = createFactories({
+    templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
+    way: setup.way,
+    defaultConfig: demoConfig,
+    empty,
+    // Creating writes the first Codebase's files into the demo board and approves what was shown.
+    write: writeProjectFile,
+    approve: approveCommandList,
   });
 
   // `?demo=notready`: a Check fails on the base branch and the screenshot browser is missing, so two Ready Cards wait.
@@ -2446,6 +2466,7 @@ export function createMock() {
   return {
     engine,
     onSetup: setup.subscribe,
+    factories,
     browser,
     updates,
     readiness: readinessDemo,

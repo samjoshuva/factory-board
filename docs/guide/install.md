@@ -65,4 +65,4 @@ gh auth login
 
 You can also sign in from inside Factory. See [Connect a GitHub repo](/docs/set-up#connect-a-github-repo).
 
-Next, [set up your project](/docs/set-up).
+Next, [make your first Factory](/docs/set-up).
