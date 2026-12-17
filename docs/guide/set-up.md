@@ -10,7 +10,9 @@ Nothing is written to your computer until the last step. If you close the app pa
 
 1. **Start.** Press **From scratch**.
 2. **Home.** Choose the folder on this computer that will hold the Factory's own files. They go in a `.factory` folder there. No account is needed, and Git is optional.
-3. **Factory.** Give it a name and a short description. Then choose the folder it builds in and say, in a sentence, what that folder owns. The folder can use Git or not.
+3. **Factory.** Give it a name and a short description. Then add the Codebases it builds in, as many as you need, and remove any you change your mind about. A Codebase is either a **GitHub repo** or a **folder**. For a repo, sign in to GitHub, pick it, then point at its copy on this computer: Factory looks for one, or you can **Clone** it, or choose its folder yourself. A clone that stops part way says why in plain words, and you can retry or clone somewhere else. A folder can use Git or not.
+
+   Each Codebase has a sentence on what it owns, such as "The React app: screens and styles." Press **Draft what each owns** and an agent reads the folder, read-only, and writes the sentence for you. Edit it as you like: a sentence you wrote is never replaced. With two or more Codebases, Factory cannot be created while one has no sentence, because work is sent to the Codebase whose sentence fits.
 4. **Workflow.** Pick a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and **SEO article** are included. Using one costs nothing and runs no agent.
 5. **Source.** Choose **None**: you write the work in on the board. You can add a Source later in **Settings**.
 6. **Review and create.** Factory shows every file it will write, in full, and every command your phases will run. Read them, then press **Create the Factory**.

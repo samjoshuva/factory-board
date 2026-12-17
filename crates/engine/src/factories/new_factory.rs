@@ -58,6 +58,9 @@ const STEPS: [DraftStep; 6] = [DraftStep::Start, DraftStep::Home, DraftStep::Fac
 pub struct DraftCodebase {
     pub name: String,
     pub folder: String,
+    /// `owner/name` on GitHub, when the Codebase is a copy of a repo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     /// One sentence on what it owns.
     #[serde(default)]
     pub owns: String,
@@ -88,6 +91,9 @@ pub struct FactoryDraft {
     /// the draft clears it.
     #[serde(default)]
     pub reviewed: Option<Vec<DraftFile>>,
+    /// The Codebases whose "owns" sentence an agent is drafting now.
+    #[serde(default)]
+    pub drafting_owns: Vec<String>,
 }
 
 /// The draft as a person reads it.
@@ -114,7 +120,7 @@ fn refuse<T>(text: impl Into<String>) -> Result<T, EngineError> {
 }
 
 impl FactoryDraft {
-    fn changed(&mut self) {
+    pub(super) fn changed(&mut self) {
         self.reviewed = None;
         if self.step == DraftStep::Review {
             self.step = DraftStep::Source;
@@ -144,6 +150,12 @@ fn template_of(id: &str) -> Result<&'static crate::templates::Template, EngineEr
         .ok_or_else(|| EngineError::Invalid(format!("there is no template \"{id}\". Fix: pick one from the list.")))
 }
 
+/// `owner/name`, the way GitHub spells it.
+fn valid_repo(repo: &str) -> bool {
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    matches!(repo.split_once('/'), Some((o, n)) if ok(o) && ok(n))
+}
+
 fn clean(folder: &str) -> String {
     folder.trim().trim_end_matches('/').to_string()
 }
@@ -154,7 +166,7 @@ impl Factories {
         self.index.factories.iter().all(|f| f.codebases.is_empty() && f.home.is_none())
     }
 
-    fn draft_mut(&mut self) -> Result<&mut FactoryDraft, EngineError> {
+    pub(super) fn draft_mut(&mut self) -> Result<&mut FactoryDraft, EngineError> {
         self.index.draft.as_mut().ok_or_else(|| EngineError::Invalid("there is no new Factory being made. Fix: start one first.".into()))
     }
 
@@ -184,6 +196,7 @@ impl Factories {
                     template: None,
                     source: None,
                     reviewed: None,
+                    drafting_owns: vec![],
                 });
                 self.store.save_index(&self.index)?;
                 Ok(vec![FactoryEvent::DraftChanged { step: DraftStep::Home }])
@@ -229,16 +242,29 @@ impl Factories {
             }
             C::SetDraftCodebases { codebases } => {
                 let mut seen = std::collections::BTreeSet::new();
+                let mut repos = std::collections::BTreeSet::new();
                 let mut out = vec![];
                 for c in codebases {
                     let (name, folder) = (c.name.trim().to_string(), clean(&c.folder));
                     if name.is_empty() || folder.is_empty() {
                         return refuse("a Codebase needs a name and a folder. Fix: fill both in or remove it.");
                     }
+                    let repo = match c.repo.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+                        None => None,
+                        Some(r) => {
+                            if !valid_repo(r) {
+                                return refuse(format!("\"{r}\" is not a GitHub repo name like owner/name. Fix: choose the repo from the list, or leave the repo out for a plain folder."));
+                            }
+                            if !repos.insert(r.to_lowercase()) {
+                                return refuse(format!("{r} is the repo of two Codebases. Fix: add each repo once."));
+                            }
+                            Some(r.to_string())
+                        }
+                    };
                     if !seen.insert(name.clone()) {
                         return refuse(format!("two Codebases are called \"{name}\". Fix: give each its own name."));
                     }
-                    out.push(DraftCodebase { name, folder, owns: c.owns.trim().to_string() });
+                    out.push(DraftCodebase { name, folder, repo, owns: c.owns.trim().to_string() });
                 }
                 self.edit(|d| {
                     d.codebases = out;
@@ -261,6 +287,7 @@ impl Factories {
                     Ok(())
                 })
             }
+            C::DraftOwns { names } => self.draft_owns(names),
             C::ReviewDraft => self.review(),
             C::CreateFactory => self.create(),
             _ => unreachable!("not a draft command"),
@@ -305,6 +332,9 @@ impl Factories {
                 factory_file::FACTORY_FILE
             ));
         }
+        if !draft.drafting_owns.is_empty() {
+            out.push("The sentences on what each Codebase owns are still being drafted. Fix: wait for it to finish.".to_string());
+        }
         if draft.codebases.len() >= 2 {
             for c in draft.codebases.iter().filter(|c| c.owns.trim().is_empty()) {
                 out.push(format!(
@@ -338,7 +368,7 @@ impl Factories {
             codebases: draft
                 .codebases
                 .iter()
-                .map(|c| FactoryCodebase { name: c.name.clone(), folder: c.folder.clone(), repo: None, owns: c.owns.clone() })
+                .map(|c| FactoryCodebase { name: c.name.clone(), folder: c.folder.clone(), repo: c.repo.clone(), owns: c.owns.clone() })
                 .collect(),
             source: draft.source.clone(),
             orchestrator: None,

@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::factory_file::{self, FactoryFile};
 
 mod new_factory;
+mod owns;
+pub use owns::{OwnsJob, OwnsReport};
 pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, FactoryDraft};
 use crate::ports::FactoryStore;
 use crate::{BoardState, Command, Engine, EngineError, Event, Ports};
@@ -74,6 +76,10 @@ pub enum FactoryCommand {
     SetDraftCodebases { codebases: Vec<DraftCodebase> },
     ChooseDraftTemplate { template: String },
     ChooseDraftSource { source: crate::SourceChoice },
+    /// Have an agent read these Codebases (every one without a sentence when none are named) and
+    /// draft what each owns. Waits for it; the shell runs it as a job instead
+    /// ([`Factories::prepare_owns`]).
+    DraftOwns { names: Vec<String> },
     /// Read every file and command the draft would write, and note what each file holds now.
     ReviewDraft,
     /// The only command that writes: the files, then the Factory, opened.
@@ -91,6 +97,8 @@ pub enum FactoryEvent {
     Board(Vec<Event>),
     DraftChanged { step: DraftStep },
     DraftDiscarded,
+    /// Sentences were drafted for these Codebases; these could not be, each with why.
+    OwnsDrafted { drafted: Vec<String>, failed: Vec<(String, String)> },
     FactoryCreated { id: String },
 }
 
@@ -213,6 +221,7 @@ impl Factories {
             | FactoryCommand::SetDraftCodebases { .. }
             | FactoryCommand::ChooseDraftTemplate { .. }
             | FactoryCommand::ChooseDraftSource { .. }
+            | FactoryCommand::DraftOwns { .. }
             | FactoryCommand::ReviewDraft
             | FactoryCommand::CreateFactory
             | FactoryCommand::DiscardDraft) => self.dispatch_draft(command),

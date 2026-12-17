@@ -10,7 +10,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { usePickFolder } from "@/components/PickFolder";
 import { Files } from "@/components/SetupSteps";
 import { Problems, WaySummary } from "@/components/WaySummary";
-import { engine, type DraftView, type FactoryCommand, type WorkflowTemplate } from "@/lib/engine";
+import { CodebasesEditor, codebaseName } from "@/components/newfactory/CodebasesEditor";
+import { engine, factories, type DraftCodebase, type DraftView, type FactoryCommand, type WorkflowTemplate } from "@/lib/engine";
+import { message } from "@/lib/message";
 import { repoName } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 
@@ -144,29 +146,52 @@ export function HomeStep({ view, setPending }: StepProps & { view: DraftView }) 
   );
 }
 
-export function FactoryStep({ view, setPending }: StepProps & { view: DraftView }) {
-  const first = view.draft.codebases[0];
+export function FactoryStep({ view, setPending, act }: StepProps & { view: DraftView }) {
   const [name, setName] = useState(view.draft.name);
   const [description, setDescription] = useState(view.draft.description);
-  const [folder, setFolder] = useState(first?.folder ?? "");
-  const [cbName, setCbName] = useState(first?.name ?? "");
-  const [owns, setOwns] = useState(first?.owns ?? "");
-  const codebaseName = cbName.trim() || (folder.trim() ? repoName(folder.trim()) : "");
+  const [list, setList] = useState<DraftCodebase[]>(view.draft.codebases);
+  const [drafting, setDrafting] = useState<string[]>(view.draft.drafting_owns);
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const named = list.map((c) => ({ ...c, name: codebaseName(c) }));
+  const ready = name.trim() && named.length > 0 && named.every((c) => c.folder.trim());
   useEffect(() => {
-    setPending(
-      name.trim() && folder.trim()
-        ? [
-            { type: "set_draft_factory", name, description },
-            { type: "set_draft_codebases", codebases: [{ name: codebaseName, folder, owns }] },
-          ]
-        : [],
-    );
+    setPending(ready ? [{ type: "set_draft_factory", name, description }, { type: "set_draft_codebases", codebases: named }] : []);
     return () => setPending([]);
-  }, [name, description, folder, codebaseName, owns, setPending]);
+    // `named` is derived from `list`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, description, list, ready, setPending]);
+
+  // A sentence the engine drafted fills a box that is still empty, as the engine does.
+  useEffect(() => {
+    setList((now) =>
+      now.map((c) => {
+        const drafted = view.draft.codebases.find((x) => x.folder === c.folder && codebaseName(x) === codebaseName(c));
+        return drafted?.owns && !c.owns.trim() ? { ...c, owns: drafted.owns } : c;
+      }),
+    );
+  }, [view.draft.codebases]);
+
+  /** Keep the list as it is (the engine drafts from what it holds), then have the sentences drafted. */
+  const draft = async (names: string[]) => {
+    const wanted = names.length ? names : named.filter((c) => !c.owns.trim()).map((c) => c.name);
+    setFailures({});
+    setDrafting(wanted);
+    try {
+      if (!(await act({ type: "set_draft_codebases", codebases: named }))) return;
+      const events = await factories.draftOwns(names.length ? names : []);
+      const failed = Object.fromEntries(events.flatMap((e) => (e.type === "owns_drafted" ? (e as { failed: [string, string][] }).failed : [])));
+      setFailures(failed);
+      await act();
+    } catch (e) {
+      setFailures(Object.fromEntries(wanted.map((n) => [n, message(e)])));
+    } finally {
+      setDrafting([]);
+    }
+  };
   return (
     <>
-      <Heading title="Name the Factory and the Codebase it builds in">
-        A Codebase is a folder, with Git or without. Say in a sentence what it owns, so work goes to the right one.
+      <Heading title="Name the Factory and the Codebases it builds in">
+        A Codebase is a folder, with Git or without, or a GitHub repo&apos;s copy on this computer. Say in a sentence what each owns, so work goes to the right one.
       </Heading>
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
@@ -177,18 +202,7 @@ export function FactoryStep({ view, setPending }: StepProps & { view: DraftView 
           <Label htmlFor="factory-description">Description</Label>
           <Textarea id="factory-description" rows={2} value={description} placeholder="What this Factory is for, for someone reading its files." onChange={(e) => setDescription(e.target.value)} />
         </div>
-        <Card className="flex flex-col gap-4 p-4">
-          <h2 className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Codebase</h2>
-          <FolderField id="codebase-folder" label="Folder" value={folder} onChange={setFolder} />
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="codebase-name">Name</Label>
-            <Input id="codebase-name" value={cbName} placeholder={folder.trim() ? repoName(folder.trim()) : "app"} onChange={(e) => setCbName(e.target.value)} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="codebase-owns">What it owns</Label>
-            <Input id="codebase-owns" value={owns} placeholder="The React app: screens and styles." onChange={(e) => setOwns(e.target.value)} />
-          </div>
-        </Card>
+        <CodebasesEditor codebases={list} onChange={setList} drafting={drafting} failures={failures} onDraft={(n) => void draft(n)} />
       </div>
     </>
   );

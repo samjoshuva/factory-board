@@ -2,7 +2,7 @@
 //! Codebase, a Template, no Source, review, create. Through `Factories::dispatch` and its read
 //! accessors, with the fakes.
 
-use factory_board_engine::fakes::Fakes;
+use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{
     DraftCodebase, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryCommand, FactoryEvent, SourceChoice,
 };
@@ -23,7 +23,7 @@ fn refused(f: &mut Factories, c: FactoryCommand) -> String {
 }
 
 fn codebase(owns: &str) -> DraftCodebase {
-    DraftCodebase { name: "app".into(), folder: CODE.into(), owns: owns.into() }
+    DraftCodebase { name: "app".into(), folder: CODE.into(), repo: None, owns: owns.into() }
 }
 
 /// Everything entered, up to the point of reviewing.
@@ -194,7 +194,7 @@ fn a_second_factory_is_added_beside_one_that_has_work() {
     say(&mut f, FactoryCommand::StartDraft { start: DraftStart::Scratch });
     say(&mut f, FactoryCommand::SetDraftHome { home: DraftHome::Local { folder: "/home/seo".into() } });
     say(&mut f, FactoryCommand::SetDraftFactory { name: "SEO factory".into(), description: String::new() });
-    say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![DraftCodebase { name: "site".into(), folder: "/code/site".into(), owns: String::new() }] });
+    say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![DraftCodebase { name: "site".into(), folder: "/code/site".into(), repo: None, owns: String::new() }] });
     say(&mut f, FactoryCommand::ChooseDraftTemplate { template: "seo-article".into() });
     say(&mut f, FactoryCommand::ChooseDraftSource { source: SourceChoice::None });
     say(&mut f, FactoryCommand::ReviewDraft);
@@ -284,7 +284,7 @@ fn what_each_step_needs_is_said_in_plain_words() {
     assert!(refused(&mut f, FactoryCommand::ChooseDraftTemplate { template: "nope".into() }).contains("template"));
     say(&mut f, FactoryCommand::SetDraftHome { home: DraftHome::Local { folder: HOME.into() } });
     assert!(refused(&mut f, FactoryCommand::SetDraftFactory { name: " ".into(), description: String::new() }).contains("name"));
-    let two = vec![codebase("a"), DraftCodebase { name: "app".into(), folder: "/code/other".into(), owns: "b".into() }];
+    let two = vec![codebase("a"), DraftCodebase { name: "app".into(), folder: "/code/other".into(), repo: None, owns: "b".into() }];
     assert!(refused(&mut f, FactoryCommand::SetDraftCodebases { codebases: two }).contains("called"));
     assert!(refused(&mut f, FactoryCommand::ReviewDraft).contains("Fix:"));
 }
@@ -294,7 +294,7 @@ fn two_codebases_need_an_owns_sentence_each_before_create() {
     let fakes = Fakes::new();
     let mut f = factories(&fakes);
     filled(&mut f);
-    let other = DraftCodebase { name: "api".into(), folder: "/code/api".into(), owns: String::new() };
+    let other = DraftCodebase { name: "api".into(), folder: "/code/api".into(), repo: None, owns: String::new() };
     say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![codebase("The React app"), other] });
     assert!(view(&f).problems.iter().any(|p| p.contains("api") && p.contains("owns")), "{:?}", view(&f).problems);
     assert!(f.dispatch(FactoryCommand::ReviewDraft).is_err());
@@ -306,4 +306,143 @@ fn only_no_source_can_be_chosen_for_now() {
     let mut f = factories(&fakes);
     say(&mut f, FactoryCommand::StartDraft { start: DraftStart::Scratch });
     assert!(refused(&mut f, FactoryCommand::ChooseDraftSource { source: SourceChoice::Github }).contains("Fix:"));
+}
+
+fn api(repo: Option<&str>, owns: &str) -> DraftCodebase {
+    DraftCodebase { name: "api".into(), folder: "/code/api".into(), repo: repo.map(Into::into), owns: owns.into() }
+}
+
+/// What an owns-drafting agent answers: the sentence, in `owns.txt`.
+fn owns_answer(sentence: &str) -> String {
+    format!("=== factory setup ===\n=== file: owns.txt ===\n{sentence}\n=== end of setup ===\n")
+}
+
+fn script_owns(fakes: &Fakes, texts: &[&str]) {
+    fakes.agent.scripted.lock().unwrap().extend(texts.iter().map(|t| ScriptedRun::setting_up("o1", t, 0.1)));
+}
+
+fn two(f: &mut Factories) {
+    filled(f);
+    say(f, FactoryCommand::SetDraftCodebases { codebases: vec![codebase(""), api(Some("acme/api"), "")] });
+}
+
+#[test]
+fn several_codebases_can_be_added_and_removed_in_the_draft() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    two(&mut f);
+    let v = view(&f);
+    assert_eq!(v.draft.codebases.len(), 2);
+    assert_eq!(v.draft.codebases[1].repo.as_deref(), Some("acme/api"));
+
+    say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![codebase("")] });
+    assert_eq!(view(&f).draft.codebases.len(), 1);
+    assert!(view(&f).problems.is_empty(), "one Codebase needs no sentence");
+}
+
+#[test]
+fn a_repo_codebase_is_written_with_its_repo_and_a_bad_repo_name_is_refused() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    two(&mut f);
+    say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![codebase("The React app"), api(Some("acme/api"), "The HTTP API")] });
+    say(&mut f, FactoryCommand::ReviewDraft);
+    let toml = view(&f).files.into_iter().find(|x| x.path == ".factory/factory.toml").unwrap().text;
+    assert!(toml.contains("repo = \"acme/api\""), "{toml}");
+    say(&mut f, FactoryCommand::CreateFactory);
+    assert!(fakes.repo.get(".factory/factory.toml").unwrap_or_default().contains("repo = \"acme/api\""));
+    assert_eq!(f.factory_file().unwrap().unwrap().codebases[1].repo.as_deref(), Some("acme/api"));
+
+    let mut g = factories(&Fakes::new());
+    filled(&mut g);
+    let why = refused(&mut g, FactoryCommand::SetDraftCodebases { codebases: vec![api(Some("not a repo"), "x")] });
+    assert!(why.contains("owner/name") && why.contains("Fix:"), "{why}");
+    let same = vec![api(Some("acme/api"), "x"), DraftCodebase { name: "api2".into(), folder: "/code/api2".into(), repo: Some("Acme/API".into()), owns: "y".into() }];
+    assert!(refused(&mut g, FactoryCommand::SetDraftCodebases { codebases: same }).to_lowercase().contains("acme/api"));
+}
+
+#[test]
+fn drafting_owns_reads_each_codebase_read_only_and_fills_only_empty_sentences() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    filled(&mut f);
+    say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![codebase("Mine, typed by hand"), api(None, "")] });
+    script_owns(&fakes, &[&owns_answer("The HTTP API: routes and the database.")]);
+
+    let events = say(&mut f, FactoryCommand::DraftOwns { names: vec![] });
+    assert!(events.iter().any(|e| matches!(e, FactoryEvent::OwnsDrafted { drafted, failed } if drafted == &vec!["api".to_string()] && failed.is_empty())), "{events:?}");
+
+    let v = view(&f);
+    assert_eq!(v.draft.codebases[0].owns, "Mine, typed by hand", "what a person wrote is kept");
+    assert_eq!(v.draft.codebases[1].owns, "The HTTP API: routes and the database.");
+    assert!(v.problems.is_empty(), "{:?}", v.problems);
+
+    let requests = fakes.agent.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1, "one run for the one Codebase without a sentence");
+    assert_eq!(requests[0].cwd, "/code/api");
+    assert!(requests[0].gate.read_only);
+    assert!(fakes.repo.list_all().is_empty(), "drafting writes nothing");
+}
+
+#[test]
+fn a_sentence_that_was_typed_while_drafting_is_not_replaced() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    filled(&mut f);
+    say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![codebase(""), api(None, "")] });
+    script_owns(&fakes, &[&owns_answer("Drafted app."), &owns_answer("Drafted api.")]);
+
+    // The job as the shell runs it: taken, run with no Factories held, then recorded.
+    let job = f.prepare_owns(vec![]).unwrap().expect("a job");
+    assert!(view(&f).draft.drafting_owns.contains(&"app".to_string()), "the draft says it is being drafted");
+    assert!(f.prepare_owns(vec![]).is_err(), "not twice at once");
+    say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![codebase("Typed meanwhile"), api(None, "")] });
+    let report = job.execute();
+    say_events(f.finish_owns(report));
+
+    let v = view(&f);
+    assert_eq!(v.draft.codebases[0].owns, "Typed meanwhile");
+    assert!(v.draft.drafting_owns.is_empty());
+}
+
+fn say_events(r: Result<Vec<FactoryEvent>, factory_board_engine::EngineError>) -> Vec<FactoryEvent> {
+    r.unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_draft_that_fails_says_why_and_leaves_the_sentence_to_be_typed() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    two(&mut f);
+    // No scripted answer: the agent finishes without a block.
+    let events = say(&mut f, FactoryCommand::DraftOwns { names: vec!["api".into()] });
+    let failed = events.iter().find_map(|e| match e { FactoryEvent::OwnsDrafted { failed, .. } => Some(failed.clone()), _ => None }).unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, "api");
+    assert!(failed[0].1.contains("Fix:"), "{}", failed[0].1);
+    let v = view(&f);
+    assert!(v.draft.codebases[1].owns.is_empty());
+    assert!(v.problems.iter().any(|p| p.contains("api")), "Create is still refused");
+    assert!(v.draft.drafting_owns.is_empty());
+}
+
+#[test]
+fn create_is_refused_while_a_multi_codebase_draft_lacks_a_sentence_and_allowed_once_drafted() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    two(&mut f);
+    assert!(refused(&mut f, FactoryCommand::ReviewDraft).contains("owns"));
+    script_owns(&fakes, &[&owns_answer("The React app."), &owns_answer("The HTTP API.")]);
+    say(&mut f, FactoryCommand::DraftOwns { names: vec![] });
+    say(&mut f, FactoryCommand::ReviewDraft);
+    say(&mut f, FactoryCommand::CreateFactory);
+    assert_eq!(f.list().last().unwrap().codebases.len(), 2);
+}
+
+#[test]
+fn drafting_for_a_codebase_that_is_not_in_the_draft_is_refused() {
+    let fakes = Fakes::new();
+    let mut f = factories(&fakes);
+    two(&mut f);
+    assert!(refused(&mut f, FactoryCommand::DraftOwns { names: vec!["ghost".into()] }).contains("ghost"));
 }

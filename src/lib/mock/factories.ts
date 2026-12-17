@@ -33,6 +33,7 @@ const blank = (): FactoryDraft => ({
   template: null,
   source: null,
   reviewed: null,
+  drafting_owns: [],
 });
 
 const has = (d: FactoryDraft, step: DraftStep): boolean => {
@@ -67,6 +68,7 @@ export function createFactories(deps: Deps) {
   let draft: FactoryDraft | null = null;
   let created = false;
   const made: FactorySummary[] = [];
+  const flag = new URLSearchParams(location.search).get("demo");
 
   // `?demo=newfactory`: a draft part way, at the Workflow step.
   if (new URLSearchParams(location.search).get("demo") === "newfactory") {
@@ -80,6 +82,22 @@ export function createFactories(deps: Deps) {
     };
   }
 
+  // `?demo=multicodebase`: two Codebases at the Factory step, one repo and one folder, one with no sentence yet.
+  if (flag === "multicodebase") {
+    draft = {
+      ...blank(),
+      step: "factory",
+      home: { type: "local", folder: "/Users/demo/factories/issue-tracker" },
+      name: "Issue tracker factory",
+      description: "Everything that builds and ships the issue tracker.",
+      codebases: [
+        { name: "web", folder: "/demo/factory-demo", repo: "acme/web", owns: "The React app: screens, components and styles." },
+        { name: "api", folder: "/Users/demo/factory-board/repos/api", repo: "acme/api", owns: "" },
+        { name: "docs", folder: "/Users/demo/work/docs", repo: null, owns: "" },
+      ],
+    };
+  }
+
   const files = (d: FactoryDraft): DraftFile[] => {
     const t = deps.templates.find((x) => x.id === d.template);
     if (!t || !d.home) return [];
@@ -88,7 +106,7 @@ export function createFactories(deps: Deps) {
       `name = ${q(d.name)}`,
       `description = ${q(d.description)}`,
       "",
-      ...d.codebases.flatMap((c) => ["[[codebase]]", `name = ${q(c.name)}`, `folder = ${q(c.folder)}`, `owns = ${q(c.owns)}`, ""]),
+      ...d.codebases.flatMap((c) => ["[[codebase]]", `name = ${q(c.name)}`, `folder = ${q(c.folder)}`, ...(c.repo ? [`repo = ${q(c.repo)}`] : []), `owns = ${q(c.owns)}`, ""]),
       "[source]",
       'kind = "none"',
       "",
@@ -104,10 +122,12 @@ export function createFactories(deps: Deps) {
     return out;
   };
 
-  const problems = (d: FactoryDraft): string[] =>
-    d.codebases.length >= 2
+  const problems = (d: FactoryDraft): string[] => [
+    ...(d.drafting_owns.length ? ["The sentences on what each Codebase owns are still being drafted. Fix: wait for it to finish."] : []),
+    ...(d.codebases.length >= 2
       ? d.codebases.filter((c) => !c.owns.trim()).map((c) => `Codebase "${c.name}" has no sentence on what it owns. Fix: say what it owns, so work goes to the right Codebase.`)
-      : [];
+      : []),
+  ];
 
   const view = (): DraftView | null => {
     if (!draft) return null;
@@ -172,15 +192,49 @@ export function createFactories(deps: Deps) {
       case "set_draft_codebases": {
         const seen = new Set<string>();
         const out: DraftCodebase[] = [];
+        const repos = new Set<string>();
         for (const x of c.codebases) {
           const name = x.name.trim();
           const folder = x.folder.trim().replace(/\/$/, "");
           if (!name || !folder) return fail("a Codebase needs a name and a folder. Fix: fill both in or remove it.");
           if (seen.has(name)) return fail(`two Codebases are called "${name}". Fix: give each its own name.`);
           seen.add(name);
-          out.push({ name, folder, owns: x.owns.trim() });
+          const repo = x.repo?.trim() || null;
+          if (repo) {
+            if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return fail(`"${repo}" is not a GitHub repo name like owner/name. Fix: choose the repo from the list, or leave the repo out for a plain folder.`);
+            if (repos.has(repo.toLowerCase())) return fail(`${repo} is the repo of two Codebases. Fix: add each repo once.`);
+            repos.add(repo.toLowerCase());
+          }
+          out.push({ name, folder, ...(repo ? { repo } : {}), owns: x.owns.trim() });
         }
         return edit((d) => void (d.codebases = out));
+      }
+      case "draft_owns": {
+        if (!draft) return fail("there is no new Factory being made. Fix: start one first.");
+        for (const n of c.names) if (!draft.codebases.some((x) => x.name === n)) return fail(`there is no Codebase "${n}" in the draft. Fix: pick one from the list.`);
+        if (draft.drafting_owns.length) return fail("the sentences are already being drafted. Fix: wait for it to finish.");
+        const chosen = draft.codebases.filter((x) => (c.names.length ? c.names.includes(x.name) : !x.owns.trim()));
+        if (!chosen.length) return [{ type: "owns_drafted", drafted: [], failed: [] }];
+        draft = { ...draft, drafting_owns: chosen.map((x) => x.name) };
+        await wait(1400);
+        const drafted: string[] = [];
+        const failed: [string, string][] = [];
+        for (const x of chosen) {
+          // `?demo=ownserror`: the agent cannot be started, and the person types the sentences.
+          if (flag === "ownserror") {
+            failed.push([x.name, "The agent could not run: Claude Code is not signed in. Fix: check that Claude Code is installed and signed in (run `claude` once in a terminal), or type the sentence yourself."]);
+            continue;
+          }
+          const now = draft?.codebases.find((y) => y.name === x.name && y.folder === x.folder);
+          if (now && now.owns === x.owns) {
+            now.owns = `The ${x.name} Codebase: ${x.repo ? `the code of ${x.repo}` : "the files in this folder"}.`;
+            drafted.push(x.name);
+          }
+        }
+        if (draft) {
+          draft = { ...draft, drafting_owns: [], ...(drafted.length ? { reviewed: null, step: draft.step === "review" ? "source" : draft.step } : {}) };
+        }
+        return [{ type: "owns_drafted", drafted, failed }];
       }
       case "choose_draft_template":
         if (!deps.templates.some((t) => t.id === c.template)) return fail(`there is no template "${c.template}". Fix: pick one from the list.`);

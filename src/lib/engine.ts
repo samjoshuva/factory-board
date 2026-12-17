@@ -1504,6 +1504,8 @@ export const DRAFT_STEPS: readonly DraftStep[] = ["start", "home", "factory", "w
 export interface DraftCodebase {
   name: string;
   folder: string;
+  /** `owner/name` on GitHub, when the Codebase is a copy of a repo. */
+  repo?: string | null;
   /** One sentence on what it owns. */
   owns: string;
 }
@@ -1528,6 +1530,8 @@ export interface FactoryDraft {
   template: string | null;
   source: SourceChoice | null;
   reviewed: DraftFile[] | null;
+  /** The Codebases whose sentence an agent is drafting now. */
+  drafting_owns: string[];
 }
 
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
@@ -1552,6 +1556,7 @@ export type FactoryCommand =
   | { type: "set_draft_codebases"; codebases: DraftCodebase[] }
   | { type: "choose_draft_template"; template: string }
   | { type: "choose_draft_source"; source: SourceChoice }
+  | { type: "draft_owns"; names: string[] }
   | { type: "review_draft" }
   | { type: "create_factory" }
   | { type: "discard_draft" };
@@ -1564,7 +1569,9 @@ export interface FactorySummary {
   home?: string | null;
 }
 
-export type FactoryEvent = { type: "draft_changed"; step: DraftStep } | { type: "draft_discarded" } | { type: "factory_created"; id: string } | { type: string };
+export type FactoryEvent = { type: "draft_changed"; step: DraftStep } | { type: "draft_discarded" } | { type: "factory_created"; id: string }
+  | { type: "owns_drafted"; drafted: string[]; failed: [string, string][] }
+  | { type: string };
 
 export const factories = {
   /** Nothing is set up yet: the app opens the new-factory flow. */
@@ -1573,6 +1580,9 @@ export const factories = {
   draft: (): Promise<DraftView | null> => (mock ? mock.factories.draft() : invoke<DraftView | null>("factory_draft")),
   /** One step of the flow. Nothing is written until `create_factory`. */
   dispatch: (command: FactoryCommand): Promise<FactoryEvent[]> => (mock ? mock.factories.dispatch(command) : invoke<FactoryEvent[]>("factory_dispatch", { command })),
+  /** Have an agent read the named Codebases (every one without a sentence when none) and draft what each owns. Runs as a job. */
+  draftOwns: (names: string[]): Promise<FactoryEvent[]> =>
+    mock ? mock.factories.dispatch({ type: "draft_owns", names }) : invoke<FactoryEvent[]>("factory_draft_owns", { names }),
   list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
 };
 
