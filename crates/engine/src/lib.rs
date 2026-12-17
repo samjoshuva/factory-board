@@ -14,6 +14,7 @@ mod config_edit;
 mod connect;
 mod engine;
 mod factories;
+mod factory_file;
 mod merge;
 pub mod orchestrator;
 mod phase_commands;
@@ -57,6 +58,7 @@ mod types;
 mod usage;
 
 pub use engine::{Engine, Ports};
+pub use factory_file::{FactoryCodebase, FactoryFile, FACTORY_FILE};
 pub use factories::{Codebase, Factories, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary};
 pub use job::{Finished, Job, JobReport, Ready};
 pub(crate) use {

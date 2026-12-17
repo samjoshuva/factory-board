@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::factory_file::{self, FactoryFile};
 use crate::ports::FactoryStore;
 use crate::{BoardState, Command, Engine, EngineError, Event, Ports};
 
@@ -30,6 +31,10 @@ pub struct FactorySummary {
     pub description: String,
     #[serde(default)]
     pub codebases: Vec<Codebase>,
+    /// The folder holding `.factory/`. Unset: the first Codebase's folder, so a board made
+    /// before Factories keeps its files where they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 /// What `Factories` saves apart from each Factory's board: which ones exist and which is open.
@@ -44,6 +49,11 @@ pub struct FactoryIndex {
 pub enum FactoryCommand {
     /// Make another Factory the open one.
     OpenFactory { id: String },
+    /// Say where the open Factory's files live. Writes nothing.
+    SetFactoryHome { folder: String },
+    /// Write the open Factory's `.factory/factory.toml`, and take its name, description and
+    /// Codebases from it.
+    SaveFactoryFile { file: FactoryFile },
     /// A command for the open Factory's board.
     Board(Command),
 }
@@ -52,6 +62,8 @@ pub enum FactoryCommand {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FactoryEvent {
     FactoryOpened { id: String },
+    FactoryHomeSet { folder: String },
+    FactoryFileSaved { id: String },
     Board(Vec<Event>),
 }
 
@@ -84,12 +96,55 @@ impl Factories {
             engine_ports.store.save(&old)?;
             store.save_index(&index)?;
         }
-        let engine = Engine::new(engine_ports)?;
+        let mut engine = Engine::new(engine_ports)?;
+        engine.set_factory_home(index.factories.iter().find(|f| f.id == open).and_then(|f| f.home.clone()));
         Ok(Self { ports, store, index, engine })
     }
 
     pub fn list(&self) -> &[FactorySummary] {
         &self.index.factories
+    }
+
+    /// Where the open Factory's files live: its home, else its first Codebase's folder.
+    pub fn home(&self) -> Option<String> {
+        let open = self.summary(&self.index.open)?;
+        open.home.clone().or_else(|| open.codebases.first().map(|c| c.folder.clone()))
+    }
+
+    /// The open Factory's file, or none when it has not got one. A file that cannot be read is
+    /// an error that names the line and the fix.
+    pub fn factory_file(&self) -> Result<Option<FactoryFile>, EngineError> {
+        let Some(home) = self.home() else { return Ok(None) };
+        match self.ports.repo.read(&home, factory_file::FACTORY_FILE)? {
+            Some(text) => factory_file::parse(&text).map(Some).map_err(EngineError::Invalid),
+            None => Ok(None),
+        }
+    }
+
+    fn summary(&self, id: &str) -> Option<&FactorySummary> {
+        self.index.factories.iter().find(|f| f.id == id)
+    }
+
+    fn summary_mut(&mut self, id: &str) -> &mut FactorySummary {
+        self.index.factories.iter_mut().find(|f| f.id == id).expect("the open Factory is listed")
+    }
+
+    fn take_from_file(&mut self, file: &FactoryFile) {
+        let codebases: Vec<Codebase> = file
+            .codebases
+            .iter()
+            .map(|c| Codebase {
+                name: c.name.clone(),
+                folder: c.folder.clone(),
+                git: self.ports.folders.is_git_repo(&c.folder).unwrap_or(false),
+                owns: c.owns.clone(),
+            })
+            .collect();
+        let open = self.index.open.clone();
+        let s = self.summary_mut(&open);
+        s.name = file.name.clone();
+        s.description = file.description.clone();
+        s.codebases = codebases;
     }
 
     pub fn open_id(&self) -> &str {
@@ -109,6 +164,26 @@ impl Factories {
     pub fn dispatch(&mut self, command: FactoryCommand) -> Result<Vec<FactoryEvent>, EngineError> {
         match command {
             FactoryCommand::Board(command) => Ok(vec![FactoryEvent::Board(self.engine.dispatch(command)?)]),
+            FactoryCommand::SetFactoryHome { folder } => {
+                if folder.trim().is_empty() {
+                    return Err(EngineError::Invalid("the home folder is empty. Fix: pick the folder that holds the Factory's files.".into()));
+                }
+                let open = self.index.open.clone();
+                self.summary_mut(&open).home = Some(folder.clone());
+                self.store.save_index(&self.index)?;
+                self.engine.set_factory_home(Some(folder.clone()));
+                Ok(vec![FactoryEvent::FactoryHomeSet { folder }])
+            }
+            FactoryCommand::SaveFactoryFile { file } => {
+                let text = factory_file::render(&file).map_err(EngineError::Invalid)?;
+                let home = self.home().ok_or_else(|| {
+                    EngineError::Invalid("this Factory has no home folder yet. Fix: set one before saving its file.".into())
+                })?;
+                self.ports.repo.write(&home, factory_file::FACTORY_FILE, &text)?;
+                self.take_from_file(&file);
+                self.store.save_index(&self.index)?;
+                Ok(vec![FactoryEvent::FactoryFileSaved { id: self.index.open.clone() }])
+            }
             FactoryCommand::OpenFactory { id } => {
                 if !self.index.factories.iter().any(|f| f.id == id) {
                     return Err(EngineError::Invalid(format!("There is no Factory {id}. Fix: pick one from the list.")));
@@ -117,6 +192,7 @@ impl Factories {
                     let mut ports = self.ports.clone();
                     ports.store = self.store.board(&id);
                     self.engine = Engine::new(ports)?;
+                    self.engine.set_factory_home(self.summary(&id).and_then(|f| f.home.clone()));
                     self.index.open = id.clone();
                     self.store.save_index(&self.index)?;
                 }
@@ -134,7 +210,7 @@ fn index_for(old: &BoardState) -> FactoryIndex {
         .collect();
     let name = codebases.first().map(|c| c.name.clone()).unwrap_or_else(|| "Factory".to_string());
     FactoryIndex {
-        factories: vec![FactorySummary { id: FIRST.into(), name, description: String::new(), codebases }],
+        factories: vec![FactorySummary { id: FIRST.into(), name, description: String::new(), codebases, home: None }],
         open: FIRST.into(),
     }
 }

@@ -27,11 +27,20 @@ pub enum Gate {
 
 /// The files that set checks, limits, gated paths and workflows. A change to one is always gated at
 /// merge; no project file can turn this off.
-pub const RULE_FILES: [&str; 2] = [crate::config::CONFIG_FILE, crate::workflow::WORKFLOW_FILE];
+pub const RULE_FILES: [&str; 4] = [
+    crate::config::CONFIG_FILE,
+    crate::workflow::WORKFLOW_FILE,
+    crate::factory_file::FACTORY_FILE,
+    crate::factory_file::FACTORY_WORKFLOW_FILE,
+];
 
 /// Folders whose every file steers an agent: skills and the Orchestrator's instructions. A change
 /// under one is gated like a rule file, so an agent cannot quietly rewrite its own instructions.
-pub const RULE_DIRS: [&str; 2] = [crate::skills::SKILLS_DIR, crate::orchestrator::instructions::INSTRUCTIONS_DIR];
+pub const RULE_DIRS: [&str; 3] = [
+    crate::skills::SKILLS_DIR,
+    crate::orchestrator::instructions::INSTRUCTIONS_DIR,
+    crate::factory_file::FACTORY_INSTRUCTIONS_DIR,
+];
 
 /// Whether `path` (relative to the repo root) is a rule file or sits under a rule folder.
 pub fn is_rule_path(path: &str) -> bool {

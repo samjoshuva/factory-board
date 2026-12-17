@@ -1212,7 +1212,8 @@ impl Engine {
                 })
             });
             // A next phase that is not a gate is the Orchestrator's to move on (take_path).
-            if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
+            let may_open_pr = self.orchestrator_permissions(&prepared.repo).open_pull_request;
+            if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !may_open_pr {
                 let open = unproved_criteria(&next, card);
                 let text = if open.is_empty() {
                     "Proving passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
@@ -1229,7 +1230,7 @@ impl Engine {
             }
             // By the rules a failure is already on its way back to the Worker, and a pass is news
             // only where the Orchestrator may open the pull request.
-            if !self.routine_by_rules() || (run.passed && prepared.config.autopilot.open_pull_request) {
+            if !self.routine_by_rules() || (run.passed && may_open_pr) {
                 self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
             }
         }
