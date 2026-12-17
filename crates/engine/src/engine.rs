@@ -77,6 +77,8 @@ pub struct Engine {
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
+    /// The home of the Factory this engine serves (`.factory/` is there). Not saved.
+    pub(crate) factory_home: Option<String>,
     /// Workers the Orchestrator asked for in this turn, started once the caller takes them.
     pub(crate) workers: std::sync::Mutex<Vec<crate::WorkerStart>>,
 }
@@ -100,7 +102,7 @@ impl Engine {
         // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -171,7 +173,7 @@ impl Engine {
     /// The repo's `workflow.toml`, or the built-in default when it has none. An invalid file, or
     /// one asking for what the board cannot do yet, is an error that says what to change.
     pub fn project_workflows(&self, repo: &str) -> Result<WorkflowFile, EngineError> {
-        let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let own = self.read_workflow_text(repo)?;
         let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
         let file = workflow::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
         let problems = workflow::not_runnable(&file);
@@ -191,7 +193,7 @@ impl Engine {
     /// nothing. A file that cannot be read lists no Workflows; one the board cannot run lists them
     /// and the problems.
     pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
-        let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
+        let own = self.read_workflow_text(repo).ok().flatten();
         let on_disk = own.is_some();
         let mut out = self.workflow_outline_in(repo, own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
         out.on_disk = on_disk;
@@ -304,16 +306,17 @@ impl Engine {
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
     pub fn workflow_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
-        Ok(match self.ports.repo.read(repo, workflow::WORKFLOW_FILE)? {
-            Some(text) => ConfigFile { text, on_disk: true, path: workflow::WORKFLOW_FILE.into(), ignored: None },
-            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false, path: workflow::WORKFLOW_FILE.into(), ignored: None },
+        let path: String = self.workflow_path(repo).into();
+        Ok(match self.read_workflow_text(repo)? {
+            Some(text) => ConfigFile { text, on_disk: true, path, ignored: None },
+            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false, path, ignored: None },
         })
     }
 
     /// The workflow file as it would be with one step added or changed, to read before it is
     /// saved with `SaveWorkflow`. Refused, with the reason, when the board could not run it.
     pub fn step_change(&self, repo: &str, edit: &crate::StepEdit) -> Result<crate::StepChange, EngineError> {
-        let before = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let before = self.read_workflow_text(repo)?;
         let after = crate::step_edit::apply(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), edit).map_err(EngineError::Invalid)?;
         let problems = self.workflow_text_problems(&after);
         if !problems.is_empty() {
@@ -324,7 +327,7 @@ impl Engine {
 
     /// The workflow file as it would be with a step moved or taken out, to read before it is saved.
     pub fn step_reshape(&self, repo: &str, workflow: &str, step: &str, how: crate::StepMove) -> Result<crate::StepChange, EngineError> {
-        let before = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let before = self.read_workflow_text(repo)?;
         let after = crate::step_edit::reshape(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), workflow, step, how).map_err(EngineError::Invalid)?;
         let problems = self.workflow_text_problems(&after);
         if !problems.is_empty() {
@@ -1045,18 +1048,18 @@ impl Engine {
             Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
-                if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {
+                let path = self.workflow_path(&repo);
+                if self.read_workflow_text(&repo)? != previous {
                     return Err(EngineError::Invalid(format!(
-                        "{} changed on disk since you opened it. Fix: reload it, then make your edit again.",
-                        workflow::WORKFLOW_FILE
+                        "{path} changed on disk since you opened it. Fix: reload it, then make your edit again."
                     )));
                 }
                 let problems = self.workflow_text_problems(&text);
                 if !problems.is_empty() {
                     return Err(EngineError::Invalid(problems.join("\n")));
                 }
-                self.ports.repo.write(&repo, workflow::WORKFLOW_FILE, &text)?;
-                Ok(vec![Event::ConfigApproved { repo, path: workflow::WORKFLOW_FILE.into() }])
+                self.ports.repo.write(&repo, path, &text)?;
+                Ok(vec![Event::ConfigApproved { repo, path: path.into() }])
             }
             Command::SetCriterion { card, number, state, evidence } => {
                 if !next.cards.iter().any(|c| c.id == card) {

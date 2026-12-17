@@ -84,3 +84,89 @@ fn opening_a_factory_that_does_not_exist_is_refused() {
     let events = f.dispatch(FactoryCommand::OpenFactory { id: id.clone() }).unwrap();
     assert_eq!(events, vec![FactoryEvent::FactoryOpened { id }]);
 }
+
+// --- The Factory file: .factory/factory.toml in the Factory's home ---
+
+use factory_board_engine::{FactoryCodebase, FactoryFile, SourceChoice};
+
+fn sample_file() -> FactoryFile {
+    FactoryFile {
+        name: "Issue tracker factory".into(),
+        description: "The tracker product.".into(),
+        default_workflow: Some("build".into()),
+        codebases: vec![
+            FactoryCodebase { name: "api".into(), folder: "/work/api".into(), repo: Some("acme/api".into()), owns: "The HTTP API".into() },
+            FactoryCodebase { name: "ui".into(), folder: "/work/ui".into(), repo: None, owns: "The React app".into() },
+        ],
+        source: Some(SourceChoice::None),
+        orchestrator: None,
+    }
+}
+
+fn save_file(f: &mut Factories, file: FactoryFile) -> Result<Vec<FactoryEvent>, String> {
+    f.dispatch(FactoryCommand::SaveFactoryFile { file }).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_factory_file_is_written_to_the_homes_dot_factory_folder_and_read_back() {
+    let fakes = old_board();
+    let mut f = factories(&fakes);
+    assert_eq!(f.factory_file().unwrap(), None, "no file until one is written");
+
+    save_file(&mut f, sample_file()).unwrap();
+
+    let text = fakes.repo.get(".factory/factory.toml").expect("written in .factory");
+    assert!(text.contains("name = \"Issue tracker factory\""), "{text}");
+    assert_eq!(f.factory_file().unwrap(), Some(sample_file()));
+    let listed = &f.list()[0];
+    assert_eq!(listed.name, "Issue tracker factory");
+    assert_eq!(listed.codebases.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["api", "ui"]);
+    assert_eq!(listed.codebases[0].owns, "The HTTP API");
+}
+
+#[test]
+fn a_factory_file_a_person_wrote_by_hand_is_read() {
+    let fakes = old_board();
+    fakes.repo.put(
+        ".factory/factory.toml",
+        "name = \"Hand\"\n\n[[codebase]]\nname = \"app\"\nfolder = \"/work/app\"\nowns = \"all of it\"\n\n[orchestrator]\nopen_pull_request = true\n",
+    );
+    let f = factories(&fakes);
+    let file = f.factory_file().unwrap().unwrap();
+    assert_eq!(file.name, "Hand");
+    assert_eq!(file.codebases[0].folder, "/work/app");
+    assert!(file.orchestrator.unwrap().open_pull_request);
+}
+
+#[test]
+fn a_bad_factory_file_is_refused_in_plain_words_naming_the_line() {
+    let fakes = old_board();
+    fakes.repo.put(".factory/factory.toml", "name = \"Hand\"\ndescripton = \"typo\"\n");
+    let f = factories(&fakes);
+    let err = f.factory_file().unwrap_err().to_string();
+    assert!(err.contains("line 2"), "{err}");
+    assert!(err.contains("descripton"), "{err}");
+    assert!(err.contains("Fix:"), "{err}");
+}
+
+#[test]
+fn a_factory_file_with_a_value_that_makes_no_sense_names_what_to_fix() {
+    let fakes = old_board();
+    fakes.repo.put(
+        ".factory/factory.toml",
+        "name = \"\"\n\n[[codebase]]\nname = \"a\"\nfolder = \"/x\"\n\n[[codebase]]\nname = \"a\"\nfolder = \"/y\"\n",
+    );
+    let err = factories(&fakes).factory_file().unwrap_err().to_string();
+    assert!(err.contains("name is empty"), "{err}");
+    assert!(err.contains("\"a\""), "two Codebases with one name: {err}");
+}
+
+#[test]
+fn saving_a_factory_file_with_no_name_writes_nothing() {
+    let fakes = old_board();
+    let mut f = factories(&fakes);
+    let mut file = sample_file();
+    file.name = " ".into();
+    assert!(save_file(&mut f, file).unwrap_err().contains("name"));
+    assert!(fakes.repo.get(".factory/factory.toml").is_none());
+}
