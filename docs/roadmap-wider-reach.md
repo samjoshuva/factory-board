@@ -44,7 +44,7 @@ See `docs/research/open-factory-spec.md` for what was taken from Warp's Open Fac
 
 ## Foundation, in parallel
 
-Updater and release (#194, #195), the Windows path, and cost limits per Card.
+The Windows path, and cost limits per Card. The updater, release workflow and CI are done (#194, #195, merged in #196).
 
 ## Adopted from Open Factory
 
@@ -60,7 +60,7 @@ Items chosen from Warp's Open Factory Spec, its docs and its examples repository
 | W3 | A Place as a profile an adapter implements; network rule; remote Place rule on credentials | B | Next, with #199 |
 | W4 | Judge, reviewer and Retro prompts become Project rubric files | C | Next |
 | W12 | Newer Templates and skills offered to a Project, never imposed | C | Next |
-| W9 | JSON Schemas for the two files, `x-` keys, CI validation | Foundation | With CI (#194) |
+| W9 | JSON Schemas for the two files, `x-` keys, CI validation | Foundation | Now: CI exists (#196) |
 | WF6 | Refuse a Workflow whose Done cannot be reached (check first) | Foundation | With W9 |
 | W13 | Answer-only work: read-only, cited, escalates to a Ticket | C | Later |
 | W5 | Sampled scoring, starting with efficiency and path choice | C | Later |
@@ -93,8 +93,8 @@ Why first: cheap, and its figures decide what M3 to M5 are worth.
 | --- | --- |
 | W7 cost, time and stops per delivered Card | #200 |
 | W14 pre-work check skill | #201 |
-| CI on pull requests and one version source | #194 |
-| W9 JSON Schemas for `workflow.toml` and `factory.toml`, `x-` keys, validation in CI | #203, blocked by #194 |
+| CI on pull requests and one version source | #194, done in #196 |
+| W9 JSON Schemas for `workflow.toml` and `factory.toml`, `x-` keys, validation in CI | #203 |
 | WF6 refuse a Workflow whose Done cannot be reached | #204 |
 
 Done when: the figures from #200 are read on at least 10 real delivered Cards, and CI runs on every pull request.

@@ -127,7 +127,7 @@ Network: with no policy, outbound is unrestricted. Once any level declares one, 
 
 **Warp.** JSON Schema for every file type for editor autocomplete and validation; the core schema rejects unknown keys, except keys starting `x-` that runtimes may use for their own settings; duplicate keys rejected; validation runs on every change (a `warp/factory-config` check on pull requests); on a failed validation the factory "keeps the last valid definition"; editing a definition "does not reroute an existing run". Docs: factory-as-code; spec sections 1 and 3.
 
-**Ours today.** `not_runnable` refuses an unrunnable Workflow with the fix. Cards keep their starting versions. No published schema, no pull request check (there is no CI yet, see #194).
+**Ours today.** `not_runnable` refuses an unrunnable Workflow with the fix. Cards keep their starting versions. No published schema. CI runs `cargo test` and `pnpm build` on pull requests (#196) but does not check the files against a schema.
 
 **Change.** Publish JSON Schemas for `workflow.toml` and `factory.toml`. Allow `x-` keys for settings a future runtime adds. Confirm what happens to a running board when the file on disk becomes invalid, and keep the last valid version if it does not already. Run validation in CI.
 
