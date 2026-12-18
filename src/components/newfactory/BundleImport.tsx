@@ -145,7 +145,10 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
 
   return (
     <div className="flex flex-col gap-3 p-4">
-      <div className="flex flex-wrap items-start gap-3">
+      <div
+        className={open || started ? "flex flex-wrap items-start gap-3" : "flex cursor-pointer flex-wrap items-start gap-3"}
+        onClick={() => !open && !started && !busy && setOpen(true)}
+      >
         <Inbox aria-hidden className="mt-0.5 size-4 text-muted-foreground" />
         <div className="min-w-[14rem] flex-1">
           <p className="text-sm font-medium">Import a Bundle file</p>
@@ -154,7 +157,7 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
           </p>
         </div>
         {!open && !started && (
-          <Button variant="outline" disabled={busy} onClick={() => setOpen(true)}>
+          <Button variant="outline" disabled={busy} onClick={(e) => (e.stopPropagation(), setOpen(true))}>
             Choose a Bundle
           </Button>
         )}

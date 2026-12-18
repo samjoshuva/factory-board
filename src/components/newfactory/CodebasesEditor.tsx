@@ -34,7 +34,7 @@ function AddRepo({ taken, onAdd, onCancel }: { taken: string[]; onAdd: (c: Draft
           <X />
         </IconButton>
       </div>
-      <GithubSignIn active />
+      <GithubSignIn active compact />
       {signedIn &&
         (selected ? (
           <div className="flex items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm">
@@ -67,6 +67,8 @@ function AddRepo({ taken, onAdd, onCancel }: { taken: string[]; onAdd: (c: Draft
           onSwitchRepo={(other, path) => (setSelected(other), setFolder(path))}
           repos={repos}
           busy={false}
+          actionLabel={`Add ${selected.full_name}`}
+          simple
         />
       )}
     </Card>
