@@ -1,6 +1,6 @@
 # The harness contract: what an agent must do to run a build
 
-Ticket: #198. Written 2026-12-18 from the code (`crates/engine/src/ports.rs`, `crates/engine/src/gates.rs`, `src-tauri/src/claude_runner.rs`, `src-tauri/src/gate_hook.rs`). No code was changed and no agent was run. This is the common frame for the Codex spike (#81), the Grok spike (#82) and the OpenCode and Pi spike (#234). How ACP carries each requirement is in `acp.md`. Whether to adopt ACP is #235.
+Ticket: #198. Written 2026-12-18 from the code (`crates/engine/src/ports.rs`, `crates/engine/src/gates.rs`, `src-tauri/src/claude_runner.rs`, `src-tauri/src/gate_hook.rs`). No code was changed and no agent was run. This is the common frame for the Codex spike (#81), the Grok spike (#82) and the OpenCode and Pi spike (#234). Each agent gets its own adapter (ADR 0017); how ACP would carry each requirement is in `acp.md`.
 
 A "harness" here is one agent, run one way: the agent, its adapter if any, and how it is started.
 
@@ -74,7 +74,7 @@ Read from the code; nothing needs to change for the contract itself.
 
 1. **A per-agent capability list on `AgentInfo`**: resume, images, usage and cost, board tools, caps, and the result of the last canary. Today `AgentInfo` has an id, a name, models and efforts, so #212 cannot refuse a phase "with the reason". Images are the one capability the trait already asks for, on `can_read_images`.
 2. **A tool vocabulary.** The guard reads Claude Code's tool names (Read, Edit, Bash and the like) and their input fields. Another agent calls the same actions other things. A small mapping from each agent's tool call to the guard's action is needed per harness, and an unmapped tool call is a block.
-3. **A way to attach the guard that is not a Claude hook.** For an agent run over ACP that is the permission request; for another, its own hook or plugin. This is the part that has to be built per harness, in `src-tauri`, as another `AgentRunner`.
+3. **A way to attach the guard that is not a Claude hook.** For Codex that is the `app-server` approval request; for another, its own permission request, hook or plugin. This is the part that has to be built per harness, in `src-tauri`, as another `AgentRunner`.
 4. **The canary through the agent**, not only on the hook (above). `gate_canary` takes a `RunRequest`, which is enough to start the agent; the runner has to do the steps.
 5. **Usage that is not dollars.** `Usage` has `cost_usd: f64` and a turn count. An agent that reports tokens only, or credits, needs a way to say "cost unknown" without showing zero.
 6. **Counting caps in the board** for an agent that cannot take them, as in requirement 9.

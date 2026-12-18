@@ -48,7 +48,7 @@ Others on the same pages: Gemini (`gemini --acp`), Copilot (`copilot --acp --std
 - It belongs in `src-tauri` as a second adapter next to `claude_runner.rs`; the engine learns nothing new except that `AgentInfo` may need a per-agent capability list (resume, image, usage, guard result) so #212 can refuse a phase honestly.
 - The official Rust crate is `agent-client-protocol` (types in `agent-client-protocol-schema`); version not checked. Other SDKs: TypeScript, Python, Kotlin, Java. Apache-2.0, no CLA.
 - Initialize with no `fs` and no `terminal` client capabilities, so every agent uses its own tools in the worktree. Factory then needs no file or terminal handlers.
-- Decided since: every agent speaks ACP, Claude included, through translators of our own (ADR 0017). The Claude runner stays until its translator passes the same tests.
+- Decided since: ACP is not the interface. Each agent gets its own direct adapter behind `AgentRunner` (ADR 0017); ACP stays an option for one later adapter.
 
 ## Risks and unknowns
 

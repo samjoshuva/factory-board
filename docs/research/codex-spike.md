@@ -4,7 +4,7 @@ Ticket: #81. Run 2026-12-18 on the founder's Mac with `codex-cli 0.179.0-alpha.5
 
 ## Verdict
 
-**Possible as a builder through `codex app-server`, not through `codex exec` with hooks.** Stop and secrets pass only with work in the adapter (see "Remaining items"). Whether that is enough for an adapter ticket is open: the account-terms question and ACP are not settled.
+**Possible as a builder through `codex app-server`, not through `codex exec` with hooks.** Stop and secrets pass only with work in the adapter (see "Remaining items"). Whether that is enough for an adapter ticket is open: the account-terms question is not settled. Codex gets a direct adapter (ADR 0017).
 
 With `exec` and `PreToolUse` hooks the guard passes the canary but fails open. With `app-server` and every action sent to the client for approval, the guard failed closed in every case tried (see "App-server approvals"). The table below is the `exec` run; requirement 1 is answered again there.
 
