@@ -21,11 +21,10 @@ Three things in the code shape the plan:
 
 ## Track A: providers
 
-1. Spike: can Claude Code run on another provider through an Anthropic-compatible endpoint? It would keep the guard, hooks and MCP unchanged. Unverified.
-2. Write the harness contract: what any agent must do to run a build (stream events, take a model, resume, accept MCP, block a tool before it runs, pass the canary). Then finish #81 (Codex) against it.
-3. Choose provider and model per phase: strong for build, cheap for review, judge and routing. Use the harness shape in `docs/research/open-factory-spec.md`: agent, model, effort and auth by name, a default with per-phase overrides.
-4. An open harness for any model over an OpenAI-compatible API, wrapped as an agent.
-5. Compare providers on your own past Cards: replay a finished Card against another agent and model, and compare result, time and cost. This is how a cheaper model gets chosen with evidence. Idea from Warp's Open Factory Spec benchmarks.
+1. Write the harness contract: what any agent must do to run a build (stream events, take a model, resume, accept MCP, block a tool before it runs, pass the canary). Then finish #81 (Codex) against it.
+2. Choose provider and model per phase: strong for build, cheap for review, judge and routing. Use the harness shape in `docs/research/open-factory-spec.md`: agent, model, effort and auth by name, a default with per-phase overrides.
+3. An open harness for any model over an OpenAI-compatible API, wrapped as an agent.
+4. Compare providers on your own past Cards: replay a finished Card against another agent and model, and compare result, time and cost. This is how a cheaper model gets chosen with evidence. Idea from Warp's Open Factory Spec benchmarks.
 
 ## Track B: where work runs
 
@@ -121,7 +120,6 @@ Why: the founder's first ask. Depends on M1 for the cost baseline that says whic
 | Item | Ticket |
 | --- | --- |
 | Harness contract | #198 |
-| Claude Code on another provider's endpoint | #197 (needs the founder's key) |
 | W2 ACP as the transport | part of #198; then [W2: an ACP runner beside the Claude one] if it holds |
 | W1 one harness setting at Project, Workflow and phase level | #211, then #212 |
 | Codex | #81, against #198 |
@@ -168,4 +166,4 @@ Built only when a user asks: W13 answer-only work, W17 the founder's own Claude 
 
 ## Order
 
-Follow the milestones: M1 first; M2 and M3 can run side by side; M4 after M3; M5 after M2 and M3. Track B's unattended-runs decision (B3) waits for M4. Then W1 and the W2 spike, and the Place profile (W3) with the E2B research. A1 and B1 above are the first spikes. W4 comes before any scoring or replay. Track C interleaves once W1 lands. Foundation does not wait.
+Follow the milestones: M1 first; M2 and M3 can run side by side; M4 after M3; M5 after M2 and M3. Track B's unattended-runs decision (B3) waits for M4. Then W1 and the W2 spike, and the Place profile (W3) with the E2B research. A1 and B1 above come first. W4 comes before any scoring or replay. Track C interleaves once W1 lands. Foundation does not wait.
