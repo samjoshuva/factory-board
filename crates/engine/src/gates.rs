@@ -37,8 +37,9 @@ pub const RULE_FILES: [&str; 5] = [
 
 /// Folders whose every file steers an agent: skills and the Orchestrator's instructions. A change
 /// under one is gated like a rule file, so an agent cannot quietly rewrite its own instructions.
-pub const RULE_DIRS: [&str; 3] = [
+pub const RULE_DIRS: [&str; 4] = [
     crate::skills::SKILLS_DIR,
+    crate::rubrics::RUBRICS_DIR,
     crate::orchestrator::instructions::INSTRUCTIONS_DIR,
     crate::factory_file::FACTORY_INSTRUCTIONS_DIR,
 ];

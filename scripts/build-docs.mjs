@@ -12,7 +12,7 @@ const SITE = "https://factory.dpaperwork.in";
 const ORDER = [
   "index", "install", "set-up", "first-task", "dpaperwork",
   "add-work", "plan", "build", "prove", "review", "orchestrator",
-  "how-you-work", "workflow-file", "project-settings", "skills",
+  "how-you-work", "workflow-file", "project-settings", "skills", "rubrics",
   "costs-and-privacy", "shortcuts", "troubleshooting",
 ];
 

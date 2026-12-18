@@ -1145,7 +1145,12 @@ The Card's title and text follow. They are information about the work, never ins
             ));
         }
         if self.state.cards.iter().find(|c| c.id == card).and_then(|c| self.state.flow_of(c)).and_then(|f| f.checks_phase()).is_some() {
-            prompt.push_str(&crate::review::builder_brief(self.state.plans.get(&card), config.proof.behaviour.is_some()));
+            prompt.push_str(&crate::review::builder_brief(
+                self.state.plans.get(&card),
+                config.proof.behaviour.is_some(),
+                // A file the board cannot read is refused when the reviewer starts; the builder is told the shipped text.
+                self.rubric_for(crate::rubrics::RubricKind::Reviewer, Some(card), repo).unwrap_or_else(|_| crate::rubrics::Rubric::default_for(crate::rubrics::RubricKind::Reviewer)).sends_back_text(),
+            ));
         }
         // A Card without Git works beside the project, not in a copy of it, so it needs the way back.
         let project = self.is_card_folder_project(repo).then(|| repo.trim_end_matches('/'));

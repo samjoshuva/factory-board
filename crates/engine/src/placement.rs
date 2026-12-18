@@ -937,7 +937,12 @@ impl Engine {
                     state.workflow_skills = file
                         .workflows
                         .iter()
-                        .map(|(name, w)| (name.clone(), self.current_skill_texts(repo, w)))
+                        .map(|(name, w)| {
+                            // The rubrics are kept with the skills: part of the version a Card starts with.
+                            let mut texts = self.current_skill_texts(repo, w);
+                            texts.extend(self.current_rubric_texts(repo));
+                            (name.clone(), texts)
+                        })
                         .collect();
                     state.workflow_instructions = file
                         .workflows

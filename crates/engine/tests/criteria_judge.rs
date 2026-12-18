@@ -597,3 +597,49 @@ fn a_test_log_that_is_silent_about_a_criterion_cannot_fail_the_run() {
     assert_eq!(run.verdicts[0].verdict, Verdict::CannotTell);
     assert!(run.verdicts[0].reason.contains("No test mentions the file"), "{}", run.verdicts[0].reason);
 }
+
+const OWN_JUDGE: &str = "---\nlabels: shows, does_not_show, cannot_tell\nmodel: judge-model\n---\nCHECK THE FILE NAME LITERALLY.\n";
+
+fn last_request(fakes: &Fakes) -> factory_board_engine::ports::RunRequest {
+    fakes.agent.requests.lock().unwrap().last().unwrap().clone()
+}
+
+#[test]
+fn the_judge_reads_what_it_looks_for_and_its_model_from_the_project() {
+    let fakes = Fakes::new();
+    fakes.repo.put(".claude/rubrics/judge.md", OWN_JUDGE);
+    let mut engine = built(&fakes, "");
+    script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::Shows, "ok")]));
+
+    prove(&mut engine);
+
+    let request = last_request(&fakes);
+    assert!(request.prompt.contains("CHECK THE FILE NAME LITERALLY."), "{}", request.prompt);
+    assert!(!request.prompt.contains("too thin to say"), "the shipped text is not used: {}", request.prompt);
+    assert_eq!(request.model.as_deref(), Some("judge-model"));
+}
+
+#[test]
+fn with_no_file_the_judge_uses_the_shipped_default() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes, "");
+    script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::Shows, "ok")]));
+
+    prove(&mut engine);
+
+    let request = last_request(&fakes);
+    assert!(request.prompt.contains("\"cannot_tell\" when the evidence is too thin to say"), "{}", request.prompt);
+    assert_ne!(request.model.as_deref(), Some("judge-model"));
+}
+
+#[test]
+fn a_judge_file_the_board_cannot_act_on_stops_the_judge_with_the_fix() {
+    let fakes = Fakes::new();
+    fakes.repo.put(".claude/rubrics/judge.md", "---\nlabels: shows, does_not_show, cannot_tell, maybe\n---\nLook.\n");
+    let mut engine = built(&fakes, "");
+
+    prove(&mut engine);
+
+    let said: Vec<String> = engine.timeline(7).iter().map(|e| e.text.clone()).collect();
+    assert!(said.iter().any(|t| t.contains("criteria judge was not started") && t.contains("\"maybe\"") && t.contains("Fix:")), "{said:?}");
+}

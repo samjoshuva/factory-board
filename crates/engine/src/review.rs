@@ -100,18 +100,12 @@ fn defang(text: &str) -> String {
     text.replace(FENCE, "``` factory-review")
 }
 
-/// What sends a change back. One text, given to the builder and to the reviewer alike, so work is
-/// never judged by a standard its builder was not told.
-pub(crate) const BLOCKING: &str = "Only these send the work back: the change does something wrong or loses data or lets \
-someone do what they must not; something the card or the approved plan asks for is missing or does not work; a test \
-that would still pass with that behaviour broken and is the only proof of it.";
-
 /// What the builder is told about how its work is checked.
-pub(crate) fn builder_brief(plan: Option<&Plan>, has_test_recipe: bool) -> String {
+pub(crate) fn builder_brief(plan: Option<&Plan>, has_test_recipe: bool, sends_back: &str) -> String {
     format!(
         "How this work is checked once you finish, by agents who did not build it:\n\
 The project's checks run. {}\n\
-A reviewer then reads your change and tests. {BLOCKING}\n\
+A reviewer then reads your change and tests. {sends_back}\n\
 Before you finish, go through each acceptance criterion and name the test, or the file and line, that shows it.\n",
         proof_asked(plan, has_test_recipe)
     )
@@ -234,6 +228,8 @@ pub(crate) struct ReviewJob {
     /// The project's own globs of test files.
     pub test_paths: Vec<String>,
     pub request: RunRequest,
+    /// What it looks for, from the Project's reviewer rubric, or why that file cannot be used.
+    pub rubric: Result<crate::rubrics::Rubric, String>,
     pub agent: Arc<dyn AgentRunner>,
     pub worktrees: Arc<dyn Worktrees>,
     pub store: Arc<dyn ProofFolder>,
@@ -252,7 +248,7 @@ pub(crate) struct Reviewed {
 }
 
 impl ReviewJob {
-    fn prompt(&self, diff: &str, tests: &[String], suite: &str, proof: &[String]) -> String {
+    fn prompt(&self, rubric: &crate::rubrics::Rubric, diff: &str, tests: &[String], suite: &str, proof: &[String]) -> String {
         let tests = if tests.is_empty() { "No test file was changed or added.".to_string() } else { tests.join("\n") };
         let proof = if proof.is_empty() { "This run stored no proof file.".to_string() } else { proof.join("\n") };
         let numbered = |lines: &[String]| lines.iter().enumerate().map(|(i, l)| format!("{}. {}", i + 1, defang(l))).collect::<Vec<_>>().join("\n");
@@ -282,9 +278,8 @@ The Check logs and Proof of this run are listed below as files you may read.\n\n
 The board ran the end-to-end suite itself just now; its result and log are below. You cannot run it.\n\n\
 {history}\
 === CARD TITLE ===\n{}\n=== CARD TEXT ===\n{}\n=== APPROVED PLAN ===\n{}\n=== CHANGED TEST FILES ===\n{}\n=== END-TO-END SUITE ===\n{}\n=== PROOF OF THIS RUN ===\n{}\n=== CHANGE (diff against {}) ===\n{diff}\n=== END ===\n\n\
-A finding sends the work back to be rebuilt, which is costly. {BLOCKING} Everything else is a \
-note: add `\"note\": true`. Notes include more tests you would like, a case no test covers where the code is right, \
-wording, naming and style. Add `\"test\": true` to a finding about the tests rather than what the product does.\n\n\
+A {send} sends the work back to be rebuilt, which is costly. {sends_back} Everything else is a \
+{note}: add `\"note\": true`. {notes} Add `\"test\": true` to a finding about the tests rather than what the product does.\n\n\
 End with one fenced block. `result` is \"fail\" when at least one finding is not a note, else \"pass\" (with no \
 findings, or notes only). Each finding has `where` (file and place), `tried` (what you checked) and `happened` (what you \
 saw):\n\
@@ -298,6 +293,10 @@ saw):\n\
             defang(suite),
             defang(&proof),
             self.base_branch,
+            send = rubric.send_back_level(),
+            note = rubric.note_level(),
+            sends_back = rubric.sends_back_text(),
+            notes = rubric.notes_text(),
         )
     }
 
@@ -353,6 +352,10 @@ saw):\n\
             store_note: None,
             limited: None,
         };
+        let rubric = match &self.rubric {
+            Ok(r) => r,
+            Err(why) => return nothing(format!("The reviewer was not started: {why}")),
+        };
         let diff = match self.worktrees.diff(&self.request.cwd, &self.base_branch) {
             Ok(d) if d.trim().is_empty() => {
                 return nothing(format!("The reviewer had nothing to read: the branch changes nothing against {}. Fix: move the card back to the build phase so the change is committed on its branch.", self.base_branch))
@@ -383,7 +386,8 @@ saw):\n\
             };
             shown.push_str(&format!("\n[cut here. Read the rest of the change before you answer, in {path}]"));
         }
-        request.prompt = self.prompt(&defang(&shown), &tests, &suite_text, &proof);
+        request.model = rubric.model.clone().or(request.model);
+        request.prompt = self.prompt(rubric, &defang(&shown), &tests, &suite_text, &proof);
 
         let mut answer: Option<Result<ReviewAnswer, String>> = None;
         let mut guard_notes = vec![];
