@@ -7,7 +7,22 @@ Checked 2026-12-18 against each vendor's documentation. **Nothing here was run**
 Both can do the core shape of ADR 0012 on paper: a clone goes in, commands run, a git bundle comes out through a file API. E2B should be first. Two things that work locally do not carry over and must be settled first:
 
 1. **The board tools.** `claude_runner` offers them over HTTP on a port of this Mac. A cloud sandbox cannot reach that port.
-2. **The login.** The founder's Claude login must not go into a remote sandbox. A run there uses a scoped, spend-limited API key, so model use is billed per token and not from the founder's plan.
+2. **The login.** The person's Claude login must not go into a remote sandbox. A run there uses their own spend-limited API key, so model use is billed per token and not from their plan.
+
+## Decided: the person brings the sandbox
+
+Factory owns and hosts nothing for a remote run (founder, 2026-12-18, in line with [ADR 0005](../adr/0005-open-source-desktop-bring-your-own-account.md)). Each person picks a provider and enters their own details. There is no Factory account with E2B or Daytona, no shared key, no relay and no bill that passes through us.
+
+| The person enters or does | Kept where |
+| --- | --- |
+| Provider (E2B or Daytona) and its API key | The key in the keychain; the choice in settings |
+| A model API key with a spend limit | Their provider's secret store, so the proxy can inject it. Never in `factory.toml` |
+| Size and, if they have one, their own template or snapshot name | The Place profile |
+| Plan and limits (for example Daytona's top-up for network lists) | Their account with the provider |
+
+Factory is open source and provides only the infrastructure. So the `Place` port is public and not tied to one vendor: anyone can add an adapter, including for a machine they run themselves. Remote Places are optional; the local worktree stays the default.
+
+Factory ships the adapter, the template definition and the gate hook. The template is built in the person's own account. Settings must test the details before a Card can use them, and say plainly what is missing.
 
 ## E2B and Daytona side by side
 
@@ -111,8 +126,8 @@ Raise now: the `Worktrees` split above. It is a refactor that does not depend on
 
 Before raising the `Place` port and an E2B adapter:
 
-1. **Decide how board tools reach the board.** Options: a relay on the stdin and stdout the host already holds (not checked whether the `claude` CLI supports this for tools); a small stdio server in the sandbox that passes requests through files the host watches; or remote runs without board tools. A tunnel into the Mac, or a hosted relay, conflicts with local-first.
-2. **Accept API-key billing for remote runs**, or do not build them.
+1. **Decide how board tools reach the board.** Options: a relay on the stdin and stdout the host already holds (not checked whether the `claude` CLI supports this for tools); a small stdio server in the sandbox that passes requests through files the host watches; or remote runs without board tools. A tunnel into the Mac conflicts with local-first, and a hosted relay is ruled out: Factory runs no service.
+2. **Say at setup that remote runs are billed per token** on the person's own API key, beside the sandbox's own price.
 3. **Run a live E2B spike**: the guard canary inside the sandbox; the DNS route with a deny-all list; key injection; Stop ending every process; a bundle round trip; Chromium and Postgres in a custom template.
 
 ## Sources
