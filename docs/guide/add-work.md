@@ -41,7 +41,7 @@ As a card moves, Factory writes the Task's status. When the card is done it mark
 
 Branches and pull requests stay with your GitHub repo if you have one connected. If you have none, everything still works on your Mac.
 
-If a Task is deleted, or stops matching what you chose to take, its card stays and asks what to do.
+If a Task is deleted, or stops matching what you chose to take, its card stays and asks what to do: keep it on the board, or delete it.
 
 ## Work that depends on other work
 

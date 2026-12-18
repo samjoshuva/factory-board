@@ -1310,6 +1310,24 @@ pub enum Write {
     Create { issue: CardId, even_if_same_name: bool },
 }
 
+impl Write {
+    /// Whether this write is about `card`, or names it.
+    pub(crate) fn concerns(&self, card: CardId) -> bool {
+        match *self {
+            Write::AddSubIssue { parent, child } => parent == card || child == card,
+            Write::AddBlockedBy { issue, blocker } => issue == card || blocker == card,
+            Write::AddLabel { issue, .. }
+            | Write::RemoveLabel { issue, .. }
+            | Write::SetBody { issue, .. }
+            | Write::CloseIssue { issue }
+            | Write::ReopenIssue { issue }
+            | Write::SetStatus { issue, .. }
+            | Write::PostResult { issue, .. }
+            | Write::Create { issue, .. } => issue == card,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GithubSync {
     /// The connected repo as `owner/name`.

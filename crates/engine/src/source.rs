@@ -104,6 +104,8 @@ pub enum LapseChoice {
     MakeAnyway,
     /// The card becomes the card of the item that already exists.
     UseExisting,
+    /// The card leaves the board. Its records and anything it built are kept.
+    Delete,
 }
 
 /// A result posted on a finished card's item.

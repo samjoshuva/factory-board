@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { source, type CardPage, type LapseChoice } from "@/lib/engine";
 import { refreshSync, sourceNames, useSyncSnapshot } from "@/lib/syncStatus";
 
 /** A card whose Task left the selection, or that could not be made: the founder says what happens. */
-export function LapseNotice({ page, onAnswered }: { page: CardPage; onAnswered: () => void }) {
+export function LapseNotice({ page, onAnswered }: { page: CardPage; onAnswered: (choice: LapseChoice) => void }) {
   const names = sourceNames(useSyncSnapshot());
   const [busy, setBusy] = useState(false);
   const lapse = page.lapse;
@@ -16,7 +17,7 @@ export function LapseNotice({ page, onAnswered }: { page: CardPage; onAnswered: 
     try {
       await source.answerLapse(page.card.id, choice);
       await refreshSync();
-      onAnswered();
+      onAnswered(choice);
     } catch (e) {
       toast.error("That did not work", { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -45,6 +46,25 @@ export function LapseNotice({ page, onAnswered }: { page: CardPage; onAnswered: 
         <Button size="sm" variant={lapse.kind === "same_name" ? "ghost" : "outline"} disabled={busy} onClick={() => void answer("keep")}>
           Keep the card on the board only
         </Button>
+        {lapse.kind !== "same_name" && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button size="sm" variant="ghost" disabled={busy}>Delete card</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete this card?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  It leaves the board, along with any of its subtickets whose {names.one} is gone too. This cannot be undone. Code, branches and pull requests already made are not removed.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep it</AlertDialogCancel>
+                <Button variant="destructive" disabled={busy} onClick={() => void answer("delete")}>Delete card</Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
       </div>
     </section>
   );

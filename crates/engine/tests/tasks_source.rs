@@ -452,3 +452,24 @@ fn an_approved_split_makes_subtasks_in_order_and_a_subtask_cannot_be_split() {
     let refused = engine.dispatch(Command::ApprovePlan { card: part }).unwrap_err().to_string();
     assert!(refused.contains("only one level deep"), "{refused}");
 }
+
+#[test]
+fn a_task_that_is_gone_can_be_deleted_from_the_board_with_its_parts() {
+    let (fakes, mut engine) = connected();
+    let parent = fakes.tasks.file("Export", "", &["factory"]);
+    let other = fakes.tasks.file("A part", "", &[]);
+    let parent_key = parent.clone();
+    fakes.tasks.edit(&other, |i| i.parent = Some(parent_key));
+    sync(&mut engine);
+    let parent_id = card(&engine, &parent).id;
+    assert_eq!(engine.state().cards.len(), 2, "the part comes with its parent");
+    fakes.tasks.edit(&parent, |i| i.gone = true);
+    fakes.tasks.edit(&other, |i| i.gone = true);
+    sync(&mut engine);
+
+    engine.dispatch(Command::AnswerLapse { card: parent_id, choice: LapseChoice::Delete }).unwrap();
+    sync(&mut engine);
+
+    assert!(engine.state().cards.is_empty(), "{:?}", engine.state().cards);
+    assert!(!engine.timeline(parent_id).is_empty(), "the record stays");
+}

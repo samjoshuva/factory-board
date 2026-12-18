@@ -232,8 +232,8 @@ impl Engine {
             match lapse {
                 Some(lapse) if next.github.lapsed.get(&card) != Some(&lapse) => {
                     let text = match lapse {
-                        Lapse::Gone => "Its item is gone at the Source. Keep the card here, or set it aside.",
-                        _ => "Its item no longer matches what this Project takes. Keep the card here, or set it aside.",
+                        Lapse::Gone => "Its item is gone at the Source. Keep the card here, or delete it.",
+                        _ => "Its item no longer matches what this Project takes. Keep the card here, or delete it.",
                     };
                     next.github.lapsed.insert(card, lapse);
                     self.ask_about_lapse(next, card);
@@ -255,9 +255,13 @@ impl Engine {
     }
 
     pub(crate) fn answer_lapse(&mut self, next: &mut BoardState, card: CardId, choice: LapseChoice) -> Result<Vec<Event>, EngineError> {
-        let Some(lapse) = next.github.lapsed.remove(&card) else {
+        let Some(lapse) = next.github.lapsed.get(&card).cloned() else {
             return Err(EngineError::Invalid("that card is not waiting to be told what to do.".into()));
         };
+        if choice == LapseChoice::Delete && matches!(lapse, Lapse::Gone | Lapse::Unmatched) {
+            return self.delete_lapsed(next, card);
+        }
+        next.github.lapsed.remove(&card);
         set_status(next, card, Status::NeedsYou, Status::Idle);
         match (choice, lapse) {
             (LapseChoice::Keep, _) => {
@@ -286,6 +290,64 @@ impl Engine {
                 self.record(next, card, TimelineKind::Imported, format!("This card is now {label}"));
             }
             _ => return Err(EngineError::Invalid("that answer does not fit the question.".into())),
+        }
+        Ok(vec![])
+    }
+
+    /// Take a card whose item is gone off the board, with its parts that are gone too. Only
+    /// what drives the board is dropped: timelines, gate decisions, runs and proof stay as
+    /// records, and no worktree, branch or folder is touched.
+    fn delete_lapsed(&mut self, next: &mut BoardState, card: CardId) -> Result<Vec<Event>, EngineError> {
+        let mut going = vec![card];
+        let mut i = 0;
+        while i < going.len() {
+            let parent = going[i];
+            let parts: Vec<CardId> = next
+                .cards
+                .iter()
+                .map(|c| c.id)
+                .filter(|id| {
+                    matches!(next.github.lapsed.get(id), Some(Lapse::Gone | Lapse::Unmatched))
+                        && next.github.issues.get(id).and_then(|m| m.parent) == Some(parent)
+                        && !going.contains(id)
+                })
+                .collect();
+            going.extend(parts);
+            i += 1;
+        }
+        if let Some(running) = next.cards.iter().find(|c| going.contains(&c.id) && c.status == Status::Running) {
+            return Err(EngineError::Invalid(format!("{} is running. Fix: stop it first, then delete.", next.ref_of(running.id))));
+        }
+        for &id in &going {
+            self.record(next, id, TimelineKind::Imported, "You deleted this card from the board");
+            next.cards.retain(|c| c.id != id);
+            next.placements.remove(&id);
+            next.since.remove(&id);
+            next.waiting_order.retain(|c| *c != id);
+            next.phase_questions.remove(&id);
+            next.carries.remove(&id);
+            next.carries.values_mut().for_each(|t| t.retain(|c| *c != id));
+            next.spec_runs.remove(&id);
+            for run in next.spec_runs.values_mut() {
+                run.members.remove(&id);
+                run.left_out.remove(&id);
+                run.paused_children.remove(&id);
+                run.landed.retain(|c| *c != id);
+            }
+            next.github.lapsed.remove(&id);
+            next.github.issues.remove(&id);
+            next.github.issue_states.remove(&id);
+            next.github.issue_labels.remove(&id);
+            next.github.made_here.remove(&id);
+            next.github.told.remove(&id);
+            next.github.local_cards.retain(|c| *c != id);
+            for mirror in next.github.issues.values_mut() {
+                mirror.blocked_by.retain(|c| *c != id);
+                if mirror.parent == Some(id) {
+                    mirror.parent = None;
+                }
+            }
+            next.github.outbox.retain(|w| !w.concerns(id));
         }
         Ok(vec![])
     }

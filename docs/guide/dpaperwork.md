@@ -102,7 +102,7 @@ To turn the status or the result off, open **Where work comes from** and switch 
 
 **A Task does not appear.** Check that it is in the Project you connected, that it matches the rule under **Choose which Tasks to take**, and that it is not assigned to Automation. The sync row shows when it last worked, and the reason if it failed.
 
-**A Task was deleted, moved, or lost its label.** Its card stays, with its work, and asks what to do.
+**A Task was deleted, moved, or lost its label.** Its card stays, with its work, and asks what to do: **Keep the card on the board only**, or **Delete card**. Deleting a card also deletes its subtickets whose Tasks are gone. It does not remove code, branches or pull requests already made.
 
 **A Task with the same name already exists.** When Factory is about to make a Task for a card you wrote, it asks whether to use the one that is there or make a second.
 

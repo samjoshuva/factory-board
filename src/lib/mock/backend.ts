@@ -2437,8 +2437,12 @@ export function createMock() {
       pushSync();
       return delay(undefined, 60);
     },
-    answerLapse: async (card: number, _choice: LapseChoice) => {
+    answerLapse: async (card: number, choice: LapseChoice) => {
       lapses.delete(card);
+      if (choice === "delete") {
+        for (const r of [...recs.values()]) if (r.parent === card) recs.delete(r.card.id);
+        recs.delete(card);
+      }
       return delay(undefined, 150);
     },
     captureAsNew: async (title: string) => {

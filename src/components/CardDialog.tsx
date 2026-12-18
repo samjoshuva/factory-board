@@ -635,9 +635,10 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
       {/* Everything waiting on you. Gone when nothing is. */}
       <div className={cn("flex shrink-0 flex-col gap-3 border-b px-5 py-3 empty:hidden", wide && "max-h-[45%] overflow-y-auto")}>
         <ActionError cardId={card.id} />
-        <LapseNotice page={page} onAnswered={() => {
+        <LapseNotice page={page} onAnswered={(choice) => {
           void board.refresh();
-          void reload();
+          if (choice === "delete") closeCard();
+          else void reload();
         }} />
         {isRecovered(page) && <RecoveryBanner page={page} />}
         <RunBanner page={page} />

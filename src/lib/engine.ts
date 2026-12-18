@@ -65,7 +65,7 @@ export interface SourceAccount {
 
 /** Why a card is waiting to be told what happens to it. */
 export type Lapse = { kind: "gone" } | { kind: "unmatched" } | { kind: "same_name"; key: string; label: string };
-export type LapseChoice = "keep" | "make_anyway" | "use_existing";
+export type LapseChoice = "keep" | "make_anyway" | "use_existing" | "delete";
 
 export interface SentResult {
   text: string;
