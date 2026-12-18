@@ -14,6 +14,8 @@ pub struct Template {
     pub text: &'static str,
     /// The skills it ships: each a folder of files written into the Project's `.claude/skills`.
     pub skills: &'static [ShippedSkill],
+    /// The rubrics it ships (`.claude/rubrics`): what the judge, the reviewer and the Retro look for.
+    pub rubrics: &'static [crate::rubrics::RubricKind],
 }
 
 /// One skill a Template ships. `files` are paths inside its folder, `SKILL.md` first.
@@ -36,6 +38,7 @@ pub const ALL: &[Template] = &[
         summary: "Triage and plan a reported bug, build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.",
         text: include_str!("software.toml"),
         skills: &[skill!("software", "plan-ticket", "SKILL.md", "plan-outline.md"), skill!("software", "triage-bug", "SKILL.md"), skill!("software", "build-ticket", "SKILL.md")],
+        rubrics: &crate::rubrics::RubricKind::ALL,
     },
     Template {
         id: "seo-article",
@@ -43,6 +46,7 @@ pub const ALL: &[Template] = &[
         summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.",
         text: include_str!("seo_article.toml"),
         skills: &[skill!("seo-article", "read-seo-brief", "SKILL.md"), skill!("seo-article", "write-seo-article", "SKILL.md", "article-structure.md")],
+        rubrics: &[],
     },
 ];
 

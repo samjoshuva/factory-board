@@ -633,3 +633,38 @@ fn a_proposal_about_a_skill_must_name_a_skill_in_the_project() {
     engine.dispatch(Command::AddProposal { retro, proposal: real }).unwrap();
     assert_eq!(summaries(&engine, retro), ["Tighten the review skill"]);
 }
+
+const OWN_RETRO: &str = "---\nmodel: retro-model\n---\nLOOK ONLY AT REWORKS, THEN RANK.\n";
+
+#[test]
+fn the_retro_reads_what_it_looks_for_from_the_project_and_the_evidence_rules_stay_the_boards() {
+    let fakes = Fakes::new();
+    seeded(&fakes);
+    fakes.repo.put(".claude/rubrics/retro.md", OWN_RETRO);
+    script(&fakes, "ok", vec![]);
+    let mut engine = engine_at(&fakes, T0);
+
+    run_now(&mut engine);
+
+    let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
+    assert!(request.prompt.contains("LOOK ONLY AT REWORKS, THEN RANK."), "{}", request.prompt);
+    assert!(!request.prompt.contains("quotes numbers from the digest"), "the shipped text is not used");
+    for rule in ["at most 5 proposals", "at least two card numbers", "A proposal without linked evidence is refused", "Do not repeat a proposal the founder already rejected"] {
+        assert!(request.prompt.replace('\n', " ").to_lowercase().contains(&rule.to_lowercase()), "missing {rule}: {}", request.prompt);
+    }
+    assert_eq!(request.model.as_deref(), Some("retro-model"));
+}
+
+#[test]
+fn a_retro_file_the_board_cannot_use_stops_the_retro_before_a_card_is_made() {
+    let fakes = Fakes::new();
+    seeded(&fakes);
+    fakes.repo.put(".claude/rubrics/retro.md", "---\ncolour: red\n---\nLook.\n");
+    let mut engine = engine_at(&fakes, T0);
+    let before = engine.state().cards.len();
+
+    let refused = engine.dispatch(Command::RunRetroNow { repo: REPO.into() }).unwrap_err().to_string();
+
+    assert!(refused.contains("\"colour\"") && refused.contains("Fix:"), "{refused}");
+    assert_eq!(engine.state().cards.len(), before);
+}

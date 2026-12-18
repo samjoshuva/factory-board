@@ -1822,3 +1822,56 @@ fn an_earlier_number_written_as_a_list_or_text_does_not_lose_the_review() {
         assert_eq!(parsed(&json).unwrap().findings[0].earlier, read, "{written}");
     }
 }
+
+const OWN_REVIEWER: &str = "---\nmodel: reviewer-model\nseverities: blocker, remark\nsend_back: blocker\n---\n## Sends the work back\n\nONLY DATA LOSS SENDS THE WORK BACK.\n\n## Notes\n\nREMARKS ARE STYLE.\n";
+
+#[test]
+fn the_reviewer_and_the_builder_read_what_sends_work_back_from_the_project() {
+    let fakes = Fakes::new();
+    fakes.repo.put(".claude/rubrics/reviewer.md", OWN_REVIEWER);
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let requests = fakes.agent.requests.lock().unwrap();
+    let (builder, reviewer) = (&requests.first().unwrap().prompt, requests.last().unwrap());
+    assert!(builder.contains("ONLY DATA LOSS SENDS THE WORK BACK."), "{builder}");
+    assert!(!builder.contains("lets someone do what they must not"), "{builder}");
+    for told in ["ONLY DATA LOSS SENDS THE WORK BACK.", "REMARKS ARE STYLE.", "A blocker sends the work back", "Everything else is a remark"] {
+        assert!(reviewer.prompt.contains(told), "missing {told}: {}", reviewer.prompt);
+    }
+    assert!(reviewer.prompt.contains("factory-review"), "the answer's format stays the board's");
+    assert_eq!(reviewer.model.as_deref(), Some("reviewer-model"));
+}
+
+#[test]
+fn with_no_file_the_reviewer_is_told_what_it_was_told_before() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    let requests = fakes.agent.requests.lock().unwrap();
+    for prompt in [&requests.first().unwrap().prompt, &requests.last().unwrap().prompt] {
+        assert!(prompt.contains("Only these send the work back: the change does something wrong or loses data"), "{prompt}");
+    }
+    assert!(requests.last().unwrap().prompt.contains("A finding sends the work back to be rebuilt"));
+}
+
+#[test]
+fn a_reviewer_file_the_board_cannot_act_on_stops_the_review_with_the_fix() {
+    let fakes = Fakes::new();
+    fakes.repo.put(".claude/rubrics/reviewer.md", "---\nseverities: blocker\nsend_back: blocker\n---\n## Sends the work back\n\nData loss.\n");
+    let mut engine = built(&fakes);
+    shows(&fakes);
+
+    prove(&mut engine);
+
+    let review = last_run(&engine).review.unwrap();
+    assert_eq!(review.status, ReviewStatus::NoVerdict);
+    assert!(review.reason.contains("reviewer was not started") && review.reason.contains("Fix:"), "{}", review.reason);
+}

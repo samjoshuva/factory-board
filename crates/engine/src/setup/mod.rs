@@ -267,8 +267,10 @@ impl Place {
         let mut out = vec![];
         for (path, text) in files {
             let instructions = path.strip_prefix(crate::orchestrator::instructions::INSTRUCTIONS_DIR).is_some();
-            if path != workflow::WORKFLOW_FILE && !config::is_file(path) && !instructions && skill_of(path).is_none() {
-                out.push(format!("a setup may not write \"{path}\". Fix: it holds workflow.toml, project.toml, .claude/skills/<name>/<file> and .claude/orchestrator/<workflow>.md."));
+            if crate::rubrics::RubricKind::of_path(path).is_some() {
+                out.extend(crate::rubrics::problems_of(path, text));
+            } else if path != workflow::WORKFLOW_FILE && !config::is_file(path) && !instructions && skill_of(path).is_none() {
+                out.push(format!("a setup may not write \"{path}\". Fix: it holds workflow.toml, project.toml, .claude/skills/<name>/<file>, .claude/rubrics/<judge|reviewer|retro>.md and .claude/orchestrator/<workflow>.md."));
             }
             out.extend(skills::credential_problems(text).into_iter().map(|p| format!("{path}: {p}")));
         }
@@ -811,6 +813,10 @@ Turn that into the files the board runs on, so that work goes the way they descr
         let old = self.open_draft(repo)?;
         let place = self.place(repo);
         let mut files = SetupFiles::from([(workflow::WORKFLOW_FILE.to_string(), t.text.to_string())]);
+        // The rubrics the Template's agents read, written into the Project so a person can read and change them.
+        for kind in t.rubrics {
+            files.insert(kind.path(), kind.default_text().to_string());
+        }
         let mut notes = vec![];
         if let Some(c) = self.starting_config(&place)? {
             files.insert(config::CONFIG_FILE.into(), c.text);

@@ -686,7 +686,7 @@ impl Engine {
         let config = self.card_config(card, repo)?;
         let PhaseAsks { project_checks, checklist, judges, reviews } = self.phase_asks(card, repo, &config, &worktree)?;
         let next_run = number_of_next_run(&self.state, card);
-        let judge = judges.then(|| self.judge_job(card, next_run, &config, &worktree));
+        let judge = judges.then(|| self.judge_job(card, repo, next_run, &config, &worktree));
         // A folder without Git has no diff, so a reviewer there could only stop every card.
         let no_diff = reviews && self.is_card_folder_project(repo);
         // Each Proving run asks the reviewer again; a card kept on rework would be reviewed for ever.
@@ -698,7 +698,7 @@ impl Engine {
             });
             last.is_some_and(|v| v.status != crate::ReviewStatus::Passed && v.overridden.is_none())
         });
-        let reviewer = (reviews && !no_diff && !used_up).then(|| self.review_job(card, next_run, &config, &worktree));
+        let reviewer = (reviews && !no_diff && !used_up).then(|| self.review_job(card, repo, next_run, &config, &worktree));
         let no_review = if no_diff {
             "This project is not a Git repository, so there is no change to read."
         } else if used_up {
@@ -831,7 +831,7 @@ impl Engine {
     /// The reviewer's job: a fresh read-only session in the card's worktree that resumes nothing.
     /// It is given what was asked and what was changed, never the build session, the plan's
     /// summary or the builder's report.
-    fn review_job(&self, card: CardId, run: u32, config: &ProjectConfig, worktree: &str) -> ReviewJob {
+    fn review_job(&self, card: CardId, repo: &str, run: u32, config: &ProjectConfig, worktree: &str) -> ReviewJob {
         ReviewJob {
             card,
             run,
@@ -843,6 +843,7 @@ impl Engine {
             base_branch: config.repo.base_branch.clone(),
             test_paths: config.proof.behaviour.as_ref().map(|b| b.test_paths.clone()).unwrap_or_default(),
             request: self.read_only_request(card, config, worktree),
+            rubric: self.rubric_for(crate::rubrics::RubricKind::Reviewer, Some(card), repo),
             agent: self.ports.agent.clone(),
             worktrees: self.ports.worktrees.clone(),
             store: self.ports.proof.clone(),
@@ -909,7 +910,7 @@ impl Engine {
 
     /// The criteria judge's job: a fresh read-only session in the card's worktree that resumes
     /// nothing. Its prompt is built once Proof has said which criteria it claimed.
-    fn judge_job(&self, card: CardId, run: u32, config: &ProjectConfig, worktree: &str) -> JudgeJob {
+    fn judge_job(&self, card: CardId, repo: &str, run: u32, config: &ProjectConfig, worktree: &str) -> JudgeJob {
         let title = self.state.cards.iter().find(|c| c.id == card).map(|c| c.title.clone()).unwrap_or_default();
         let body = self.state.github.issues.get(&card).map(|m| m.body.clone()).unwrap_or_default();
         let request = self.read_only_request(card, config, worktree);
@@ -920,6 +921,7 @@ impl Engine {
             title,
             body,
             request,
+            rubric: self.rubric_for(crate::rubrics::RubricKind::Judge, Some(card), repo),
             agent: self.ports.agent.clone(),
             store: self.ports.proof.clone(),
         }

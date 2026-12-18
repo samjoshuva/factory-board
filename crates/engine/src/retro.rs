@@ -669,12 +669,12 @@ impl PreparedRetro {
     }
 }
 
-fn retro_prompt(digest: &str) -> String {
+fn retro_prompt(digest: &str, rubric: &crate::rubrics::Rubric) -> String {
     format!(
         "You are running the board's Retro. Everything you may use is the records digest below; do not read the repo, \
 the web or any other file, and do not change anything.\n\n{digest}\n\
-Write a short report that quotes numbers from the digest, then at most {MAX_PROPOSALS} proposals ranked most severe \
-first. Each proposal names exactly one target (a rules-file entry, a project setting, a Check, a skill, or a follow-up \
+{}\n\n\
+Give at most {MAX_PROPOSALS} proposals. Each proposal names exactly one target (a rules-file entry, a project setting, a Check, a skill, or a follow-up \
 Idea) and links its evidence: at least two card numbers from the digest, or one card with `\"severe\": true` when that \
 card alone is a severe incident. A proposal without linked evidence is refused. Add a `metric` so the next Retro can \
 tell whether the change helped (kind is one of gate_blocks, move_refusals, proving_failures, reworks, merge_refusals, \
@@ -685,7 +685,8 @@ End with one fenced block exactly like this, with your own values:\n```factory-r
 \"target\": {{\"type\": \"rules_entry\", \"file\": \"CLAUDE.md\", \"entry\": \"the entry\"}}, \"evidence\": [12, 15], \
 \"severe\": false, \"severity\": 4, \"metric\": {{\"kind\": \"gate_blocks\", \"contains\": \"migration\"}}}}]}}\n```\n\
 Targets: {{\"type\": \"rules_entry\", \"file\", \"entry\"}}, {{\"type\": \"project_setting\", \"setting\"}}, \
-{{\"type\": \"check\", \"name\"}}, {{\"type\": \"skill\", \"name\"}}, {{\"type\": \"follow_up_idea\", \"title\"}}.\n"
+{{\"type\": \"check\", \"name\"}}, {{\"type\": \"skill\", \"name\"}}, {{\"type\": \"follow_up_idea\", \"title\"}}.\n",
+        rubric.body
     )
 }
 
@@ -713,6 +714,7 @@ impl Engine {
         }
         self.refuse_if_paused("Run the Retro after that.")?;
         let config = self.project_config(repo)?;
+        let rubric = self.retro_rubric(repo)?;
         let now = self.ports.clock.now_unix();
         let since = self.state.last_retro_at;
         let mut next = self.state.clone();
@@ -746,12 +748,13 @@ impl Engine {
         );
         self.record(&mut next, id, TimelineKind::RunStarted, "Retro started");
         self.commit(next)?;
-        Ok(Some(self.retro_job(id, repo, &config, &text)))
+        Ok(Some(self.retro_job(id, repo, &config, &text, &rubric)))
     }
 
     /// The Retro the usage limit stopped, on the same card and the same figures.
     pub(crate) fn prepare_held_retro(&mut self, card: CardId, repo: &str) -> Result<PreparedRetro, EngineError> {
         let config = self.project_config(repo)?;
+        let rubric = self.retro_rubric(repo)?;
         let digest = self.state.retros.get(&card).map(|r| r.digest.clone()).ok_or_else(|| EngineError::Invalid(format!("card #{card} is not a Retro")))?;
         let mut next = self.state.clone();
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
@@ -759,16 +762,21 @@ impl Engine {
         }
         self.record(&mut next, card, TimelineKind::RunStarted, "Retro started again");
         self.commit(next)?;
-        Ok(self.retro_job(card, repo, &config, &digest))
+        Ok(self.retro_job(card, repo, &config, &digest, &rubric))
     }
 
-    fn retro_job(&self, id: CardId, repo: &str, config: &crate::config::ProjectConfig, digest: &str) -> PreparedRetro {
+    /// What the Retro looks for, from the Project's file; refused before a Retro card is made when the file cannot be used.
+    fn retro_rubric(&self, repo: &str) -> Result<crate::rubrics::Rubric, EngineError> {
+        self.rubric_for(crate::rubrics::RubricKind::Retro, None, repo).map_err(EngineError::Invalid)
+    }
+
+    fn retro_job(&self, id: CardId, repo: &str, config: &crate::config::ProjectConfig, digest: &str, rubric: &crate::rubrics::Rubric) -> PreparedRetro {
         let request = RunRequest {
             card: id,
-            prompt: retro_prompt(digest),
+            prompt: retro_prompt(digest, rubric),
             cwd: repo.to_string(),
             resume_session: None,
-            model: config.agent.model.clone(),
+            model: rubric.model.clone().or_else(|| config.agent.model.clone()),
             effort: config.agent.effort,
             max_turns: config.limits.max_turns_per_card,
             max_budget_usd: config.limits.cost_usd_per_card,
