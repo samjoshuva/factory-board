@@ -15,6 +15,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
 
+use std::time::Duration;
+use crate::process_tree;
 use crate::board_mcp::{self, Bridge, HttpBridge};
 use crate::agent_sandbox::{DockerSandbox, Prepared};
 use crate::gate_hook;
@@ -61,7 +63,8 @@ impl ClaudeRunner {
     }
 
     /// Ask a running card's agent to stop. It ends the turn cleanly (SIGINT); the run then
-    /// returns `Stopped` and can be resumed from its stored session.
+    /// returns `Stopped` and can be resumed from its stored session. Anything it started and
+    /// left running is killed (see [`process_tree`]).
     pub fn stop(&self, card: CardId) -> bool {
         let running = self.running.lock().unwrap();
         if let Some(pid) = running.get(&card).copied() {
@@ -103,7 +106,7 @@ impl ClaudeRunner {
                 sandbox.interrupt(card);
             }
         }
-        interrupt(pid);
+        process_tree::stop(pid, STOP_GRACE);
     }
 
     /// The card's sandbox for a run that asks for one. Such a run never falls back to the host.
@@ -150,9 +153,8 @@ impl Drop for OpenTools<'_> {
     }
 }
 
-fn interrupt(pid: u32) {
-    let _ = Command::new("kill").args(["-INT", &pid.to_string()]).status();
-}
+/// How long a stopped agent has to end its turn before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// The command line for a request, without the prompt (that goes through stdin).
 pub fn build_args(request: &RunRequest, settings: &Path, mcp_config: Option<&Path>) -> Vec<String> {

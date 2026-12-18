@@ -19,6 +19,7 @@ mod keychain;
 mod local_repos;
 mod login_path;
 mod oauth_http;
+mod process_tree;
 mod orchestrator;
 mod proof_folder;
 mod installed_skills;
