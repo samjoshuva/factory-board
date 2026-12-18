@@ -1043,8 +1043,9 @@ the scorer's cost used to be dropped) and added to `RunRecord.side_cost_usd`, wh
 
 `MergePullRequest { card, repo }` is the founder's one click on a Review card; no agent can issue it (the agent's mover refuses Review to Shipped, its guard denies `gh pr merge`, and a founder `MoveCard` to Shipped is refused for a card that has a pull request: use Merge). It asks GitHub to merge with the method `[repo.merge_method]` sets for the PR's target branch (`merge`, `squash` or `rebase`; squash when unlisted) through `GitHub::merge_pr`.
 
-- After the merge each carried Ticket's worktree is torn down (`[worktree] teardown`, then removal). A failing step
-  keeps the worktree and records `TeardownFailed`; the merge stands.
+- After the merge each carried Ticket's worktree is torn down (`[worktree] teardown`, then removal), whether
+  the merge was made on the board or `Sync` found it on GitHub. A worktree with uncommitted files is kept, and so
+  is one whose step fails: the Card records `TeardownFailed` and the merge stands.
 - A gate badge (gated paths on any carried Ticket) must be approved first with `ApproveMergeGate`, recorded on the timeline. The approval covers the paths seen then; a rework that adds a gated path needs a new one.
 - GitHub branch protection is the real guard. If GitHub refuses, `Event::MergeRefused` and a `MergeRefused` timeline entry carry its words on the Review card and each Ticket; no phase, issue or record changes.
 - After a merge the Review card and every carried Ticket move to Shipped, the Ticket issues are closed (`GitHub::close_issue`; a close that fails is queued as `Write::CloseIssue` and sent by the next sync), and Spec rollups follow.

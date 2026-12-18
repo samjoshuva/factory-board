@@ -20,7 +20,7 @@ command = "npm test"
 
 ## Setting up each copy
 
-Each card works in a fresh copy of your project. `setup` prepares it and `teardown` cleans up.
+Each card works in a fresh copy of your project. `setup` prepares it and `teardown` cleans up. Factory removes a card's copy once its work is merged, on the board or on GitHub. A copy with changes that were never committed is kept, and the card says where it is.
 
 ```toml
 [worktree]
