@@ -47,6 +47,9 @@ const slug = (name: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
+/** The new repo's name: the one typed, else the Factory's. */
+const newRepoSlug = (home: { type: "new_repo"; name?: string }, factory: string) => slug(home.name ?? "") || slug(factory);
+
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const fail = (text: string): never => {
   throw new Error(text);
@@ -253,7 +256,7 @@ export function createFactories(deps: Deps) {
 
   const homeEffect = (d: FactoryDraft): string | null => {
     if (d.home?.type === "new_repo")
-      return `Create makes the ${d.home.private ? "private" : "public"} repo ${slug(d.name) || "named after the Factory"} on your GitHub account and pushes the Factory's files to it as its first commit.`;
+      return `Create makes the ${d.home.private ? "private" : "public"} repo ${newRepoSlug(d.home, d.name) || "named after the Factory"} on your GitHub account and pushes the Factory's files to it as its first commit.`;
     if (d.home?.type === "existing_repo")
       return `Create pushes a new branch of ${d.home.repo} and opens a pull request with the Factory's files. Its default branch is never pushed. The Factory works from the local files until the pull request is merged.`;
     return null;
@@ -279,7 +282,7 @@ export function createFactories(deps: Deps) {
       notes: [],
       problems: problems(draft),
       reviewed: draft.reviewed !== null,
-      new_repo_name: draft.home?.type === "new_repo" ? slug(draft.name) || null : null,
+      new_repo_name: draft.home?.type === "new_repo" ? newRepoSlug(draft.home, draft.name) || null : null,
       home_effect: homeEffect(draft),
       absent_folders: absent(draft),
       import: draft.bundle ? imported : null,
@@ -369,6 +372,12 @@ export function createFactories(deps: Deps) {
           const row = rows.find((r) => r.full_name.toLowerCase() === home.repo.toLowerCase());
           if (!row) return fail(`${home.repo} is not one of your repos on GitHub. Fix: pick one from the list, or sign in as the account that has it.`);
           if (row.reason) return fail(`${home.repo} cannot be the Factory's home. ${row.reason} Fix: choose another repo, or keep the files on this machine.`);
+        }
+        if (home.type === "new_repo" && slug(home.name ?? "")) {
+          // As in the engine: a name typed is checked now, not at the end.
+          const name = slug(home.name ?? "");
+          if (rows.some((r) => r.full_name.toLowerCase() === `${deps.login}/${name}`))
+            return fail(`a repo called ${name} already exists on your account. Fix: choose another name, or choose that repo as an existing home.`);
         }
         if (draft?.home?.folder !== folder) words = null;
         return edit((d) => void (d.home = home));
@@ -470,9 +479,9 @@ export function createFactories(deps: Deps) {
         if (missing) return fail(`${LABEL[missing]} is not done yet. Fix: finish it before the review.`);
         if (v.problems.length) return fail(`the Factory cannot be made as it is:\n${v.problems.join("\n")}`);
         if (v.draft.home?.type === "new_repo") {
-          const name = slug(v.draft.name);
+          const name = newRepoSlug(v.draft.home, v.draft.name);
           if ((await deps.repos()).some((r) => r.full_name.toLowerCase() === `${deps.login}/${name}`))
-            return fail(`a repo called ${name} already exists on your account. Fix: rename the Factory, or choose that repo as an existing home.`);
+            return fail(`a repo called ${name} already exists on your account. Fix: choose another name, or choose that repo as an existing home.`);
         }
         draft = { ...draft!, reviewed: v.files, step: "review" };
         return [{ type: "draft_changed", step: "review" }];
@@ -492,7 +501,7 @@ export function createFactories(deps: Deps) {
         const events: FactoryEvent[] = [{ type: "factory_created", id }];
         let home_repo: FactorySummary["home_repo"] = null;
         if (home?.type === "new_repo") {
-          const repo = `${deps.login}/${slug(draft.name)}`;
+          const repo = `${deps.login}/${newRepoSlug(home, draft.name)}`;
           home_repo = { repo, pull_request: null, problem: null };
           events.push({ type: "home_published", repo, pull_request: null });
         } else if (home?.type === "existing_repo") {
