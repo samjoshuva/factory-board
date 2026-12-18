@@ -95,13 +95,13 @@ Why: the factory should stop making the same mistake and stop for the person les
 
 | Item | Ticket |
 | --- | --- |
-| W8 the board finds repeat mistakes from its records, and a repeat on two Cards starts a Retro (at most once a day) | [not filed] |
-| The board chooses the measure; keep, revert or not enough data after 10 delivered Cards | [not filed] |
-| Screens for new and changed skills and Lessons | [not filed] |
-| The Retro creates a skill and attaches it to a phase | [not filed] |
-| The founder sees and deletes Lessons; a Retro removes one that does not help | [not filed] |
-| The Retro proposes changes to its own instructions, never to the judge's or reviewer's | [not filed] |
-| Setup's drafted steps are confirmed by the person | [not filed: check what Accept already covers] |
+| W8 the board finds repeat mistakes from its records, and a repeat on two Cards starts a Retro (at most once a day) | #246 |
+| The board chooses the measure; keep, revert or not enough data after 10 delivered Cards | #247, after #200 |
+| Screens for new and changed skills and Lessons | #248 |
+| The Retro creates a skill and attaches it to a phase | #249, after #248 |
+| The founder sees and deletes Lessons; a Retro removes one that does not help | #250, after #247 and #248 |
+| The Retro proposes changes to its own instructions, never to the judge's or reviewer's | #251, after #247 and #248 |
+| Setup's drafted steps are confirmed by the person | Done: accepting a Setup draft covers this |
 
 Done when: a mistake seen on two Cards leads to an approved skill change, and after 10 more delivered Cards the board says keep or revert from its own records.
 
