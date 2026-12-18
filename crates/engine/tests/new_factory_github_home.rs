@@ -65,7 +65,7 @@ fn existing() -> DraftHome {
 }
 
 fn new_repo() -> DraftHome {
-    DraftHome::NewRepo { folder: LOCAL.into(), private: true }
+    DraftHome::NewRepo { folder: LOCAL.into(), private: true, name: String::new() }
 }
 
 #[test]
@@ -249,4 +249,32 @@ fn a_repo_that_became_archived_since_it_was_chosen_stops_review() {
     fakes.github.set_repos(vec![repo("gh-user/factories", RepoPermission::Admin, true)]);
     let why = refused(&mut f, FactoryCommand::ReviewDraft);
     assert!(why.contains("archived"), "{why}");
+}
+
+fn named_repo(name: &str) -> DraftHome {
+    DraftHome::NewRepo { folder: LOCAL.into(), private: false, name: name.into() }
+}
+
+#[test]
+fn a_typed_repo_name_is_used_not_the_factorys() {
+    let fakes = fakes_with_repos();
+    fakes.github.set_repos(vec![repo("gh-user/issue-tracker-factory", RepoPermission::Admin, false)]);
+    let mut f = factories(&fakes);
+    start(&fakes, &mut f, named_repo("Factory Demo"));
+    assert_eq!(f.draft_view().unwrap().unwrap().new_repo_name.as_deref(), Some("factory-demo"));
+    say(&mut f, FactoryCommand::ReviewDraft);
+    say(&mut f, FactoryCommand::CreateFactory);
+    assert_eq!(fakes.github.created_repos(), vec![("factory-demo".to_string(), false)]);
+}
+
+#[test]
+fn a_typed_repo_name_that_is_taken_is_refused_when_it_is_chosen() {
+    let fakes = fakes_with_repos();
+    fakes.github.set_repos(vec![repo("gh-user/factory-board", RepoPermission::Admin, false)]);
+    let mut f = factories(&fakes);
+    say(&mut f, FactoryCommand::StartDraft { start: DraftStart::Scratch });
+    let why = refused(&mut f, FactoryCommand::SetDraftHome { home: named_repo("factory-board") });
+    assert!(why.contains("factory-board") && why.contains("another name") && why.contains("Fix:"), "{why}");
+    // A free name is taken.
+    say(&mut f, FactoryCommand::SetDraftHome { home: named_repo("factory-demo") });
 }
