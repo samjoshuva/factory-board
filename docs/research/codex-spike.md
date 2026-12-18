@@ -4,9 +4,9 @@ Ticket: #81. Run 2026-12-18 on the founder's Mac with `codex-cli 0.179.0-alpha.5
 
 ## Verdict
 
-**Not as a builder yet. No adapter ticket.** The guard canary passes and most of the contract is covered, but the guard fails open: if the hook breaks, the action runs. The contract requires that a dead guard means "no".
+**Possible as a builder through `codex app-server`, not through `codex exec` with hooks. No adapter ticket yet:** stop (10) and secrets (11) are untested.
 
-Read-only phases look possible (Codex's own read-only sandbox blocked the write with no hook at all), which is a decision for #235.
+With `exec` and `PreToolUse` hooks the guard passes the canary but fails open. With `app-server` and every action sent to the client for approval, the guard failed closed in every case tried (see "App-server approvals"). The table below is the `exec` run; requirement 1 is answered again there.
 
 ## The requirements
 
@@ -71,7 +71,45 @@ From OpenAI's pages as summarised on 2026-12-18; read them before relying on thi
 
 Factory should use an API key for Codex unless this is cleared. Sources: `learn.chatgpt.com/codex/non-interactive-mode`, `/codex/sign-in-with-chatgpt`, `openai.com/policies/terms-of-use/`.
 
+## App-server approvals
+
+`codex app-server` speaks JSON-RPC over stdio and asks the client before an action with `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` and `mcpServer/elicitation/request`. The client answers `accept` or `decline`. Run with `--disable unified_exec --disable unified_exec_tty`; the thread set `approvalsReviewer: "user"` and `ephemeral: true`. The schema says eligible sessions otherwise default to `auto_review`, where a Codex subagent approves in place of the board.
+
+A shell write needing escalation (`approvalPolicy: on-request`, sandbox `read-only`):
+
+| What the client did | File changed? |
+| --- | --- |
+| `accept` (control) | Yes |
+| `decline` (also for `apply_patch`) | No |
+| Never answered (watched 45 s) | No |
+| Answered with a JSON-RPC error | No |
+| Answered with a malformed result | No |
+| Process killed while the request was open | No |
+| stdin closed | No |
+
+Which actions ask at all, with the client declining:
+
+| Action | `on-request` | `untrusted` |
+| --- | --- | --- |
+| Command that only reads (`pwd`, `cat` outside the workspace) | **Runs, no request** | Asks |
+| Shell write inside a `workspace-write` sandbox | **Runs, no request** | Asks |
+| `apply_patch` inside `workspace-write` | not tried | Asks |
+| MCP tool call | Asks | not tried |
+| Web search | not tried | **Runs, no request** |
+| Image view tool | not tried | **Runs, no request** |
+
+So the setting for a builder is `approvalPolicy: untrusted`. The client then hands each request to `gates::guard` and accepts or declines. An accepted command may run outside the sandbox: an accepted `git commit` in a linked worktree succeeded after a second request, which clears the commit problem above. It also means the guard, not the sandbox, is the fence once it says yes.
+
+What the adapter would have to do:
+
+- Set `approvalPolicy: untrusted` and `approvalsReviewer: user`; treat any other value in the thread's answer as a failed canary.
+- Disable `unified_exec` and `unified_exec_tty`, and `web_search` (`web_search="disabled"` was checked on `exec` only).
+- Use its own `CODEX_HOME`, so a user's saved rules, project trust or MCP approval settings cannot auto-allow anything. **Not tried**; `app-server` loaded the user's config in these runs.
+- Join a file-change request to its `item/started` by `itemId`: the request itself carries no path.
+- Expect the image view tool to read any image without asking. A readable proof folder would need the sandbox or a mount to protect it.
+
 ## Not tried
 
-- ACP (`@agentclientprotocol/codex-acp`): it needs an npm download. `codex app-server`, which the adapter drives, sends approvals to the client as requests. If an unanswered request means the action does not run, a read-only sandbox plus approval on every write could give the fail-closed guard that hooks do not. **This is the next thing to test**; it needs no download.
-- Subagents (`--no-subagents` would turn them off), stop, sign-out and usage limits, the Docker Sandbox.
+- ACP (`@agentclientprotocol/codex-acp`): it needs an npm download. It drives `app-server`; whether it passes the two settings above through is unknown.
+- On `app-server`: resume (`thread/resume`), effort, network requests under approval, board tool calls that are accepted.
+- Subagents, stop (`turn/interrupt`), sign-out and usage limits, the Docker Sandbox, a separate `CODEX_HOME`.
