@@ -4,7 +4,7 @@ Ticket: #81. Run 2026-12-18 on the founder's Mac with `codex-cli 0.179.0-alpha.5
 
 ## Verdict
 
-**Possible as a builder through `codex app-server`, not through `codex exec` with hooks. No adapter ticket yet:** stop (10) and secrets (11) are untested.
+**Possible as a builder through `codex app-server`, not through `codex exec` with hooks.** Stop and secrets pass only with work in the adapter (see "Remaining items"). Whether that is enough for an adapter ticket is open: the account-terms question and ACP are not settled.
 
 With `exec` and `PreToolUse` hooks the guard passes the canary but fails open. With `app-server` and every action sent to the client for approval, the guard failed closed in every case tried (see "App-server approvals"). The table below is the `exec` run; requirement 1 is answered again there.
 
@@ -21,8 +21,8 @@ With `exec` and `PreToolUse` hooks the guard passes the canary but fails open. W
 | 7 | Read images | **Yes.** Read a PNG outside the workspace under the read-only sandbox |
 | 8 | Usage and cost | **Partial.** Tokens per turn (input, cached, output, reasoning). No dollars |
 | 9 | Turn and dollar caps | **No flag found.** The board would count and stop |
-| 10 | Stop cleanly | **Not tested** |
-| 11 | No founder secrets | **Not tested.** Sign-in lives in `~/.codex/auth.json`; what a sandboxed run would use is open. The sandbox's read access to the home folder was not checked |
+| 10 | Stop cleanly | See "Remaining items" |
+| 11 | No founder secrets | See "Remaining items". Sign-in lives in `~/.codex/auth.json`; what a sandboxed run would use is open. The sandbox's read access to the home folder was not checked |
 | 12 | Plain errors | **Partial.** Bad model is clear; signed out and out of usage were not tried |
 
 ## What the guard runs showed
@@ -108,8 +108,31 @@ What the adapter would have to do:
 - Join a file-change request to its `item/started` by `itemId`: the request itself carries no path.
 - Expect the image view tool to read any image without asking. A readable proof folder would need the sandbox or a mount to protect it.
 
+## Remaining items
+
+Run on `app-server` after the tables above, with the settings listed there.
+
+| Item | Result |
+| --- | --- |
+| Stop with `turn/interrupt` | **The running command is not stopped.** The turn reports `interrupted`; the command finished 40 s later and wrote its file |
+| Stop by killing `app-server` | **The command survives** and still writes its file |
+| Stop by killing the whole process tree | Works. Commands run in their own process groups, so killing the server's group would not be enough; the runner has to walk the descendants. One run |
+| Separate `CODEX_HOME` | Works. Guard settings held. Signed in by a symlink to the user's `auth.json`, removed afterwards |
+| Signed out | `account/read` returns `account: null`, a clean check. A turn retries with 401 errors before failing |
+| Environment | Only what `app-server` is started with reaches commands; a variable in the parent alone did not. **What it is started with does reach commands**, so an API key would too; `-c 'shell_environment_policy.exclude=[...]'` removed it (with a dummy name) |
+| Sign-in file | `$CODEX_HOME/auth.json` is readable by a command once accepted. The guard must refuse it, and the image view tool reads without asking |
+| Resume (`thread/resume`) | Context, approval policy, reviewer and effort were kept, and `pwd` still asked. The thread must not be `ephemeral` |
+| Effort | `effort: "low"` on a turn showed as the thread's effort on resume |
+| Board tool accepted | The MCP call ran and reached our server |
+| Network | Declined: nothing ran. Accepted: the command fails in the sandbox, asks again, then has network |
+
+Requirements 10 and 11 therefore pass only if the adapter kills the process tree on stop, gives Codex its own `CODEX_HOME`, keeps secrets out of the command environment, and the guard refuses the sign-in file. How the runner would sign in without the user's own `auth.json` (an API key) was not tried.
+
+## Running through ACP
+
+Not tried. `@agentclientprotocol/codex-acp` (2.16.1 on npm) drives `app-server`. It depends on `@openai/codex ^0.178.0`, a download of about 380 MB unpacked, plus small packages. To check: whether it lets the client set the approval policy and reviewer, pass the `--disable` flags and config, and whether its cancel leaves commands running as `turn/interrupt` does.
+
 ## Not tried
 
-- ACP (`@agentclientprotocol/codex-acp`): it needs an npm download. It drives `app-server`; whether it passes the two settings above through is unknown.
-- On `app-server`: resume (`thread/resume`), effort, network requests under approval, board tool calls that are accepted.
-- Subagents, stop (`turn/interrupt`), sign-out and usage limits, the Docker Sandbox, a separate `CODEX_HOME`.
+- ACP, as above.
+- Out of usage, subagents, the Docker Sandbox, API-key sign-in.
