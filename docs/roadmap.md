@@ -6,7 +6,7 @@ The goal: a person plans, Factory executes and delivers, and what it delivers ca
 
 ## Where things stand
 
-0.1.0-beta.5 runs on Macs with Apple silicon, with Claude Code as the only agent. The Orchestrator, the reviewer, conditional paths, skills, the criteria judge, Specs that run as their own Cards, dpaperwork Tasks as a Source, Try the Project, the updater (#195), the release workflow and CI are built. Real runs on dpaperwork are in progress (#32, #152).
+0.1.0-beta.6 runs on Macs with Apple silicon, with Claude Code as the only agent. The Orchestrator, the reviewer, conditional paths, skills, the criteria judge, Specs that run as their own Cards, dpaperwork Tasks as a Source, Try the Project, the updater (#195), the release workflow and CI are built. Real runs on dpaperwork are in progress (#32, #152).
 
 Three things in the code shape the plan:
 
