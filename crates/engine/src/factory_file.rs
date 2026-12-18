@@ -17,7 +17,7 @@ pub const FACTORY_WORKFLOW_FILE: &str = ".factory/workflow.toml";
 pub const FACTORY_INSTRUCTIONS_DIR: &str = ".factory/orchestrator";
 
 /// One Codebase as the Factory file lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FactoryCodebase {
     pub name: String,
@@ -30,7 +30,7 @@ pub struct FactoryCodebase {
     pub owns: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FactoryFile {
     pub name: String,
@@ -54,6 +54,7 @@ pub struct FactoryFile {
 
 /// Read the text. Every problem found names its line when it has one.
 pub fn parse(text: &str) -> Result<FactoryFile, String> {
+    let text = &*crate::schema::without_extensions(text);
     let file: FactoryFile = toml::from_str(text).map_err(|e| {
         let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
         let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();

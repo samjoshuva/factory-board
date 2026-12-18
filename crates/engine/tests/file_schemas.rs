@@ -1,0 +1,80 @@
+//! The JSON Schemas for `workflow.toml`, `project.toml` and `.factory/factory.toml`: the checked-in
+//! copies are the engine's own, every shipped file passes them, and `x-` keys are the only
+//! unknown keys let through.
+
+use factory_board_engine::schema::{factory_schema, project_schema, workflow_schema};
+use factory_board_engine::{config, parse_factory_file, workflow};
+use serde_json::Value;
+
+const SCHEMAS: [(&str, fn() -> Value); 3] = [
+    ("workflow.schema.json", workflow_schema),
+    ("project.schema.json", project_schema),
+    ("factory.schema.json", factory_schema),
+];
+
+fn dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas")
+}
+
+fn render(schema: &Value) -> String {
+    format!("{}\n", serde_json::to_string_pretty(schema).unwrap())
+}
+
+fn violations(schema: &Value, toml_text: &str) -> Vec<String> {
+    let instance: Value = toml::from_str(toml_text).expect("test text is TOML");
+    let validator = jsonschema::validator_for(schema).expect("the schema compiles");
+    validator.iter_errors(&instance).map(|e| format!("{e} at {}", e.instance_path)).collect()
+}
+
+/// `UPDATE_SCHEMAS=1 cargo test --test file_schemas` rewrites the copies in `schemas/`.
+#[test]
+fn the_checked_in_schemas_are_the_engines_own() {
+    for (name, make) in SCHEMAS {
+        let path = dir().join(name);
+        let want = render(&make());
+        if std::env::var_os("UPDATE_SCHEMAS").is_some() {
+            std::fs::create_dir_all(dir()).unwrap();
+            std::fs::write(&path, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(have == want, "schemas/{name} is out of date. Fix: run `UPDATE_SCHEMAS=1 cargo test --test file_schemas`.");
+    }
+}
+
+#[test]
+fn every_shipped_template_and_this_repos_own_files_pass_their_schema() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workflow = workflow_schema();
+    for file in ["default_workflow.toml", "software.toml", "seo_article.toml"] {
+        let text = std::fs::read_to_string(root.join("src").join(file)).unwrap();
+        assert_eq!(violations(&workflow, &text), Vec::<String>::new(), "{file}");
+    }
+    let own = std::fs::read_to_string(root.join("../../factory.toml")).unwrap();
+    assert_eq!(violations(&project_schema(), &own), Vec::<String>::new(), "factory.toml");
+}
+
+#[test]
+fn the_schema_allows_x_keys_and_nothing_else_unknown() {
+    let schema = project_schema();
+    let base = "[repo]\nbase_branch = \"main\"\n";
+    assert_eq!(violations(&schema, &format!("x-note = 1\n{base}x-more = \"a\"")), Vec::<String>::new());
+    assert!(!violations(&schema, &format!("{base}colour = \"red\"")).is_empty());
+    assert!(!violations(&schema, &format!("{base}y-note = 1")).is_empty());
+}
+
+#[test]
+fn the_engine_keeps_reading_a_file_with_x_keys_and_still_refuses_other_unknown_keys() {
+    let project = "x-top = 1\n[repo]\nbase_branch = \"main\"\nx-inside = true\n";
+    assert!(config::parse(project).is_ok());
+    let refused = config::parse("[repo]\nbase_branch = \"main\"\ncolour = \"red\"\n").unwrap_err();
+    assert!(refused[0].to_string().contains("Fix:"), "{refused:?}");
+
+    let flow = "version = 1\ndefault = \"w\"\nx-future = 1\n[workflows.w]\nx-more = \"a\"\nphases = [{ name = \"Building\", step = \"agent\", x-note = 2 }]\n";
+    assert!(workflow::parse(flow).is_ok(), "{:?}", workflow::parse(flow).err());
+    let refused = workflow::parse(&flow.replace("x-future", "future")).unwrap_err();
+    assert!(refused[0].contains("Fix:"), "{refused:?}");
+
+    let factory = "name = \"F\"\nx-future = 1\n";
+    assert!(parse_factory_file(factory).is_ok());
+    assert!(parse_factory_file("name = \"F\"\nfuture = 1\n").unwrap_err().contains("Fix:"));
+}

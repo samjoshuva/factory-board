@@ -1,0 +1,829 @@
+{
+  "$defs": {
+    "AgentKind": {
+      "enum": [
+        "claude"
+      ],
+      "type": "string"
+    },
+    "AgentSandbox": {
+      "description": "The sandboxes an agent run can be put in.",
+      "enum": [
+        "docker"
+      ],
+      "type": "string"
+    },
+    "AgentSection": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind",
+          "default": "claude"
+        },
+        "allowed_env": {
+          "default": [],
+          "description": "Names (not values) of the environment variables the agent and the project's commands may see.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "api_key_switch": {
+          "default": false,
+          "description": "Fall back to an API key instead of the local login. The key itself is never in the file.",
+          "type": "boolean"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "No entry: the agent's own default for the model."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AutopilotSection": {
+      "additionalProperties": false,
+      "description": "How far the Orchestrator goes on its own in this project. Everything is off unless the file\nsays so, and merging always stays the founder's.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "build_ready_issues": {
+          "default": false,
+          "description": "An issue or Task carrying the ready label (`ready_label`) with acceptance criteria is built\nas written, with no plan to approve. Labelling it is the founder's planning.",
+          "type": "boolean"
+        },
+        "open_pull_request": {
+          "default": false,
+          "description": "When Proving passes, the Orchestrator may send the card to review and open the draft pull request.",
+          "type": "boolean"
+        },
+        "ready_label": {
+          "description": "The label that marks work ready to build as written. Unset or empty: `ready-for-agent`.\nCompared without case, on GitHub issues and dpaperwork Tasks alike.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routine_by_rules": {
+          "default": false,
+          "description": "The routine moves are made by the board's own rules, not by an Orchestrator turn: a Worker\nthat finished is proved, a failed Proving sends the Worker back with the failure, a Card\nthat may start as written starts when a slot is free. The Orchestrator is woken only for\nwhat needs judgement: a plan to draft, a path to choose, a question, the founder's words.\nNeeds the Orchestrator on. Absent: off.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "BeforeBuild": {
+      "description": "Whether the board waits for the Project to be ready before a Card's first build.",
+      "oneOf": [
+        {
+          "const": "hold",
+          "description": "Try the Project, and hold a Card whose needs are not ready. The default.",
+          "type": "string"
+        },
+        {
+          "const": "tell",
+          "description": "Show the list and hold nothing.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Try nothing unless a person asks.",
+          "type": "string"
+        }
+      ]
+    },
+    "BehaviourRecipe": {
+      "additionalProperties": false,
+      "description": "Recipe for behaviour or data proof.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "criteria": {
+          "default": [],
+          "description": "Unused, accepted so older files still load: the approved plan links criteria to Proof.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "query": {
+          "description": "A query or record count run on the card's private database after the test passes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "test": {
+          "description": "The test command. It runs against the base branch with the card's new test files on top\n(it must fail), then in the card's worktree (it must pass). May use `{db}`, `{card}` and\n`{files}`: the changed files matching `test_paths`, shell-quoted and space separated.\nWithout `{files}` the command runs as written.",
+          "type": "string"
+        },
+        "test_paths": {
+          "description": "Globs of test files; the card's changed files matching them are the failing-first tests.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "test",
+        "test_paths"
+      ],
+      "type": "object"
+    },
+    "Check": {
+      "additionalProperties": false,
+      "description": "An ordered, named done-check.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command"
+      ],
+      "type": "object"
+    },
+    "Effort": {
+      "description": "How hard the agent thinks before it acts. More costs more and takes longer.",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "type": "string"
+    },
+    "GatesSection": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "auth_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "migration_commands": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "migration_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "outward_allow": {
+          "default": [],
+          "description": "Hosts the agent may reach without asking (outward actions are asked about otherwise).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "InstructionsSection": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "files": {
+          "default": [],
+          "description": "Rules files the agent reads, relative to the repo root (CLAUDE.md, AGENTS.md).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "LimitsSection": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "autopilot": {
+          "default": null,
+          "description": "Accepted so project files written for the old Autopilot still load. It no longer starts\nanything: the Orchestrator's switch is the founder's and is off until they turn it on.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "concurrency": {
+          "default": 1,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cost_usd_per_card": {
+          "description": "Cost cap per card, in US dollars.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_turns_per_card": {
+          "default": 200,
+          "description": "Agent turn cap per card. Defaults to `DEFAULT_MAX_TURNS`; raise it in the Codebase file for longer work.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retries": {
+          "default": 2,
+          "description": "How often a failing check sends the card back to Building before it stops as needs you.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "LoginStep": {
+      "additionalProperties": false,
+      "description": "One step of a login: either `sql` (run with psql on the card's database) or `request` (an\nHTTP request to a page on this machine, `body` as JSON, `method` POST unless named).",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sql": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MergeMethod": {
+      "enum": [
+        "squash",
+        "merge",
+        "rebase"
+      ],
+      "type": "string"
+    },
+    "PerformanceRecipe": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "build": {
+          "description": "A production build.",
+          "type": "string"
+        },
+        "criteria": {
+          "default": [],
+          "description": "Unused, accepted so older files still load: the approved plan links criteria to Proof.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "run": {
+          "type": "string"
+        },
+        "runs": {
+          "default": 5,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "warmup": {
+          "default": 1,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "build",
+        "run"
+      ],
+      "type": "object"
+    },
+    "ProofSection": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "behaviour": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BehaviourRecipe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Behaviour or data proof: a failing-first test plus a query or record count."
+        },
+        "performance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PerformanceRecipe"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "screenshot": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ScreenshotRecipe"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ReadinessSection": {
+      "additionalProperties": false,
+      "description": "`[readiness]`: what the board does about a Project that is not ready.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "before_build": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BeforeBuild"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absent: what the board's own default is (`hold` in the app)."
+        }
+      },
+      "type": "object"
+    },
+    "RepoSection": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "base_branch": {
+          "type": "string"
+        },
+        "merge_method": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MergeMethod"
+          },
+          "default": {},
+          "description": "Merge method per target branch: \"squash\", \"merge\" or \"rebase\".",
+          "type": "object"
+        }
+      },
+      "required": [
+        "base_branch"
+      ],
+      "type": "object"
+    },
+    "ReviewSection": {
+      "additionalProperties": false,
+      "description": "What the reviewer of a checks phase with `review` is given besides the diff.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "e2e": {
+          "description": "The project's agentic end-to-end suite. The board runs it in the card's worktree before\nthe reviewer starts; its exit status alone says whether it passed. May use `{db}` and `{card}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Their effort. Absent: `low`."
+        },
+        "max_reviews": {
+          "default": null,
+          "description": "How many times the reviewer may look at one card. Each Proving run asks again, so a card\nthe Worker keeps reworking would otherwise be reviewed without end. After this many, Proving\nruns without the reviewer and says so; the founder still reviews at the gate. Absent: 2.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "model": {
+          "default": null,
+          "description": "The model of the judge, the checklist scorer and the reviewer. They read and answer, so a\nsmall one does: absent means `haiku`, not the model that builds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SandboxSection": {
+      "additionalProperties": false,
+      "description": "What the project's commands may reach beyond the sandbox's defaults.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentSandbox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the agent's writing runs happen. Absent: on this machine. `\"docker\"`: in a Docker\nSandbox (ADR 0012)."
+        },
+        "domains": {
+          "default": [],
+          "description": "Hosts they may reach, besides localhost.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "default": null,
+          "description": "Setup to run inside the agent's sandbox in place of `[worktree] setup`, for when that\nneeds something only this machine has, such as a database. Absent: the same commands.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "unix_sockets": {
+          "default": [],
+          "description": "Unix sockets they may connect to, such as a database's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unsandboxed": {
+          "default": [],
+          "description": "Commands, written exactly as above, that run with no sandbox because they cannot work in one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "write": {
+          "default": [],
+          "description": "Folders they may write besides the Card's own, such as package caches.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ScreenshotRecipe": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "capture": {
+          "description": "Command that takes one screenshot (for example a Playwright script). It gets\nFACTORY_SHOT_OUT (PNG path), FACTORY_SHOT_URL, FACTORY_SHOT_VIEWPORT, FACTORY_SHOT_THEME,\nFACTORY_SHOT_ROLE, and FACTORY_SHOT_SERVE / FACTORY_SHOT_SEED when set.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "criteria": {
+          "default": [],
+          "description": "Unused, accepted so older files still load: the approved plan links criteria to Proof.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "login": {
+          "default": [],
+          "description": "Without `capture`: how to sign in before the page is opened. Database statements first,\nthen requests; the browser keeps the cookies the requests set.",
+          "items": {
+            "$ref": "#/$defs/LoginStep"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "ready_timeout_secs": {
+          "description": "Seconds to wait for `ready_url` (default 60).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ready_url": {
+          "description": "Without `capture`: a URL on this machine that answers once `serve` is ready. The board\nwaits for it, then opens `url` in its own browser.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": "member",
+          "type": "string"
+        },
+        "seed": {
+          "description": "Command that loads seed data.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serve": {
+          "description": "Command that starts the app for the shot.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "themes": {
+          "default": [
+            "light",
+            "dark"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "url": {
+          "type": "string"
+        },
+        "viewport": {
+          "default": "390x844",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
+    "Service": {
+      "additionalProperties": false,
+      "description": "Something the project's commands need running on this machine, such as a database. Shared by\nevery Card and left running.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ready": {
+          "description": "Command that succeeds only when the service answers, for example `pg_isready -h localhost`.",
+          "type": "string"
+        },
+        "ready_timeout_secs": {
+          "default": 120,
+          "description": "Seconds to wait for `ready` after `start` (default 120).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "description": "Command that starts it, run in the project's folder when `ready` fails. It may return\n(`docker start ...`) or stay in the foreground. It runs outside the sandbox.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "ready",
+        "start"
+      ],
+      "type": "object"
+    },
+    "WorktreeSection": {
+      "additionalProperties": false,
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "setup": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "teardown": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "How the board builds, proves and ships one Codebase.",
+  "patternProperties": {
+    "^x-": {}
+  },
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentSection",
+      "default": {
+        "agent": "claude",
+        "allowed_env": [],
+        "api_key_switch": false,
+        "effort": null,
+        "model": null
+      }
+    },
+    "autopilot": {
+      "$ref": "#/$defs/AutopilotSection",
+      "default": {
+        "build_ready_issues": false,
+        "open_pull_request": false,
+        "routine_by_rules": false
+      }
+    },
+    "checks": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Check"
+      },
+      "type": "array"
+    },
+    "gates": {
+      "$ref": "#/$defs/GatesSection",
+      "default": {
+        "auth_paths": [],
+        "migration_commands": [],
+        "migration_paths": [],
+        "outward_allow": []
+      }
+    },
+    "instructions": {
+      "$ref": "#/$defs/InstructionsSection",
+      "default": {
+        "files": []
+      }
+    },
+    "limits": {
+      "$ref": "#/$defs/LimitsSection",
+      "default": {
+        "autopilot": null,
+        "concurrency": 1,
+        "cost_usd_per_card": null,
+        "max_turns_per_card": 200,
+        "retries": 2
+      }
+    },
+    "proof": {
+      "$ref": "#/$defs/ProofSection",
+      "default": {
+        "behaviour": null,
+        "performance": null,
+        "screenshot": []
+      }
+    },
+    "readiness": {
+      "$ref": "#/$defs/ReadinessSection",
+      "default": {
+        "before_build": null
+      }
+    },
+    "repo": {
+      "$ref": "#/$defs/RepoSection"
+    },
+    "review": {
+      "$ref": "#/$defs/ReviewSection",
+      "default": {
+        "e2e": null,
+        "effort": null,
+        "max_reviews": null,
+        "model": null
+      }
+    },
+    "sandbox": {
+      "$ref": "#/$defs/SandboxSection",
+      "default": {
+        "agent": null,
+        "domains": [],
+        "setup": null,
+        "unix_sockets": [],
+        "unsandboxed": [],
+        "write": []
+      }
+    },
+    "services": {
+      "default": [],
+      "description": "What must be running on this machine before the project's commands can work, in order.",
+      "items": {
+        "$ref": "#/$defs/Service"
+      },
+      "type": "array"
+    },
+    "worktree": {
+      "$ref": "#/$defs/WorktreeSection",
+      "default": {
+        "setup": [],
+        "teardown": []
+      }
+    }
+  },
+  "required": [
+    "repo"
+  ],
+  "title": "project.toml",
+  "type": "object"
+}

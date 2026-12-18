@@ -14,7 +14,7 @@ use crate::{BoardState, Card, CardId, Engine, EngineError, Write, GITHUB_SOURCE,
 pub const KEYED_ID_BASE: CardId = 2_000_000_000_000;
 
 /// Where a Project's work comes from.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SourceChoice {
     /// Issues of the connected repo. Nothing until one is connected.
