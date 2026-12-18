@@ -59,7 +59,7 @@ name = &quot;Tests&quot;
 command = &quot;npm test&quot;
 </code></pre>
 <h2 id="setting-up-each-copy">Setting up each copy</h2>
-<p>Each card works in a fresh copy of your project. <code>setup</code> prepares it and <code>teardown</code> cleans up.</p>
+<p>Each card works in a fresh copy of your project. <code>setup</code> prepares it and <code>teardown</code> cleans up. Factory removes a card&#x27;s copy once its work is merged, on the board or on GitHub. A copy with changes that were never committed is kept, and the card says where it is.</p>
 <pre><code class="language-toml">[worktree]
 setup = [&quot;npm install&quot;, &quot;createdb {db}&quot;]
 teardown = [&quot;dropdb --if-exists {db}&quot;]

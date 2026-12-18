@@ -466,3 +466,61 @@ fn another_refusal_is_not_called_a_conflict() {
 
     assert!(!engine.card_page(review).unwrap().conflicted);
 }
+
+fn worktree(engine: &Engine, card: u64) -> Option<String> {
+    engine.state().runs[&card].worktree.clone()
+}
+
+#[test]
+fn a_merge_made_on_github_tears_down_its_cards_worktrees() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    assert!(worktree(&engine, 1).is_some() && worktree(&engine, 2).is_some());
+
+    fakes.github.edit_pull(review, |p| p.merged = true);
+    // GitHub closes the issue a merged pull request names, and the same pull may see both.
+    fakes.github.set_issue_state(1, IssueState::Closed);
+    let events = engine.dispatch(Command::Sync).unwrap();
+
+    for card in [1, 2] {
+        assert_eq!(worktree(&engine, card), None, "#{card}");
+        assert!(events.contains(&Event::RunTornDown { card }), "#{card}");
+    }
+}
+
+#[test]
+fn a_pull_request_closed_without_merging_keeps_the_worktrees() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+
+    fakes.github.edit_pull(review, |p| p.closed = true);
+    engine.dispatch(Command::Sync).unwrap();
+
+    assert!(worktree(&engine, 1).is_some() && worktree(&engine, 2).is_some());
+}
+
+#[test]
+fn a_merged_worktree_with_uncommitted_changes_is_kept_and_the_card_says_why() {
+    for on_github in [true, false] {
+        let fakes = Fakes::new();
+        let mut engine = clean(&fakes);
+        let review = review_of(&engine);
+        fakes.worktrees.set_branch_state(&["notes.txt"], 1);
+
+        if on_github {
+            fakes.github.edit_pull(review, |p| p.merged = true);
+            engine.dispatch(Command::Sync).unwrap();
+        } else {
+            merge(&mut engine, review).unwrap();
+        }
+
+        assert_eq!(phase(&engine, 1), Phase::done());
+        assert!(worktree(&engine, 1).is_some(), "on_github={on_github}");
+        assert!(
+            engine.timeline(1).iter().any(|e| e.kind == TimelineKind::TeardownFailed && e.text.contains("notes.txt")),
+            "on_github={on_github}"
+        );
+    }
+}

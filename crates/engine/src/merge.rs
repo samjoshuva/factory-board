@@ -135,13 +135,7 @@ impl Engine {
             events.push(Event::CardMoved { card: *t, from, to: Phase::done(), by: Mover::Founder });
         }
         for t in &tickets {
-            if !next.runs.get(t).is_some_and(|r| r.worktree.is_some()) {
-                continue;
-            }
-            match self.teardown(next, *t, repo) {
-                Ok(more) => events.extend(more),
-                Err(e) => self.record(next, *t, TimelineKind::TeardownFailed, format!("Merged, but not torn down: {e}")),
-            }
+            events.extend(self.tear_down_merged(next, *t, repo));
         }
         Ok(events)
     }
@@ -339,13 +333,7 @@ impl Engine {
         }
         // The work is merged: free each card's worktree and private database.
         for t in &pr.tickets {
-            if !next.runs.get(t).is_some_and(|r| r.worktree.is_some()) {
-                continue;
-            }
-            match self.teardown(next, *t, repo) {
-                Ok(more) => events.extend(more),
-                Err(e) => self.record(next, *t, TimelineKind::TeardownFailed, format!("Merged, but not torn down: {e}")),
-            }
+            events.extend(self.tear_down_merged(next, *t, repo));
         }
         Ok(events)
     }
@@ -381,6 +369,17 @@ impl Engine {
                     for card in std::iter::once(pr.number).chain(tickets) {
                         events.extend(self.move_for_pull(next, card, Phase::done(), TimelineKind::PullRequestMerged, &text));
                     }
+                    // Every ticket now Done, not only those moved just now: GitHub closing the
+                    // issue may have moved it first. One sent back to be reworked keeps its own.
+                    for t in &pr.tickets {
+                        if !next.cards.iter().any(|c| c.id == *t && c.phase.is_done()) {
+                            continue;
+                        }
+                        let repo = next.codebase_folder_of(*t).map(String::from).or_else(|| self.project_folder.clone());
+                        if let Some(repo) = repo {
+                            events.extend(self.tear_down_merged(next, *t, &repo));
+                        }
+                    }
                 }
                 PullState::Closed => {
                     let text = format!(
@@ -409,6 +408,31 @@ impl Engine {
             }
         }
         events
+    }
+
+    /// Free a merged card's worktree and private database. A worktree holding changes that were
+    /// never committed is kept, since the merge did not take them. Never fails the merge: the
+    /// card's timeline says why a worktree is still there.
+    fn tear_down_merged(&mut self, next: &mut BoardState, card: CardId, repo: &str) -> Vec<Event> {
+        let Some(path) = next.runs.get(&card).and_then(|r| r.worktree.clone()) else { return vec![] };
+        // A Card's own folder, in a Project without Git, holds its work and is never removed.
+        if self.is_card_folder_project(repo) {
+            return vec![];
+        }
+        let torn_down = self.project_config(repo).and_then(|config| {
+            let state = self.ports.worktrees.branch_state(&path, &config.repo.base_branch)?;
+            if !state.uncommitted.is_empty() {
+                return Err(EngineError::Invalid(format!(
+                    "{path} has changes that were never committed ({}). Fix: save what you need from it, then remove it with `git worktree remove`.",
+                    state.uncommitted.join(", ")
+                )));
+            }
+            self.teardown(next, card, repo)
+        });
+        torn_down.unwrap_or_else(|e| {
+            self.record(next, card, TimelineKind::TeardownFailed, format!("Merged, but not torn down: {e}"));
+            vec![]
+        })
     }
 
     /// Put a card where its pull request's state on GitHub says, with why. Nothing when it is there.
