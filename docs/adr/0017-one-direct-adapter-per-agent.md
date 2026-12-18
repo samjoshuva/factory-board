@@ -8,7 +8,7 @@ Factory should run on whatever coding agent the person already has, and they cho
 | --- | --- |
 | Claude Code | `claude -p` streamed JSON, with the gate hook (`claude_runner.rs`, today) |
 | Codex | `codex app-server` |
-| OpenCode | OpenCode's own interface, `opencode serve` or `opencode acp`, whichever a spike shows asks before every action |
+| OpenCode | `opencode serve` (`opencode-spike.md`: over `opencode acp` a subagent's permission request never arrived) |
 
 Nothing outside an adapter knows which agent is running.
 
@@ -17,7 +17,7 @@ Nothing outside an adapter knows which agent is running.
 The Agent Client Protocol would be a second interface behind the first one.
 
 - Claude Code and Codex do not speak it, so each would need a translator or a published adapter in front of a protocol Factory can already drive directly.
-- It carries less: one token total with no input, output or cache split, and no turn or dollar caps.
+- It carries no turn or dollar caps, and its running usage update is one token total.
 - The published adapters bring their own copies of Claude's SDK and Codex, and the Claude one is built on the Agent SDK, whose terms do not let a third party offer claude.ai login without approval (`docs/research/claude-terms.md`, not legal advice). Neither adapter was run.
 
 Vendor SDKs were not taken either: they are TypeScript or Python, and would need a helper process beside the Rust app.
@@ -35,5 +35,5 @@ The price is that every new agent needs a new adapter. If several agents that sp
 ## Still open
 
 - Whether a non-Claude agent may build only inside the Docker Sandbox (ADR 0012).
-- OpenCode's guard: only its ACP `initialize` has been tried.
+- How to keep OpenCode's server password away from the commands the agent runs.
 - How Codex signs in from its own `CODEX_HOME`, and its account terms for unattended runs.
