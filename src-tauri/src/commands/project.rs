@@ -26,7 +26,7 @@ pub fn inspect_repo(engine: State<AppEngine>, folder: String) -> Result<RepoInsp
         .output()
         .map_err(|e| format!("could not run git ({e}). Install git and try again."))?;
     let github = out.status.success().then(|| github_slug(&String::from_utf8_lossy(&out.stdout))).flatten();
-    let has_config = path.join("factory.toml").is_file();
+    let has_config = path.join("project.toml").is_file() || path.join("factory.toml").is_file();
     let config_error = if has_config {
         engine.lock().project_config(folder.trim()).err().map(|e| e.to_string())
     } else {

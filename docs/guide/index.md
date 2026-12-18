@@ -34,4 +34,4 @@ Factory works, and some things will break or change between versions. It runs on
 
 ## Where to start
 
-[Install Factory](/docs/install), then [set up your project](/docs/set-up). If you want to look before you install, [try the demo](/#demo).
+[Install Factory](/docs/install), then [make your first Factory](/docs/set-up). If you want to look before you install, [try the demo](/#demo).

@@ -13,9 +13,14 @@ pub mod config;
 mod config_edit;
 mod connect;
 mod engine;
+mod factories;
+mod factory_file;
 mod merge;
 pub mod orchestrator;
 mod phase_commands;
+mod codebases;
+mod plan_codebase;
+pub use plan_codebase::PlanCodebaseView;
 mod readiness;
 mod readiness_hold;
 mod save_delivery;
@@ -56,6 +61,11 @@ mod types;
 mod usage;
 
 pub use engine::{Engine, Ports};
+pub use factories::BundleImportView;
+pub use workflow_bundle::{BundleCodebase, BundleFactory};
+pub use factory_file::{FactoryCodebase, FactoryFile, FACTORY_FILE};
+pub use factories::{FIRST_FACTORY_ID, Codebase, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryDraft, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary, HomeRepo};
+pub use factories::{DraftSetupView, FactorySetupJob};
 pub use job::{Finished, Job, JobReport, Ready};
 pub(crate) use {
     orchestrator::{PreparedTurn, TurnReport},
@@ -99,7 +109,7 @@ pub use proof_performance::PerformanceProof;
 pub use proving::{BASE_SETUP_OK, ProofContext, ProofOutcome, ProofRunner};
 pub use retro::{parse_retro, RetroDraft, RetroRecord};
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
-pub use setup::{parse_setup, SetupAnswer, SetupDraft, SetupFile, SetupState, SetupView, WayOfWorking, SETUP_RUN};
+pub use setup::{parse_setup, SetupAnswer, SetupDraft, SetupFile, SetupReport, SetupState, SetupView, WayOfWorking, SETUP_RUN};
 pub use secrets::{Secret, SecretStatus};
 pub use orchestrator::instructions::WorkflowInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};

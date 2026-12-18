@@ -69,7 +69,7 @@ Name your steps whatever you like, except `Inbox` and `Done`, which are always t
 
 | Setting | What it does |
 | --- | --- |
-| `project_checks` | Run the checks and proof in `factory.toml` |
+| `project_checks` | Run the checks and proof in `project.toml` |
 | `checklist` | A written list that a second agent scores the work against |
 | `judge_criteria` | Have an agent check the evidence for each criterion |
 | `review` | Have an agent read the change |

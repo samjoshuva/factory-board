@@ -98,7 +98,7 @@ impl ProofRunner for PerformanceProof {
         let Some(recipe) = &ctx.config.proof.performance else {
             return Ok(failed_as(
                 FailureClass::Environment,
-                "The plan asks for performance proof but factory.toml has no [proof.performance] section. Fix: add one with `build` (a production build), `run` (prints one number) and `runs`.".into(),
+                "The plan asks for performance proof but the Codebase file has no [proof.performance] section. Fix: add one with `build` (a production build), `run` (prints one number) and `runs`.".into(),
                 vec![],
             ));
         };

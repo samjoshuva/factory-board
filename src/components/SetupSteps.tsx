@@ -19,7 +19,6 @@ import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
-import { ConnectProject } from "@/components/ConnectProject";
 import { showGettingStarted } from "@/components/GettingStarted";
 import { DiffLines } from "@/components/DiffLines";
 import { WorkflowDiagram } from "@/components/WorkflowDiagram";
@@ -61,14 +60,20 @@ export const needsSetup = (folder: string, setup: Setup) => !folder || (setup.lo
  */
 export function SetupSteps({ folder, setup }: { folder: string; setup: Setup }) {
   const { view, way } = setup;
+  // A new Factory is made in the new-factory flow, which also says where the work is. This page
+  // only sets up a Codebase that has no way of working yet.
   if (!folder) {
     return (
       <Scroll>
         <Column>
-          <Steps at={0} />
-          <Heading title="Where is your work?">Pick the folder or repo it happens in. You say how you work next; nothing is written before you have read it.</Heading>
-          <AgentLine />
-          <ConnectProject />
+          <Heading title="This window does not know which folder the board works in">
+            Open Settings and choose the Codebase&apos;s folder. A new Factory is made from the new-factory flow.
+          </Heading>
+          <div>
+            <Button variant="outline" onClick={() => openSettings("project")}>
+              Open Settings
+            </Button>
+          </div>
         </Column>
       </Scroll>
     );
@@ -77,12 +82,12 @@ export function SetupSteps({ folder, setup }: { folder: string; setup: Setup }) 
   if (!setup.loaded || !way) return <Scroll><Column><Skeleton role="status" aria-label="Reading the project" className="h-72 w-full" /></Column></Scroll>;
   // The steps belong to the first setup; a later change to how you work has none.
   const first = !way.set_up;
-  if (view?.state === "drafting") return <Scroll><Column>{first && <Steps at={1} />}<Drafting folder={folder} view={view} progress={setup.progress} onStopped={setup.reload} /></Column></Scroll>;
+  if (view?.state === "drafting") return <Scroll><Column>{first && <Steps at={0} />}<Drafting folder={folder} view={view} progress={setup.progress} onStopped={setup.reload} /></Column></Scroll>;
   if (view?.way) return <ReadDraft key={view.number} folder={folder} view={view} way={view.way} setup={setup} />;
-  return <Scroll><Column>{first && <Steps at={1} />}<Describe folder={folder} setup={setup} /></Column></Scroll>;
+  return <Scroll><Column>{first && <Steps at={0} />}<Describe folder={folder} setup={setup} /></Column></Scroll>;
 }
 
-const STEPS = ["Where your work is", "How you work", "Read it and use it"];
+const STEPS = ["How you work", "Read it and use it"];
 
 function Steps({ at }: { at: number }) {
   return (
@@ -96,16 +101,6 @@ function Steps({ at }: { at: number }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-/** Said at the first step, so a missing agent is not found after the work is described. */
-function AgentLine() {
-  const problem = useAgentProblem();
-  return problem ? (
-    <p role="alert" className="rounded-md border border-status-warning-border bg-status-warning-muted px-3 py-2 text-sm text-status-warning-fg">{problem}</p>
-  ) : (
-    <p className="max-w-[65ch] text-sm text-muted-foreground">Claude Code on this computer does the work, with your own account.</p>
   );
 }
 
@@ -341,7 +336,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
     <>
       <Scroll>
         <Column>
-          {!setup.way?.set_up && <Steps at={2} />}
+          {!setup.way?.set_up && <Steps at={1} />}
           <div className="flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1 basis-72">
               {setup.way?.set_up ? (
@@ -567,7 +562,7 @@ export const ChangeBox = forwardRef<
 });
 
 /** Every file the setup writes, in full. What an agent drafted is only known by reading it. */
-function Files({ files }: { files: SetupFile[] }) {
+export function Files({ files }: { files: SetupFile[] }) {
   if (files.length === 0) return <p className="text-sm text-muted-foreground">No file would change.</p>;
   return (
     <Card>

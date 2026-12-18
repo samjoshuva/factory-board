@@ -405,6 +405,8 @@ struct FakeWorktreeState {
     merge_conflict: Option<String>,
     /// The base each worktree was made from, as (card name, base branch).
     bases: Vec<(String, String)>,
+    /// Each worktree made, as (card name, the folder it was made in).
+    made_in: Vec<(String, String)>,
     merged: Vec<(String, String)>,
     base_merges: Vec<String>,
     checkouts: Vec<String>,
@@ -421,6 +423,10 @@ struct ScriptedMeasure {
 }
 
 impl FakeWorktrees {
+    /// The folder each worktree was made in, as (card name, folder).
+    pub fn made_in(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().made_in.clone()
+    }
     /// The repo's one branch, which work starts from (none is known by default).
     pub fn set_main_branch(&self, name: &str) {
         self.inner.lock().unwrap().main_branch = Some(name.into());
@@ -615,9 +621,10 @@ impl Worktrees for FakeWorktrees {
         }
         Ok(())
     }
-    fn create(&self, _repo: &str, _card: CardId, card: &str, base: &str) -> Result<WorktreeInfo, EngineError> {
+    fn create(&self, repo: &str, _card: CardId, card: &str, base: &str) -> Result<WorktreeInfo, EngineError> {
         let path = format!("/fake/worktrees/card-{card}");
         let mut s = self.inner.lock().unwrap();
+        s.made_in.push((card.into(), repo.into()));
         s.bases.push((card.into(), base.into()));
         s.worktrees.push(path.clone());
         drop(s);
@@ -888,6 +895,8 @@ const DATABASE_ID_OFFSET: u64 = 5000;
 /// of the [`GitHub`] port act as "someone else on GitHub" (the phone, the web UI).
 pub struct FakeGitHub {
     inner: Mutex<FakeRepo>,
+    /// Other repos read beside this one (`for_repo`), each with its own issues and writes.
+    others: Mutex<std::collections::BTreeMap<String, Arc<FakeGitHub>>>,
 }
 
 struct FakeRepo {
@@ -911,9 +920,13 @@ struct FakeRepo {
     /// Numbers handed out before any repo is connected (the real adapter's counter file).
     local_counter: CardId,
     local_numbers: bool,
+    /// Added to every database id this repo hands out.
+    id_salt: u64,
     repos: Vec<RepoSummary>,
     repo_listing_failure: Option<String>,
     pr_comments: Vec<(u64, PrComment)>,
+    created_repos: Vec<(String, bool)>,
+    first_commits: Vec<(String, String, Vec<String>)>,
 }
 
 /// A pull request as the fake GitHub holds it.
@@ -958,15 +971,40 @@ impl Default for FakeGitHub {
                 fail_close: false,
                 local_counter: 0,
                 local_numbers: false,
+                id_salt: 0,
                 repos: vec![],
                 repo_listing_failure: None,
                 pr_comments: vec![],
+                created_repos: vec![],
+                first_commits: vec![],
             }),
+            others: Mutex::default(),
         }
     }
 }
 
 impl FakeGitHub {
+    /// Another repo of the same login, with issues of its own. The engine reaches it through
+    /// `for_repo`; a test files and reads its issues here.
+    pub fn repo(&self, name: &str) -> Arc<FakeGitHub> {
+        let signed_in = self.inner.lock().unwrap().signed_in;
+        let mut others = self.others.lock().unwrap();
+        others
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                let one = FakeGitHub::default();
+                {
+                    let mut r = one.inner.lock().unwrap();
+                    r.connected = Some(name.to_string());
+                    r.signed_in = signed_in;
+                    // Database ids differ between repos, as on GitHub.
+                    r.id_salt = others_salt(name);
+                }
+                Arc::new(one)
+            })
+            .clone()
+    }
+
     /// Before a repo is connected, `create_issue` hands out numbers from a local counter
     /// without filing anything, as the real adapter does (its `issue-counter` file).
     pub fn local_issue_numbers(&self, on: bool) {
@@ -1014,6 +1052,14 @@ impl FakeGitHub {
     pub fn fail_repo_listing(&self, message: Option<&str>) {
         self.inner.lock().unwrap().repo_listing_failure = message.map(String::from);
     }
+    /// Repos the board made: name and whether private, in order.
+    pub fn created_repos(&self) -> Vec<(String, bool)> {
+        self.inner.lock().unwrap().created_repos.clone()
+    }
+    /// First commits pushed to a new repo: repo, folder and the files, in order.
+    pub fn first_commits(&self) -> Vec<(String, String, Vec<String>)> {
+        self.inner.lock().unwrap().first_commits.clone()
+    }
     /// Pushes the board made: worktree and branch, in order.
     pub fn pushes(&self) -> Vec<(String, String)> {
         self.inner.lock().unwrap().pushes.clone()
@@ -1036,9 +1082,10 @@ impl FakeGitHub {
         r.version += 1;
         let number = r.next_number;
         r.next_number += 1;
+        let id = DATABASE_ID_OFFSET + r.id_salt + number;
         r.issues.push(RemoteIssue {
             number,
-            id: DATABASE_ID_OFFSET + number,
+            id,
             parent: None,
             blocked_by: vec![],
             title: title.into(),
@@ -1115,7 +1162,17 @@ impl FakeGitHub {
     }
 }
 
+fn others_salt(name: &str) -> u64 {
+    1_000_000 * name.bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64) % 9_000 + 1)
+}
+
 impl GitHub for FakeGitHub {
+    fn for_repo(&self, repo: &str) -> Result<Arc<dyn GitHub>, EngineError> {
+        if !self.inner.lock().unwrap().signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        Ok(self.repo(repo))
+    }
     fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError> {
         let r = self.inner.lock().unwrap();
         if !r.signed_in {
@@ -1128,6 +1185,71 @@ impl GitHub for FakeGitHub {
     }
     fn cli_login(&self) -> Option<String> {
         self.inner.lock().unwrap().signed_in.then(|| "gh-user".to_string())
+    }
+    fn create_repo(&self, name: &str, private: bool) -> Result<RepoSummary, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if !r.signed_in {
+            return Err(EngineError::GitHub(NOT_SIGNED_IN.into()));
+        }
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        let full = format!("gh-user/{name}");
+        if r.repos.iter().any(|x| x.full_name == full) {
+            return Err(EngineError::GitHub(format!("{full} already exists")));
+        }
+        let made = RepoSummary {
+            full_name: full,
+            description: None,
+            private,
+            default_branch: "main".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            permission: crate::ports::RepoPermission::Admin,
+            archived: false,
+        };
+        r.repos.push(made.clone());
+        r.created_repos.push((name.to_string(), private));
+        Ok(made)
+    }
+    fn publish_first_commit(&self, repo: &str, folder: &str, paths: &[String], _message: &str) -> Result<(), EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if r.fail_push {
+            return Err(EngineError::GitHub("could not push the first commit".into()));
+        }
+        r.first_commits.push((repo.to_string(), folder.to_string(), paths.to_vec()));
+        Ok(())
+    }
+    fn open_files_pull_request(&self, _repo: &str, folder: &str, paths: &[String], spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        let mut r = self.inner.lock().unwrap();
+        if spec.head == spec.base {
+            return Err(EngineError::GitHub(format!("refusing to push {}: it is the default branch", spec.base)));
+        }
+        if r.fail_push {
+            return Err(EngineError::GitHub("could not push the branch".into()));
+        }
+        if r.fail_writes {
+            return Err(EngineError::GitHub("GitHub did not answer".into()));
+        }
+        r.pushes.push((folder.to_string(), spec.head.clone()));
+        let number = r.next_number;
+        r.next_number += 1;
+        let url = format!("https://github.com/fake/repo/pull/{number}");
+        let body = format!("{}\n\nFiles:\n{}", spec.body, paths.join("\n"));
+        r.pull_requests.push(FakePr {
+            number,
+            url: url.clone(),
+            title: spec.title.clone(),
+            body,
+            head: spec.head.clone(),
+            base: spec.base.clone(),
+            draft: false,
+            uploaded: vec![],
+            edits: 0,
+            merged: false,
+            closed: false,
+            merge_method: None,
+        });
+        Ok(PrOutcome { number, url, rejected: vec![] })
     }
     fn connect(&self, repo: &str) -> Result<(), EngineError> {
         let mut r = self.inner.lock().unwrap();
@@ -1337,6 +1459,50 @@ impl Store for InMemoryStore {
     }
 }
 
+/// Factories in memory. The old single board is the `InMemoryStore` it is built on, so a test
+/// saves a board there as the app did before Factories.
+pub struct InMemoryFactoryStore {
+    legacy: Arc<InMemoryStore>,
+    index: Mutex<Option<crate::FactoryIndex>>,
+    boards: Mutex<BTreeMap<String, Arc<InMemoryStore>>>,
+    proofs: Mutex<BTreeMap<String, Arc<InMemoryProofFolder>>>,
+}
+impl InMemoryFactoryStore {
+    pub fn new(legacy: Arc<InMemoryStore>) -> Self {
+        Self { legacy, index: Mutex::default(), boards: Mutex::default(), proofs: Mutex::default() }
+    }
+    /// The proof folder a Factory other than the first keeps, for assertions.
+    pub fn proof_of(&self, id: &str) -> Arc<InMemoryProofFolder> {
+        self.proofs.lock().unwrap().entry(id.to_string()).or_default().clone()
+    }
+    fn slot(&self, id: &str) -> Arc<InMemoryStore> {
+        self.boards.lock().unwrap().entry(id.to_string()).or_default().clone()
+    }
+    /// What one Factory has saved, for assertions.
+    pub fn board_of(&self, id: &str) -> BoardState {
+        self.slot(id).saved.lock().unwrap().clone()
+    }
+}
+impl crate::ports::FactoryStore for InMemoryFactoryStore {
+    fn load_index(&self) -> Result<Option<crate::FactoryIndex>, EngineError> {
+        Ok(self.index.lock().unwrap().clone())
+    }
+    fn save_index(&self, index: &crate::FactoryIndex) -> Result<(), EngineError> {
+        *self.index.lock().unwrap() = Some(index.clone());
+        Ok(())
+    }
+    fn board(&self, id: &str) -> Arc<dyn Store> {
+        self.slot(id)
+    }
+    fn load_legacy(&self) -> Result<Option<BoardState>, EngineError> {
+        let saved = self.legacy.saved.lock().unwrap().clone();
+        Ok((saved != BoardState::default()).then_some(saved))
+    }
+    fn proof(&self, id: &str) -> Option<Arc<dyn crate::ports::ProofFolder>> {
+        (id != crate::FIRST_FACTORY_ID).then(|| self.proof_of(id) as Arc<dyn crate::ports::ProofFolder>)
+    }
+}
+
 pub struct FixedClock(pub u64);
 impl Clock for FixedClock {
     fn now_unix(&self) -> u64 {
@@ -1399,8 +1565,17 @@ impl ProofFolder for InMemoryProofFolder {
 #[derive(Default)]
 pub struct FakeRepoFiles {
     files: Mutex<BTreeMap<String, String>>,
+    /// Files of one folder only, as (folder, path): a Factory with several Codebases.
+    scoped: Mutex<BTreeMap<(String, String), String>>,
 }
 impl FakeRepoFiles {
+    /// A file that exists in this folder alone. A folder's own file wins over `put`.
+    pub fn put_in(&self, repo: &str, path: &str, text: &str) {
+        self.scoped.lock().unwrap().insert((repo.into(), path.into()), text.into());
+    }
+    fn own(&self, repo: &str, path: &str) -> Option<String> {
+        self.scoped.lock().unwrap().get(&(repo.to_string(), path.to_string())).cloned()
+    }
     pub fn put(&self, path: &str, text: &str) {
         self.files.lock().unwrap().insert(path.into(), text.into());
     }
@@ -1413,12 +1588,15 @@ impl FakeRepoFiles {
     }
 }
 impl RepoFiles for FakeRepoFiles {
-    fn exists(&self, _repo: &str, path: &str) -> Result<bool, EngineError> {
+    fn exists(&self, repo: &str, path: &str) -> Result<bool, EngineError> {
+        if self.own(repo, path).is_some() {
+            return Ok(true);
+        }
         let prefix = format!("{path}/");
         Ok(self.files.lock().unwrap().keys().any(|k| k == path || k.starts_with(&prefix)))
     }
-    fn read(&self, _repo: &str, path: &str) -> Result<Option<String>, EngineError> {
-        Ok(self.get(path))
+    fn read(&self, repo: &str, path: &str) -> Result<Option<String>, EngineError> {
+        Ok(self.own(repo, path).or_else(|| self.get(path)))
     }
     fn list(&self, _repo: &str, dir: &str) -> Result<Vec<String>, EngineError> {
         let prefix = format!("{dir}/");
@@ -1617,6 +1795,7 @@ pub struct Fakes {
     pub agent: Arc<FakeAgentRunner>,
     pub github: Arc<FakeGitHub>,
     pub store: Arc<InMemoryStore>,
+    pub factory_store: Arc<InMemoryFactoryStore>,
     pub proof: Arc<InMemoryProofFolder>,
     pub repo: Arc<FakeRepoFiles>,
     pub installed: Arc<FakeInstalledSkills>,
@@ -1631,11 +1810,13 @@ pub struct Fakes {
 
 impl Fakes {
     pub fn new() -> Self {
+        let store: Arc<InMemoryStore> = Arc::default();
         Self {
             folders: Arc::default(),
             agent: Arc::default(),
             github: Arc::default(),
-            store: Arc::default(),
+            factory_store: Arc::new(InMemoryFactoryStore::new(store.clone())),
+            store,
             proof: Arc::default(),
             repo: Arc::default(),
             installed: Arc::default(),

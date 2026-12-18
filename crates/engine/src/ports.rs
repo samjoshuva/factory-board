@@ -582,6 +582,27 @@ pub trait GitHub: Send + Sync {
     /// with [`NOT_SIGNED_IN`] when there is no login, and with a plain message when GitHub
     /// refuses (a rate limit, no answer).
     fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError>;
+    /// Make a repo on the founder's own account. Only a Factory's Create calls it, and only
+    /// for a home that is a new repo. Fails in plain words when the name is taken.
+    fn create_repo(&self, _name: &str, _private: bool) -> Result<RepoSummary, EngineError> {
+        Err(EngineError::GitHub("this build cannot make a repo on GitHub.".into()))
+    }
+    /// Make `folder` a Git repo (when it is not one), commit `paths` (relative to `folder`) as
+    /// the first commit and push it to the new, empty `repo`'s default branch.
+    fn publish_first_commit(&self, _repo: &str, _folder: &str, _paths: &[String], _message: &str) -> Result<(), EngineError> {
+        Err(EngineError::GitHub("this build cannot push to GitHub.".into()))
+    }
+    /// In the local copy `folder` of `repo`: branch off `spec.base`, commit `paths`, push that
+    /// branch (never `spec.base`) and open a pull request into `spec.base`. The working files
+    /// stay in place, so the Factory runs from them while the pull request is open.
+    fn open_files_pull_request(&self, _repo: &str, _folder: &str, _paths: &[String], _spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        Err(EngineError::GitHub("this build cannot open a pull request.".into()))
+    }
+    /// The same login, aimed at another repo, for reading and writing its issues. Nothing is
+    /// sent until it is used. A Factory whose Source reads several repos asks for one per repo.
+    fn for_repo(&self, repo: &str) -> Result<std::sync::Arc<dyn GitHub>, EngineError> {
+        Err(EngineError::GitHub(format!("this code host cannot read issues of {repo} beside another repo")))
+    }
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.
@@ -655,6 +676,22 @@ pub trait InstalledSkills: Send + Sync {
 pub trait Store: Send + Sync {
     fn load(&self) -> Result<BoardState, EngineError>;
     fn save(&self, state: &BoardState) -> Result<(), EngineError>;
+}
+
+/// Where Factories keep what is above one board: which exist, which is open, and each one's own
+/// board. A board saved before Factories (one file) is read once as the first Factory's start.
+pub trait FactoryStore: Send + Sync {
+    fn load_index(&self) -> Result<Option<crate::FactoryIndex>, EngineError>;
+    fn save_index(&self, index: &crate::FactoryIndex) -> Result<(), EngineError>;
+    /// The saved board of one Factory.
+    fn board(&self, id: &str) -> std::sync::Arc<dyn Store>;
+    /// The board saved before Factories, if any. Never written.
+    fn load_legacy(&self) -> Result<Option<BoardState>, EngineError>;
+    /// The proof folder of one Factory, when it has one of its own. None: the shared one, which
+    /// is where the first Factory (a board from before Factories) keeps its proof.
+    fn proof(&self, _id: &str) -> Option<std::sync::Arc<dyn ProofFolder>> {
+        None
+    }
 }
 
 /// Time source, so tests are deterministic.

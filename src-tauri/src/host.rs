@@ -1,21 +1,44 @@
 //! What every part of the shell shares: the one engine and the way its events reach the UI.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard};
 
-use factory_board_engine::{Engine, Event};
+use factory_board_engine::{Engine, Event, Factories};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 
-/// The one engine. Hold the guard only briefly: never across an agent run, a Check or a pull.
-pub struct AppEngine(Mutex<Engine>);
+/// The Factories, reached as the open Factory's engine. Hold the guard only briefly: never
+/// across an agent run, a Check or a pull.
+pub struct AppEngine(Mutex<Factories>);
+
+/// The open Factory's `Engine`, held through the lock on `Factories`.
+pub struct OpenEngine<'a>(MutexGuard<'a, Factories>);
+
+impl Deref for OpenEngine<'_> {
+    type Target = Engine;
+    fn deref(&self) -> &Engine {
+        self.0.engine()
+    }
+}
+
+impl DerefMut for OpenEngine<'_> {
+    fn deref_mut(&mut self) -> &mut Engine {
+        self.0.engine_mut()
+    }
+}
 
 impl AppEngine {
-    pub fn new(engine: Engine) -> Self {
-        Self(Mutex::new(engine))
+    pub fn new(factories: Factories) -> Self {
+        Self(Mutex::new(factories))
     }
 
-    pub fn lock(&self) -> MutexGuard<'_, Engine> {
+    /// The Factories themselves, for what is above one board (adding a Codebase; listing, switching and making Factories).
+    pub fn factories(&self) -> MutexGuard<'_, Factories> {
         self.0.lock().unwrap()
+    }
+
+    pub fn lock(&self) -> OpenEngine<'_> {
+        OpenEngine(self.0.lock().unwrap())
     }
 }
 

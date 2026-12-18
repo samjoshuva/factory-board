@@ -22,7 +22,7 @@ use crate::file_store::LocalIssues;
 pub struct GhCli {
     repo: Mutex<Option<String>>,
     /// Used for new Ideas while no repo is connected.
-    local: LocalIssues,
+    local: Arc<LocalIssues>,
     /// Where the founder's OAuth token lives, if they signed in with GitHub.
     tokens: Arc<dyn TokenStore>,
 }
@@ -46,7 +46,7 @@ fn redact(text: &str, token: Option<&str>) -> String {
 
 impl GhCli {
     pub fn new(local: LocalIssues, tokens: Arc<dyn TokenStore>) -> Self {
-        Self { repo: Mutex::new(None), local, tokens }
+        Self { repo: Mutex::new(None), local: Arc::new(local), tokens }
     }
 
     pub fn token(&self) -> Option<String> {
@@ -77,6 +77,25 @@ impl GhCli {
     }
 }
 
+impl GhCli {
+    /// Run `git` in `folder` as the founder (with the OAuth token as the credential, when there is
+    /// one). An error carries git's own words with the token taken out.
+    fn git_in(&self, folder: &str, args: &[&str]) -> Result<String, EngineError> {
+        let token = self.token();
+        let mut cmd = with_token(Command::new("git"), token.as_deref());
+        if token.is_some() {
+            cmd.args(["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]);
+        }
+        let out = cmd.args(["-C", folder]).args(args).output().map_err(|e| gh_err(&format!("could not run git: {e}")))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            let why = redact(String::from_utf8_lossy(&out.stderr).trim(), token.as_deref());
+            Err(gh_err(&format!("git {} failed: {why}", args.first().copied().unwrap_or(""))))
+        }
+    }
+}
+
 fn gh_err(msg: &str) -> EngineError {
     EngineError::GitHub(msg.to_string())
 }
@@ -100,6 +119,11 @@ impl GitHub for GhCli {
         let out = cmd.args(["api", "user", "--jq", ".login"]).output().ok()?;
         let login = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !login.is_empty()).then_some(login)
+    }
+
+    /// Another repo, with the same login and token. Nothing is asked of GitHub until it is used.
+    fn for_repo(&self, repo: &str) -> Result<Arc<dyn GitHub>, EngineError> {
+        Ok(Arc::new(GhCli { repo: Mutex::new(Some(repo.to_string())), local: self.local.clone(), tokens: self.tokens.clone() }))
     }
 
     fn connect(&self, repo: &str) -> Result<(), EngineError> {
@@ -295,6 +319,62 @@ impl GitHub for GhCli {
     fn reopen_issue(&self, issue: CardId) -> Result<(), EngineError> {
         let repo = self.repo()?;
         self.ok(&["issue", "reopen", &issue.to_string(), "--repo", &repo]).map(|_| ())
+    }
+
+    fn create_repo(&self, name: &str, private: bool) -> Result<RepoSummary, EngineError> {
+        if !self.run(&["auth", "status"])?.status.success() {
+            return Err(gh_err(NOT_SIGNED_IN));
+        }
+        let visibility = if private { "--private" } else { "--public" };
+        // No `--clone` and no `--source`: this only makes the empty repo on the founder's account.
+        let said = self.ok(&["repo", "create", name, visibility]).map_err(|e| gh_err(&plain_repo_error(&e.to_string())))?;
+        let url = said.lines().rev().find(|l| l.contains("github.com/")).unwrap_or("").trim().trim_end_matches('/');
+        let mut parts = url.rsplit('/');
+        let (repo, owner) = (parts.next().unwrap_or(name), parts.next().unwrap_or_default());
+        Ok(RepoSummary {
+            full_name: format!("{owner}/{repo}"),
+            description: None,
+            private,
+            default_branch: "main".into(),
+            updated_at: String::new(),
+            permission: RepoPermission::Admin,
+            archived: false,
+        })
+    }
+
+    fn publish_first_commit(&self, repo: &str, folder: &str, paths: &[String], message: &str) -> Result<(), EngineError> {
+        if self.git_in(folder, &["rev-parse", "--git-dir"]).is_err() {
+            self.git_in(folder, &["init", "--initial-branch", "main"])?;
+        }
+        let mut add = vec!["add", "--"];
+        add.extend(paths.iter().map(String::as_str));
+        self.git_in(folder, &add)?;
+        self.git_in(folder, &["commit", "-m", message])?;
+        self.git_in(folder, &["branch", "-M", "main"])?;
+        let url = format!("https://github.com/{repo}.git");
+        if self.git_in(folder, &["remote", "add", "origin", &url]).is_err() {
+            self.git_in(folder, &["remote", "set-url", "origin", &url])?;
+        }
+        self.git_in(folder, &["push", "--set-upstream", "origin", "main"]).map(|_| ())
+    }
+
+    fn open_files_pull_request(&self, repo: &str, folder: &str, paths: &[String], spec: &PrSpec) -> Result<PrOutcome, EngineError> {
+        if spec.head == spec.base {
+            return Err(gh_err(&format!("refusing to push {}: it is the default branch", spec.base)));
+        }
+        // Branch off the remote's default branch, so nothing else of the local copy rides along.
+        // The new files are untracked and stay in the folder, so the Factory runs from them.
+        self.git_in(folder, &["fetch", "origin", &spec.base])?;
+        self.git_in(folder, &["switch", "-c", &spec.head, &format!("origin/{}", spec.base)])?;
+        let mut add = vec!["add", "--"];
+        add.extend(paths.iter().map(String::as_str));
+        self.git_in(folder, &add)?;
+        self.git_in(folder, &["commit", "-m", &spec.title])?;
+        self.git_in(folder, &["push", "--set-upstream", "origin", &spec.head])?;
+        let said = self.ok(&["pr", "create", "--repo", repo, "--head", &spec.head, "--base", &spec.base, "--title", &spec.title, "--body", &spec.body])?;
+        let url = said.lines().rev().find(|l| l.contains("/pull/")).unwrap_or("").trim().to_string();
+        let number = url.rsplit('/').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+        Ok(PrOutcome { number, url, rejected: vec![] })
     }
 
     fn list_repos(&self, query: Option<&str>) -> Result<Vec<RepoSummary>, EngineError> {

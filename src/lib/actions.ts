@@ -304,6 +304,8 @@ export function useActions() {
         }
         return ok;
       },
+      setCardCodebase: (card: number, folder: string) =>
+        attempt(card, () => engine.setCardCodebase(card, folder), { title: `${cardRef(card)} will be built in the other Codebase` }, `Could not change the Codebase of ${cardRef(card)}`, "Its first run may have started."),
       setCardCaps: (card: number, costCents: number | null, maxTurns: number | null) =>
         attempt(card, () => engine.setCardCaps(card, costCents, maxTurns), { title: `Cap saved for ${cardRef(card)}` }, `Could not set the cap for ${cardRef(card)}`, "Use numbers above zero."),
       runProving: async (card: number) => {

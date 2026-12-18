@@ -1,4 +1,5 @@
 import { Activity, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+import { FactorySwitcher } from "@/components/FactorySwitcher";
 import { LogoMark } from "@/components/LogoMark";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -83,9 +84,7 @@ export function TitleBar() {
           <span aria-hidden className="pl-1 text-muted-foreground/50">
             /
           </span>
-          <Button variant="ghost" size="sm" className="h-7 min-w-0 px-1.5 text-sm font-medium text-muted-foreground" title={folder || undefined} onClick={() => openSettings("project")}>
-            <span className="truncate">{project || "Connect a project"}</span>
-          </Button>
+          <FactorySwitcher fallback={project} folder={folder} />
         </div>
         <Button variant="outline" onClick={() => setPaletteOpen(true)} className="h-7 w-full justify-start gap-2 px-2.5 text-xs font-normal text-muted-foreground">
           <Search aria-hidden className="!size-3.5" />

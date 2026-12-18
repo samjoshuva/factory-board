@@ -27,7 +27,9 @@ use crate::runs::gate_policy;
 use crate::workflow::{self, WorkflowFile};
 use crate::{config, connect, skills, BoardState, CardGates, CardId, Engine, EngineError, Event};
 
+mod factory;
 mod way;
+pub(crate) use factory::{target, ContextCodebase, FactoryContext, Target};
 pub use way::WayOfWorking;
 
 /// The run id of a setup draft, which is no Card's. The shell stops the run by it.
@@ -216,6 +218,8 @@ struct Place {
     git: bool,
     disk: Arc<dyn RepoFiles>,
     worktrees: Arc<dyn Worktrees>,
+    /// Set when the files are a whole Factory's: the home and every Codebase (see `factory.rs`).
+    factory: Option<factory::FactoryPlace>,
 }
 
 /// The skill a path belongs to, when it is a file in a skill's folder.
@@ -248,38 +252,52 @@ impl Place {
                 }
             }
         }
+        if let Some(f) = &self.factory {
+            f.leave_codebase_files_alone(self.disk.as_ref(), &mut files);
+        }
         files.retain(|path, text| self.disk.read(&self.repo, path).ok().flatten().is_none_or(|now| now.trim_end() != text.trim_end()));
         files
     }
 
     /// Everything that stops the draft being accepted.
     fn problems(&self, files: &SetupFiles) -> Vec<String> {
+        if let Some(f) = &self.factory {
+            return self.workflow_problems(files, f.problems(self, files));
+        }
         let mut out = vec![];
         for (path, text) in files {
             let instructions = path.strip_prefix(crate::orchestrator::instructions::INSTRUCTIONS_DIR).is_some();
-            if path != workflow::WORKFLOW_FILE && path != config::CONFIG_FILE && !instructions && skill_of(path).is_none() {
-                out.push(format!("a setup may not write \"{path}\". Fix: it holds workflow.toml, factory.toml, .claude/skills/<name>/<file> and .claude/orchestrator/<workflow>.md."));
+            if path != workflow::WORKFLOW_FILE && !config::is_file(path) && !instructions && skill_of(path).is_none() {
+                out.push(format!("a setup may not write \"{path}\". Fix: it holds workflow.toml, project.toml, .claude/skills/<name>/<file> and .claude/orchestrator/<workflow>.md."));
             }
             out.extend(skills::credential_problems(text).into_iter().map(|p| format!("{path}: {p}")));
         }
         let over = self.over(files);
         let read = |path: &str| over.read(&self.repo, path).ok().flatten();
-        match read(config::CONFIG_FILE) {
+        let cfg_path = config::path_of(&over, &self.repo).unwrap_or(config::CONFIG_FILE);
+        match read(cfg_path) {
             Some(text) => match config::parse(&text) {
                 Ok(c) if self.git => {
                     let base = c.repo.base_branch;
                     let there = self.worktrees.branches(&self.repo).unwrap_or_default();
                     if !there.is_empty() && !there.contains(&base) {
                         let main = self.worktrees.main_branch(&self.repo).ok().flatten().unwrap_or_else(|| there[0].clone());
-                        out.push(format!("factory.toml: there is no branch \"{base}\" here, so no work could start. Fix: set base_branch to \"{main}\"."));
+                        out.push(format!("{cfg_path}: there is no branch \"{base}\" here, so no work could start. Fix: set base_branch to \"{main}\"."));
                     }
                 }
                 Ok(_) => {}
-                Err(problems) => out.extend(problems.iter().map(|p| format!("factory.toml, {p}"))),
+                Err(problems) => out.extend(problems.iter().map(|p| format!("{cfg_path}, {p}"))),
             },
-            None if self.git => out.push("a Git project needs a factory.toml. Fix: write one.".into()),
+            None if self.git => out.push("a Git project needs a project.toml. Fix: write one.".into()),
             None => {}
         }
+        self.workflow_problems(files, out)
+    }
+
+    /// What is wrong with the Workflow, its instructions and the skills its phases name.
+    fn workflow_problems(&self, files: &SetupFiles, mut out: Vec<String>) -> Vec<String> {
+        let over = self.over(files);
+        let read = |path: &str| over.read(&self.repo, path).ok().flatten();
         let text = read(workflow::WORKFLOW_FILE).unwrap_or_else(|| workflow::DEFAULT_WORKFLOW.into());
         let file = match workflow::read(&text) {
             Ok((file, problems)) => {
@@ -323,6 +341,9 @@ pub struct PreparedSetup {
     request: RunRequest,
     agent: Arc<dyn AgentRunner>,
     worktrees: Arc<dyn Worktrees>,
+    /// A Factory's Codebases, every one to be read, the first being `place.repo`. Empty for a
+    /// Project's own Setup.
+    reads: Vec<factory::ReadCodebase>,
 }
 
 /// How a draft ended, to be recorded by [`Engine::finish_setup`].
@@ -354,28 +375,56 @@ impl PreparedSetup {
     }
 
     fn read_and_draft(&self, emit: &mut dyn FnMut(Event)) -> SetupReport {
+        let mut made: Vec<(String, String)> = vec![];
+        let failed = |failure: String| SetupReport { answer: None, failure: Some(failure), cost_usd: 0.0, limited: None };
+        let cleanup = |made: &[(String, String)]| made.iter().for_each(|(repo, path)| self.worktrees.remove_checkout(repo, path));
         let checkout = match &self.base_branch {
             Some(branch) => match self.worktrees.checkout_base(&self.place.repo, branch) {
-                Ok(path) => Some(path),
+                Ok(path) => {
+                    made.push((self.place.repo.clone(), path.clone()));
+                    Some(path)
+                }
                 Err(e) => {
-                    return SetupReport {
-                        answer: None,
-                        failure: Some(format!("Your project could not be read: the branch \"{branch}\" could not be checked out ({e}). Fix: make sure the repo has that branch with at least one commit, then try again.")),
-                        cost_usd: 0.0,
-                        limited: None,
-                    }
+                    return failed(format!("Your project could not be read: the branch \"{branch}\" could not be checked out ({e}). Fix: make sure the repo has that branch with at least one commit, then try again."))
                 }
             },
             None => None,
         };
         let cwd = checkout.clone().unwrap_or_else(|| self.place.repo.clone());
         let mut request = RunRequest { cwd: cwd.clone(), ..self.request.clone() };
+        // A Factory's other Codebases are read the same way: a checkout of each base branch, or the folder.
+        let mut where_each = vec![];
+        for (i, r) in self.reads.iter().enumerate() {
+            let path = if i == 0 {
+                cwd.clone()
+            } else {
+                match &r.base_branch {
+                    Some(branch) => match self.worktrees.checkout_base(&r.folder, branch) {
+                        Ok(path) => {
+                            made.push((r.folder.clone(), path.clone()));
+                            request.gate.read_also.push(path.clone());
+                            path
+                        }
+                        Err(e) => {
+                            cleanup(&made);
+                            return failed(format!("Codebase \"{}\" could not be read: the branch \"{branch}\" could not be checked out ({e}). Fix: make sure the repo has that branch with at least one commit, then try again.", r.name));
+                        }
+                    },
+                    None => {
+                        request.gate.read_also.push(r.folder.clone());
+                        r.folder.clone()
+                    }
+                }
+            };
+            where_each.push((r, path));
+        }
+        if !where_each.is_empty() {
+            request.prompt.push_str(&factory::where_each_is(&where_each));
+        }
         request.gate.workspace = Some(cwd.clone());
         request.gate.read_within = Some(cwd);
         let report = self.draft(request, emit);
-        if let Some(path) = checkout {
-            self.worktrees.remove_checkout(&self.place.repo, &path);
-        }
+        cleanup(&made);
         report
     }
 
@@ -424,7 +473,10 @@ impl PreparedSetup {
 
     fn merged(&self, answer: &SetupAnswer) -> SetupFiles {
         let mut files = self.files.clone();
-        files.extend(answer.files.clone());
+        match &self.place.factory {
+            Some(f) => files.extend(answer.files.iter().map(|(p, t)| (factory::normalize(p, f.first()), t.clone()))),
+            None => files.extend(answer.files.clone()),
+        }
         self.place.settle(files)
     }
 
@@ -484,13 +536,20 @@ fn section(out: &mut String, path: &str, text: &str) {
 
 impl Engine {
     fn place(&self, repo: &str) -> Place {
-        Place { repo: repo.to_string(), git: !self.is_card_folder_project(repo), disk: self.ports.repo.clone(), worktrees: self.ports.worktrees.clone() }
+        Place { repo: repo.to_string(), git: !self.is_card_folder_project(repo), disk: self.ports.repo.clone(), worktrees: self.ports.worktrees.clone(), factory: None }
     }
 
     /// How the Project works now, read from its files.
     pub fn way_of_working(&self, repo: &str) -> WayOfWorking {
         let place = self.place(repo);
         way::read(self, &place.over(&SetupFiles::new()), repo)
+    }
+
+    /// How `files` would work as a Project's files, and what stops them being used: the same
+    /// reading a Setup draft gets, for files that are not a Setup's (a new Factory's).
+    pub(crate) fn way_of_files(&self, repo: &str, files: &SetupFiles) -> (WayOfWorking, Vec<String>) {
+        let place = self.place(repo);
+        (way::read(self, &place.over(files), repo), place.problems(files))
     }
 
     /// The draft for a person to read, or none.
@@ -535,7 +594,7 @@ impl Engine {
     /// The Project's `factory.toml`, drafted from its scripts when it has none. A folder without
     /// Git needs none and gets none.
     fn starting_config(&self, place: &Place) -> Result<Option<connect::Draft>, EngineError> {
-        if !place.git || place.disk.exists(&place.repo, config::CONFIG_FILE)? {
+        if !place.git || config::find(place.disk.as_ref(), &place.repo)?.is_some() {
             return Ok(None);
         }
         Ok(Some(connect::draft(place.disk.as_ref(), &place.repo, &self.main_branch(&place.repo))?))
@@ -564,9 +623,9 @@ impl Engine {
         if let Some(c) = &start {
             draft.files.entry(config::CONFIG_FILE.into()).or_insert_with(|| c.text.clone());
         }
-        // A broken factory.toml is one of the things a setup can put right, so it never stops one.
+        // A broken Codebase file is one of the things a setup can put right, so it never stops one.
         let over = place.over(&draft.files);
-        let text = over.read(repo, config::CONFIG_FILE)?.unwrap_or_default();
+        let text = config::find(&over, repo)?.map(|f| f.text).unwrap_or_default();
         let settings = config::parse(&text).or_else(|_| config::parse(&format!("[repo]\nbase_branch = \"{}\"\n", self.main_branch(repo))));
         let settings = settings.map_err(|p| EngineError::Invalid(config::describe(&p)))?;
         let mut gate = gate_policy(SETUP_RUN, format!("factory/card-{SETUP_RUN}"), &settings, &CardGates::default());
@@ -601,6 +660,7 @@ impl Engine {
             request,
             agent: self.ports.agent.clone(),
             worktrees: self.ports.worktrees.clone(),
+            reads: vec![],
         };
         // Until an answer is in, the draft is what it was.
         draft.files = kept;
@@ -669,14 +729,15 @@ Turn that into the files the board runs on, so that work goes the way they descr
             Some(t) => section(&mut out, workflow::WORKFLOW_FILE, &t),
             None => out.push_str("There is no workflow.toml yet: write one.\n"),
         }
-        match read(config::CONFIG_FILE)? {
+        let cfg_path = config::path_of(&over, &place.repo)?;
+        match read(cfg_path)? {
             Some(t) => {
-                section(&mut out, config::CONFIG_FILE, &t);
+                section(&mut out, cfg_path, &t);
                 if !notes.is_empty() {
-                    out.push_str(&format!("\nThe board drafted that factory.toml from the project's scripts. Correct what is wrong. Its notes:\n- {}\n", notes.join("\n- ")));
+                    out.push_str(&format!("\nThe board drafted that {cfg_path} from the project's scripts. Correct what is wrong. Its notes:\n- {}\n", notes.join("\n- ")));
                 }
             }
-            None => out.push_str("There is no factory.toml, and a folder without Git needs none. Leave it out unless the person set a limit that only it can hold.\n"),
+            None => out.push_str("There is no project.toml, and a folder without Git needs none. Leave it out unless the person set a limit that only it can hold.\n"),
         }
         if let Some(file) = place.workflows(&draft.files) {
             let mut used: Vec<&String> = file.workflows.values().flat_map(|w| &w.phases).flat_map(|p| &p.skills).collect();
@@ -699,7 +760,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
         out.push_str(&format!(
             "\n# Your answer\n\nEnd with one block in exactly this shape, as plain text, not in a code fence. Write each file you add or change in full; a file you leave out stays as it is.\n\n\
 {START}\n{FILE}{SUMMARY}{FILE_END}\nTwo to four short sentences to the person, as \"you\": how their work will go, and anything you assumed. No file names, no settings.\n\
-{FILE}workflow.toml{FILE_END}\n...\n{FILE}factory.toml{FILE_END}\n...\n{FILE}.claude/skills/<name>/SKILL.md{FILE_END}\n...\n{END}\n"
+{FILE}workflow.toml{FILE_END}\n...\n{FILE}project.toml{FILE_END}\n...\n{FILE}.claude/skills/<name>/SKILL.md{FILE_END}\n...\n{END}\n"
         ));
         Ok(out)
     }

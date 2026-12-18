@@ -8,6 +8,8 @@ const NOT_SIGNED_IN =
 const READ_ONLY =
   "You only have read access to this repo. The board pushes branches and opens pull requests as you, so it needs write access.";
 
+const ARCHIVED = "This repo is archived on GitHub, so nothing can be pushed to it.";
+
 const repo = (
   full_name: string,
   description: string | null,
@@ -33,6 +35,7 @@ const REPOS: RepoChoice[] = [
   repo("acme/billing-api", "Invoices, payments and the nightly reconciliation job", 2, { permission: "push" }),
   repo("acme/handbook", "How the team works", 5, { permission: "pull", connectable: false, reason: READ_ONLY }),
   repo("samjoshuva/recipes", null, 9),
+  repo("acme/legacy-api", "The API before the rewrite", 200, { archived: true, connectable: false, reason: ARCHIVED }),
   repo("acme/marketing-site", "The public website", 14, { permission: "push" }),
   repo("samjoshuva/dotfiles", "Shell and editor settings", 40),
   repo("open-source/tiny-parser", "A small, fast parser for config files", 120, { permission: "push", private: false }),

@@ -72,6 +72,14 @@ export interface SentResult {
   link: string | null;
 }
 
+/** A folder a Factory builds in, Git or not, with a sentence on what it owns. */
+export interface Codebase {
+  name: string;
+  folder: string;
+  git: boolean;
+  owns: string;
+}
+
 export interface Card {
   /** The board's own key. Show `cardRef(id)`, never this. */
   id: number;
@@ -167,6 +175,8 @@ export interface Kanban {
   /** Cards the board cannot place; they show in every Workflow's Inbox. */
   conflicts: LabelConflict[];
   usage: UsageView;
+  /** The name of the Codebase each card is built in, by card; empty unless the Factory has several. */
+  codebases?: Record<number, string>;
 }
 
 /** The pause at Claude's usage limit. */
@@ -444,7 +454,7 @@ export interface ConfigCheck {
 }
 /** How hard an agent thinks. More costs more and takes longer. */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
-/** factory.toml with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
+/** The Codebase file (project.toml) with defaults filled in. Mirrors the engine's `ProjectConfig` (the parts the form shows). */
 export interface ConfigValues {
   repo: { base_branch: string; merge_method: Record<string, MergeMethod> };
   agent: { model: string | null; effort: Effort | null; api_key_switch: boolean; allowed_env: string[] };
@@ -476,6 +486,10 @@ export interface ConfigChange {
 export interface ConfigFile {
   text: string;
   on_disk: boolean;
+  /** The file in use: project.toml, or factory.toml from before. */
+  path: string;
+  /** Set when both files exist: says the old one is ignored. */
+  ignored: string | null;
 }
 
 /** How a Project works, read from its files: every sentence comes from a setting, so it holds whoever wrote the file. */
@@ -727,6 +741,8 @@ export interface CriterionPlan {
 export interface ChildDraft {
   title: string;
   criteria: string[];
+  /** In a Factory with several Codebases: the name of the one it is built in. Tickets are blocked in list order. */
+  codebase?: string | null;
 }
 
 /** A card's plan: the build reads the summary, later phases the Proof kinds and PR grouping. */
@@ -871,8 +887,20 @@ export interface RunSummary {
   brief: string | null;
 }
 
+/** Where a plan says its card is built, and why. */
+export interface PlanCodebase {
+  /** The Codebase; null while the plan could not tell (a Question waits for you). */
+  codebase: Codebase | null;
+  reason: string;
+  question: number | null;
+}
+
 export interface CardPage {
   card: Card;
+  /** Where the plan says the card is built; null unless the Factory has several Codebases. */
+  plan_codebase?: PlanCodebase | null;
+  /** The Codebase the card is built in; null unless the Factory has several. */
+  codebase?: Codebase | null;
   /** Its Workflow as a state diagram, with the route it has taken. */
   diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
@@ -1090,6 +1118,13 @@ const tauriEngine = {
   restoreVersion: (card: number, repo: string, version: string) =>
     invoke("dispatch", { command: { type: "restore_version", card, repo, version } }),
   cardPage: (card: number) => invoke<CardPage>("card_page", { card }),
+  /** The Factory's Codebases, in order. One only (or none) for a board with a single folder. */
+  codebases: () => invoke<Codebase[]>("codebases"),
+  /** Say which Codebase a card is built in. Rejects once its first run has started. */
+  setCardCodebase: (card: number, folder: string) =>
+    invoke("dispatch", { command: { type: "set_card_codebase", card, folder } }),
+  /** Add a Codebase to the open Factory. Rejects when its folder is already one. */
+  addCodebase: (codebase: Codebase) => invoke<void>("add_codebase", { codebase }),
   /** Record the decision, then resume the run with it. `repo` is the local checkout folder. */
   decideGate: (card: number, repo: string, decision: GateDecision) =>
     invoke("decide_gate", { card, repo, decision }),
@@ -1458,6 +1493,175 @@ export const githubAuth = {
     mock ? mock.githubAuth.setClientId(clientId) : invoke<void>("set_github_client_id", { clientId }),
   /** Open one of GitHub's pages in the founder's browser (the shell allows only a few). */
   openInBrowser: (url: string): Promise<void> => (mock ? mock.githubAuth.openInBrowser(url) : invoke<void>("open_in_browser", { url })),
+};
+
+// --- Factories and the new-factory flow ---
+
+/** The steps of the new-factory flow, in order. The rail shows them. */
+export type DraftStep = "start" | "home" | "factory" | "workflow" | "source" | "review";
+export const DRAFT_STEPS: readonly DraftStep[] = ["start", "home", "factory", "workflow", "source", "review"];
+
+export interface DraftCodebase {
+  name: string;
+  folder: string;
+  /** `owner/name` on GitHub, when the Codebase is a copy of a repo. */
+  repo?: string | null;
+  /** One sentence on what it owns. */
+  owns: string;
+}
+
+/**
+ * Where the Factory's files live. Each runs from a folder on this machine; a repo is where
+ * Create publishes them (a new repo with a first commit, or a pull request on an existing one).
+ */
+export type DraftHome =
+  | { type: "local"; folder: string }
+  | { type: "existing_repo"; repo: string; folder: string }
+  | { type: "new_repo"; folder: string; private: boolean };
+
+/** One file Create writes. `folder` is where it goes: the home, or a Codebase. `before` is what it holds now; null when new. */
+export interface DraftFile {
+  folder: string;
+  path: string;
+  text: string;
+  before: string | null;
+}
+
+/** The Workflow said in words, as the Factory draft holds it: the agent's account, never what the files do. */
+export interface DraftSetup {
+  number: number;
+  state: "drafting" | "ready" | "failed";
+  /** What you wrote that the files answer: how you work, then each change asked for. */
+  words: string[];
+  /** What you wrote last, until a draft answers it. */
+  asked: string | null;
+  failure: string | null;
+  summary: string;
+  cost_usd: number;
+}
+
+/** The GitHub repos the Source reads issues from: each Codebase's (by name) and an optional repo that holds only issues. */
+export interface DraftGithub {
+  codebase_repos: Record<string, string>;
+  issues_repo: string | null;
+}
+/** How a draft was started. A link names a home that already holds `.factory/`. */
+export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string };
+
+export interface FactoryDraft {
+  start: DraftStart;
+  step: DraftStep;
+  home: DraftHome | null;
+  name: string;
+  description: string;
+  codebases: DraftCodebase[];
+  template: string | null;
+  source: SourceChoice | null;
+  github: DraftGithub;
+  /** The Bundle imported at Start, as text. Its Workflow stands in for a Template. */
+  bundle?: string | null;
+  reviewed: DraftFile[] | null;
+  /** The Codebases whose sentence an agent is drafting now. */
+  drafting_owns: string[];
+  /** A linked home's Codebases are the folders its file lists; false until each has a folder on this machine. */
+  codebases_confirmed: boolean;
+  /** A linked home already holds its Workflows file, so no Template is needed. */
+  workflow_in_home: boolean;
+}
+
+/** The Factory section of a Bundle. Folders are not shared: they belong to one machine. */
+export interface BundleFactory {
+  name: string;
+  description: string;
+  source?: SourceChoice | null;
+  codebase: { name: string; repo?: string | null; owns: string }[];
+}
+
+/** A Bundle as you read it before it is added: the Factory it carries (none for a Workflow only), and every phase, command, skill and instruction. */
+export interface BundleImportView {
+  factory: BundleFactory | null;
+  workflow: WorkflowImportPreview;
+}
+
+/** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
+export interface DraftView {
+  draft: FactoryDraft;
+  /** The Workflow said in words, when it was; the drafted files are in `files`. */
+  setup: DraftSetup | null;
+  /** The steps whose answers are in. */
+  done: DraftStep[];
+  files: DraftFile[];
+  way: WayOfWorking | null;
+  notes: string[];
+  /** Why Create cannot be used yet. */
+  problems: string[];
+  /** The files were read in review and nothing changed since. */
+  reviewed: boolean;
+  /** For a new-repo home: the name the repo will be made with (the Factory's name, as a repo name). */
+  new_repo_name: string | null;
+  /** For a GitHub home: what Create will do there, in a sentence. */
+  home_effect: string | null;
+  /** Codebase folders of a linked home that are not on this machine yet. */
+  absent_folders: string[];
+  /** The imported Bundle in full; null when there is not one. */
+  import?: BundleImportView | null;
+}
+
+export type FactoryCommand =
+  | { type: "start_draft"; start: DraftStart }
+  | { type: "go_to_step"; step: DraftStep }
+  | { type: "set_draft_home"; home: DraftHome }
+  | { type: "set_draft_factory"; name: string; description: string }
+  | { type: "set_draft_codebases"; codebases: DraftCodebase[] }
+  | { type: "choose_draft_template"; template: string }
+  | { type: "draft_factory_setup"; words: string }
+  | { type: "choose_draft_source"; source: SourceChoice }
+  | { type: "draft_owns"; names: string[] }
+  | { type: "set_draft_github_repos"; codebase_repos: Record<string, string>; issues_repo: string | null }
+  /** The token is checked now and kept in memory until Create; it is never saved with the draft. */
+  | { type: "connect_draft_dpaperwork"; address: string; token: string; project_id: string; project_name: string }
+  | { type: "review_draft" }
+  | { type: "create_factory" }
+  | { type: "discard_draft" };
+
+export interface FactorySummary {
+  id: string;
+  name: string;
+  description: string;
+  codebases: { name: string; folder: string; git: boolean; owns: string }[];
+  home?: string | null;
+  /** The GitHub repo the files were published to, when the home is one. */
+  home_repo?: { repo: string; pull_request?: string | null; problem?: string | null } | null;
+}
+
+export type FactoryEvent =
+  | { type: "home_published"; repo: string; pull_request: string | null }
+  | { type: "home_publish_failed"; reason: string }
+  | { type: "draft_changed"; step: DraftStep } | { type: "draft_discarded" } | { type: "factory_created"; id: string }
+  | { type: "owns_drafted"; drafted: string[]; failed: [string, string][] }
+  | { type: string };
+
+export const factories = {
+  /** Nothing is set up yet: the app opens the new-factory flow. */
+  firstVisit: (): Promise<boolean> => (mock ? mock.factories.firstVisit() : invoke<boolean>("factory_first_visit")),
+  /** The Factory being made, read from its drafted files, or null. */
+  draft: (): Promise<DraftView | null> => (mock ? mock.factories.draft() : invoke<DraftView | null>("factory_draft")),
+  /** One step of the flow. Nothing is written until `create_factory`. */
+  dispatch: (command: FactoryCommand): Promise<FactoryEvent[]> => (mock ? mock.factories.dispatch(command) : invoke<FactoryEvent[]>("factory_dispatch", { command })),
+  /** Have an agent read the named Codebases (every one without a sentence when none) and draft what each owns. Runs as a job. */
+  draftOwns: (names: string[]): Promise<FactoryEvent[]> =>
+    mock ? mock.factories.dispatch({ type: "draft_owns", names }) : invoke<FactoryEvent[]>("factory_draft_owns", { names }),
+  /** Say how you work, or what is wrong with the draft: an agent reads every Codebase and drafts the Workflow. Runs in the background; `onSetup` says how it goes. */
+  draftSetup: (words: string): Promise<void> => (mock ? mock.factories.draftSetup(words) : invoke<void>("factory_draft_setup", { words })),
+  /** Stop the agent that is drafting. False when none is. */
+  stopSetup: (): Promise<boolean> => (mock ? mock.factories.stopSetup() : invoke<boolean>("stop_setup")),
+  list: (): Promise<[FactorySummary[], string]> => (mock ? mock.factories.list() : invoke<[FactorySummary[], string]>("factories_list")),
+  /** What adding this Bundle would do. Writes nothing. */
+  previewBundle: (text: string): Promise<BundleImportView> => (mock ? mock.factories.previewBundle(text) : invoke<BundleImportView>("factory_preview_bundle", { text })),
+  /** The open Factory as one Bundle file's text. */
+  exportFactory: (): Promise<string> => (mock ? mock.factories.exportFactory() : invoke<string>("factory_export")),
+  /** Open another Factory: its board replaces this one's. Refused while work is running. */
+  open: (id: string): Promise<void> => (mock ? mock.factories.open(id) : invoke<void>("factory_open", { id })),
 };
 
 // --- GitHub sync status and import filter (additive) ---

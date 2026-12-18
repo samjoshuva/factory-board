@@ -19,7 +19,7 @@ step = "agent"
 Every phase has a `name` and a `step`. A Card waits in Inbox before the first phase and is Done after the last; never declare those two. The steps and the settings each may have:
 
 - `agent`: Claude does the work. `goal` (what this phase is for), `done_when` (how to tell it is done), `skills` (names of skills), `tools` (connected tools it may use), `wait = true` (the person reads the result and says yes before the Card goes on), `question = { ask = "...", when = "..." }` (ask the person only when this holds; leave `when` out to always ask), `paths`. A first phase that is an agent phase with `wait = true` is the plan phase: it only reads and writes a plan, and no phase may lead back to it.
-- `checks`: the board judges the work. At least one of `project_checks = true` (the checks in factory.toml), `checklist = """- item"""` (a fresh agent scores the work against each line) or `commands = ["..."]`. Also `judge_criteria = true` (a fresh agent judges whether the evidence proves each acceptance criterion), `review = true` (a fresh agent reads the diff; Git projects only), `on_fail = { back_to = "Build", retries = 2 }`. A checks phase never has `wait`. `on_fail` may not name the plan phase.
+- `checks`: the board judges the work. At least one of `project_checks = true` (the checks in the Codebase file), `checklist = """- item"""` (a fresh agent scores the work against each line) or `commands = ["..."]`. Also `judge_criteria = true` (a fresh agent judges whether the evidence proves each acceptance criterion), `review = true` (a fresh agent reads the diff; Git projects only), `on_fail = { back_to = "Build", retries = 2 }`. A checks phase never has `wait`. `on_fail` may not name the plan phase.
 - `approval`: the person decides. `prompt` (what to look at), `changes = "Build"` (where it goes when they ask for changes).
 - `task`: the person does something themself and marks it done. `prompt` says what.
 - `wait`: waits for something from outside. `prompt` says what; `file = "name"` ends the wait when that file appears in the Card's folder.
@@ -29,7 +29,7 @@ Every phase has a `name` and a `step`. A Card waits in Inbox before the first ph
 
 No other keys exist. There is no way to turn off the guard, let an agent deliver, or skip the person before a delivery; do not look for one.
 
-## factory.toml: the project (a Git project must have it; a folder without Git rarely needs it)
+## project.toml: the Codebase file (a Git project must have it; a folder without Git rarely needs it)
 
 ```toml
 [repo]

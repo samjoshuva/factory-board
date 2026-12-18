@@ -27,11 +27,21 @@ pub enum Gate {
 
 /// The files that set checks, limits, gated paths and workflows. A change to one is always gated at
 /// merge; no project file can turn this off.
-pub const RULE_FILES: [&str; 2] = [crate::config::CONFIG_FILE, crate::workflow::WORKFLOW_FILE];
+pub const RULE_FILES: [&str; 5] = [
+    crate::config::CONFIG_FILE,
+    crate::config::LEGACY_CONFIG_FILE,
+    crate::workflow::WORKFLOW_FILE,
+    crate::factory_file::FACTORY_FILE,
+    crate::factory_file::FACTORY_WORKFLOW_FILE,
+];
 
 /// Folders whose every file steers an agent: skills and the Orchestrator's instructions. A change
 /// under one is gated like a rule file, so an agent cannot quietly rewrite its own instructions.
-pub const RULE_DIRS: [&str; 2] = [crate::skills::SKILLS_DIR, crate::orchestrator::instructions::INSTRUCTIONS_DIR];
+pub const RULE_DIRS: [&str; 3] = [
+    crate::skills::SKILLS_DIR,
+    crate::orchestrator::instructions::INSTRUCTIONS_DIR,
+    crate::factory_file::FACTORY_INSTRUCTIONS_DIR,
+];
 
 /// Whether `path` (relative to the repo root) is a rule file or sits under a rule folder.
 pub fn is_rule_path(path: &str) -> bool {
@@ -118,6 +128,9 @@ pub struct GatePolicy {
     /// another session, such as the transcripts and memory under the agent's home.
     #[serde(default)]
     pub read_within: Option<String>,
+    /// More folders `read_within` also allows: a Setup that reads every Codebase of a Factory.
+    #[serde(default)]
+    pub read_also: Vec<String>,
 }
 
 /// The guard's answer.
@@ -360,7 +373,7 @@ fn outside_folder_denial(policy: &GatePolicy, root: &str, tool: &str, input: &se
     if !matches!(tool, "Read" | "Glob" | "Grep" | "LS" | "NotebookRead") {
         return None;
     }
-    let roots = path_forms(root, None);
+    let roots: Vec<String> = std::iter::once(root).chain(policy.read_also.iter().map(String::as_str)).flat_map(|r| path_forms(r, None)).collect();
     let readable: Vec<String> = policy.proof_readable.iter().flat_map(|p| path_forms(p, None)).collect();
     let get = |key: &str| input.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let deny = |value: &str| {

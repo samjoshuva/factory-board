@@ -2,10 +2,12 @@ import softwareToml from "../../../crates/engine/src/software.toml?raw";
 import { applyStep, reshapeStep } from "@/lib/mock/stepEdit";
 import seoArticleToml from "../../../crates/engine/src/seo_article.toml?raw";
 import planTicket from "../../../crates/engine/src/template_skills/software/plan-ticket/SKILL.md?raw";
+import triageBug from "../../../crates/engine/src/template_skills/software/triage-bug/SKILL.md?raw";
 import buildTicket from "../../../crates/engine/src/template_skills/software/build-ticket/SKILL.md?raw";
 import readSeoBrief from "../../../crates/engine/src/template_skills/seo-article/read-seo-brief/SKILL.md?raw";
 import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-article/write-seo-article/SKILL.md?raw";
 import type {
+  Codebase,
   Activity,
   Question,
   UsageView,
@@ -52,6 +54,7 @@ import type {
 import { diagramOf, inboxIn, routeOf } from "./diagram";
 import { configEdit, configOutline } from "@/lib/mock/config";
 import { createSetup } from "./setup";
+import { createFactories } from "./factories";
 import { writePref } from "@/lib/prefs";
 import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
@@ -123,7 +126,9 @@ const LOCAL_ID_BASE = 1_000_000_000_000;
 
 export function createMock() {
   // `?demo=empty` starts from an empty board, to see the first-visit state.
-  const empty = new URLSearchParams(location.search).get("demo") === "empty";
+  const demoFlag = new URLSearchParams(location.search).get("demo");
+  // `?demo=newfactory` is a first visit with a new-factory draft part way.
+  const empty = demoFlag === "empty" || demoFlag === "newfactory";
   // The first visit has no project either, whatever an earlier visit chose.
   if (empty) {
     writePref("factory-board.repo-folder", "");
@@ -161,7 +166,7 @@ export function createMock() {
   }
   const demoConfig =
     '[repo]\nbase_branch = "main"\n\n[agent]\nagent = "claude"\n\n[worktree]\nsetup = ["pnpm install"]\n\n[[checks]]\nname = "build"\ncommand = "pnpm build"\n\n[limits]\nconcurrency = 1\nretries = 2\n';
-  /** Null when the Project has no factory.toml: a first visit (`?demo=empty`). */
+  /** Null when the Project has no project.toml: a first visit (`?demo=empty`). */
   let projectFile: string | null = empty ? null : demoConfig;
 
   // `?demo=usagelimit`: Claude's usage limit stopped the agents for another two hours.
@@ -229,8 +234,8 @@ export function createMock() {
   /** Reads a bundle like the engine does; a plain Workflow file is a bundle of one file. */
   const parseBundle = (
     text: string,
-  ): { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null } | { problems: string[] } => {
-    const out = { workflow: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null };
+  ): { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null; factory: string | null } | { problems: string[] } => {
+    const out = { workflow: text, skills: new Map<string, { content: string; files: Map<string, string> }>(), instructions: null as string | null, factory: null as string | null };
     if (!text.replace(/^\uFEFF/, "").trimStart().startsWith(BUNDLE_HEADER)) return out;
     const files: [string, string][] = [];
     for (const line of text.split("\n")) {
@@ -252,6 +257,7 @@ export function createMock() {
         out.workflow = body;
         haveWorkflow = true;
       } else if (path === "instructions.md") out.instructions = body;
+      else if (path === "factory.toml") out.factory = body;
       else if (parts.length === 3 && parts[0] === "skills" && skillName.test(parts[1]) && parts[2] && !parts[2].startsWith(".") && !parts[2].includes("\\")) {
         const k = out.skills.get(parts[1]) ?? { content: "", files: new Map<string, string>() };
         if (parts[2] === "SKILL.md") k.content = body;
@@ -259,7 +265,7 @@ export function createMock() {
         out.skills.set(parts[1], k);
       } else
         problems.push(
-          `the bundle holds a file "${path}" it may not. Fix: a bundle holds workflow.toml, instructions.md and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
+          `the bundle holds a file "${path}" it may not. Fix: a bundle holds workflow.toml, instructions.md, factory.toml and skills/<name>/<file>; ask whoever shared it for a fresh export.`,
         );
     }
     if (!haveWorkflow) problems.push("the bundle has no workflow.toml. Fix: ask whoever shared it for a fresh export.");
@@ -360,7 +366,7 @@ export function createMock() {
   const CONFLICT_REASON =
     'this card\'s labels match more than one workflow ("docs" and "software"). Fix: remove one of those labels from the issue.';
   const TEMPLATES = [
-    { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
+    { id: "software", name: "Software", summary: "Build a small fix straight away or plan the rest first, prove it with checks, review it and merge the pull request.", text: softwareToml, skills: [["plan-ticket", planTicket, ["plan-outline.md"]], ["triage-bug", triageBug, []], ["build-ticket", buildTicket, []]] as TemplateSkill[] },
     { id: "seo-article", name: "SEO article", summary: "Turn a typed brief into a draft, score it against a checklist, approve it and save it to a folder.", text: seoArticleToml, skills: [["read-seo-brief", readSeoBrief, []], ["write-seo-article", writeSeoArticle, ["article-structure.md"]]] as TemplateSkill[] },
   ];
   /** The built-in Workflow, or that plus a second one for `?demo=workflows`. */
@@ -713,6 +719,22 @@ export function createMock() {
     return r;
   };
   const cards = () => [...recs.values()].map((r) => r.card);
+  // `?demo=codebases`: one Factory, two Codebases. Each card is built in one; the first by default.
+  const demoCodebases = new URLSearchParams(location.search).get("demo") === "codebases";
+  const codebaseList: Codebase[] = demoCodebases
+    ? [
+        { name: "api", folder: "/demo/acme-api", git: true, owns: "the HTTP API, the database and its migrations" },
+        { name: "ui", folder: "/demo/acme-ui", git: true, owns: "the React app: screens, styles and components" },
+      ]
+    : [];
+  const cardCodebase = new Map<number, string>();
+  if (demoCodebases) cards().forEach((c, i) => cardCodebase.set(c.id, codebaseList[i % 2 === 0 ? 0 : 1].folder));
+  /** The card's Codebase: its own, else the first. Nothing unless the Factory has several. */
+  const codebaseOf = (card: number): Codebase | null =>
+    codebaseList.length < 2 ? null : (codebaseList.find((c) => c.folder === cardCodebase.get(card)) ?? codebaseList[0]);
+  /** What each plan says about its card's Codebase: the folder (null when it could not tell), why, and its Question. */
+  const planCodebase = new Map<number, { folder: string | null; reason: string; question: number | null }>();
+  const codebaseNames = (list: Card[]) => Object.fromEntries(list.flatMap((c) => { const cb = codebaseOf(c.id); return cb ? [[c.id, cb.name]] : []; }));
   if (demoWorkflows) {
     const writing = create({ title: "Write the onboarding guide", kind: "idea", status: "idle", phase: "inbox" });
     const drafting = create({ title: "Draft the release notes", kind: "idea", status: "idle", phase: "inbox" });
@@ -826,7 +848,7 @@ export function createMock() {
     const found = reviews && !record.runs.some((x) => x.review?.status === "passed" || x.review?.status === "failed");
     const number = record.runs.length + 1;
     const finding = { where: "src/lib/age.ts:12", tried: "Read a timestamp one second in the future", happened: "It shows \"-1 minutes ago\"." };
-    const e2e: CheckResult = { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in factory.toml)." };
+    const e2e: CheckResult = { name: "End-to-end suite", command: "", status: "skipped", log: "", log_tail: "No end-to-end command is configured ([review] e2e in project.toml)." };
     record.runs.push({
       number,
       at: nowSec(),
@@ -1023,6 +1045,18 @@ export function createMock() {
     });
   };
 
+  /** A file of the Project as a setup, or a new Factory, writes it. */
+  const writeProjectFile = async (path: string, text: string) => {
+    if (path === "workflow.toml") await engine.saveWorkflow("", text, null);
+    else if (path === "project.toml") projectFile = text;
+    else {
+      const name = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
+      if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
+    }
+  };
+  const approveCommandList = (list: PhaseCommands[]) =>
+    list.forEach((p) => p.commands.forEach((c) => approvedCommands.add(`${p.workflow}\n${p.phase}\n${c.command}`)));
+
   // --- Setup: say how you work, read the draft, accept it ---
   const setup = createSetup({
     templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
@@ -1030,27 +1064,80 @@ export function createMock() {
     commandsOf,
     read: (path) => {
       if (path === "workflow.toml") return workflowFile;
-      if (path === "factory.toml") return projectFile;
+      if (path === "project.toml") return projectFile;
       return skillFiles.get(/^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1] ?? "")?.content ?? null;
     },
-    write: async (path, text) => {
-      if (path === "workflow.toml") await engine.saveWorkflow("", text, null);
-      else if (path === "factory.toml") projectFile = text;
-      else {
-        const name = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
-        if (name) skillFiles.set(name, { content: text, files: skillFiles.get(name)?.files ?? [] });
-      }
-    },
-    approve: (list) => list.forEach((p) => p.commands.forEach((c) => approvedCommands.add(`${p.workflow}\n${p.phase}\n${c.command}`))),
+    write: writeProjectFile,
+    approve: approveCommandList,
     defaultWorkflow: defaultWorkflowFull,
     hasGit: () => demoFolderSlug(readRepoFolder()) !== null || !empty,
     defaultConfig: demoConfig,
+  });
+
+  // Several Factories: each keeps its own Cards. Opening one puts its board in place of the open
+  // one's; nothing is shared. `?demo=factories` has a second Factory with a board of its own.
+  const boards = new Map<string, { recs: [number, Rec][]; readyOrder: number[]; nextId: number }>();
+  const switchBoard = (from: string, to: string, fresh = false) => {
+    boards.set(from, { recs: [...recs], readyOrder: [...readyOrder], nextId });
+    const next = boards.get(to) ?? { recs: [], readyOrder: [], nextId: fresh ? 9000 + boards.size * 1000 : 1 };
+    recs.clear();
+    next.recs.forEach(([k, v]) => recs.set(k, v));
+    readyOrder = [...next.readyOrder];
+    nextId = next.nextId;
+  };
+  if (demoFlag === "factories") {
+    // The second Factory's board, made now and put aside until it is opened.
+    const home = { recs: [...recs], readyOrder: [...readyOrder], nextId };
+    recs.clear();
+    readyOrder = [];
+    nextId = 8000;
+    create({ title: "Write the pricing page article", kind: "idea", status: "idle", phase: "inbox" });
+    create({ title: "Find questions people ask about issue trackers", kind: "ticket", status: "idle", phase: "ready" });
+    create({ title: "Publish the getting-started article", kind: "ticket", status: "idle", phase: "shipped" });
+    boards.set("factory-2", { recs: [...recs], readyOrder: [...readyOrder], nextId });
+    recs.clear();
+    home.recs.forEach(([k, v]) => recs.set(k, v));
+    readyOrder = home.readyOrder;
+    nextId = home.nextId;
+  }
+
+  // The new-factory flow: the draft, read into files and commands, and nothing written before Create.
+  const factories = createFactories({
+    switchBoard,
+    several: demoFlag === "factories",
+    templates: TEMPLATES.map((x) => ({ id: x.id, text: x.text, skills: x.skills.map(([name, text]) => ({ name, text })) })),
+    way: setup.way,
+    defaultConfig: demoConfig,
+    // Bundles: the same reading the Workflow import uses, and the open Workflow as a bundle to export.
+    bundle: {
+      preview: (text) => engine.previewWorkflowImport("", text),
+      parse: parseBundle,
+      exportWorkflow: () => {
+        const text = workflowFile ?? defaultWorkflowFull();
+        const name = /^default\s*=\s*"(.+)"/m.exec(text)?.[1] ?? outlineOf(text).workflows[0]?.name ?? "";
+        return engine.exportWorkflow("", name);
+      },
+    },
+    empty,
+    // Creating writes the first Codebase's files into the demo board and approves what was shown.
+    write: writeProjectFile,
+    approve: approveCommandList,
+    // Read when asked: the repo list is made further down, and follows the demo's sign-in.
+    repos: () => repos.list(),
+    login: "samjoshuva",
+    // Creating makes the chosen Source the demo board's.
+    useSource: (choice) => {
+      sourceChoice = choice;
+      syncFilter = choice.kind === "dpaperwork" ? { mode: { labels: ["factory"] }, include_closed: false } : { mode: "inbox", include_closed: false };
+    },
   });
 
   // `?demo=notready`: a Check fails on the base branch and the screenshot browser is missing, so two Ready Cards wait.
   const readinessDemo = createReadiness({
     broken: new URLSearchParams(location.search).get("demo") === "notready",
     holdable: () => [...readyOrder],
+    // `?demo=codebases`: the API fails on its base branch; the UI is fine, so only the API's Cards wait.
+    codebases: demoCodebases ? { folderOf: (card) => codebaseOf(card)?.folder ?? null, broken: [codebaseList[0].folder] } : undefined,
     browserInstalled: () => browserInfo.installed,
     draft: (words) => setup.engine.draftSetup("/demo/board", words),
     makeTicket: (item, output) => {
@@ -1174,12 +1261,30 @@ export function createMock() {
         };
         r.card.status = "needs_you";
         log(r, { type: "plan_drafted" }, "The planning agent drafted a plan.");
+        if (codebaseList.length > 1) {
+          // As the engine does: a person's earlier pick stands; else the plan reads what each owns, or asks.
+          const earlier = planCodebase.get(card)?.question;
+          const q = earlier ? questions.find((x) => x.id === earlier) : undefined;
+          if (q && q.answer === null) q.withdrawn = true;
+          const words = r.card.title.toLowerCase().split(/\W+/);
+          const hit = codebaseList.find((c) => c.owns.toLowerCase().split(/\W+/).some((w) => w.length > 3 && words.includes(w)));
+          if (hit) planCodebase.set(card, { folder: hit.folder, reason: `The title is about what ${hit.name} owns: ${hit.owns}.`, question: null });
+          else {
+            const id = Math.max(100, ...questions.map((x) => x.id)) + 1;
+            const text = `Which Codebase is this Card built in? The plan could not tell. The choices: ${codebaseList.map((c) => `${c.name} (${c.owns})`).join("; ")}. Pick one on the plan, or answer here with its name.`;
+            questions.push({ id, card, from: "orchestrator", to: "founder", text, asked_at: nowSec(), passed: false, answer: null, answered_at: null });
+            planCodebase.set(card, { folder: null, reason: "Nothing in the Card says which Codebase owns it.", question: id });
+          }
+        }
       }, 1800);
       return delay(undefined);
     },
     approvePlan: async (card) => {
       const r = get(card);
       if (!r.plan) throw new Error("This card has no plan to approve");
+      const where = planCodebase.get(card);
+      if (where && where.folder === null) throw new Error(`Card #${card}'s plan does not say which Codebase it is built in. Fix: pick one on the plan, or answer the Question.`);
+      if (where?.folder) cardCodebase.set(card, where.folder);
       r.plan.state = "approved";
       r.plan.approved_at = nowSec();
       place(r, "ready", "idle");
@@ -1250,6 +1355,27 @@ export function createMock() {
       log(r, { type: "changes_requested" }, `You asked for changes: ${note}`);
       log(lead, { type: "changes_requested" }, `You asked for changes: ${note}`);
       return delay(undefined);
+    },
+    codebases: async () => delay(clone(codebaseList), 40),
+    setCardCodebase: async (card, folder) => {
+      const r = get(card);
+      if (!codebaseList.some((c) => c.folder === folder)) throw new Error(`${folder} is not a Codebase of this Factory. Fix: pick one from the list.`);
+      if (r.run || r.card.status === "running" || r.timeline.some((e) => e.kind.type === "run_started")) {
+        throw new Error(`Card #${card} has had its first run, so its Codebase is fixed. Fix: make a new Card for work in the other Codebase.`);
+      }
+      cardCodebase.set(card, folder);
+      const where = planCodebase.get(card);
+      if (where) {
+        const q = questions.find((x) => x.id === where.question);
+        if (q && q.answer === null) q.withdrawn = true;
+        planCodebase.set(card, { folder, reason: "You chose it.", question: null });
+      }
+      return delay(undefined, 60);
+    },
+    addCodebase: async (codebase) => {
+      if (codebaseList.some((c) => c.folder === codebase.folder)) throw new Error(`${codebase.folder} is already a Codebase of this Factory.`);
+      codebaseList.push(codebase);
+      return delay(undefined, 60);
     },
     setCardCaps: async (card, costCents, maxTurns) => {
       const parts = [costCents !== null ? `cost $${(costCents / 100).toFixed(2)}` : "", maxTurns !== null ? `${maxTurns} turns` : ""];
@@ -1413,6 +1539,9 @@ export function createMock() {
       const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
       page.diagram = flow ? { workflow: flow.name, diagram: flow.diagram, route: routeOf(flow.diagram, r.card.phase, r.timeline) } : null;
       page.waiting_for = waitOf(r.card);
+      page.codebase = codebaseOf(card);
+      const where = planCodebase.get(card);
+      page.plan_codebase = where ? { codebase: codebaseList.find((c) => c.folder === where.folder) ?? null, reason: where.reason, question: where.question } : null;
       page.carries = r.carries.map((id) => get(id).card);
       page.questions = questions.filter((q) => q.card === card);
       page.questions_for_founder = page.questions.filter((q) => q.to === "founder" && q.answer === null && !q.withdrawn);
@@ -1465,6 +1594,12 @@ export function createMock() {
       q.answer = text.trim();
       q.answered_at = nowSec();
       log(get(q.card), { type: "question_answered", id: q.id }, `The founder answered: ${q.answer}`);
+      const asked = planCodebase.get(q.card);
+      if (asked && asked.question === q.id && asked.folder === null) {
+        const words = q.answer.toLowerCase().split(/[^a-z0-9]+/);
+        const hits = codebaseList.filter((c) => words.includes(c.name.toLowerCase()));
+        if (hits.length === 1) planCodebase.set(q.card, { folder: hits[0].folder, reason: `You answered: ${q.answer}`, question: q.id });
+      }
       const r = get(q.card);
       if (q.from === "phase" && r.card.status === "needs_you") r.card.status = statusBefore.get(q.id) ?? "idle";
       orchestrator.hear();
@@ -1561,7 +1696,7 @@ export function createMock() {
       log(get(card), { type: "criterion_updated" }, `Criterion ${number} is now ${state.replace("_", " ")}.`);
       return delay(undefined);
     },
-    readConfig: async () => delay({ text: projectFile ?? demoConfig, on_disk: projectFile !== null }, 80),
+    readConfig: async () => delay({ text: projectFile ?? demoConfig, on_disk: projectFile !== null, path: "project.toml", ignored: null }, 80),
     checkWorkflow: async () =>
       delay(
         new URLSearchParams(window.location.search).get("demo") === "badworkflow"
@@ -1572,7 +1707,7 @@ export function createMock() {
     configOutlineOf: async (text) => delay(configOutline(text), 30),
     editConfigText: async (text, change) => delay(configEdit(text, change), 30),
     checkConfig: async (text) => delay(/\[repo\][^[]*base_branch\s*=/.test(text) ? [] : ["[repo] needs a base_branch. Fix: add base_branch = \"main\" under [repo]."], 30),
-    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null }, 80),
+    readWorkflow: async () => delay({ text: workflowFile ?? defaultWorkflowFull(), on_disk: workflowFile !== null, path: "workflow.toml", ignored: null }, 80),
     workflowOutlineOf: async (text) => delay({ ...outlineOf(text), on_disk: true }, 30),
     workflowTemplates: async () =>
       delay<WorkflowTemplate[]>(TEMPLATES.map((t) => ({ id: t.id, name: t.name, summary: t.summary, phases: outlineOf(t.text).workflows[0].phases, diagram: outlineOf(t.text).workflows[0].diagram, skills: t.skills.map(([n]) => n) })), 30),
@@ -1927,6 +2062,7 @@ export function createMock() {
             need_you: all.filter((c) => c.status === "needs_you" || taskOf(c) !== null).length,
             conflicts,
             usage,
+            codebases: codebaseNames(mine),
           } satisfies Kanban),
           120,
         );
@@ -1953,6 +2089,7 @@ export function createMock() {
         need_you: all.filter((c) => c.status === "needs_you").length,
         conflicts,
         usage,
+        codebases: codebaseNames(mine),
       };
       return delay(clone(k), 120);
     },
@@ -2445,7 +2582,11 @@ export function createMock() {
 
   return {
     engine,
-    onSetup: setup.subscribe,
+    onSetup: (cb: Parameters<typeof setup.subscribe>[0]) => {
+      const offs = [setup.subscribe(cb), factories.subscribe(cb)];
+      return () => offs.forEach((off) => off());
+    },
+    factories,
     browser,
     updates,
     readiness: readinessDemo,

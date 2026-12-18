@@ -1,39 +1,94 @@
 ---
-title: Set up your project
-description: Tell Factory where your work is and how you like it done.
+title: Make your first Factory
+description: Name your Factory, say where it builds and how you like it done.
 group: Getting started
-nav: Set up your project
+nav: Make your first Factory
 ---
-Factory asks two questions: where your work is, and how you work.
+The first time you open Factory, it fills the window with the steps for making a Factory. A Factory is one board for one scope of work, named after it, such as "Issue tracker factory". The steps are listed on the left. You can go back to an earlier step without losing what you entered.
+
+Nothing is written to your computer until the last step. If you close the app part way, your draft is kept. **Discard** removes it.
+
+1. **Start.** Press **From scratch**, press **Choose a Bundle** to start from a file someone sent you (see below), or link a home that already holds a Factory (see below).
+2. **Home.** Choose where the Factory's own files live. They go in a `.factory` folder. You can pick **This machine** (a folder here; no account needed, and Git is optional), **An existing GitHub repo**, or **A new GitHub repo**. For the two GitHub choices you sign in to GitHub right here, with the same sign-in as everywhere else. Repos that are archived, or that you can only read, are marked with the reason and cannot be picked. For an existing repo you also say where its copy is on this computer (found, picked or cloned). For a new repo you pick a folder for it and whether it is private; it is named after the Factory.
+3. **Factory.** Give it a name and a short description. Then add the Codebases it builds in, as many as you need, and remove any you change your mind about. A Codebase is either a **GitHub repo** or a **folder**. For a repo, sign in to GitHub, pick it, then point at its copy on this computer: Factory looks for one, or you can **Clone** it, or choose its folder yourself. A clone that stops part way says why in plain words, and you can retry or clone somewhere else. A folder can use Git or not.
+
+   Each Codebase has a sentence on what it owns, such as "The React app: screens and styles." Press **Draft what each owns** and an agent reads the folder, read-only, and writes the sentence for you. Edit it as you like: a sentence you wrote is never replaced. With two or more Codebases, Factory cannot be created while one has no sentence, because work is sent to the Codebase whose sentence fits.
+4. **Workflow.** Pick a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and **SEO article** are included. Using one costs nothing and runs no agent.
+
+   Or say how you work in your own words, under **Or say how you work in your own words**, and press **Draft it**. Claude Code reads every folder the Factory builds in (read-only, from a throwaway copy of each Git folder's base branch, or the folder itself without Git). It drafts the Workflow, the instructions for the Orchestrator, and a Codebase file (`project.toml`) for each folder that has none. A Codebase file you already have is left alone. To change one, say so: "also run the e2e tests in the API". Skills it writes are copied into every folder. It takes about a minute, counts as one agent run, and writes nothing. If something is wrong, write it under **What is wrong with it?** and press **Draft again**; the draft is changed, not started over. Picking a Template instead drops the drafted one. You read every drafted file and command in full on the last step.
+5. **Source.** Choose where work comes from.
+   - **GitHub issues.** Type the repo (`owner/name`) of each Codebase. Issues are read from every one of those repos, and from one more repo that holds only issues if you name it. Each card says which repo its issue is in, and changes to it go back to that repo.
+   - **dpaperwork.** Paste the address and token from dpaperwork's Settings, MCP page, press **Show Projects**, pick one and press **Connect dpaperwork**. The token is checked now and kept in your keychain only when you create the Factory. It is never saved in the draft, so if you close the app you paste it again.
+   - **None.** You write the work in on the board.
+
+   Jira, Linear and GitHub Projects are listed but cannot be chosen yet. You can change the Source later in **Settings**.
+6. **Review and create.** Factory shows every file it will write, in full, and every command your phases will run. Read them, then press **Create the Factory**.
+
+Creating writes the Factory's files into the home folder and the Codebase file and skills into the folder it builds in. Commands you read in the review are allowed to run, as if you had allowed each one yourself. If a file changed on disk after you read it, Factory refuses and asks you to read it again. Nothing is created on GitHub before you press Create. For a new repo, Create makes it and pushes the files as its first commit. For an existing repo, Create opens a pull request with the files; it never pushes the repo's default branch, and the Factory works from the local files while the pull request waits to be merged. If GitHub fails after the files are written, the Factory still works and says why the files are not on GitHub yet. Without GitHub, nothing is committed for you.
+
+When it is done, you land on the new Factory's board.
+
+## Open a Factory someone already made
+
+On **Start**, pick **Link a home that already holds a Factory**: choose the repo checkout or folder that has a `.factory` folder in it, then press **Link it**. If it has none, Factory says so and nothing is started.
+
+The name, description, Codebases, Workflow and Source fill in from the Factory's own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.
+
+The review shows the Workflow's commands, as always. **Create the Factory** opens it and writes only what the home does not have yet: the Factory file and Workflow file already there are never replaced.
+
+## Start from a Bundle
+
+A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Workflow, skills and instructions) or only a Workflow, as files shared before this did.
+
+1. On **Start**, press **Choose a Bundle**, then choose the file or paste its text.
+2. Read what is in it. Factory shows the Factory, every phase, every command, every skill and every instruction before anything is added. Commands show as not approved.
+3. If it has skills or instructions, tick that you have read them, then press **Start from this Factory**.
+
+Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle's Workflow.
+
+A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle's copy is left out.
+
+### Share your own Factory
+
+Open **Settings**, find **Share this Factory** and press **Export as a Bundle**. You get one file with the Factory's name, Codebases, Source, Workflow, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.
+
+## Several Factories
+
+You can have as many Factories as you have scopes of work, for example an issue tracker and an SEO pipeline. Each keeps its own cards, Workflows, Source and Orchestrator. Nothing is shared.
+
+- The name of the open Factory sits at the top left of the window. Press it to see the others and open one. The board you were looking at is replaced by the other Factory's.
+- Choose **New factory** in that list, or in the command palette, to open the steps above at any time. Your draft is kept if you leave part way.
+- Factory remembers which one was open and opens it again next time.
+- Only the open Factory pulls from its Source and runs work. When you switch, the new one pulls at once. You cannot switch while work is running in the open Factory. Wait for it to finish or stop it first.
 
 ## Use a folder on this computer
 
-Press **Choose a folder** and pick it. No account is needed.
-
 If the folder uses Git, each card works in its own copy on its own branch. If it does not, each card gets its own folder next to yours, and your files are read but not changed.
+
+To use a different folder later, open **Settings** and press **Choose a folder**.
 
 ## Connect a GitHub repo
 
-1. Press **Choose a repo**.
+1. Open **Settings** and press **Choose a repo**.
 2. Sign in. If you already ran `gh auth login`, Factory uses that.
 3. Pick a repo from the list. You need write access to it.
 4. Use a copy already on your Mac, press **Choose folder...** to find one, or let Factory make a new copy.
 
 **Sign in with GitHub** is a second way to sign in, without the GitHub CLI login. It asks for a Client ID from an OAuth App you create on GitHub. In GitHub, go to **Settings**, **Developer settings**, **OAuth Apps**, make one, tick **Enable Device Flow**, and paste its Client ID into Factory. The GitHub CLI must still be installed.
 
-## Say how you work
+## Say how you work in your own words
 
-Write it the way you would tell a new colleague. For example:
+If a folder has no way of working yet, the **How you work** page asks for it. Write it the way you would tell a new colleague. For example:
 
 > Anything bigger than a typo gets a short plan that I read first. It is done when the tests pass. I look at it before it is merged.
 
-Press **Draft my setup**. An agent reads your project and writes the steps. It takes about a minute, counts as one agent run on your Claude account, and changes nothing.
+Press **Draft how I work**. An agent reads your project and writes the steps. It takes about a minute, counts as one agent run on your Claude account, and changes nothing.
 
 To skip this, start from a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and **SEO article** are included, and using one costs nothing.
 
 ## Read it back
 
-Factory shows what it understood in plain sentences. You can also see it as a diagram, or look at the files.
+For a way of working you drafted, Factory shows what it understood in plain sentences. You can also see it as a diagram, or look at the files.
 
 - If something is wrong, write it in **Say what to change**.
 - When it is right, press **Use this**.
@@ -42,8 +97,9 @@ Nothing is saved in your project until you press **Use this**. After that you wi
 
 | File | What it holds |
 | --- | --- |
-| `workflow.toml` | The steps your work goes through |
-| `factory.toml` | Your tests, limits and proof. Git projects only |
+| `.factory/factory.toml` | The Factory: its name, description and Codebases |
+| `.factory/workflow.toml` | The steps your work goes through |
+| `project.toml` | The Codebase file: your tests, limits and proof. Git projects only |
 | `.claude/skills` | Written instructions the agents follow |
 
 Factory does not commit these files for you. Commit them if you want to share them with your team.

@@ -2,10 +2,10 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use factory_board_engine::ports::Store;
-use factory_board_engine::{BoardState, CardId, EngineError};
+use factory_board_engine::ports::{FactoryStore, Store};
+use factory_board_engine::{BoardState, CardId, EngineError, FactoryIndex};
 
 /// Board state as one JSON file, written atomically (temp file then rename).
 pub struct FileStore {
@@ -37,6 +37,60 @@ impl Store for FileStore {
         let text = serde_json::to_string_pretty(state).map_err(|e| err(&e))?;
         fs::write(&tmp, text).map_err(|e| err(&e))?;
         fs::rename(&tmp, &self.path).map_err(|e| err(&e))
+    }
+}
+
+/// Factories on disk: `factories.json` (which exist, which is open) and one board per Factory
+/// in `factories/<id>/board.json`. The `board.json` from before Factories is read once and left.
+pub struct FileFactoryStore {
+    dir: PathBuf,
+}
+
+impl FileFactoryStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+}
+
+impl FactoryStore for FileFactoryStore {
+    fn load_index(&self) -> Result<Option<FactoryIndex>, EngineError> {
+        let path = self.dir.join("factories.json");
+        match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| EngineError::Store(format!("{} is not readable: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(EngineError::Store(e.to_string())),
+        }
+    }
+
+    fn save_index(&self, index: &FactoryIndex) -> Result<(), EngineError> {
+        let err = |e: &dyn std::fmt::Display| EngineError::Store(e.to_string());
+        fs::create_dir_all(&self.dir).map_err(|e| err(&e))?;
+        let path = self.dir.join("factories.json");
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(index).map_err(|e| err(&e))?).map_err(|e| err(&e))?;
+        fs::rename(&tmp, &path).map_err(|e| err(&e))
+    }
+
+    fn board(&self, id: &str) -> Arc<dyn Store> {
+        Arc::new(FileStore::new(self.dir.join("factories").join(id).join("board.json")))
+    }
+
+    /// The first Factory keeps its proof where it always was (`proof/`, shared); every later one
+    /// has a folder of its own, because Card numbers start again in each Factory.
+    fn proof(&self, id: &str) -> Option<Arc<dyn factory_board_engine::ports::ProofFolder>> {
+        (id != factory_board_engine::FIRST_FACTORY_ID).then(|| {
+            Arc::new(crate::proof_folder::FsProofFolder::new(self.dir.join("factories").join(id).join("proof"))) as Arc<dyn factory_board_engine::ports::ProofFolder>
+        })
+    }
+
+    fn load_legacy(&self) -> Result<Option<BoardState>, EngineError> {
+        let path = self.dir.join("board.json");
+        if !path.exists() {
+            return Ok(None);
+        }
+        FileStore::new(path).load().map(Some)
     }
 }
 
@@ -73,13 +127,35 @@ mod tests {
     use std::sync::Arc;
 
     use factory_board_engine::fakes::Fakes;
-    use factory_board_engine::{Command, Engine};
+    use factory_board_engine::{Command, Engine, Factories};
 
     use super::*;
 
     #[test]
+    fn a_board_file_from_before_factories_becomes_one_factory_and_stays_on_disk() {
+        let dir = std::env::temp_dir().join(format!("fb-factories-{}-a", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut ports = Fakes::new().ports(7);
+        ports.store = Arc::new(FileStore::new(dir.join("board.json")));
+        let mut old = Engine::new(ports.clone()).unwrap();
+        old.dispatch(Command::CaptureIdea { title: "kept".into() }).unwrap();
+        drop(old);
+
+        let store = Arc::new(FileFactoryStore::new(dir.clone()));
+        let f = Factories::new(ports.clone(), store.clone()).unwrap();
+        assert_eq!(f.list().len(), 1);
+        assert_eq!(f.engine().state().cards[0].title, "kept");
+        drop(f);
+        assert!(dir.join("board.json").exists());
+        assert!(dir.join("factories").join(factory_board_engine::FIRST_FACTORY_ID).join("board.json").exists());
+        let again = Factories::new(ports, store).unwrap();
+        assert_eq!(again.engine().state().cards.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn cards_captured_through_the_file_store_survive_a_restart() {
-        let dir = std::env::temp_dir().join(format!("fb-store-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fb-store-{}-b", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let ports = || {
             let mut p = Fakes::new().ports(7);

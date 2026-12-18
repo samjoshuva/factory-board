@@ -414,7 +414,7 @@ fn criteria_written_on_the_board_reach_the_tasks_text() {
 fn split(fakes: &Fakes, engine: &Engine, id: u64) -> Engine {
     let mut state = engine.state().clone();
     state.cards.iter_mut().find(|c| c.id == id).unwrap().phase = Phase::new("Planning");
-    let child = |title: &str| ChildDraft { title: title.into(), criteria: vec![format!("{title} works")] };
+    let child = |title: &str| ChildDraft { title: title.into(), criteria: vec![format!("{title} works")], codebase: None };
     state.plans.insert(
         id,
         Plan {

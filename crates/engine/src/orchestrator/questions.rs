@@ -238,6 +238,7 @@ impl Engine {
             w.passed = false;
         }
         self.record(next, card, TimelineKind::QuestionAnswered { id }, format!("The founder answered: {text}"));
+        self.codebase_answered(next, id, text);
         let mut events = vec![Event::QuestionAnswered { card, question: id }];
         if let Some(q) = next.orchestrator.questions.iter().find(|q| q.id == id && q.from == Asker::Check) {
             let asked = q.text.clone();

@@ -448,7 +448,7 @@ impl PreparedProving {
     fn run_suite(&self, env: &CommandEnv) -> (crate::review::Suite, Option<String>) {
         let result = |command: String, status, log, log_tail| CheckResult { name: "End-to-end suite".into(), command, status, log, log_tail };
         let Some(command) = &self.config.review.e2e else {
-            let why = "No end-to-end command is configured ([review] e2e in factory.toml).".to_string();
+            let why = "No end-to-end command is configured ([review] e2e in the Codebase file).".to_string();
             let result = result(String::new(), ResultStatus::Skipped, String::new(), why);
             return (crate::review::Suite { result, output: String::new(), could_not_start: false }, None);
         };
@@ -655,6 +655,7 @@ impl Engine {
 
     /// Check a Proving run can start and mark the card running. Saves state.
     pub(crate) fn prepare_proving(&mut self, card: CardId, repo: &str) -> Result<PreparedProving, EngineError> {
+        let repo = &self.card_folder(card, repo);
         if self.state.work_paused(card) {
             return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
         }
@@ -1071,7 +1072,7 @@ impl Engine {
                 } else if report.nothing_to_run {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to factory.toml, then run Proving again."
+                        "Stopped without a retry: {why} Fix: add a [[checks]] entry to the Codebase file, then run Proving again."
                     );
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
@@ -1135,7 +1136,7 @@ impl Engine {
                 } else {
                     card_status = Status::NeedsYou;
                     let stopped = format!(
-                        "Stopped: Proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in factory.toml, or run Proving again.",
+                        "Stopped: Proving failed {} time(s) and the retry limit is {retries}. Last failure: {why} Fix: read the log on this card, then move it back to {back_name}, raise the retry limit in the Codebase file, or run Proving again.",
                         record.runs.len()
                     );
                     record.stopped = Some(stopped.clone());
@@ -1212,7 +1213,8 @@ impl Engine {
                 })
             });
             // A next phase that is not a gate is the Orchestrator's to move on (take_path).
-            if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !prepared.config.autopilot.open_pull_request {
+            let may_open_pr = self.orchestrator_permissions(&prepared.repo).open_pull_request;
+            if run.passed && !sent_on && next.orchestrator.enabled && to_gate && !may_open_pr {
                 let open = unproved_criteria(&next, card);
                 let text = if open.is_empty() {
                     "Proving passed and every criterion is proved: ready to send to review. The project file does not let the Orchestrator open the pull request, so sending it is your call.".to_string()
@@ -1229,7 +1231,7 @@ impl Engine {
             }
             // By the rules a failure is already on its way back to the Worker, and a pass is news
             // only where the Orchestrator may open the pull request.
-            if !self.routine_by_rules() || (run.passed && prepared.config.autopilot.open_pull_request) {
+            if !self.routine_by_rules() || (run.passed && may_open_pr) {
                 self.wake_for(&mut next, format!("Card #{card}: Proving finished."), false);
             }
         }

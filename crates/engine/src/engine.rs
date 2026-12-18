@@ -77,6 +77,8 @@ pub struct Engine {
     /// The project folder the last command named, for reading the workflow file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
+    /// The home of the Factory this engine serves (`.factory/` is there). Not saved.
+    pub(crate) factory_home: Option<String>,
     /// Workers the Orchestrator asked for in this turn, started once the caller takes them.
     pub(crate) workers: std::sync::Mutex<Vec<crate::WorkerStart>>,
 }
@@ -100,7 +102,7 @@ impl Engine {
         // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
-            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
+            Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
         // A board saved before cards recorded their Workflow is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
@@ -153,7 +155,7 @@ impl Engine {
 
     /// Load and validate a repo's project file. Problems name their line and the fix.
     pub fn project_config(&self, repo: &str) -> Result<ProjectConfig, EngineError> {
-        let own = self.ports.repo.read(repo, config::CONFIG_FILE)?;
+        let own = config::find(self.ports.repo.as_ref(), repo)?.map(|f| f.text);
         // A folder that is not a Git repository needs no project file: there is no branch,
         // merge or worktree for it to describe.
         if own.is_none() && self.is_card_folder_project(repo) {
@@ -161,7 +163,7 @@ impl Engine {
         }
         let text = own.ok_or_else(|| {
             EngineError::Invalid(format!(
-                "{} is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
+                "The Codebase file ({}) is missing from this repo. Fix: run the connect wizard to draft one, or create it by hand.",
                 config::CONFIG_FILE
             ))
         })?;
@@ -171,7 +173,7 @@ impl Engine {
     /// The repo's `workflow.toml`, or the built-in default when it has none. An invalid file, or
     /// one asking for what the board cannot do yet, is an error that says what to change.
     pub fn project_workflows(&self, repo: &str) -> Result<WorkflowFile, EngineError> {
-        let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let own = self.read_workflow_text(repo)?;
         let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
         let file = workflow::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
         let problems = workflow::not_runnable(&file);
@@ -191,7 +193,7 @@ impl Engine {
     /// nothing. A file that cannot be read lists no Workflows; one the board cannot run lists them
     /// and the problems.
     pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
-        let own = self.ports.repo.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
+        let own = self.read_workflow_text(repo).ok().flatten();
         let on_disk = own.is_some();
         let mut out = self.workflow_outline_in(repo, own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
         out.on_disk = on_disk;
@@ -304,16 +306,17 @@ impl Engine {
 
     /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
     pub fn workflow_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
-        Ok(match self.ports.repo.read(repo, workflow::WORKFLOW_FILE)? {
-            Some(text) => ConfigFile { text, on_disk: true },
-            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false },
+        let path: String = self.workflow_path(repo).into();
+        Ok(match self.read_workflow_text(repo)? {
+            Some(text) => ConfigFile { text, on_disk: true, path, ignored: None },
+            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false, path, ignored: None },
         })
     }
 
     /// The workflow file as it would be with one step added or changed, to read before it is
     /// saved with `SaveWorkflow`. Refused, with the reason, when the board could not run it.
     pub fn step_change(&self, repo: &str, edit: &crate::StepEdit) -> Result<crate::StepChange, EngineError> {
-        let before = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let before = self.read_workflow_text(repo)?;
         let after = crate::step_edit::apply(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), edit).map_err(EngineError::Invalid)?;
         let problems = self.workflow_text_problems(&after);
         if !problems.is_empty() {
@@ -324,7 +327,7 @@ impl Engine {
 
     /// The workflow file as it would be with a step moved or taken out, to read before it is saved.
     pub fn step_reshape(&self, repo: &str, workflow: &str, step: &str, how: crate::StepMove) -> Result<crate::StepChange, EngineError> {
-        let before = self.ports.repo.read(repo, workflow::WORKFLOW_FILE)?;
+        let before = self.read_workflow_text(repo)?;
         let after = crate::step_edit::reshape(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), workflow, step, how).map_err(EngineError::Invalid)?;
         let problems = self.workflow_text_problems(&after);
         if !problems.is_empty() {
@@ -343,9 +346,14 @@ impl Engine {
 
     /// The project file as it is on disk (`on_disk`), or a draft for a repo that has none.
     pub fn config_file(&self, repo: &str) -> Result<ConfigFile, EngineError> {
-        Ok(match self.ports.repo.read(repo, config::CONFIG_FILE)? {
-            Some(text) => ConfigFile { text, on_disk: true },
-            None => ConfigFile { text: connect::draft(self.ports.repo.as_ref(), repo, &self.main_branch(repo))?.text, on_disk: false },
+        Ok(match config::find(self.ports.repo.as_ref(), repo)? {
+            Some(f) => ConfigFile { text: f.text, on_disk: true, path: f.path.into(), ignored: f.ignored.map(|old| ignored_note(old, f.path)) },
+            None => ConfigFile {
+                text: connect::draft(self.ports.repo.as_ref(), repo, &self.main_branch(repo))?.text,
+                on_disk: false,
+                path: config::CONFIG_FILE.into(),
+                ignored: None,
+            },
         })
     }
 
@@ -424,7 +432,8 @@ impl Engine {
         let need_you = all().filter(|c| c.status == Status::NeedsYou || self.state.stage_of(c) == Stage::Task).count();
         let since = all().map(|c| (c.id, self.since_of(c))).collect();
         let carries = self.state.carries.clone();
-        Kanban { since, workflow: name, workflows, columns, carries, need_you, conflicts, usage: self.usage_view() }
+        let codebases = self.state.cards.iter().filter_map(|c| Some((c.id, self.card_codebase(c.id)?.name))).collect();
+        Kanban { since, workflow: name, workflows, columns, carries, need_you, conflicts, usage: self.usage_view(), codebases }
     }
 
     /// A card's timeline, oldest first.
@@ -454,6 +463,8 @@ impl Engine {
             .unwrap_or_default();
         Ok(CardPage {
             card: c.clone(),
+            codebase: self.card_codebase(card),
+            plan_codebase: self.plan_codebase_view(card),
             diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
                 workflow: self.flow_name_of(card),
                 diagram: crate::diagram::of(flow),
@@ -794,6 +805,7 @@ impl Engine {
                 self.state.workflows = file.workflows;
             }
         }
+        let command = self.in_cards_codebase(command);
         let mut events = self.dispatch_inner(command, emit).map_err(|e| match e {
             EngineError::Invalid(text) => EngineError::Invalid(self.state.name_cards(&text)),
             other => other,
@@ -1019,15 +1031,15 @@ impl Engine {
                 Ok(vec![Event::CardMoved { card, from, to, by }])
             }
             Command::SaveConfig { repo, text, previous } => {
-                if self.ports.repo.read(&repo, config::CONFIG_FILE)? != previous {
+                let path = config::path_of(self.ports.repo.as_ref(), &repo)?;
+                if self.ports.repo.read(&repo, path)? != previous {
                     return Err(EngineError::Invalid(format!(
-                        "{} changed on disk since you opened it. Fix: reload it, then make your edit again.",
-                        config::CONFIG_FILE
+                        "{path} changed on disk since you opened it. Fix: reload it, then make your edit again."
                     )));
                 }
                 config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))?;
-                self.ports.repo.write(&repo, config::CONFIG_FILE, &text)?;
-                Ok(vec![Event::ConfigApproved { repo, path: config::CONFIG_FILE.into() }])
+                self.ports.repo.write(&repo, path, &text)?;
+                Ok(vec![Event::ConfigApproved { repo, path: path.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
             Command::SaveOrchestratorInstructions { repo, workflow, text, previous } => {
@@ -1037,18 +1049,18 @@ impl Engine {
             Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
             Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
             Command::SaveWorkflow { repo, text, previous } => {
-                if self.ports.repo.read(&repo, workflow::WORKFLOW_FILE)? != previous {
+                let path = self.workflow_path(&repo);
+                if self.read_workflow_text(&repo)? != previous {
                     return Err(EngineError::Invalid(format!(
-                        "{} changed on disk since you opened it. Fix: reload it, then make your edit again.",
-                        workflow::WORKFLOW_FILE
+                        "{path} changed on disk since you opened it. Fix: reload it, then make your edit again."
                     )));
                 }
                 let problems = self.workflow_text_problems(&text);
                 if !problems.is_empty() {
                     return Err(EngineError::Invalid(problems.join("\n")));
                 }
-                self.ports.repo.write(&repo, workflow::WORKFLOW_FILE, &text)?;
-                Ok(vec![Event::ConfigApproved { repo, path: workflow::WORKFLOW_FILE.into() }])
+                self.ports.repo.write(&repo, path, &text)?;
+                Ok(vec![Event::ConfigApproved { repo, path: path.into() }])
             }
             Command::SetCriterion { card, number, state, evidence } => {
                 if !next.cards.iter().any(|c| c.id == card) {
@@ -1293,6 +1305,20 @@ impl Engine {
                 self.choose_source(next, source)?;
                 Ok(vec![])
             }
+            Command::SetIssueRepos { repos } => {
+                let mut kept: Vec<String> = vec![];
+                for r in repos {
+                    let r = crate::source::check_repo(&r)?;
+                    if !kept.contains(&r) {
+                        kept.push(r);
+                    }
+                }
+                if kept != next.github.issue_repos {
+                    next.github.issue_repos = kept;
+                    next.github.etag = None;
+                }
+                Ok(vec![])
+            }
             Command::ConnectTasks { address, token, project_id, project_name } => {
                 let address = crate::check_address(&address)?;
                 let token = token.0.trim().to_string();
@@ -1325,6 +1351,8 @@ impl Engine {
             Command::SendSpecBack { card, children, note } => self.send_spec_back(next, card, &children, &note),
             Command::LeaveOut { card, out } => self.leave_out(next, card, out),
             Command::PauseSpec { card, paused } => self.pause_spec(next, card, paused),
+            Command::SetCodebases { codebases } => self.set_codebases(next, codebases),
+            Command::SetCardCodebase { card, folder } => self.set_card_codebase(next, card, &folder),
             Command::ConnectFolder { folder } => {
                 let folder = folder.trim().trim_end_matches('/').to_string();
                 if folder.is_empty() {
@@ -1629,4 +1657,9 @@ pub(crate) fn parse_criteria(body: &str) -> Vec<String> {
 /// Why a card cannot be moved while something runs on it.
 pub(crate) fn running_refusal(card: CardId) -> String {
     format!("card #{card} has a run going. Fix: stop it or wait for it to end, then move it.")
+}
+
+/// What the board says when both Codebase files exist.
+pub(crate) fn ignored_note(old: &str, used: &str) -> String {
+    format!("This Codebase has both {used} and {old}. {used} is used and {old} is ignored. Fix: delete {old}.")
 }

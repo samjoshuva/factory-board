@@ -1,9 +1,9 @@
 ---
 title: Project settings
-description: Your tests, limits, proof and permissions, kept in factory.toml.
+description: Your tests, limits, proof and permissions, kept in the Codebase file (project.toml).
 group: Make it yours
 ---
-Open **Project settings** to fill in a form, or edit the text. Both change the same file, `factory.toml`, in your project.
+Open **Codebase file** to fill in a form, or edit the text. Both change the same file, `project.toml`, in your project.
 
 > [!IMPORTANT]
 > Never put passwords, keys or the address of a live database in this file.

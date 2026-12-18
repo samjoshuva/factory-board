@@ -156,7 +156,7 @@ fn proof_label(kind: ProofKind) -> &'static str {
 }
 
 /// Why a drafted plan cannot be stored, if it cannot.
-fn plan_problem(draft: &PlanDraft) -> Option<String> {
+fn plan_problem(state: &BoardState, draft: &PlanDraft) -> Option<String> {
     if !draft.split.is_empty() {
         let whole = draft.split.iter().all(|c| !c.title.trim().is_empty() && c.criteria.iter().any(|x| !x.trim().is_empty()));
         if !(MIN_CHILDREN..=MAX_CHILDREN).contains(&draft.split.len()) || !whole {
@@ -164,7 +164,7 @@ fn plan_problem(draft: &PlanDraft) -> Option<String> {
                 "The plan split the ticket badly: a split needs {MIN_CHILDREN} to {MAX_CHILDREN} tickets, each with a title and acceptance criteria. Fix: plan again."
             ));
         }
-        return None;
+        return crate::plan_codebase::split_problem(state, &draft.split);
     }
     (draft.proof_kinds.is_empty() && draft.criteria.is_empty()).then(|| {
         "The plan did not say which Proof kinds it needs (UI, performance, behaviour or data, or none). Fix: plan again."
@@ -249,6 +249,7 @@ pub(crate) fn ordered_waiting(state: &BoardState) -> Vec<Card> {
 impl Engine {
     /// Check a card can be planned and mark it running. Saves state.
     pub(crate) fn prepare_plan(&mut self, card: CardId, repo: &str) -> Result<PreparedPlan, EngineError> {
+        let repo = &self.card_folder(card, repo);
         if self.state.work_paused(card) {
             return Err(EngineError::Invalid("this card is paused in its Spec, so nothing new starts on it. Fix: let it go on from the Spec page.".into()));
         }
@@ -323,7 +324,7 @@ impl Engine {
         let failure = match (&report.failure, &report.plan) {
             (Some(f), _) => Some(f.clone()),
             (None, None) => Some("The agent finished without a plan. Fix: plan again.".to_string()),
-            (None, Some(d)) => plan_problem(d),
+            (None, Some(d)) => plan_problem(&self.state, d),
         };
         let status = match (&failure, &report.plan) {
             (None, Some(draft)) => {
@@ -350,6 +351,7 @@ impl Engine {
                 }
                 let notes = next.plans.get(&card).map(|p| p.notes.clone()).unwrap_or_default();
                 next.plans.insert(card, Plan { notes, ..plan });
+                self.keep_plan_codebase(&mut next, card, draft);
                 self.record(&mut next, card, TimelineKind::PlanDrafted, text);
                 events.push(Event::PlanDrafted { card });
                 Status::NeedsYou
@@ -357,6 +359,9 @@ impl Engine {
             _ => {
                 let f = failure.clone().unwrap_or_default();
                 self.record(&mut next, card, TimelineKind::RunEnded, format!("Planning failed: {f}"));
+                if report.failure.is_none() && report.plan.as_ref().is_some_and(|d| !d.split.is_empty()) && crate::plan_codebase::split_problem(&next, &report.plan.as_ref().unwrap().split).is_some() {
+                    self.ask_split_codebases(&mut next, card);
+                }
                 Status::Failed
             }
         };
@@ -488,6 +493,7 @@ use behaviour_or_data for what needs a click, a failure or a moment in time.\n",
                 prompt.push_str(&format!("- {n}\n"));
             }
         }
+        prompt.push_str(&self.codebase_prompt(card));
         prompt.push_str(
             "\nIf this is too big for one agent run, do not plan it: put 2 to 6 smaller tickets in \"split\", each with a title and \
 its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced block exactly like this, with your own values:\n```factory-plan\n\
@@ -506,6 +512,10 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         let plan = next.plans.get_mut(&card).filter(|p| p.state == PlanState::Proposed).ok_or_else(|| {
             EngineError::Invalid(format!("card #{card} has no proposed plan to approve. Fix: plan it first."))
         })?;
+        if plan.split.is_empty() {
+            self.apply_plan_codebase(next, card)?;
+        }
+        let plan = next.plans.get_mut(&card).expect("checked above");
         plan.state = PlanState::Approved;
         plan.approved_at = Some(at);
         if !plan.split.is_empty() {
@@ -640,6 +650,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
             mirror.parent = Some(card);
             next.github.outbox.push(Write::SetBody { issue: id, body });
             next.github.outbox.push(Write::AddSubIssue { parent: card, child: id });
+            self.place_split_ticket(next, id, &child, made.last().copied());
             let made_card = Card {
                 id,
                 title: child.title.trim().to_string(),

@@ -133,10 +133,10 @@ impl Engine {
             }
             skills.insert(s.to_string(), BundleSkill { skill_md: Some(skill_md), files });
         }
-        let instructions = self.ports.repo.read(repo, &crate::orchestrator::instructions::path_for(name))?.filter(|t| !t.trim().is_empty());
+        let instructions = self.read_instructions_text(repo, name)?.filter(|t| !t.trim().is_empty());
         let out = WorkflowFile { version: file.version, default: name.to_string(), workflows: BTreeMap::from([(name.to_string(), w)]) };
         let workflow = toml::to_string(&out).map_err(|e| EngineError::Invalid(format!("the workflow could not be written as a file: {e}")))?;
-        let text = bundle::write(&Bundle { workflow, skills, instructions }).map_err(EngineError::Invalid)?;
+        let text = bundle::write(&Bundle { workflow, skills, instructions, factory: None }).map_err(EngineError::Invalid)?;
         // What leaves this machine is checked like what arrives: never a credential.
         if let Err(p) = self.bundle_credentials(&bundle::parse(&text).expect("just written")) {
             return Err(EngineError::Invalid(format!("the bundle was not made: {}", p.join(" "))));
@@ -161,6 +161,9 @@ impl Engine {
         }
         if let Some(i) = &b.instructions {
             scan("instructions.md".into(), i);
+        }
+        if let Some(f) = &b.factory {
+            scan("factory.toml".into(), f);
         }
         if out.is_empty() {
             Ok(())
@@ -237,7 +240,7 @@ impl Engine {
             });
         }
         out.instructions = parsed.instructions.as_ref().map(|c| {
-            let here = self.ports.repo.read(repo, &crate::orchestrator::instructions::path_for(name)).ok().flatten();
+            let here = self.read_instructions_text(repo, name).ok().flatten();
             let same = here.as_deref().is_some_and(|h| h.trim_end() == c.trim_end());
             ImportInstructions { content: c.clone(), taken: here.is_some() && !same, same }
         });
@@ -305,9 +308,9 @@ impl Engine {
             .filter(|k| k.taken)
             .map(|k| format!("a skill named \"{}\" already exists in this Project with other text", k.name))
             .collect();
-        let instructions_path = crate::orchestrator::instructions::path_for(&name);
+        let instructions_path = self.instructions_path(repo, &name);
         if let Some(i) = &parsed.instructions {
-            let here = self.ports.repo.read(repo, &instructions_path)?;
+            let here = self.read_instructions_text(repo, &name)?;
             if here.as_deref().is_some_and(|h| h.trim_end() != i.trim_end()) {
                 clashes.push(format!("the workflow \"{name}\" already has instructions in this Project with other text"));
             }
@@ -320,7 +323,8 @@ impl Engine {
         }
         let fragment = toml::to_string(&Fragment { workflows: BTreeMap::from([(name.as_str(), &w)]) })
             .map_err(|e| EngineError::Invalid(format!("the workflow could not be written: {e}")))?;
-        let current = match self.ports.repo.read(repo, workflow::WORKFLOW_FILE)? {
+        let workflow_path = self.workflow_path(repo);
+        let current = match self.read_workflow_text(repo)? {
             Some(t) => t,
             None => workflow::DEFAULT_WORKFLOW.to_string(),
         };
@@ -340,12 +344,12 @@ impl Engine {
         }
         let mut instructions_added = false;
         if let Some(i) = &parsed.instructions {
-            if self.ports.repo.read(repo, &instructions_path)?.is_none() {
+            if self.read_instructions_text(repo, &name)?.is_none() {
                 self.ports.repo.write(repo, &instructions_path, i)?;
                 instructions_added = true;
             }
         }
-        self.ports.repo.write(repo, workflow::WORKFLOW_FILE, &merged)?;
+        self.ports.repo.write(repo, workflow_path, &merged)?;
         // An import never inherits approvals, not even those left by a Workflow once called this.
         next.command_approvals.retain(|a| a.workflow != name);
         Ok(vec![Event::WorkflowImported { repo: repo.to_string(), workflow: name, skills: skills_added, instructions: instructions_added }])
