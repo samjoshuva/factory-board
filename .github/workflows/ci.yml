@@ -2,6 +2,19 @@ name: CI
 
 on:
   pull_request:
+    # A change to only these cannot break the build or the tests. Not every `.md`: the engine
+    # embeds some (`setup/guide.md`, the template skills), so those still run the tests.
+    paths-ignore:
+      - "docs/**"
+      - "site/**"
+      - "reports/**"
+      - "research_notes/**"
+      - "*.md"
+
+# A new push to the same pull request replaces the run still going for the old one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
