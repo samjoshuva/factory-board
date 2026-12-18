@@ -33,7 +33,7 @@ function StatusLine({ status }: { status: GithubAuthStatus }) {
 }
 
 /** Sign in to GitHub with OAuth (Device Flow), or keep the gh login. */
-export function GithubSignIn({ active }: { active: boolean }) {
+export function GithubSignIn({ active, compact }: { active: boolean; compact?: boolean }) {
   const { status, loading, refresh } = useGithubAuth();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [now, setNow] = useState(Date.now());
@@ -157,6 +157,9 @@ export function GithubSignIn({ active }: { active: boolean }) {
 
   const needsClientId = status !== null && !status.client_id_set;
   const refused = useSyncSnapshot()?.status.needs_sign_in === true;
+
+  // Compact: once signed in there is nothing to do here, so it is one quiet line.
+  if (compact && status && status.via !== "signed_out" && phase.kind === "idle") return <StatusLine status={status} />;
 
   return (
     <section aria-labelledby="gh-step" className="flex flex-col gap-3">

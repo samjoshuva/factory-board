@@ -32,6 +32,7 @@ export function FindLocalCopy({
   repos,
   busy,
   actionLabel,
+  simple,
 }: {
   repo: RepoChoice;
   folder: string | null;
@@ -43,6 +44,11 @@ export function FindLocalCopy({
   busy: boolean;
   /** What the button that takes the folder says. Default: Connect <repo>. */
   actionLabel?: string;
+  /**
+   * The short version: a copy found here is just used (Change to pick another), the connect
+   * button is left to the caller, and Clone only appears while there is no copy yet.
+   */
+  simple?: boolean;
 }) {
   const [clones, setClones] = useState<LocalClone[] | null>(null);
   const [problem, setProblem] = useState<{ text: string; other?: RepoChoice; path?: string } | null>(null);
@@ -147,7 +153,7 @@ export function FindLocalCopy({
   return (
     <section aria-labelledby="local-step" className="flex flex-col gap-3">
       <h3 id="local-step" className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-        Where it is on this computer
+        {simple ? "Copy on this computer" : "Where it is on this computer"}
       </h3>
 
       {clones === null ? (
@@ -235,9 +241,11 @@ export function FindLocalCopy({
             <>
               <div className="flex flex-wrap items-center gap-2">
                 {folder ? (
-                  <Button onClick={() => onConnect(folder)} disabled={busy || checking}>
-                    {actionLabel ?? `Connect ${repo.full_name}`}
-                  </Button>
+                  (!simple || actionLabel) && (
+                    <Button onClick={() => onConnect(folder)} disabled={busy || checking}>
+                      {actionLabel ?? `Connect ${repo.full_name}`}
+                    </Button>
+                  )
                 ) : (
                   <Button onClick={() => void chooseFolder()} disabled={checking}>
                     <Folder aria-hidden />
@@ -245,8 +253,8 @@ export function FindLocalCopy({
                   </Button>
                 )}
                 {folder && !chosenElsewhere && (
-                  <Button variant="outline" onClick={() => void chooseFolder()} disabled={checking}>
-                    Choose another folder...
+                  <Button variant={simple ? "ghost" : "outline"} size={simple ? "sm" : undefined} onClick={() => void chooseFolder()} disabled={checking}>
+                    {simple ? "Use another folder" : "Choose another folder..."}
                   </Button>
                 )}
               </div>
@@ -265,6 +273,7 @@ export function FindLocalCopy({
                 </div>
               )}
 
+              {!(simple && folder) && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
                 <Button variant="outline" size="sm" onClick={() => void startClone()} disabled={!parent || busy}>
                   Clone to {tidy(parent)}
@@ -274,6 +283,7 @@ export function FindLocalCopy({
                 </Button>
                 <span className="text-xs text-muted-foreground">Makes a fresh copy at {tidy(parent)}/{name}.</span>
               </div>
+              )}
             </>
           )}
         </>

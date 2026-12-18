@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Inbox, Loader2, Ban } from "lucide-react";
 import { DpaperworkMark, GithubMark, JiraMark, LinearMark } from "@/components/BrandMarks";
+import { RepoSelect } from "@/components/RepoSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -55,25 +56,21 @@ function Coming({ title, icon }: { title: string; icon: ReactNode }) {
 
 function GithubBody({ view, repos, setRepos, issues, setIssues }: { view: DraftView; repos: Record<string, string>; setRepos: (r: Record<string, string>) => void; issues: string; setIssues: (v: string) => void }) {
   return (
-    <>
-      <p className="text-sm text-muted-foreground">
-        Issues are read from the repo of every Codebase, and from a repo that holds only issues if you name one. A card says which repo its issue is in.
-      </p>
-      <div className="flex flex-col gap-3">
-        {view.draft.codebases.map((c) => (
-          <div key={c.name} className="flex flex-col gap-1.5">
-            <Label htmlFor={`repo-${c.name}`}>
-              Repo of <span className="font-medium">{c.name}</span>
-            </Label>
-            <Input id={`repo-${c.name}`} value={repos[c.name] ?? ""} placeholder="owner/name" onChange={(e) => setRepos({ ...repos, [c.name]: e.target.value })} autoComplete="off" />
-          </div>
-        ))}
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="issues-repo">A repo that holds only issues (optional)</Label>
-          <Input id="issues-repo" value={issues} placeholder="owner/tracker" onChange={(e) => setIssues(e.target.value)} autoComplete="off" />
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-muted-foreground">Pick the repo each Codebase's issues are in. A card says which repo its issue is in.</p>
+      {view.draft.codebases.map((c) => (
+        <div key={c.name} className="flex flex-col gap-1.5">
+          <Label htmlFor={`repo-${c.name}`}>
+            Issues for <span className="font-medium">{c.name}</span>
+          </Label>
+          <RepoSelect id={`repo-${c.name}`} value={repos[c.name] ?? ""} onChange={(r) => setRepos({ ...repos, [c.name]: r })} />
         </div>
+      ))}
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="issues-repo">A repo that holds only issues (optional)</Label>
+        <RepoSelect id="issues-repo" value={issues} onChange={setIssues} placeholder="None" optional />
       </div>
-    </>
+    </div>
   );
 }
 
@@ -174,7 +171,11 @@ function DpaperworkBody({ view, act, busy }: Pick<StepProps, "act" | "busy"> & {
  */
 export function SourceStep({ view, act, busy, setPending }: StepProps & { view: DraftView }) {
   const [picked, setPicked] = useState<string>(view.draft.source?.kind ?? "");
-  const [repos, setRepos] = useState<Record<string, string>>(view.draft.github.codebase_repos);
+  const [repos, setRepos] = useState<Record<string, string>>({
+    // Each Codebase that came from a GitHub repo starts with that repo.
+    ...Object.fromEntries(view.draft.codebases.flatMap((c) => (c.repo ? [[c.name, c.repo]] : []))),
+    ...view.draft.github.codebase_repos,
+  });
   const [issues, setIssues] = useState(view.draft.github.issues_repo ?? "");
   useEffect(() => {
     if (picked === "none") setPending([{ type: "choose_draft_source", source: { kind: "none" } }]);

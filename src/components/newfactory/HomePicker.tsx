@@ -78,7 +78,7 @@ export function HomePicker({ view, setPending }: Pick<StepProps, "setPending"> &
   function body() {
     return (
       <div className="flex flex-col gap-4 pl-7">
-        <GithubSignIn active={github} />
+        <GithubSignIn active={github} compact />
         {signedIn && kind === "existing_repo" && (
           <>
             <section aria-labelledby="home-repo" className="flex flex-col gap-3">
@@ -121,10 +121,9 @@ export function HomePicker({ view, setPending }: Pick<StepProps, "setPending"> &
                 }}
                 repos={repos}
                 busy={false}
-                actionLabel="Use this copy"
+                simple
               />
             )}
-            {copy && <p className="text-sm text-muted-foreground">Local copy: <span className="font-mono text-xs">{copy}</span></p>}
           </>
         )}
         {signedIn && kind === "new_repo" && (

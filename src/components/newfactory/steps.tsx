@@ -62,7 +62,10 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
         until the last step.
       </Heading>
       <div className="flex flex-col gap-2">
-        <Card className="flex flex-wrap items-center gap-4 p-5">
+        <Card
+          className={cn("flex flex-wrap items-center gap-4 p-5", !started && "cursor-pointer transition-colors hover:bg-accent/40")}
+          onClick={() => !started && !busy && void act({ type: "start_draft", start: { type: "scratch" } })}
+        >
           <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-foreground [&_svg]:size-5">
             <Sparkles aria-hidden />
           </span>
@@ -73,7 +76,11 @@ export function StartStep({ act, busy, setPending, started }: StepProps & { star
             </p>
           </div>
           {!started && (
-            <Button size="lg" disabled={busy} onClick={() => void act({ type: "start_draft", start: { type: "scratch" } })}>
+            <Button size="lg" disabled={busy} onClick={(e) => {
+                e.stopPropagation();
+                void act({ type: "start_draft", start: { type: "scratch" } });
+              }}
+            >
               Start <ArrowRight aria-hidden />
             </Button>
           )}
