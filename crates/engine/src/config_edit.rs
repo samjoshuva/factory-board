@@ -77,7 +77,7 @@ fn section_of(text: &str, line: usize) -> Option<String> {
 
 pub fn edit(text: &str, change: &ConfigChange) -> Result<String, String> {
     const UNREADABLE: &str = "the file cannot be read as settings, so fields cannot change it. Fix: correct it in the text view first.";
-    toml::from_str::<ProjectConfig>(text).map_err(|_| UNREADABLE.to_string())?;
+    toml::from_str::<ProjectConfig>(&crate::schema::without_extensions(text)).map_err(|_| UNREADABLE.to_string())?;
     let mut doc = text.parse::<DocumentMut>().map_err(|_| UNREADABLE.to_string())?;
     if change.section == "checks" {
         set_checks(&mut doc, change.value.as_ref())?;
@@ -85,7 +85,7 @@ pub fn edit(text: &str, change: &ConfigChange) -> Result<String, String> {
         set_key(&mut doc, change)?;
     }
     let out = doc.to_string();
-    toml::from_str::<ProjectConfig>(&out).map_err(|_| "that value is not allowed for this setting.".to_string())?;
+    toml::from_str::<ProjectConfig>(&crate::schema::without_extensions(&out)).map_err(|_| "that value is not allowed for this setting.".to_string())?;
     Ok(out)
 }
 

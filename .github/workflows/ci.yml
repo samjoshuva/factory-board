@@ -18,4 +18,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/check-version.mjs
       - run: pnpm build
+      - run: cargo test --test file_schemas
       - run: cargo test

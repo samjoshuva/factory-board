@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "AutopilotSection": {
+      "additionalProperties": false,
+      "description": "How far the Orchestrator goes on its own in this project. Everything is off unless the file\nsays so, and merging always stays the founder's.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "build_ready_issues": {
+          "default": false,
+          "description": "An issue or Task carrying the ready label (`ready_label`) with acceptance criteria is built\nas written, with no plan to approve. Labelling it is the founder's planning.",
+          "type": "boolean"
+        },
+        "open_pull_request": {
+          "default": false,
+          "description": "When Proving passes, the Orchestrator may send the card to review and open the draft pull request.",
+          "type": "boolean"
+        },
+        "ready_label": {
+          "description": "The label that marks work ready to build as written. Unset or empty: `ready-for-agent`.\nCompared without case, on GitHub issues and dpaperwork Tasks alike.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routine_by_rules": {
+          "default": false,
+          "description": "The routine moves are made by the board's own rules, not by an Orchestrator turn: a Worker\nthat finished is proved, a failed Proving sends the Worker back with the failure, a Card\nthat may start as written starts when a slot is free. The Orchestrator is woken only for\nwhat needs judgement: a plan to draft, a path to choose, a question, the founder's words.\nNeeds the Orchestrator on. Absent: off.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "FactoryCodebase": {
+      "additionalProperties": false,
+      "description": "One Codebase as the Factory file lists it.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owns": {
+          "default": "",
+          "description": "One sentence on what it owns.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "`owner/name` on GitHub, when it has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "folder"
+      ],
+      "type": "object"
+    },
+    "SourceChoice": {
+      "description": "Where a Project's work comes from.",
+      "oneOf": [
+        {
+          "description": "Issues of the connected repo. Nothing until one is connected.",
+          "properties": {
+            "kind": {
+              "const": "github",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Tasks of one dpaperwork Project. The token is in the keychain, never here.",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "dpaperwork",
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "project_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "address",
+            "project_id",
+            "project_name"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No Source: Cards are made on the board.",
+          "properties": {
+            "kind": {
+              "const": "none",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One Factory: its Codebases, Source and Orchestrator permissions.",
+  "patternProperties": {
+    "^x-": {}
+  },
+  "properties": {
+    "codebase": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FactoryCodebase"
+      },
+      "type": "array"
+    },
+    "default_workflow": {
+      "description": "The Workflow a new Card starts in. Unset: the first.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "issues_repo": {
+      "description": "A repo that holds only issues, read beside each Codebase's repo by the GitHub issues Source.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "orchestrator": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AutopilotSection"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What the Orchestrator may do. Unset: the Codebase file says, as before Factory files."
+    },
+    "source": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceChoice"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Unset: the board's own choice stays."
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": ".factory/factory.toml",
+  "type": "object"
+}

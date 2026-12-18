@@ -41,7 +41,7 @@ pub fn is_file(path: &str) -> bool {
     path == CONFIG_FILE || path == LEGACY_CONFIG_FILE
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectConfig {
     pub repo: RepoSection,
@@ -73,7 +73,7 @@ pub struct ProjectConfig {
 }
 
 /// Whether the board waits for the Project to be ready before a Card's first build.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum BeforeBuild {
     /// Try the Project, and hold a Card whose needs are not ready. The default.
@@ -86,7 +86,7 @@ pub enum BeforeBuild {
 }
 
 /// `[readiness]`: what the board does about a Project that is not ready.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadinessSection {
     /// Absent: what the board's own default is (`hold` in the app).
@@ -95,7 +95,7 @@ pub struct ReadinessSection {
 }
 
 /// What the reviewer of a checks phase with `review` is given besides the diff.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewSection {
     /// The project's agentic end-to-end suite. The board runs it in the card's worktree before
@@ -130,7 +130,7 @@ impl ReviewSection {
 
 /// How far the Orchestrator goes on its own in this project. Everything is off unless the file
 /// says so, and merging always stays the founder's.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotSection {
     /// An issue or Task carrying the ready label (`ready_label`) with acceptance criteria is built
@@ -164,14 +164,14 @@ impl AutopilotSection {
 }
 
 /// The sandboxes an agent run can be put in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentSandbox {
     Docker,
 }
 
 /// What the project's commands may reach beyond the sandbox's defaults.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxSection {
     /// Where the agent's writing runs happen. Absent: on this machine. `"docker"`: in a Docker
@@ -196,7 +196,7 @@ pub struct SandboxSection {
     pub unsandboxed: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RepoSection {
     pub base_branch: String,
@@ -217,7 +217,7 @@ impl RepoSection {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeMethod {
     Squash,
@@ -235,7 +235,7 @@ impl MergeMethod {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
     #[default]
@@ -243,7 +243,7 @@ pub enum AgentKind {
 }
 
 /// How hard the agent thinks before it acts. More costs more and takes longer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     Low,
@@ -267,7 +267,7 @@ impl Effort {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSection {
     #[serde(default)]
@@ -277,6 +277,7 @@ pub struct AgentSection {
     pub effort: Option<Effort>,
     /// Gone: a phase names the Project's skills instead (`skills` in `workflow.toml`).
     #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub build_skill: Option<crate::workflow::Retired>,
     /// Fall back to an API key instead of the local login. The key itself is never in the file.
     #[serde(default)]
@@ -286,7 +287,7 @@ pub struct AgentSection {
     pub allowed_env: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorktreeSection {
     #[serde(default)]
@@ -297,7 +298,7 @@ pub struct WorktreeSection {
 
 /// Something the project's commands need running on this machine, such as a database. Shared by
 /// every Card and left running.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
     pub name: String,
@@ -317,14 +318,14 @@ fn default_service_secs() -> u64 {
 }
 
 /// An ordered, named done-check.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
     pub name: String,
     pub command: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProofSection {
     #[serde(default)]
@@ -335,7 +336,7 @@ pub struct ProofSection {
 }
 
 /// Recipe for behaviour or data proof.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BehaviourRecipe {
     /// The test command. It runs against the base branch with the card's new test files on top
@@ -352,7 +353,7 @@ pub struct BehaviourRecipe {
     pub criteria: Vec<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScreenshotRecipe {
     pub name: String,
@@ -387,7 +388,7 @@ pub struct ScreenshotRecipe {
 
 /// One step of a login: either `sql` (run with psql on the card's database) or `request` (an
 /// HTTP request to a page on this machine, `body` as JSON, `method` POST unless named).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoginStep {
     pub sql: Option<String>,
@@ -416,7 +417,7 @@ fn default_role() -> String {
     "member".into()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PerformanceRecipe {
     /// A production build.
@@ -438,7 +439,7 @@ fn default_runs() -> u32 {
     5
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GatesSection {
     #[serde(default)]
@@ -452,7 +453,7 @@ pub struct GatesSection {
     pub outward_allow: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LimitsSection {
     #[serde(default = "default_concurrency")]
@@ -491,7 +492,7 @@ pub(crate) fn default_retries() -> u32 {
     2
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InstructionsSection {
     /// Rules files the agent reads, relative to the repo root (CLAUDE.md, AGENTS.md).
@@ -529,6 +530,7 @@ pub fn parse(text: &str) -> Result<ProjectConfig, Vec<ConfigProblem>> {
         }
     }
 
+    let text = &*crate::schema::without_extensions(text);
     let config: ProjectConfig = match toml::from_str(text) {
         Ok(c) => c,
         Err(e) => {

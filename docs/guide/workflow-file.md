@@ -115,3 +115,15 @@ goal = "Write a test that shows the bug, then fix it."
 ```
 
 If the file has a mistake, Factory names the line or step and how to fix it. It will not save a file it cannot run.
+
+## Check the file in your editor
+
+Factory publishes a schema for the file, so an editor can suggest settings and flag a mistake as you type. In an editor that reads TOML schemas (VS Code with Even Better TOML, or any editor using Taplo), put this line at the very top of `workflow.toml`:
+
+```toml
+#:schema https://raw.githubusercontent.com/samjoshuva/factory-board/main/schemas/workflow.schema.json
+```
+
+The same folder has `project.schema.json` for `project.toml` and `factory.schema.json` for `.factory/factory.toml`.
+
+A setting whose name starts with `x-` is left alone: Factory keeps it and does not read it, so a later version or another tool can use it. Any other setting Factory does not know is refused, with how to fix it.
