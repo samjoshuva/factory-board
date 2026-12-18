@@ -32,9 +32,9 @@ Our reading: this is wrap, not build. The spec never describes an agent loop. A 
 
 ## What to take
 
-1. **The harness shape for per-phase choice** (roadmap A3): `agent`, `model`, `effort` and `auth` by name, set as a default and overridden per phase, with the same inherit and clear rules.
+1. **The harness shape for per-phase choice** (roadmap A2): `agent`, `model`, `effort` and `auth` by name, set as a default and overridden per phase, with the same inherit and clear rules.
 2. **A Place as a declared profile** (roadmap B1): OS, image, size, setup commands, network policy, whether a GUI browser is available. An adapter (local sandbox, Docker, E2B, Daytona) implements the profile. The spec has no hosted-sandbox vendors in it, so it does not answer the E2B and Daytona question; it only says the profile belongs in data.
-3. **Benchmarks, as "compare on your own past Cards"** (new roadmap A5). Our Cards already keep the Workflow, skills and instructions they started with, so a past Card can be replayed against another provider and compared on result, time and cost. This is what makes "use a cheaper model for review" a decision with evidence.
+3. **Benchmarks, as "compare on your own past Cards"** (new roadmap A4). Our Cards already keep the Workflow, skills and instructions they started with, so a past Card can be replayed against another provider and compared on result, time and cost. This is what makes "use a cheaper model for review" a decision with evidence.
 4. **Sampled scoring** on finished work over time, feeding the Retro. Smaller, and later.
 5. **The hook rules**, as the wording for the harness contract (#198).
 
