@@ -266,6 +266,10 @@ Templates (`templates.rs`, `ALL`) are Workflows shipped with the engine, each a 
 
 What the criteria judge, the reviewer and the Retro look for is read from `.claude/rubrics/{judge,reviewer,retro}.md` in the Project, else the shipped default (`RubricKind::default_text`). The Software Template writes the three into the Project (`standard_setup`). `parse` refuses a file the engine cannot act on (judge `labels` are exactly the three verdicts; reviewer `severities` are two levels and `send_back` names one; a credential; an unknown setting), with the fix; the run then does not start (judge `failure`, reviewer `NoVerdict`, Retro refused before its card is made). The engine keeps the answer formats, the read-only guard and the Retro's evidence rules (`admit`, `MAX_PROPOSALS`). A rubric's text is kept with a Card's skills in `Placement.pinned_skills` under `rubrics/<kind>`, so a started Card keeps its version and `WorkflowUpdate.changed_skills` offers the newer one (`UseCurrentWorkflow`); `Engine::rubric_for` reads the kept text, else the file. `.claude/rubrics` is a rule folder (`gates::RULE_DIRS`). `builder_brief` takes the reviewer's "sends the work back" text so builder and reviewer are told one thing. `model` in a file sets that agent's model.
 
+## File schemas (`schema.rs`, `tests/file_schemas.rs`)
+
+JSON Schemas for `workflow.toml`, `project.toml` and `.factory/factory.toml` are generated from the file types (`schemars`) and checked in under `schemas/`; the test fails when a copy is stale (`UPDATE_SCHEMAS=1 cargo test --test file_schemas` rewrites them). A retired setting (`Retired`) is left out of the schema with `#[schemars(skip)]`, so an editor flags it. Keys starting `x-` are removed before reading (`without_extensions`) and allowed by the schema (`patternProperties`); every other unknown key is still refused with its fix. When a field is added to a file type, regenerate the schemas.
+
 ## Delivery without GitHub: `MergeLocally`
 
 With no repo connected, a Card in Review before a `pull_request` delivery phase is merged by the founder

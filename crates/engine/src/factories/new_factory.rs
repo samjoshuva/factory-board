@@ -39,9 +39,14 @@ pub enum DraftHome {
     /// A repo that exists, with its local copy. Create opens a pull request; the default
     /// branch is never pushed.
     ExistingRepo { repo: String, folder: String },
-    /// A repo named after the Factory, made at Create, with a first commit. `folder` is the
-    /// folder on this machine that becomes its local copy.
-    NewRepo { folder: String, private: bool },
+    /// A repo made at Create, with a first commit. `folder` is the folder on this machine that
+    /// becomes its local copy. `name` is the repo's name; empty means named after the Factory.
+    NewRepo {
+        folder: String,
+        private: bool,
+        #[serde(default)]
+        name: String,
+    },
 }
 
 impl DraftHome {
@@ -59,7 +64,7 @@ impl DraftHome {
         match self {
             DraftHome::Local { .. } => DraftHome::Local { folder },
             DraftHome::ExistingRepo { repo, .. } => DraftHome::ExistingRepo { repo: repo.clone(), folder },
-            DraftHome::NewRepo { private, .. } => DraftHome::NewRepo { folder, private: *private },
+            DraftHome::NewRepo { private, name, .. } => DraftHome::NewRepo { folder, private: *private, name: name.clone() },
         }
     }
 }
@@ -75,6 +80,14 @@ fn repo_slug(name: &str) -> String {
         }
     }
     out.trim_matches('-').to_string()
+}
+
+/// The name the new repo gets: the one typed, else the Factory's.
+fn new_repo_slug(home: &DraftHome, factory_name: &str) -> String {
+    match home {
+        DraftHome::NewRepo { name, .. } if !repo_slug(name).is_empty() => repo_slug(name),
+        _ => repo_slug(factory_name),
+    }
 }
 
 /// The GitHub repos the Source reads issues from: each Codebase's own and an optional repo that
@@ -531,7 +544,7 @@ impl Factories {
         let done = STEPS.iter().copied().filter(|s| draft.has(*s)).collect();
         let reviewed = draft.reviewed.is_some();
         let import = self.draft_import(&draft);
-        let new_repo_name = matches!(draft.home, Some(DraftHome::NewRepo { .. })).then(|| repo_slug(&draft.name)).filter(|n| !n.is_empty());
+        let new_repo_name = draft.home.as_ref().filter(|h| matches!(h, DraftHome::NewRepo { .. })).map(|h| new_repo_slug(h, &draft.name)).filter(|n| !n.is_empty());
         let home_effect = match &draft.home {
             Some(DraftHome::NewRepo { private, .. }) => Some(format!(
                 "Create makes the {} repo {} on your GitHub account and pushes the Factory's files to it as its first commit.",
@@ -826,8 +839,8 @@ impl Factories {
             Err(e) => return nothing(&e.to_string()),
         };
         let made = match &draft.home {
-            Some(DraftHome::NewRepo { private, .. }) => {
-                let name = repo_slug(&draft.name);
+            Some(home @ DraftHome::NewRepo { private, .. }) => {
+                let name = new_repo_slug(home, &draft.name);
                 match self.ports.github.create_repo(&name, *private) {
                     Ok(r) => Some(r),
                     Err(e) => return nothing(&format!("GitHub did not make the repo {name}: {e}. Fix: try again, or keep the files on this machine.")),
@@ -935,7 +948,8 @@ impl Factories {
         };
         let repo_name = match &draft.home {
             Some(DraftHome::ExistingRepo { repo, .. }) => repo.clone(),
-            _ => format!("{}/{}", self.engine.github_auth_status().login.unwrap_or_default(), repo_slug(&draft.name)),
+            Some(home) => format!("{}/{}", self.engine.github_auth_status().login.unwrap_or_default(), new_repo_slug(home, &draft.name)),
+            None => String::new(),
         };
         let (event, record) = match published {
             Ok((repo, pull_request)) => (
@@ -958,7 +972,15 @@ impl Factories {
         match home {
             DraftHome::Local { .. } => Ok(()),
             DraftHome::ExistingRepo { repo, .. } => self.usable_repo(repo).map(|_| ()),
-            DraftHome::NewRepo { .. } => self.ports.github.list_repos(None).map(|_| ()),
+            DraftHome::NewRepo { .. } => {
+                // The name typed is checked now, not at the end. With none, the Factory's name is used and checked at review.
+                let name = new_repo_slug(home, "");
+                if name.is_empty() {
+                    self.ports.github.list_repos(None).map(|_| ())
+                } else {
+                    self.repo_name_free(&name)
+                }
+            }
         }
     }
 
@@ -978,21 +1000,26 @@ impl Factories {
     fn home_repo_now(&self, draft: &FactoryDraft) -> Result<Option<RepoSummary>, EngineError> {
         match &draft.home {
             Some(DraftHome::ExistingRepo { repo, .. }) => self.usable_repo(repo).map(Some),
-            Some(DraftHome::NewRepo { .. }) => {
-                let name = repo_slug(&draft.name);
+            Some(home @ DraftHome::NewRepo { .. }) => {
+                let name = new_repo_slug(home, &draft.name);
                 if name.is_empty() {
-                    return refuse("the new repo has no name yet. Fix: name the Factory first; the repo is named after it.");
+                    return refuse("the new repo has no name yet. Fix: give the repo a name, or name the Factory first.");
                 }
-                let repos = self.ports.github.list_repos(None)?;
-                let login = self.engine.github_auth_status().login.unwrap_or_default();
-                let taken = repos.iter().any(|r| r.full_name.eq_ignore_ascii_case(&format!("{login}/{name}")));
-                if taken {
-                    return refuse(format!("a repo called {name} already exists on your account. Fix: rename the Factory, or choose that repo as an existing home."));
-                }
+                self.repo_name_free(&name)?;
                 Ok(None)
             }
             _ => Ok(None),
         }
+    }
+
+    /// Read-only: refuses when the account already has a repo of this name.
+    fn repo_name_free(&self, name: &str) -> Result<(), EngineError> {
+        let repos = self.ports.github.list_repos(None)?;
+        let login = self.engine.github_auth_status().login.unwrap_or_default();
+        if repos.iter().any(|r| r.full_name.eq_ignore_ascii_case(&format!("{login}/{name}"))) {
+            return refuse(format!("a repo called {name} already exists on your account. Fix: choose another name, or choose that repo as an existing home."));
+        }
+        Ok(())
     }
 
     fn next_id(&self) -> String {

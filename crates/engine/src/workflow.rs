@@ -35,7 +35,7 @@ impl<'de> Deserialize<'de> for Retired {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowFile {
     pub version: u32,
@@ -44,7 +44,7 @@ pub struct WorkflowFile {
     pub workflows: BTreeMap<String, Workflow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Workflow {
     /// The status a Source's item is given while its card is here (`backlog`, `todo`,
@@ -71,6 +71,7 @@ pub struct Workflow {
     pub inbox: Vec<PhasePath>,
     /// Gone: a Workflow no longer creates Cards on a date.
     #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub schedule: Option<Retired>,
     /// Per phase of the base, the settings that differ. Only read from the file; once read, the
     /// phases below already hold the result and this is empty.
@@ -83,13 +84,14 @@ pub struct Workflow {
 
 /// The settings a Workflow with a base may change in one phase. Anything left out is the base's.
 /// The phase's name is the key and cannot change; adding or removing phases means not using a base.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseOverride {
     pub task_status: Option<String>,
     pub step: Option<StepType>,
     /// Gone; see [`WorkflowPhase::skill`].
     #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub skill: Option<Retired>,
     pub skills: Option<Vec<String>>,
     pub prompt: Option<String>,
@@ -203,14 +205,14 @@ impl WorkflowPhase {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowAgent {
     #[default]
     Claude,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StepType {
     /// An agent does the work.
@@ -228,7 +230,7 @@ pub enum StepType {
     Deliver,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowPhase {
     /// The status a Source's item is given while its card is here (`backlog`, `todo`,
@@ -239,6 +241,7 @@ pub struct WorkflowPhase {
     pub step: StepType,
     /// Gone: one line naming a skill installed on the machine. `skills` names the Project's own.
     #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub skill: Option<Retired>,
     /// Agent: skills of the Project (`.claude/skills/<name>`) whose full text the run is given.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -313,7 +316,7 @@ pub struct WorkflowPhase {
 }
 
 /// A phase's question, as written in the file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseQuestion {
     /// What the founder is asked.
@@ -324,7 +327,7 @@ pub struct PhaseQuestion {
 }
 
 /// One destination in a phase's `paths`, as written in the file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhasePath {
     /// A phase of the Workflow, or `Done`.
@@ -361,7 +364,7 @@ impl WorkflowPhase {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OnFail {
     /// An earlier phase the card goes back to.
@@ -410,6 +413,7 @@ pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
 }
 
 fn read_toml(text: &str) -> Result<WorkflowFile, Vec<String>> {
+    let text = &*crate::schema::without_extensions(text);
     toml::from_str(text).map_err(|e| {
         let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
         let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
@@ -959,7 +963,7 @@ impl Workflow {
 }
 
 /// Why a card may take a path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PathKind {
     /// On to the next phase, or Done.

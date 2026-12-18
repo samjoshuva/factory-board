@@ -1517,7 +1517,8 @@ export interface DraftCodebase {
 export type DraftHome =
   | { type: "local"; folder: string }
   | { type: "existing_repo"; repo: string; folder: string }
-  | { type: "new_repo"; folder: string; private: boolean };
+  /** `name` is the new repo's name; empty means named after the Factory. */
+  | { type: "new_repo"; folder: string; private: boolean; name: string };
 
 /** One file Create writes. `folder` is where it goes: the home, or a Codebase. `before` is what it holds now; null when new. */
 export interface DraftFile {
