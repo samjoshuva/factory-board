@@ -14,7 +14,7 @@ Rule for every item below: wrap an existing agent and carry how each step is don
 | W14 | A pre-work check for every Ticket, not only bugs (#201) | Now |
 | W1 | One harness setting at Project, Workflow and phase level | Next |
 | WF1 | A phase picks its own harness and Place | Next, with W1 and W3 |
-| W2 | Spike: ACP as the transport for other agents | Next |
+| W2 | One direct adapter per agent, not ACP (ADR 0017) | Decided |
 | W3 | A Place as a profile an adapter implements | Next |
 | W4 | Judge, reviewer and Retro prompts as Project files | Next |
 | W9 | JSON Schemas, `x-` keys, CI validation | With CI |
@@ -49,9 +49,9 @@ Rule for every item below: wrap an existing agent and carry how each step is don
 
 **Ours today.** `claude_runner.rs` (about 1100 lines) starts `claude -p --output-format stream-json` with `--settings`, `--model`, `--effort`, `--resume`, `--permission-mode` and parses each line. The guard is a Claude `PreToolUse` hook (`gate_hook.rs`) proved by a canary.
 
-**Reading, to verify.** ACP is a protocol for talking to an agent process, with an event stream, sessions that resume, and a permission request the host answers before a tool runs. If its permission request can carry our guard, one ACP client could replace a parser per agent, and "block a tool before it runs" would be answered once in the protocol. This is the hypothesis for the harness-contract ticket (#198) and the Codex spike (#81). Check it against the ACP specification, not against this note.
+**Decided 2026-12-18 ([ADR 0017](../adr/0017-one-direct-adapter-per-agent.md)).** We do not take ACP as the transport. Each agent gets its own adapter behind the engine's `AgentRunner`, speaking that agent's own protocol: `claude -p` streamed JSON, `codex app-server`, `opencode serve`. The guard stays in the engine and each adapter proves it with the canary before a build. The reasons are in the ADR, with `acp.md`, `codex-spike.md` and `opencode-spike.md` as the evidence.
 
-**Change or delete.** If it holds: add an ACP runner beside the Claude one, move Claude onto it when it matches on guard, resume, cost and images, then delete the stream-json parser and its flags. Until then change nothing.
+**Change or delete.** Add adapters beside the Claude one. Keep the stream-json parser and its flags. If several agents that speak ACP are wanted later, one ACP adapter can sit behind `AgentRunner` beside the others.
 
 ### W3. A Place is a profile that an adapter implements
 
@@ -206,7 +206,7 @@ Almost nothing, and that is the finding. The format is already close to Warp's a
 - The `Retired` keys (`schedule`, `skill`) after a release or two, since they exist only to refuse old files with a fix.
 - Nothing else: step types, `goal`, `done_when`, `max_returns` and `base` all earn their place.
 
-The bigger savings are outside the Workflow file: the scattered agent settings (W1), the hardcoded prompts (W4) and, if it holds, the Claude-specific parser (W2).
+The bigger savings are outside the Workflow file: the scattered agent settings (W1) and the hardcoded prompts (W4).
 
 ## Found in the second pass
 
@@ -279,7 +279,7 @@ The bigger savings are outside the Workflow file: the scattered agent settings (
 | --- | --- | --- | --- | --- |
 | 1 | One `harness` shape replaces agent, model and effort scalars and the separate model settings | Change, then delete | W1 | How the Orchestrator's model reads it |
 | 2 | Default rubric files replace prompt strings in `judge.rs`, `review.rs`, `retro.rs` | Change, then delete | W4 | Judge tests still pass with the file as the source |
-| 3 | An ACP client replaces the stream-json parser and CLI flags in `claude_runner.rs` | Delete, conditional | W2 spike | Guard, resume, cost and image parity |
+| 3 | A direct adapter for each further agent, beside `claude_runner.rs` | Add | W2 (ADR 0017) | The guard canary passes through that adapter |
 | 4 | `Worktrees` split into a Place port and git operations | Change | W3 | Docker adapter keeps working |
 | 5 | The three agent and model pickers become one | Delete (UI) | W1 | Models still come from the engine's list |
 | 6 | Network rule: any policy denies the rest, deny beats allow | Change | W3 | Existing per-phase delivery lists keep their meaning |
