@@ -112,7 +112,7 @@ pub type Found = (String, Option<String>);
 pub struct UpdateState {
     current: String,
     last_checked: Option<u64>,
-    /// The last try, good or not (not kept): a failed check is tried again in a day too, not every clock tick.
+    /// The last try since launch, good or not (not kept): a failed check is tried again in a day too, not every clock tick.
     last_attempt: Option<u64>,
     declined: Option<String>,
     available: Option<Found>,
@@ -122,14 +122,14 @@ pub struct UpdateState {
 
 impl UpdateState {
     pub fn new(current: &str, saved: Saved) -> Self {
-        Self { current: current.into(), last_checked: saved.last_checked, last_attempt: saved.last_checked, declined: saved.declined, available: None, phase: Phase::Idle, error: None }
+        Self { current: current.into(), last_checked: saved.last_checked, last_attempt: None, declined: saved.declined, available: None, phase: Phase::Idle, error: None }
     }
 
     pub fn saved(&self) -> Saved {
         Saved { last_checked: self.last_checked, declined: self.declined.clone() }
     }
 
-    /// At launch (never checked) and then about once a day.
+    /// At every launch (what was found is not kept) and then about once a day.
     pub fn due(&self, now: u64) -> bool {
         self.phase == Phase::Idle && self.last_attempt.map_or(true, |t| now.saturating_sub(t) >= CHECK_EVERY_SECS)
     }
@@ -360,6 +360,13 @@ mod tests {
         s.finish_check(1_000, Ok(None));
         assert!(!s.due(1_000 + CHECK_EVERY_SECS - 1));
         assert!(s.due(1_000 + CHECK_EVERY_SECS));
+    }
+
+    #[test]
+    fn a_restart_checks_at_once_however_recent_the_last_check_was() {
+        let s = UpdateState::new("0.1.0-beta.2", Saved { last_checked: Some(1_000), declined: None });
+        assert!(s.due(1_001));
+        assert_eq!(s.view(false).last_checked, Some(1_000));
     }
 
     #[test]
