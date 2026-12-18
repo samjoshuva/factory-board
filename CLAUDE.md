@@ -20,7 +20,7 @@ Desktop board (Tauri v2 + React + Tailwind + shadcn, Rust engine). Words are fix
 
 ## Reference: Open Factory
 
-Before planning, ticketing or building other agents and models, Places (sandboxes), scoring or judging, comparing models, or changes to the Workflow and project file formats, read `docs/research/open-factory-adaptation.md` (how Warp's Open Factory builds each part, what we adopt, change or delete, and what we leave) and `docs/roadmap-wider-reach.md`. Wrap existing agents and carry each step in skills and Project files; do not write an agent loop of our own.
+Before planning, ticketing or building other agents and models, Places (sandboxes), scoring or judging, comparing models, or changes to the Workflow and project file formats, read `docs/research/open-factory-adaptation.md` (how Warp's Open Factory builds each part, what we adopt, change or delete, and what we leave) and `docs/roadmap.md`. Wrap existing agents and carry each step in skills and Project files; do not write an agent loop of our own.
 
 ## Design rules
 

@@ -5,3 +5,16 @@ members = ["crates/engine", "crates/gate-hook", "src-tauri"]
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
+
+# Keep the build folder small: debug builds otherwise write full debug info for every
+# dependency, which grows `target/` into tens of GB.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false
