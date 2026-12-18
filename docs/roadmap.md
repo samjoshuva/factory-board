@@ -51,14 +51,14 @@ Exit: someone who is not the founder goes from download to a proved result witho
 More agents, more places, better rules. The W and WF items come from Warp's Open Factory; how each is built there, what it changes here and what it deletes is in `research/open-factory-adaptation.md`. Read it before planning or building any of them.
 
 ```text
-M1 See where time and money go ──┬──> M2 Your rules in files ──┐
+M1 See where time and money go ──┬──> M2 Your rules in files ──┬──> M2a The Retro improves itself
                                  │                              ├──> M5 Measure and improve
                                  └──> M3 Any agent, per phase ──┤
                                                                 └──> M4 Run anywhere
 M6 On demand (any time a user asks)
 ```
 
-M1 comes first. M2 and M3 can run side by side. M4 follows M3, and M5 follows M2 and M3. Each milestone has a test that says it is done. A ticket in brackets is not filed yet. Done is marked as of 2026-12-18.
+M1 comes first. M2 and M3 can run side by side. M2a follows M1 and M2 and does not wait for M3. M4 follows M3, and M5 follows M2 and M3. Each milestone has a test that says it is done. A ticket in brackets is not filed yet. Done is marked as of 2026-12-18.
 
 ### M1. See where time and money go
 
@@ -88,6 +88,24 @@ Why: the judge, reviewer and Retro are the parts a team most wants to tune. A fr
 Done when: a Project changes what the judge checks by editing a file, with no app release; and a skill improved in an app release reaches an existing Project after one accept.
 
 Deletes: the prompt strings in `judge.rs`, `review.rs` and `retro.rs` (shipped defaults become files).
+
+### M2a. The Retro improves itself
+
+Why: the factory should stop making the same mistake and stop for the person less. Needs M1's stops per delivered Card (#200) and M2's rubric files. The design and its limits are in `adr/0018-the-retro-improves-itself.md`.
+
+| Item | Ticket |
+| --- | --- |
+| W8 the board finds repeat mistakes from its records, and a repeat on two Cards starts a Retro (at most once a day) | [not filed] |
+| The board chooses the measure; keep, revert or not enough data after 10 delivered Cards | [not filed] |
+| Screens for new and changed skills and Lessons | [not filed] |
+| The Retro creates a skill and attaches it to a phase | [not filed] |
+| The founder sees and deletes Lessons; a Retro removes one that does not help | [not filed] |
+| The Retro proposes changes to its own instructions, never to the judge's or reviewer's | [not filed] |
+| Setup's drafted steps are confirmed by the person | [not filed: check what Accept already covers] |
+
+Done when: a mistake seen on two Cards leads to an approved skill change, and after 10 more delivered Cards the board says keep or revert from its own records.
+
+Deletes: the agent's choice of measure.
 
 ### M3. Any agent, per phase
 
@@ -136,7 +154,7 @@ Why: choose models and accept Retro proposals with evidence. Depends on M2 (rubr
 | What a Card keeps about its start | [W6-check: does a Card keep its start commit, criteria and versions well enough to replay] |
 | W6 replay one Card on another agent and model, compare result, time and cost, then a suite of a few | [W6a: replay a Card], [W6b: a suite and a comparison] |
 | W5 sampled scoring: efficiency and path choice first | [W5: score a sample of finished Cards] |
-| W8 Retro also starts on a failure count, reads scorer failures, replays a proposal before it is accepted | [W8] |
+| W8, second part: the Retro reads scorer failures and replays a proposal before it is accepted | [W8] |
 | WF3 continue one session across phases, measured against the M1 baseline | [WF3: check how a phase starts its session, then add `session = "continue"`] |
 | W16 choose the model by how hard the work is | [W16], only after W6 shows a cheaper model holds |
 

@@ -144,12 +144,24 @@ The founder's decision on an action the guard stopped: approve once, approve for
 _Avoid_: Permission, always-approve
 
 **Retro**:
-The card for a look back at the board's own records, made every two weeks or on demand. It holds a short report with numbers and at most five proposals.
+The card for a look back at the board's own records. It holds a short report with numbers and at most five proposals. It can change or add a skill and attach it to a phase, and may propose changes to its own instructions, never to the judge's or the reviewer's. It judges whether an earlier change made things better: keep, revert or not enough data, by a measure the board chooses.
 _Avoid_: Review, post-mortem
 
 **Proposal**:
-One change a Retro suggests. It names exactly one target (a rules-file entry, a Factory or Codebase setting, a Check, a skill or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
+One change a Retro suggests. It names exactly one target (a rules-file entry, a Factory or Codebase setting, a Check, a skill, the Retro's own instructions or a follow-up Idea) and links its evidence. The founder approves or rejects it on its own.
 _Avoid_: Suggestion, recommendation
+
+**Screen**:
+An automatic test a new or changed skill or Lesson must pass before it can take effect: that it is well formed, holds no secret, grants no permission, weakens no safety rule and was not rejected before. It approves nothing.
+_Avoid_: gate (a founder-only move), Check (a Codebase's command), eval
+
+**Lesson**:
+Something learned on a Card that later Workers should know. It takes effect once it passes the Screens, without the founder's approval; the founder can see and delete it, and a Retro removes one that does not help.
+_Avoid_: memory
+
+**Repeat mistake**:
+The same mistake happening again after it has been seen. Fewer of them is what a Retro's changes are meant to achieve.
+_Avoid_: mistake caught, reward
 
 **Orchestrator instructions**:
 A file per Workflow in the Factory's home saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
