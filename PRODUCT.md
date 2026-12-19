@@ -54,7 +54,7 @@ The app icon is generated from `src-tauri/icons/icon.svg`: run `pnpm tauri icon 
 
 ## Evidence on Hand
 
-A public beta (0.1.0-beta.6), open source under Apache-2.0. Real runs on dpaperwork are in progress. There are no measured results, customer numbers or testimonials; do not fabricate any. Existing documents: `README.md`, `GLOSSARY.md`, `docs/positioning.md`, `docs/roadmap.md`, `docs/adr/`, `docs/guide/`.
+A public beta (0.1.0-beta.8), open source under Apache-2.0. Real runs on dpaperwork are in progress. There are no measured results, customer numbers or testimonials; do not fabricate any. Existing documents: `README.md`, `GLOSSARY.md`, `docs/positioning.md`, `docs/roadmap.md`, `docs/adr/`, `docs/guide/`.
 
 ## Product Principles
 
