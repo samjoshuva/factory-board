@@ -779,6 +779,10 @@ Needs you without a retry.
   `BoardState.proving[card].runs[n]` (`CheckResult`, `log_tail`), full log in the ProofFolder at `checks/NN-name.log`.
   If all Checks pass, each Proof kind of the approved plan runs (below). Three-step form for the shell:
   `prepare_proving`, `PreparedProving::execute`, `finish_proving` (Tauri command `run_proving`).
+- Time limit: every project command carries `CommandEnv::time_limit` (`[limits] command_minutes`, default 30; services
+  keep their own). The adapter runs it in its own process group, and past the limit stops the group and returns
+  `EngineError::TimedOut`: neither a pass nor the work's fault. A Check, suite or proof that timed out stops the card as
+  needs you with no retry spent and no run on the base branch. `FakeWorktrees.script_timeout` scripts it.
 - Services (`services.rs`, `tests/services.rs`; `[[services]]`: `name`, `ready`, `start`, optional
   `ready_timeout_secs`, default 120): what the project runs on, such as a database. Before a build's setup and before the
   Checks, `Worktrees::ensure_service` runs `ready` and, when it fails, `start`, then waits for `ready`. `start` may return

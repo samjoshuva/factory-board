@@ -789,6 +789,22 @@ fn a_suite_that_cannot_start_is_an_environment_failure_with_no_retry_and_no_revi
 }
 
 #[test]
+fn a_suite_that_times_out_stops_with_no_retry_and_no_reviewer() {
+    let fakes = Fakes::new();
+    let mut engine = built_with_suite(&fakes);
+    fakes.worktrees.script_timeout("pnpm e2e");
+    shows(&fakes);
+
+    prove(&mut engine);
+
+    assert_eq!(last_run(&engine).failure, Some(FailureClass::Environment));
+    let review = last_run(&engine).review.unwrap();
+    assert!(review.reason.contains("did not finish"), "{}", review.reason);
+    assert_eq!(page(&engine).proving.unwrap().retries_used, 0);
+    assert_eq!(card_at(&engine), (Phase::new("Proving"), Status::NeedsYou));
+}
+
+#[test]
 fn with_no_suite_configured_that_part_is_shown_as_skipped() {
     let fakes = Fakes::new();
     let mut engine = built(&fakes);

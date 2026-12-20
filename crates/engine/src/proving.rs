@@ -127,6 +127,8 @@ pub struct ProvingReport {
     fails_on_base: Option<String>,
     /// A Check whose command could not start (missing program, no shell). Retrying cannot fix it.
     could_not_start: Option<String>,
+    /// A Check or suite that ran past its time limit and was stopped. No retry: it may hang again.
+    timed_out: Option<String>,
     nothing_to_run: bool,
     /// The reviewer used up its looks without ever clearing the work, so a person decides.
     held_for_review: bool,
@@ -236,6 +238,7 @@ impl PreparedProving {
         let mut proved = vec![];
         let mut fails_on_base = None;
         let mut could_not_start = None;
+        let mut timed_out = None;
         let mut environment_proof = false;
         let mut proof_notes = vec![];
         let unfinished = self.unfinished_work();
@@ -281,8 +284,13 @@ impl PreparedProving {
                 continue;
             }
             let mut start_error = false;
+            let mut ran_out = false;
             let (success, output) = match self.worktrees.run_check(&self.worktree, &command, &env) {
                 Ok(o) => (o.success, o.output),
+                Err(EngineError::TimedOut(said)) => {
+                    ran_out = true;
+                    (false, said)
+                }
                 Err(e) => {
                     start_error = true;
                     (false, format!("The command could not be started: {e}"))
@@ -299,7 +307,9 @@ impl PreparedProving {
             };
             let status = if success && stored { ResultStatus::Passed } else { ResultStatus::Failed };
             if !success && why.is_none() {
-                if start_error {
+                if ran_out {
+                    timed_out = Some(check_name.to_string());
+                } else if start_error {
                     could_not_start = Some(check_name.to_string());
                 } else if self.also_fails_on_base(i, &check_name, &command, &env) {
                     fails_on_base = Some(check_name.to_string());
@@ -395,6 +405,9 @@ impl PreparedProving {
                     if suite.could_not_start {
                         could_not_start = Some("End-to-end suite".to_string());
                     }
+                    if suite.timed_out {
+                        timed_out = Some("End-to-end suite".to_string());
+                    }
                     why = Some(format!(
                         "The end-to-end suite failed: `{}`. Last output: {}",
                         suite.result.command,
@@ -437,10 +450,10 @@ impl PreparedProving {
         if let Some(reason) = why {
             run.passed = false;
             run.explanation = Some(reason);
-            run.failure = Some(if no_service || could_not_start.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
+            run.failure = Some(if no_service || could_not_start.is_some() || timed_out.is_some() || environment_proof || nothing_to_run || judge_could_not_run || review_could_not_run { FailureClass::Environment } else { FailureClass::Wrong });
             proved.clear();
         }
-        ProvingReport { run, proved, fails_on_base, could_not_start, nothing_to_run, held_for_review, scorer_notes, spend, judge_note, review_notes, limited }
+        ProvingReport { run, proved, fails_on_base, could_not_start, timed_out, nothing_to_run, held_for_review, scorer_notes, spend, judge_note, review_notes, limited }
     }
 
     /// The project's end-to-end suite, run fresh for the reviewer. Its exit status alone decides
@@ -450,12 +463,13 @@ impl PreparedProving {
         let Some(command) = &self.config.review.e2e else {
             let why = "No end-to-end command is configured ([review] e2e in the Codebase file).".to_string();
             let result = result(String::new(), ResultStatus::Skipped, String::new(), why);
-            return (crate::review::Suite { result, output: String::new(), could_not_start: false }, None);
+            return (crate::review::Suite { result, output: String::new(), could_not_start: false, timed_out: false }, None);
         };
         let command = expand(command, self.card, &self.database);
-        let (success, output, could_not_start) = match self.worktrees.run_check(&self.worktree, &command, env) {
-            Ok(o) => (o.success, o.output, false),
-            Err(e) => (false, format!("The command could not be started: {e}"), true),
+        let (success, output, could_not_start, timed_out) = match self.worktrees.run_check(&self.worktree, &command, env) {
+            Ok(o) => (o.success, o.output, false, false),
+            Err(EngineError::TimedOut(said)) => (false, said, false, true),
+            Err(e) => (false, format!("The command could not be started: {e}"), true, false),
         };
         let text = format!("$ {command}\n{output}\n[{}]\n", if success { "passed" } else { "failed" });
         let (log, note) = match self.folder.write("review/e2e.log", text.as_bytes()) {
@@ -464,7 +478,7 @@ impl PreparedProving {
         };
         let status = if success { ResultStatus::Passed } else { ResultStatus::Failed };
         let result = result(command, status, log, tail(&text, LOG_TAIL_CHARS));
-        (crate::review::Suite { result, output, could_not_start }, note)
+        (crate::review::Suite { result, output, could_not_start, timed_out }, note)
     }
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
@@ -575,7 +589,7 @@ impl PreparedProving {
                     items.extend(outcome.items);
                 }
                 Err(e) => {
-                    let class = if matches!(e, EngineError::Environment(_)) { FailureClass::Environment } else { FailureClass::Wrong };
+                    let class = if e.gave_no_result() { FailureClass::Environment } else { FailureClass::Wrong };
                     let summary = e.to_string();
                     failure.get_or_insert_with(|| format!("{} proof could not run: {summary}", kind_label(kind)));
                     items.push(ProofItem {
@@ -1079,6 +1093,14 @@ impl Engine {
                     record.stopped = Some(stopped.clone());
                     record.feedback = None;
                     lines.push((TimelineKind::ProvingFailed, stopped));
+                } else if let Some(check) = &report.timed_out {
+                    card_status = Status::NeedsYou;
+                    let stopped = format!(
+                        "Timed out, no retry spent: {check} did not finish, so the work was neither passed nor failed. {why} Then run Proving again."
+                    );
+                    record.stopped = Some(stopped.clone());
+                    record.feedback = None;
+                    lines.push((TimelineKind::EnvironmentProblem, stopped));
                 } else if let Some(check) = &report.could_not_start {
                     card_status = Status::NeedsYou;
                     let stopped = format!(

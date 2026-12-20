@@ -513,6 +513,7 @@ impl PreparedReadiness {
                 b.ready(name, None);
             }
             Ok(out) => b.failed(name, command, &out.output, fix),
+            Err(e @ EngineError::TimedOut(_)) => b.failed(name, command, &e.to_string(), "Make the command finish, or raise command_minutes under [limits], then try again."),
             Err(e) => b.failed(name, command, &e.to_string(), "The command could not start. Install the program it runs, then try again."),
         }
     }

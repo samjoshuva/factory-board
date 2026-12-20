@@ -458,6 +458,7 @@ impl FakeWorktrees {
 struct ScriptedCheck {
     contains: String,
     cannot_start: bool,
+    times_out: bool,
     on_base: bool,
     success: bool,
     output: String,
@@ -498,6 +499,7 @@ impl FakeWorktrees {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
             cannot_start: false,
+            times_out: false,
             on_base: false,
             success,
             output: output.into(),
@@ -512,7 +514,19 @@ impl FakeWorktrees {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
             cannot_start: true,
+            times_out: false,
             on_base,
+            success: false,
+            output: String::new(),
+        });
+    }
+    /// Make a command containing `contains` run past its time limit, in the worktree.
+    pub fn script_timeout(&self, contains: &str) {
+        self.inner.lock().unwrap().checks.push(ScriptedCheck {
+            contains: contains.into(),
+            cannot_start: false,
+            times_out: true,
+            on_base: false,
             success: false,
             output: String::new(),
         });
@@ -524,6 +538,7 @@ impl FakeWorktrees {
         self.inner.lock().unwrap().checks.push(ScriptedCheck {
             contains: contains.into(),
             cannot_start: false,
+            times_out: false,
             on_base: true,
             success,
             output: output.into(),
@@ -661,6 +676,9 @@ impl Worktrees for FakeWorktrees {
             return Ok(out);
         }
         let hit = s.checks.iter().rev().find(|c| !c.on_base && command.contains(&c.contains));
+        if hit.is_some_and(|c| c.times_out) {
+            return Err(EngineError::TimedOut(format!("`{command}` ran too long and was stopped.")));
+        }
         if hit.is_some_and(|c| c.cannot_start) {
             return Err(EngineError::Environment("no such program".into()));
         }

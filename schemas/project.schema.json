@@ -250,6 +250,13 @@
             "null"
           ]
         },
+        "command_minutes": {
+          "default": 30,
+          "description": "Minutes one project command (setup, a Check, a Proof command) may run before it is stopped\nand the card waits for the founder.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "concurrency": {
           "default": 1,
           "format": "uint32",
@@ -762,6 +769,7 @@
       "$ref": "#/$defs/LimitsSection",
       "default": {
         "autopilot": null,
+        "command_minutes": 30,
         "concurrency": 1,
         "cost_usd_per_card": null,
         "max_turns_per_card": 200,

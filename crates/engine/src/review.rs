@@ -34,6 +34,8 @@ pub(crate) struct Suite {
     pub output: String,
     /// The command could not be started, so it says nothing about the work.
     pub could_not_start: bool,
+    /// The command ran past its time limit and was stopped, which says nothing either way.
+    pub timed_out: bool,
 }
 
 fn last_chars(text: &str, max: usize) -> String {
@@ -305,7 +307,10 @@ saw):\n\
     /// that failed makes a failed review whatever the reviewer answers; one that could not start
     /// means no reviewer is started.
     pub(crate) fn run(&self, already: f64, suite: Suite, evidence: &[&str]) -> Reviewed {
-        let mut done = if suite.could_not_start {
+        let mut done = if suite.timed_out {
+            let reason = format!("The end-to-end suite did not finish. {}", suite.output.trim());
+            Reviewed { review: not_run(ReviewStatus::NoVerdict, &reason), spent: None, guard_notes: vec![], store_note: None, limited: None }
+        } else if suite.could_not_start {
             let reason = format!(
                 "The end-to-end suite could not start: `{}`. {} Fix: install what it runs, make it executable, or correct [review] e2e in the Codebase file.",
                 suite.result.command,

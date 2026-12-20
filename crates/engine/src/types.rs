@@ -1994,6 +1994,17 @@ pub enum EngineError {
     /// A command could not start, a service is unreachable or a recipe is missing: not the work's fault.
     #[error("{0}")]
     Environment(String),
+    /// A command ran past its time limit and was stopped. It answered nothing: not a pass, and not
+    /// known to be the work's fault. The text names the command, the limit and what to do.
+    #[error("{0}")]
+    TimedOut(String),
+}
+
+impl EngineError {
+    /// Whether rebuilding the work is no answer to this: the machine's trouble, or no result at all.
+    pub fn gave_no_result(&self) -> bool {
+        matches!(self, Self::Environment(_) | Self::TimedOut(_))
+    }
 }
 
 impl Command {

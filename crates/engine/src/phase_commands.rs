@@ -157,13 +157,16 @@ impl Engine {
         };
         // The project file adds `allowed_env`; with no project connected only the base names pass.
         let config = next.project.as_ref().and_then(|p| self.project_config(&p.folder).ok());
+        let limits = config.as_ref().map(|c| c.limits.clone()).unwrap_or_default();
         let allowed = config.map(|c| c.agent.allowed_env).unwrap_or_default();
         let mut env = delivery_env(&allowed, card, &database_name(card));
         env.vars.extend(secrets.iter().cloned());
+        env.time_limit = Some(limits.command_time());
         for raw in &phase.commands {
             let command = expand(raw, card, &database_name(card));
             let (ok, output) = match self.ports.worktrees.run_check(&worktree, &command, &env) {
                 Ok(o) => (o.success, redact(&o.output, &secrets)),
+                Err(e @ crate::EngineError::TimedOut(_)) => (false, redact(&e.to_string(), &secrets)),
                 Err(e) => (false, redact(&format!("The command could not be started: {e}"), &secrets)),
             };
             if !ok {
