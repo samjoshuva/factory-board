@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
-import { ChangeBox, DraftFailure, Drafting, needsSetup, Scroll, SetupSteps, type ChangeHandle } from "@/components/SetupSteps";
+import { ChangeBox, DraftFailure, Drafting, Scroll, SetupDraft, type ChangeHandle } from "@/components/SetupSteps";
 import { pickWorkflow, Problems, WaySummary, WorkflowPicker } from "@/components/WaySummary";
 import { StepForm } from "@/components/StepForm";
 import { StepReshape } from "@/components/StepReshape";
@@ -20,7 +20,7 @@ import { dismissUpdate, lastUpdate, type WayChanges } from "@/lib/wayChanges";
 
 type Tab = "summary" | "diagram" | "text";
 
-/** How the project works: read it, and change it by saying what should be different. A project with no setup gets one here. */
+/** How the project works: read it, and change it by saying what should be different. */
 export function HowYouWorkView() {
   useRepoFolder();
   const folder = repoForRun();
@@ -38,11 +38,10 @@ export function HowYouWorkView() {
   const { way } = setup;
   // A change being drafted for a project that already works a way leaves that way on the page.
   const changing = !!way?.set_up && setup.view?.state === "drafting";
-  const settingUp = !setup.loaded || (needsSetup(folder, setup) && !changing);
-  // A failed first try at a change leaves the project's own way on the page.
-  const onlyFailed = setup.view?.state === "failed" && !setup.view.way && !!way?.set_up;
+  // So does a first try that gave nothing. Only a draft there is to read takes the page over.
+  const failed = setup.view?.state === "failed" && !setup.view.way;
+  const reading = !!folder && setup.loaded && !!way && (!setup.view || changing || failed);
   const shown = way && pickWorkflow(way, picked);
-  const reading = !((settingUp && !onlyFailed) || !way);
   const several = (way?.outline.workflows.length ?? 0) > 1;
   const update = lastUpdate(folder);
 
@@ -75,7 +74,7 @@ export function HowYouWorkView() {
         )}
       </header>
       {!reading ? (
-        <SetupSteps folder={folder} setup={setup} />
+        <SetupDraft folder={folder} setup={setup} />
       ) : (
         <>
           <Scroll>

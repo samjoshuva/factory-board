@@ -4,7 +4,6 @@ import { DpaperworkMark, GithubMark, JiraMark, LinearMark } from "@/components/B
 import { RepoSelect } from "@/components/RepoSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";

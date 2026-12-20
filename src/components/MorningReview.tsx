@@ -18,8 +18,6 @@ import { ageOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { focusCapture, useQueue, useUi } from "@/lib/ui";
 import { repoForRun, useRepoFolder } from "@/lib/repoFolder";
-import { useSetup } from "@/lib/useSetup";
-import { needsSetup, SetupSteps } from "@/components/SetupSteps";
 import { cn } from "@/lib/utils";
 import type { Card as CardData } from "@/lib/engine";
 
@@ -76,7 +74,6 @@ export function MorningReview() {
   const { setFocusedId } = useUi();
   useRepoFolder();
   const folder = repoForRun();
-  const setup = useSetup(folder);
   const readiness = useReadiness(folder);
   const held = readiness.data?.waiting;
   // The board moved (a Card started, a try ended): who waits may have changed.
@@ -93,8 +90,7 @@ export function MorningReview() {
 
   const total = kanban?.columns.reduce((n, c) => n + c.cards.length, 0) ?? null;
   const firstVisit = review !== null && total === 0;
-  const settingUp = firstVisit && needsSetup(folder, setup);
-  const starting = useGettingStarted(firstVisit) && !settingUp && !!folder && review !== null;
+  const starting = useGettingStarted(firstVisit) && !!folder && review !== null;
   const counts = review ? BANDS.map((b) => ({ band: b, n: review[b.key].length })).filter((x) => x.n > 0) : [];
 
   const jump = (band: Band) => {
@@ -106,12 +102,12 @@ export function MorningReview() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-6">
-        <h1 className="text-xl font-semibold">{settingUp ? "Set up" : "Morning review"}</h1>
+        <h1 className="text-xl font-semibold">Morning review</h1>
         <div aria-live="polite" className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
           {review === null ? (
             error ? "The board did not load." : <Skeleton className="h-4 w-48 max-w-full" />
           ) : counts.length === 0 ? (
-            firstVisit ? (settingUp ? "Two steps. Nothing is written until the last one." : "The board is empty.") : (review.questions ?? []).length > 0 ? "A question is waiting for you." : "All clear. Nothing needs you."
+            firstVisit ? "The board is empty." : (review.questions ?? []).length > 0 ? "A question is waiting for you." : "All clear. Nothing needs you."
           ) : (
             counts.map(({ band, n }, i) => (
               <Fragment key={band.key}>
@@ -132,9 +128,6 @@ export function MorningReview() {
         </div>
       </header>
 
-      {settingUp ? (
-        <SetupSteps folder={folder} setup={setup} />
-      ) : (
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         {error && !review ? (
           <ErrorState message={error} onRetry={() => void refresh()} />
@@ -244,7 +237,6 @@ export function MorningReview() {
           </div>
         )}
       </div>
-      )}
     </div>
   );
 }

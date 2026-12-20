@@ -106,7 +106,7 @@ export function createReadiness(opts: {
       const start = nowSec();
       const names = itemsOf(repo).map((i) => i.name);
       trying = { started_at: start, item: names[0] ?? null, item_since: start };
-      names.forEach((name, i) => {
+      names.forEach((_name, i) => {
         timers.push(
           setTimeout(() => {
             if (!trying || stopped) return;

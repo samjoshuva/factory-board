@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Card, Tray, TrayFooter, TrayHeader } from "@/components/ui/card";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Missing, Stat } from "@/components/activity-bits";
+import { Stat } from "@/components/activity-bits";
 import { spanOf, usd } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { deliveryFigures, type DeliveryFigures as Figures } from "@/lib/engine";

@@ -10,7 +10,6 @@ import { clockOf } from "@/lib/age";
 import { useBoard } from "@/lib/board";
 import { useOrchestrator } from "@/lib/orchestrator";
 import { repoName, useRepoFolder, useRepoSlug } from "@/lib/repoFolder";
-import { openSettings } from "@/lib/route";
 import { useUi } from "@/lib/ui";
 import { useWindowButtons } from "@/lib/windowButtons";
 import { cn } from "@/lib/utils";

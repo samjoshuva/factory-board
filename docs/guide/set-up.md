@@ -85,22 +85,13 @@ To use a different folder later, open **Settings** and press **Choose a folder**
 
 **Sign in with GitHub** is a second way to sign in, without the GitHub CLI login. It asks for a Client ID from an OAuth App you create on GitHub. In GitHub, go to **Settings**, **Developer settings**, **OAuth Apps**, make one, tick **Enable Device Flow**, and paste its Client ID into Factory. The GitHub CLI must still be installed.
 
-## Say how you work in your own words
+## Change how you work later
 
-If a folder has no way of working yet, the **How you work** page asks for it. Write it the way you would tell a new colleague. For example:
+A new Factory already has a way of working: the Template you chose, or the one drafted from your words. To change it, open **How you work** and write what should be different in the box at the bottom. For example:
 
 > Anything bigger than a typo gets a short plan that I read first. It is done when the tests pass. I look at it before it is merged.
 
-Press **Draft how I work**. An agent reads your project and writes the steps. It takes about a minute, counts as one agent run on your Claude account, and changes nothing.
-
-To skip this, start from a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and **SEO article** are included, and using one costs nothing.
-
-## Read it back
-
-For a way of working you drafted, Factory shows what it understood in plain sentences. You can also see it as a diagram, or look at the files.
-
-- If something is wrong, write it in **Say what to change**.
-- When it is right, press **Use this**.
+An agent reads your project and drafts the change. It takes about a minute, counts as one agent run on your Claude account, and changes nothing. You read the change as plain sentences, a diagram or the files. If something is wrong, say so in the same box. When it is right, press **Use this**.
 
 Nothing is saved in your project until you press **Use this**. After that you will find:
 

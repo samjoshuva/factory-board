@@ -346,7 +346,6 @@ export function ProvingDecision({ page }: { page: CardPage }) {
 /** Check results and Proof per run, why a stopped card stopped, and the send to review control. */
 export function ProvingPanel({ page }: { page: CardPage }) {
   const { card, proving, criteria } = page;
-  const actions = useActions();
   const inProving = useBoard().stage(card) === "proving";
   if (!inProving && !proving) return null;
   // While the card waits on you, the controls and the reason are pinned above it instead.

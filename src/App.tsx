@@ -7,7 +7,6 @@ import { SettingsView } from "@/components/settings/SettingsView";
 import { Kanban } from "@/components/Kanban";
 import { MorningReview } from "@/components/MorningReview";
 import { RetroView } from "@/components/RetroView";
-import { ImportFilterPanel } from "@/components/ImportFilterPanel";
 import { OrchestratorPanel } from "@/components/OrchestratorPanel";
 import { RunActivity } from "@/components/RunActivity";
 import { ShortcutSheet } from "@/components/ShortcutSheet";

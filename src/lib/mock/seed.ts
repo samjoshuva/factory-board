@@ -5,7 +5,6 @@ import type {
   Criterion,
   GatedPath,
   PendingApproval,
-  Phase,
   PhaseProofFile,
   Plan,
   ProvingRecord,

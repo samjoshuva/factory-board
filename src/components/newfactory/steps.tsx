@@ -17,7 +17,6 @@ import { HomePicker } from "@/components/newfactory/HomePicker";
 import { engine, factories, type DraftCodebase, type DraftView, type FactoryCommand, type WorkflowTemplate } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { BundleContents, BundleStart } from "@/components/newfactory/BundleImport";
-import { repoName } from "@/lib/repoFolder";
 import { cn } from "@/lib/utils";
 
 export interface StepProps {
