@@ -6,7 +6,7 @@ The goal: a person plans, Factory executes and delivers, and what it delivers ca
 
 ## Where things stand
 
-0.1.0-beta.8 runs on Macs with Apple silicon, with Claude Code as the only agent. The Orchestrator, the reviewer, conditional paths, skills, the criteria judge, Specs that run as their own Cards, dpaperwork Tasks as a Source, Try the Project, the updater (#195), the release workflow and CI are built. Real runs on dpaperwork are in progress (#32, #152).
+0.1.0-beta.9 runs on Macs with Apple silicon, with Claude Code as the only agent. The Orchestrator, the reviewer, conditional paths, skills, the criteria judge, Specs that run as their own Cards, dpaperwork Tasks as a Source, Try the Project, the updater (#195), the release workflow and CI are built. Real runs on dpaperwork are in progress (#32, #152).
 
 Three things in the code shape the plan:
 
@@ -32,7 +32,7 @@ Exit: real Tasks go from dpaperwork to a merged result on dpaperwork's own code,
 | One real dpaperwork Project through Factory | #152, #136 | One plain Task and one Task with subtasks reach Done |
 | Fix what those runs break | new issues | Each failure is filed and the blocking ones are closed |
 | Record tokens per run | `reports/` | Input, output and cache figures for Worker, judge and reviewer on 10 live cards |
-| Milestone M1, below | #200, #201 | Cost, time and stops are read on real Cards |
+| Milestone M1, below | #201 | Cost, time and stops are read on real Cards |
 
 ## Next: a stranger can install it and finish a first Card
 
@@ -66,12 +66,11 @@ Why first: cheap, and its figures decide what M3 to M5 are worth.
 
 | Item | Ticket |
 | --- | --- |
-| W7 cost, time and stops per delivered Card | #200 |
 | W14 pre-work check skill | #201 |
 
 Done when: the figures from #200 are read on at least 10 real delivered Cards.
 
-Already done: CI on pull requests and one version source (#194), JSON Schemas with a CI check (#203), refusing a Workflow whose Done cannot be reached (#204).
+Already done: cost, time and stops per delivered Card (#200), CI on pull requests and one version source (#194), JSON Schemas with a CI check (#203), refusing a Workflow whose Done cannot be reached (#204).
 
 ### M2. Your rules in files
 
@@ -92,7 +91,7 @@ Why: the factory should stop making the same mistake and stop for the person les
 | Item | Ticket |
 | --- | --- |
 | W8 the board finds repeat mistakes from its records, and a repeat on two Cards starts a Retro (at most once a day) | #246 |
-| The board chooses the measure; keep, revert or not enough data after 10 delivered Cards | #247, after #200 |
+| The board chooses the measure; keep, revert or not enough data after 10 delivered Cards | #247 |
 | Screens for new and changed skills and Lessons | #248 |
 | The Retro creates a skill and attaches it to a phase | #249, after #248 |
 | The founder sees and deletes Lessons; a Retro removes one that does not help | #250, after #247 and #248 |
