@@ -164,6 +164,7 @@ pub fn run() {
             commands::board::card_page,
             commands::board::pending_comments,
             commands::board::activity,
+            commands::board::delivery_figures,
             commands::board::proof_text,
             commands::board::proof_bytes,
             commands::project::inspect_repo,

@@ -491,6 +491,7 @@ impl Engine {
             carries,
             lapse: self.state.github.lapsed.get(&card).cloned(),
             result: self.state.github.results.get(&card).cloned(),
+            stops: self.card_stops(card),
             pending_approval: self.state.gates.get(&card).and_then(|g| g.pending.clone()),
             // A Review card shows the badge of everything its Tickets touch.
             gated_paths: match crate::pr::pull_request_of(&self.state, card).filter(|p| p.number == card) {
@@ -574,6 +575,7 @@ impl Engine {
         }
         next.drop_stale_holds();
         self.stamp_since(&mut next);
+        next.record_stops(self.ports.clock.now_unix());
         self.push_issue_states(&mut next);
         self.write_results(&mut next);
         crate::sync::drop_local_writes(&mut next);

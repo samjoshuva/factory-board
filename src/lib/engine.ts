@@ -905,6 +905,8 @@ export interface CardPage {
   diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
   since: number;
+  /** Each time the card waited on you, oldest first. */
+  stops: CardStop[];
   /** The phases you can move the card to now, each with the phases the move passes over. */
   moves: MoveOption[];
   /** The issue's text; empty when the card has no issue yet. */
@@ -1291,6 +1293,34 @@ export interface CardActivity {
   proving_runs: number;
   phase_secs: { phase: Phase; secs: number }[];
 }
+export type StopKind =
+  | "plan_approval"
+  | "question"
+  | "guard"
+  | "environment"
+  | "readiness"
+  | "send_to_review"
+  | "merge"
+  | "your_task"
+  | "failure"
+  | "other";
+export interface CardStop {
+  kind: StopKind;
+  phase: Phase;
+  started: number;
+  waited_secs: number;
+  open: boolean;
+}
+export interface DeliveryFigures {
+  delivered: number;
+  cost_usd: number;
+  cost_per_delivered_usd: number | null;
+  avg_secs_to_delivered: number | null;
+  stops_since: number | null;
+  stops: number;
+  stops_per_delivered: number | null;
+  kinds: { kind: StopKind; count: number; waited_secs: number }[];
+}
 export interface Activity {
   running: RunningCard[];
   spend: { today: number; this_week: number; total: number };
@@ -1408,6 +1438,8 @@ export const orchestrator = {
 };
 
 export const activity = (): Promise<Activity> => (mock ? mock.activity() : invoke<Activity>("activity"));
+export const deliveryFigures = (days: number | null): Promise<DeliveryFigures> =>
+  mock ? mock.deliveryFigures(days) : invoke<DeliveryFigures>("delivery_figures", { days });
 
 /** A card newly needs the founder: from the engine's `needs_you` run-event (or the demo's simulation). */
 export interface NeedsYou {

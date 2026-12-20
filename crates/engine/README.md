@@ -761,6 +761,12 @@ leaves a call denied when the hook fails. Run it again after a Claude Code upgra
   `None` goes back). The figures are totals, including what the card already used.
 - Shell: `plan_card` and `run_builder` Tauri commands run in the background like `start_run`.
 
+## Stops and delivery figures
+
+`stops.rs` (`tests/stops.rs`). `commit` records on `BoardState.stops` each time a Card begins and ends waiting on the
+founder, worked out from the saved state (`stop_of`), so a new way of waiting needs no call of its own, only a kind.
+`stops_since` says when counting began. Read them on `CardPage.stops` and `delivery_figures(days)`.
+
 ## Proving: Checks, Proof and retries
 
 The order in a Proving run is Checks, Proof, criteria judge, reviewer. (A phase's written checklist is scored after the

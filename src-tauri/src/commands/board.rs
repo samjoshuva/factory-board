@@ -1,7 +1,7 @@
 //! `dispatch` and the engine's read accessors.
 
 use factory_board_engine::{
-    Activity, AsWrittenCandidate, BoardState, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
+    Activity, DeliveryFigures, AsWrittenCandidate, BoardState, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
 };
 use tauri::{AppHandle, State};
 
@@ -95,6 +95,12 @@ pub fn pending_comments(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntr
 #[tauri::command(async)]
 pub fn activity(engine: State<AppEngine>) -> Activity {
     engine.lock().activity()
+}
+
+/// Cost, time and stops per delivered Card over the last `days` days; `None` for all.
+#[tauri::command(async)]
+pub fn delivery_figures(engine: State<AppEngine>, days: Option<u32>) -> DeliveryFigures {
+    engine.lock().delivery_figures(days)
 }
 
 /// The full text of a stored proof file (a check log), by card, run and name.
