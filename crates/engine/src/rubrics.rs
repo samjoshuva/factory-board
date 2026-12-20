@@ -233,7 +233,7 @@ impl Engine {
             .collect()
     }
 
-    /// The rubric a run of `card` follows: the text its Workflow version kept when it started, so
+    /// The rubric a run of `card` follows: the text its Blueprint version kept when it started, so
     /// editing the file changes nothing for it; the Project's file now for a Card that has not
     /// started or whose board kept none; else the shipped default. A file the board cannot act on
     /// is refused, with the fix.

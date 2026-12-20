@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{ProjectConfig, ScreenshotRecipe};
 use crate::ports::{AgentRunner, Clock, Browser, BrowserShot, CardFolders, CommandEnv, LoginRequest, ScreenshotRequest, Worktrees};
-use crate::workflow::StepType;
+use crate::blueprint::StepType;
 use crate::{Engine, EngineError, Event};
 
 /// A result stays trusted this long after a merge moved the base branch.
@@ -67,7 +67,7 @@ pub struct Readiness {
     pub base_commit: Option<String>,
     /// Unix seconds, from the injected clock.
     pub made_at: u64,
-    /// What the result depends on: the project file and the checks phases of the Workflows.
+    /// What the result depends on: the project file and the checks phases of the Blueprints.
     pub fingerprint: String,
 }
 
@@ -109,7 +109,7 @@ pub struct PreparedReadiness {
     worktrees: Arc<dyn Worktrees>,
     folders: Arc<dyn CardFolders>,
     browser: Arc<dyn Browser>,
-    /// The commands of checks phases: (workflow, phase, command, approved).
+    /// The commands of checks phases: (blueprint, phase, command, approved).
     phase_commands: Vec<(String, String, String, bool)>,
     /// Each secret a deliver phase names and whether it is stored. Never a value.
     secrets: Vec<(String, bool)>,
@@ -418,11 +418,11 @@ impl PreparedReadiness {
         }
 
         // Commands of a checks phase: only the ones a person approved.
-        for (workflow, phase, command, approved) in &self.phase_commands {
-            let name = format!("Phase command {workflow} / {phase}: {command}");
+        for (blueprint, phase, command, approved) in &self.phase_commands {
+            let name = format!("Phase command {blueprint} / {phase}: {command}");
             b.stop = stop.load(Ordering::SeqCst);
             if !approved {
-                b.failed(&name, command, "A person has not approved this exact command, so it is not run.", "Read it in the Workflow view and approve it.");
+                b.failed(&name, command, "A person has not approved this exact command, so it is not run.", "Read it in the Blueprint view and approve it.");
                 continue;
             }
             if files_needed(b, &name) || b.held_back(&name, blocked.as_deref()) {
@@ -574,7 +574,7 @@ impl PreparedReadiness {
                 let it = b.push(&item, ReadyState::NotReady);
                 it.ran = Some("look for the stored name".into());
                 it.output = Some(format!("{name} is not stored."));
-                it.fix = Some(format!("Store {name} in the Workflow view before the first delivery. A person delivers, so no Card waits for it."));
+                it.fix = Some(format!("Store {name} in the Blueprint view before the first delivery. A person delivers, so no Card waits for it."));
             }
         }
     }
@@ -585,14 +585,14 @@ impl Engine {
     pub fn prepare_readiness(&self, repo: &str) -> PreparedReadiness {
         let config = self.project_config(repo).map_err(|e| e.to_string());
         let git = !self.is_card_folder_project(repo);
-        let file = self.project_workflows(repo).ok();
+        let file = self.project_blueprints(repo).ok();
         let phase_commands = file
             .as_ref()
             .map(|f| {
                 self.phase_commands_of(f)
                     .into_iter()
                     .filter(|p| p.step == StepType::Checks)
-                    .flat_map(|p| p.commands.into_iter().map(move |c| (p.workflow.clone(), p.phase.clone(), c.command, c.approved)))
+                    .flat_map(|p| p.commands.into_iter().map(move |c| (p.blueprint.clone(), p.phase.clone(), c.command, c.approved)))
                     .collect()
             })
             .unwrap_or_default();
@@ -643,12 +643,12 @@ impl Engine {
         Some(TryingView { started_at: *started_at, item: at.as_ref().map(|a| a.0.clone()), item_since: at.map(|a| a.1) })
     }
 
-    /// What a result depends on: the project file's text and the checks phases of the Workflows.
+    /// What a result depends on: the project file's text and the checks phases of the Blueprints.
     fn readiness_fingerprint(&self, repo: &str) -> String {
         let file = crate::config::find(self.ports.repo.as_ref(), repo).ok().flatten().map(|f| f.text).unwrap_or_default();
         let mut checks = String::new();
-        if let Ok(flows) = self.project_workflows(repo) {
-            for (name, flow) in &flows.workflows {
+        if let Ok(flows) = self.project_blueprints(repo) {
+            for (name, flow) in &flows.blueprints {
                 for phase in flow.phases.iter().filter(|p| p.step == StepType::Checks) {
                     checks.push_str(&format!("{name}/{phase:?};"));
                 }

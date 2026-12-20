@@ -11,7 +11,7 @@ use crate::host::{notify, AppEngine};
 pub fn dispatch(app: AppHandle, engine: State<AppEngine>, command: Command) -> Result<Vec<Event>, String> {
     // Accepting how you work or saving the project file changes what the Project needs: try it again.
     let retry = match &command {
-        Command::SaveConfig { repo, .. } | Command::SaveWorkflow { repo, .. } | Command::AcceptSetup { repo, .. } => Some(repo.clone()),
+        Command::SaveConfig { repo, .. } | Command::SaveBlueprint { repo, .. } | Command::AcceptSetup { repo, .. } => Some(repo.clone()),
         _ => None,
     };
     let events = engine.lock().dispatch(command).map_err(|e| e.to_string())?;
@@ -67,8 +67,8 @@ pub fn as_written_candidates(engine: State<AppEngine>) -> Vec<AsWrittenCandidate
 }
 
 #[tauri::command(async)]
-pub fn kanban(engine: State<AppEngine>, workflow: Option<String>) -> Kanban {
-    engine.lock().kanban_of(workflow.as_deref().unwrap_or(""))
+pub fn kanban(engine: State<AppEngine>, blueprint: Option<String>) -> Kanban {
+    engine.lock().kanban_of(blueprint.as_deref().unwrap_or(""))
 }
 
 #[tauri::command(async)]

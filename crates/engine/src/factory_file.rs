@@ -1,7 +1,7 @@
 //! The Factory file, `.factory/factory.toml` in a Factory's home: its name and description, its
 //! Codebases (folder, optional repo, what each owns), its Source, the Orchestrator's permissions
-//! and the default Workflow. Reading says what is wrong in plain words, with the line; writing
-//! renders the same file. Workflows and Orchestrator instructions sit beside it in `.factory/`.
+//! and the default Blueprint. Reading says what is wrong in plain words, with the line; writing
+//! renders the same file. Blueprints and Orchestrator instructions sit beside it in `.factory/`.
 //! The Codebase file (`factory.toml` in a Codebase) is a different file (`docs/adr/0016`).
 
 use serde::{Deserialize, Serialize};
@@ -11,8 +11,8 @@ use crate::SourceChoice;
 
 /// Where the Factory file is, relative to the home.
 pub const FACTORY_FILE: &str = ".factory/factory.toml";
-/// Where the Workflows file is, relative to the home. The old place (`workflow.toml` at the root) is still read.
-pub const FACTORY_WORKFLOW_FILE: &str = ".factory/workflow.toml";
+/// Where the Blueprints file is, relative to the home. The old place (`blueprint.toml` at the root) is still read.
+pub const FACTORY_BLUEPRINT_FILE: &str = ".factory/blueprint.toml";
 /// Where Orchestrator instructions are. The old place (`.claude/orchestrator`) is still read.
 pub const FACTORY_INSTRUCTIONS_DIR: &str = ".factory/orchestrator";
 
@@ -36,9 +36,10 @@ pub struct FactoryFile {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// The Workflow a new Card starts in. Unset: the first.
+    /// The Blueprint a new Card starts in. Unset: the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_workflow: Option<String>,
+    #[serde(alias = "default_workflow")]
+    pub default_blueprint: Option<String>,
     /// A repo that holds only issues, read beside each Codebase's repo by the GitHub issues Source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issues_repo: Option<String>,
@@ -65,7 +66,7 @@ pub fn parse(text: &str) -> Result<FactoryFile, String> {
             .filter(|k| !k.is_empty() && !k.starts_with('[') && !k.starts_with('#'));
         let key = key.map(|k| format!(" (setting `{k}`)")).unwrap_or_default();
         format!(
-            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_workflow, issues_repo, [[codebase]], [source] and [orchestrator].",
+            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_blueprint, issues_repo, [[codebase]], [source] and [orchestrator].",
             e.message().trim_end_matches('.')
         )
     })?;
@@ -141,41 +142,41 @@ impl crate::Engine {
         }
     }
 
-    /// The Workflows file as it is now: the Factory's own (`.factory/workflow.toml`), else the
+    /// The Blueprints file as it is now: the Factory's own (`.factory/blueprint.toml`), else the
     /// old place at the root.
-    pub(crate) fn read_workflow_text(&self, repo: &str) -> Result<Option<String>, crate::EngineError> {
-        match self.ports.repo.read(self.home_for(repo), FACTORY_WORKFLOW_FILE)? {
+    pub(crate) fn read_blueprint_text(&self, repo: &str) -> Result<Option<String>, crate::EngineError> {
+        match self.ports.repo.read(self.home_for(repo), FACTORY_BLUEPRINT_FILE)? {
             Some(t) => Ok(Some(t)),
-            None => self.ports.repo.read(repo, crate::workflow::WORKFLOW_FILE),
+            None => self.ports.repo.read(repo, crate::blueprint::BLUEPRINT_FILE),
         }
     }
 
-    /// Where a change to the Workflows file goes: where it is now, else `.factory/` once the
+    /// Where a change to the Blueprints file goes: where it is now, else `.factory/` once the
     /// Factory has a file of its own, else the old place.
-    pub(crate) fn workflow_path(&self, repo: &str) -> &'static str {
+    pub(crate) fn blueprint_path(&self, repo: &str) -> &'static str {
         let home = self.home_for(repo);
         let there = |p: &str| self.ports.repo.exists(home, p).unwrap_or(false);
-        if there(FACTORY_WORKFLOW_FILE) || (!there(crate::workflow::WORKFLOW_FILE) && there(FACTORY_FILE)) {
-            FACTORY_WORKFLOW_FILE
+        if there(FACTORY_BLUEPRINT_FILE) || (!there(crate::blueprint::BLUEPRINT_FILE) && there(FACTORY_FILE)) {
+            FACTORY_BLUEPRINT_FILE
         } else {
-            crate::workflow::WORKFLOW_FILE
+            crate::blueprint::BLUEPRINT_FILE
         }
     }
 
-    /// The Orchestrator instructions of a Workflow: `.factory/orchestrator/`, else the old folder.
-    pub(crate) fn read_instructions_text(&self, repo: &str, workflow: &str) -> Result<Option<String>, crate::EngineError> {
-        let name = crate::orchestrator::instructions::file_name(workflow);
+    /// The Orchestrator instructions of a Blueprint: `.factory/orchestrator/`, else the old folder.
+    pub(crate) fn read_instructions_text(&self, repo: &str, blueprint: &str) -> Result<Option<String>, crate::EngineError> {
+        let name = crate::orchestrator::instructions::file_name(blueprint);
         match self.ports.repo.read(self.home_for(repo), &format!("{FACTORY_INSTRUCTIONS_DIR}/{name}"))? {
             Some(t) => Ok(Some(t)),
-            None => self.ports.repo.read(repo, &crate::orchestrator::instructions::path_for(workflow)),
+            None => self.ports.repo.read(repo, &crate::orchestrator::instructions::path_for(blueprint)),
         }
     }
 
-    /// Where a change to a Workflow's instructions goes; the same rule as [`Self::workflow_path`].
-    pub(crate) fn instructions_path(&self, repo: &str, workflow: &str) -> String {
-        let name = crate::orchestrator::instructions::file_name(workflow);
+    /// Where a change to a Blueprint's instructions goes; the same rule as [`Self::blueprint_path`].
+    pub(crate) fn instructions_path(&self, repo: &str, blueprint: &str) -> String {
+        let name = crate::orchestrator::instructions::file_name(blueprint);
         let new = format!("{FACTORY_INSTRUCTIONS_DIR}/{name}");
-        let old = crate::orchestrator::instructions::path_for(workflow);
+        let old = crate::orchestrator::instructions::path_for(blueprint);
         let home = self.home_for(repo);
         let there = |p: &str| self.ports.repo.exists(home, p).unwrap_or(false);
         if there(&new) || (!there(&old) && there(FACTORY_FILE)) {

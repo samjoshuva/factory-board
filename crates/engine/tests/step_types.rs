@@ -1,8 +1,8 @@
-//! Agent and checks phases run by their Step type, not by their name: a Workflow that names them
+//! Agent and checks phases run by their Step type, not by their name: a Blueprint that names them
 //! differently behaves like the built-in one.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::workflow::{not_runnable, parse, StepType};
+use factory_board_engine::blueprint::{not_runnable, parse, StepType};
 use factory_board_engine::{
     Command, CriterionPlan, Engine, Event, Mover, Phase, PlanDraft, ProofKind, Status, TimelineKind,
 };
@@ -25,30 +25,30 @@ const RENAMED: &str = r#"
 version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Think"
 step = "agent"
 wait = true
 goal = "Plan small."
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Make"
 step = "agent"
 goal = "Ship small."
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Verify"
 step = "checks"
 project_checks = true
 on_fail = { back_to = "Make", retries = 1 }
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Sign off"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Ship"
 step = "deliver"
 pull_request = true
@@ -59,7 +59,7 @@ const REPO: &str = "/repo";
 fn renamed_board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", RENAMED);
+    fakes.repo.put("blueprint.toml", RENAMED);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Export", "Export the board.\n\n## Acceptance criteria\n\n1. Writes a file\n", &["inbox"]);
@@ -90,7 +90,7 @@ fn where_is(engine: &Engine) -> (Phase, String, Option<StepType>) {
 }
 
 #[test]
-fn a_workflow_with_renamed_agent_and_checks_phases_is_runnable() {
+fn a_blueprint_with_renamed_agent_and_checks_phases_is_runnable() {
     assert!(not_runnable(&parse(RENAMED).unwrap()).is_empty());
 }
 
@@ -138,7 +138,7 @@ fn a_failed_proof_returns_the_card_to_the_agent_phase_and_the_retry_limit_stops_
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
     assert_eq!(where_is(&engine), (Phase::new("Make"), "Make".into(), Some(StepType::Agent)));
 
-    // The Workflow allows one retry; the second failure stops the card and asks.
+    // The Blueprint allows one retry; the second failure stops the card and asks.
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Verify"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
     assert_eq!(engine.state().cards[0].status, Status::NeedsYou);
@@ -169,7 +169,7 @@ fn the_orchestrator_builds_and_proves_in_renamed_phases_and_stops_at_the_approva
 }
 
 #[test]
-fn a_blocked_card_is_not_started_in_a_renamed_workflow() {
+fn a_blocked_card_is_not_started_in_a_renamed_blueprint() {
     let (fakes, mut engine) = renamed_board();
     plan(&mut engine, &fakes);
     engine.dispatch(Command::ApprovePlan { card: 1 }).unwrap();

@@ -3,7 +3,7 @@
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::ItemScore;
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{Actor, Card, CardKind, Command, Engine, Event, Mover, Phase, Plan, PlanState, ProofKind, Status, TimelineKind};
 use serde_json::json;
 
@@ -11,21 +11,21 @@ const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export wri
 const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
 const CHOICE: &str = "paths = [{ to = \"Docs\", when = \"the change alters what a user reads\" }, { to = \"Proving\" }]";
 
-/// The software Workflow with a Docs phase after Building, and `paths` on Building.
+/// The software Blueprint with a Docs phase after Building, and `paths` on Building.
 fn with_docs(paths: &str) -> String {
-    DEFAULT_WORKFLOW
+    DEFAULT_BLUEPRINT
         .replace(
-            "[[workflows.software.phases]]\nname = \"Proving\"",
-            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
         )
         .replace("name = \"Building\"\nstep = \"agent\"", &format!("name = \"Building\"\nstep = \"agent\"\n{paths}"))
 }
 
-/// A board with card #7 waiting to start the build under `workflow`, with an approved plan.
-fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine) {
+/// A board with card #7 waiting to start the build under `blueprint`, with an approved plan.
+fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n[limits]\nretries = 2\n"));
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards.push(Card {
@@ -132,14 +132,14 @@ fn a_declared_path_is_not_taken_before_the_work_is_done() {
 
 /// Proving leads to a Polish phase, or to Review.
 fn checks_choice() -> String {
-    DEFAULT_WORKFLOW
+    DEFAULT_BLUEPRINT
         .replace(
             "name = \"Proving\"\nstep = \"checks\"",
             "name = \"Proving\"\nstep = \"checks\"\npaths = [{ to = \"Polish\", when = \"the change is risky\" }, { to = \"Review\" }]",
         )
         .replace(
-            "[[workflows.software.phases]]\nname = \"Review\"",
-            "[[workflows.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Review\"",
         )
 }
 
@@ -268,7 +268,7 @@ fn with_the_orchestrator_off_a_card_with_a_choice_waits_for_the_founder_to_pick(
 fn a_started_card_keeps_the_paths_it_started_with() {
     let (fakes, mut engine) = board(&with_docs(CHOICE), true);
     built(&fakes, &mut engine);
-    fakes.repo.put("workflow.toml", &with_docs("paths = [{ to = \"Proving\" }]"));
+    fakes.repo.put("blueprint.toml", &with_docs("paths = [{ to = \"Proving\" }]"));
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
 
     let (text, is_error) = take(&fakes, &mut engine, "Docs", "The old file still says so.");
@@ -279,11 +279,11 @@ fn a_started_card_keeps_the_paths_it_started_with() {
 
 /// Planning leads to a Spike phase or straight to Building.
 fn plan_choice() -> String {
-    DEFAULT_WORKFLOW
+    DEFAULT_BLUEPRINT
         .replace("name = \"Planning\"\nstep = \"agent\"", "name = \"Planning\"\nstep = \"agent\"\npaths = [{ to = \"Spike\", when = \"the approach is unknown\" }, { to = \"Building\" }]")
         .replace(
-            "[[workflows.software.phases]]\nname = \"Building\"",
-            "[[workflows.software.phases]]\nname = \"Spike\"\nstep = \"agent\"\npaths = [{ to = \"Building\" }]\n\n[[workflows.software.phases]]\nname = \"Building\"",
+            "[[blueprints.software.phases]]\nname = \"Building\"",
+            "[[blueprints.software.phases]]\nname = \"Spike\"\nstep = \"agent\"\npaths = [{ to = \"Building\" }]\n\n[[blueprints.software.phases]]\nname = \"Building\"",
         )
 }
 
@@ -346,9 +346,9 @@ fn choosing_the_review_path_opens_the_pull_request_only_with_a_reason() {
 
 #[test]
 fn a_task_with_a_choice_is_left_by_picking_where_it_goes() {
-    let text = DEFAULT_WORKFLOW.replace(
-        "[[workflows.software.phases]]\nname = \"Proving\"",
-        "[[workflows.software.phases]]\nname = \"Sign-off\"\nstep = \"task\"\nprompt = \"Call the client.\"\npaths = [{ to = \"Building\", when = \"they want changes\" }, { to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+    let text = DEFAULT_BLUEPRINT.replace(
+        "[[blueprints.software.phases]]\nname = \"Proving\"",
+        "[[blueprints.software.phases]]\nname = \"Sign-off\"\nstep = \"task\"\nprompt = \"Call the client.\"\npaths = [{ to = \"Building\", when = \"they want changes\" }, { to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
     );
     let (fakes, _) = board(&text, false);
     fakes.store.saved.lock().unwrap().cards[0].phase = Phase::new("Sign-off");
@@ -362,10 +362,10 @@ fn a_task_with_a_choice_is_left_by_picking_where_it_goes() {
 #[test]
 fn an_override_that_passes_the_checks_leaves_the_choice_to_be_made() {
     // Without the reviewer, so that the override itself passes the run.
-    let workflow = checks_choice()
+    let blueprint = checks_choice()
         .replace("review = true\n", "")
         .replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
-    let (fakes, mut engine) = board(&workflow, false);
+    let (fakes, mut engine) = board(&blueprint, false);
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n[limits]\nretries = 0\n"));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["built"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
@@ -407,14 +407,14 @@ fn a_path_back_into_an_agent_phase_needs_new_work_there() {
 
 #[test]
 fn the_checks_do_not_run_on_a_build_that_a_path_sent_the_card_back_past() {
-    let text = DEFAULT_WORKFLOW
+    let text = DEFAULT_BLUEPRINT
         .replace(
             "name = \"Proving\"\nstep = \"checks\"",
             "name = \"Proving\"\nstep = \"checks\"\npaths = [{ to = \"Docs\", when = \"the help changes\" }, { to = \"Review\" }]",
         )
         .replace(
-            "[[workflows.software.phases]]\nname = \"Review\"",
-            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Building\" }]\n\n[[workflows.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Building\" }]\n\n[[blueprints.software.phases]]\nname = \"Review\"",
         );
     let (fakes, mut engine) = board(&text, true);
     proved(&fakes, &mut engine);
@@ -432,8 +432,8 @@ const NO_CHANGE: &str = "paths = [{ to = \"Done\", when = \"nothing needed chang
 
 #[test]
 fn the_orchestrator_takes_a_path_to_done_that_delivers_nothing() {
-    let workflow = DEFAULT_WORKFLOW.replace("name = \"Building\"\nstep = \"agent\"", &format!("name = \"Building\"\nstep = \"agent\"\n{NO_CHANGE}"));
-    let (fakes, mut engine) = board(&workflow, true);
+    let blueprint = DEFAULT_BLUEPRINT.replace("name = \"Building\"\nstep = \"agent\"", &format!("name = \"Building\"\nstep = \"agent\"\n{NO_CHANGE}"));
+    let (fakes, mut engine) = board(&blueprint, true);
     built(&fakes, &mut engine);
 
     let (text, is_error) = take(&fakes, &mut engine, "Done", "The export already works.");
@@ -458,7 +458,7 @@ fn resumed_after_passing(fakes: &Fakes, engine: &mut Engine) {
 
 #[test]
 fn work_done_after_a_pass_is_not_sent_to_review_until_it_is_proved_again() {
-    let (fakes, mut engine) = board(DEFAULT_WORKFLOW, true);
+    let (fakes, mut engine) = board(DEFAULT_BLUEPRINT, true);
     resumed_after_passing(&fakes, &mut engine);
 
     let (text, is_error) = turn(&fakes, &mut engine, vec![Attempt::board("open_pull_request", json!({"card": 7}))]).remove(0);

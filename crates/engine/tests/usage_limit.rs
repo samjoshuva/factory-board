@@ -328,10 +328,10 @@ fn the_founder_can_end_the_pause() {
 #[test]
 fn a_done_check_at_the_limit_is_still_due() {
     const NOTES: &str = "/notes";
-    const FLOW: &str = "version = 1\ndefault = \"letter\"\n\n[workflows.letter]\n\n[[workflows.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\ndone_when = \"reply.txt answers the letter\"\n\n[[workflows.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n";
+    const FLOW: &str = "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\ndone_when = \"reply.txt answers the letter\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n";
     let fakes = Fakes::new();
     fakes.folders.set_folder(NOTES, false);
-    fakes.repo.put("workflow.toml", FLOW);
+    fakes.repo.put("blueprint.toml", FLOW);
     script(&fakes, [built("s1"), limited("check")]);
     let mut engine = open(&fakes, NOW);
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();

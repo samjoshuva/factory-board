@@ -2,7 +2,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
-use factory_board_engine::workflow::{not_runnable, parse};
+use factory_board_engine::blueprint::{not_runnable, parse};
 use factory_board_engine::{
     Command, CriterionPlan, Engine, ItemScore, Mover, Phase, PlanDraft, ProofKind, ResultStatus, Status,
     TimelineKind,
@@ -10,22 +10,22 @@ use factory_board_engine::{
 
 const FACTORY_TOML: &str = "[repo]\nbase_branch = \"main\"\n";
 
-const WORKFLOW: &str = r#"
+const BLUEPRINT: &str = r#"
 version = 1
 default = "writing"
 
-[workflows.writing]
+[blueprints.writing]
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Plan"
 step = "agent"
 wait = true
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Draft"
 step = "agent"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Score"
 step = "checks"
 checklist = """
@@ -35,11 +35,11 @@ checklist = """
 """
 on_fail = { back_to = "Draft", retries = 1 }
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Sign off"
 step = "approval"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Publish"
 step = "deliver"
 pull_request = true
@@ -60,7 +60,7 @@ fn scores(list: &[(u32, bool, &str)]) -> ScriptedRun {
 fn scoring_card() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", WORKFLOW);
+    fakes.repo.put("blueprint.toml", BLUEPRINT);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Essay", "Write it.\n\n## Acceptance criteria\n\n1. Reads well\n", &["inbox"]);
@@ -88,8 +88,8 @@ fn score(engine: &mut Engine) {
 
 #[test]
 fn a_checklist_and_commands_are_both_runnable() {
-    assert!(not_runnable(&parse(WORKFLOW).unwrap()).is_empty());
-    let with_commands = WORKFLOW.replace("on_fail =", "commands = [\"wc -w draft.md\"]\non_fail =");
+    assert!(not_runnable(&parse(BLUEPRINT).unwrap()).is_empty());
+    let with_commands = BLUEPRINT.replace("on_fail =", "commands = [\"wc -w draft.md\"]\non_fail =");
     assert!(not_runnable(&parse(&with_commands).unwrap()).is_empty());
 }
 

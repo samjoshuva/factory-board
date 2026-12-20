@@ -1,14 +1,14 @@
-//! Setup in words for a whole Factory (the new-factory flow's Workflow step, `docs/adr/0016`).
+//! Setup in words for a whole Factory (the new-factory flow's Blueprint step, `docs/adr/0016`).
 //! The same drafting as a Project's Setup, over every Codebase at once:
 //!
 //! - The agent reads each Codebase, read-only, from a throwaway checkout of its base branch, or
 //!   the folder when it has no Git.
-//! - It drafts the Workflow (`.factory/workflow.toml`), the Orchestrator's instructions
-//!   (`.factory/orchestrator/<workflow>.md`), a Codebase file (`codebase/<name>/project.toml`)
+//! - It drafts the Blueprint (`.factory/blueprint.toml`), the Orchestrator's instructions
+//!   (`.factory/orchestrator/<blueprint>.md`), a Codebase file (`codebase/<name>/project.toml`)
 //!   for each Codebase that has none, and skills (`.claude/skills/...`, copied into every Codebase).
 //! - A Codebase file that exists is never drafted over on the first draft; it is drafted again
 //!   only once the person asks for a change.
-//! - Inside, the draft is keyed by the paths a Project's Setup uses (`workflow.toml`,
+//! - Inside, the draft is keyed by the paths a Project's Setup uses (`blueprint.toml`,
 //!   `.claude/orchestrator/...`), so the checks are the same ones; [`FactoryDisk`] reads those
 //!   paths from where a Factory keeps them.
 
@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use crate::ports::{RepoFiles, RunRequest};
 use crate::runs::gate_policy;
-use crate::workflow;
+use crate::blueprint;
 use crate::{config, connect, factory_file, skills, CardGates, Engine, EngineError};
 
 use super::{section, Place, PreparedSetup, SetupDraft, SetupFiles, SetupState, MAX_SKILL_TEXT, MAX_TURNS, SETUP_RUN};
@@ -66,8 +66,8 @@ fn codebase_of(path: &str) -> Option<&str> {
 
 /// The path a Project's Setup would use for what the agent named, or the path itself.
 pub(crate) fn normalize(path: &str, first: &str) -> String {
-    if path == factory_file::FACTORY_WORKFLOW_FILE {
-        return workflow::WORKFLOW_FILE.to_string();
+    if path == factory_file::FACTORY_BLUEPRINT_FILE {
+        return blueprint::BLUEPRINT_FILE.to_string();
     }
     if let Some(rest) = path.strip_prefix(&format!("{}/", factory_file::FACTORY_INSTRUCTIONS_DIR)) {
         return format!("{}/{rest}", crate::orchestrator::instructions::INSTRUCTIONS_DIR);
@@ -87,8 +87,8 @@ pub(crate) enum Target {
 }
 
 pub(crate) fn target(key: &str) -> Target {
-    if key == workflow::WORKFLOW_FILE {
-        return Target::Home(factory_file::FACTORY_WORKFLOW_FILE.into());
+    if key == blueprint::BLUEPRINT_FILE {
+        return Target::Home(factory_file::FACTORY_BLUEPRINT_FILE.into());
     }
     if let Some(rest) = key.strip_prefix(&format!("{}/", crate::orchestrator::instructions::INSTRUCTIONS_DIR)) {
         return Target::Home(format!("{}/{rest}", factory_file::FACTORY_INSTRUCTIONS_DIR));
@@ -115,8 +115,8 @@ impl FactoryDisk {
     fn routes(&self, path: &str) -> Vec<(String, String)> {
         let home = self.home.clone();
         let own = |p: &str| (home.clone(), p.to_string());
-        if path == workflow::WORKFLOW_FILE {
-            return vec![own(factory_file::FACTORY_WORKFLOW_FILE), own(path), (self.first().to_string(), path.to_string())];
+        if path == blueprint::BLUEPRINT_FILE {
+            return vec![own(factory_file::FACTORY_BLUEPRINT_FILE), own(path), (self.first().to_string(), path.to_string())];
         }
         if let Some(rest) = path.strip_prefix(&format!("{}/", crate::orchestrator::instructions::INSTRUCTIONS_DIR)) {
             return vec![own(&format!("{}/{rest}", factory_file::FACTORY_INSTRUCTIONS_DIR)), own(path), (self.first().to_string(), path.to_string())];
@@ -188,7 +188,7 @@ impl FactoryPlace {
         files.retain(|path, _| codebase_of(path).is_none() || !disk.exists("", path).unwrap_or(false));
     }
 
-    /// Everything that stops this draft being used, short of the Workflow's own checks.
+    /// Everything that stops this draft being used, short of the Blueprint's own checks.
     pub(super) fn problems(&self, place: &Place, files: &SetupFiles) -> Vec<String> {
         let mut out = vec![];
         let names: Vec<&str> = self.codebases.iter().map(|c| c.0.as_str()).collect();
@@ -197,8 +197,8 @@ impl FactoryPlace {
             let ok_codebase = codebase_of(path).is_some_and(|n| names.contains(&n));
             if codebase_of(path).is_some() && !ok_codebase {
                 out.push(format!("\"{path}\" is for a Codebase this Factory does not have. Fix: use one of {}.", names.join(", ")));
-            } else if path != workflow::WORKFLOW_FILE && !ok_codebase && !instructions && super::skill_of(path).is_none() {
-                out.push(format!("a setup may not write \"{path}\". Fix: it holds .factory/workflow.toml, codebase/<name>/project.toml, .claude/skills/<name>/<file> and .factory/orchestrator/<workflow>.md."));
+            } else if path != blueprint::BLUEPRINT_FILE && !ok_codebase && !instructions && super::skill_of(path).is_none() {
+                out.push(format!("a setup may not write \"{path}\". Fix: it holds .factory/blueprint.toml, codebase/<name>/project.toml, .claude/skills/<name>/<file> and .factory/orchestrator/<blueprint>.md."));
             }
             out.extend(skills::credential_problems(text).into_iter().map(|p| format!("{path}: {p}")));
         }
@@ -364,7 +364,7 @@ impl Engine {
             "You are setting up a Factory: one board that gets a person's work done with agents, in one or more Codebases. The person has said in their own words how they work. \
 Turn that into the files the board runs on, so that work goes the way they described without them having to learn a settings file.\n\n",
         );
-        out.push_str("# The Codebases\n\nEach Card is built in exactly one Codebase, in a worktree of its own. One Workflow serves them all.\n\n");
+        out.push_str("# The Codebases\n\nEach Card is built in exactly one Codebase, in a worktree of its own. One Blueprint serves them all.\n\n");
         for c in &ctx.codebases {
             let git = reads.iter().find(|r| r.name == c.name).is_some_and(|r| r.base_branch.is_some());
             let owns = if c.owns.trim().is_empty() { "(not said)" } else { c.owns.trim() };
@@ -397,7 +397,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
 5. Never write a credential, password or token in any file. If a delivery needs one, name it in `secrets`.\n\
 6. Checks, services and proof are per Codebase: each Codebase's file holds the commands that build and test that Codebase, not another one's.\n\n\
 # Where the files go in a Factory\n\nThe guide below speaks of one project. In a Factory:\n\
-- `workflow.toml` is written as `.factory/workflow.toml`, and `.claude/orchestrator/<workflow>.md` as `.factory/orchestrator/<workflow>.md`. One Workflow file serves every Codebase.\n\
+- `blueprint.toml` is written as `.factory/blueprint.toml`, and `.claude/orchestrator/<blueprint>.md` as `.factory/orchestrator/<blueprint>.md`. One Blueprint file serves every Codebase.\n\
 - `project.toml` is written once per Codebase, as `codebase/<name>/project.toml`, for a Git Codebase. Write it only for a Codebase listed below as having none, unless the person asks for a change to one that has a file.\n\
 - A skill is written as `.claude/skills/<name>/SKILL.md` and the board copies it into every Codebase, so it must not depend on one Codebase's files.\n\n",
         );
@@ -419,9 +419,9 @@ Turn that into the files the board runs on, so that work goes the way they descr
             }
         }
         out.push_str("\n# The files now\n\n");
-        match read(workflow::WORKFLOW_FILE)? {
-            Some(t) => section(&mut out, factory_file::FACTORY_WORKFLOW_FILE, &t),
-            None => out.push_str("There is no .factory/workflow.toml yet: write one.\n"),
+        match read(blueprint::BLUEPRINT_FILE)? {
+            Some(t) => section(&mut out, factory_file::FACTORY_BLUEPRINT_FILE, &t),
+            None => out.push_str("There is no .factory/blueprint.toml yet: write one.\n"),
         }
         for c in &ctx.codebases {
             let key = codebase_key(&c.name);
@@ -441,8 +441,8 @@ Turn that into the files the board runs on, so that work goes the way they descr
         if !notes.is_empty() {
             out.push_str(&format!("\nThe board's notes on the drafted Codebase files:\n- {}\n", notes.join("\n- ")));
         }
-        if let Some(file) = place.workflows(&draft.files) {
-            let mut used: Vec<&String> = file.workflows.values().flat_map(|w| &w.phases).flat_map(|p| &p.skills).collect();
+        if let Some(file) = place.blueprints(&draft.files) {
+            let mut used: Vec<&String> = file.blueprints.values().flat_map(|w| &w.phases).flat_map(|p| &p.skills).collect();
             used.sort();
             used.dedup();
             let mut room = MAX_SKILL_TEXT;
@@ -452,7 +452,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
                     section(&mut out, &skills::path_of(name), &t);
                 }
             }
-            for name in file.workflows.keys() {
+            for name in file.blueprints.keys() {
                 let path = crate::orchestrator::instructions::path_for(name);
                 if let Some(t) = read(&path)? {
                     let shown = format!("{}/{}", factory_file::FACTORY_INSTRUCTIONS_DIR, crate::orchestrator::instructions::file_name(name));
@@ -463,7 +463,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
         out.push_str(&format!(
             "\n# Your answer\n\nEnd with one block in exactly this shape, as plain text, not in a code fence. Write each file you add or change in full; a file you leave out stays as it is.\n\n\
 {start}\n{file}summary.md{end}\nTwo to four short sentences to the person, as \"you\": how their work will go, and anything you assumed. No file names, no settings.\n\
-{file}.factory/workflow.toml{end}\n...\n{file}codebase/<name>/project.toml{end}\n...\n{file}.claude/skills/<name>/SKILL.md{end}\n...\n{stop}\n",
+{file}.factory/blueprint.toml{end}\n...\n{file}codebase/<name>/project.toml{end}\n...\n{file}.claude/skills/<name>/SKILL.md{end}\n...\n{stop}\n",
             start = super::START,
             file = super::FILE,
             end = super::FILE_END,

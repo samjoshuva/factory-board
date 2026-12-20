@@ -16,7 +16,7 @@ interface Edge {
   back: boolean;
   /** The card went this way. */
   travelled: boolean;
-  /** The card went this way though the Workflow has no such path. */
+  /** The card went this way though the Blueprint has no such path. */
   offPath: boolean;
 }
 
@@ -79,12 +79,12 @@ function lanesOf(jumps: Edge[]): number[] {
 }
 
 /**
- * A Workflow as a state diagram, read only: the phases top to bottom in file order, a step to the
+ * A Blueprint as a state diagram, read only: the phases top to bottom in file order, a step to the
  * next one drawn straight down and every other path down a lane at the side, with its condition
  * where it leaves. With `route`, the way a card has come is picked out. It draws what the engine
  * says the paths are and decides nothing.
  */
-export function WorkflowDiagram({ diagram, route = [], label, onOpen }: { diagram: Diagram; route?: string[]; label: string; onOpen?: (step: string) => void }) {
+export function BlueprintDiagram({ diagram, route = [], label, onOpen }: { diagram: Diagram; route?: string[]; label: string; onOpen?: (step: string) => void }) {
   const marker = useId().replace(/:/g, "");
   const frame = useRef<HTMLDivElement>(null);
   const nodeRefs = useRef<(HTMLDivElement | null)[]>([]);

@@ -38,7 +38,7 @@ Design lineage: the phase and gate model is borrowed from Mastra Factory (restin
 
 ## Capabilities and Constraints
 
-Terminology is fixed in `GLOSSARY.md`: Factory, Codebase, Card, Idea, Ticket, Review card, Spec, Workflow, Phase (resting / working / terminal), Status (idle, running, needs you, failed, blocked, later), Gate, Check, Proof kind (UI, performance, behaviour or data, none), Proof. Use these words in UI copy and avoid the glossary's listed alternatives.
+Terminology is fixed in `GLOSSARY.md`: Factory, Codebase, Card, Idea, Ticket, Review card, Spec, Blueprint, Phase (resting / working / terminal), Status (idle, running, needs you, failed, blocked, later), Gate, Check, Proof kind (UI, performance, behaviour or data, none), Proof. Use these words in UI copy and avoid the glossary's listed alternatives.
 
 - A Spec is shown as a progress rollup, not as a card in a column.
 - Status is separate from Phase; a Gate is a move between phases that only a person can approve.

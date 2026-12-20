@@ -16,6 +16,7 @@ mod engine;
 mod factories;
 mod factory_file;
 mod merge;
+mod old_names;
 pub mod orchestrator;
 mod phase_commands;
 mod codebases;
@@ -24,8 +25,8 @@ pub use plan_codebase::PlanCodebaseView;
 mod readiness;
 mod readiness_hold;
 mod save_delivery;
-mod workflow_share;
-mod workflow_bundle;
+mod blueprint_share;
+mod blueprint_bundle;
 mod phase_proof;
 mod phase_questions;
 mod secrets;
@@ -50,7 +51,7 @@ pub mod retro;
 mod runs;
 mod services;
 pub mod sync;
-pub mod workflow;
+pub mod blueprint;
 pub mod rubrics;
 pub mod schema;
 pub mod fakes;
@@ -64,7 +65,7 @@ mod usage;
 
 pub use engine::{Engine, Ports};
 pub use factories::BundleImportView;
-pub use workflow_bundle::{BundleCodebase, BundleFactory};
+pub use blueprint_bundle::{BundleCodebase, BundleFactory};
 pub use factory_file::{parse as parse_factory_file, FactoryCodebase, FactoryFile, FACTORY_FILE};
 pub use factories::{FIRST_FACTORY_ID, Codebase, DraftCodebase, DraftFile, DraftHome, DraftStart, DraftStep, DraftView, Factories, FactoryDraft, FactoryCommand, FactoryEvent, FactoryIndex, FactorySummary, HomeRepo};
 pub use factories::{DraftSetupView, FactorySetupJob};
@@ -115,11 +116,11 @@ pub use retro::{parse_retro, RetroDraft, RetroRecord};
 pub use sync::{ImportFilter, ImportMode, PreparedSync, RepoLabel, SyncFetch, SyncResult, SyncStatus, LOCAL_ID_BASE};
 pub use setup::{parse_setup, SetupAnswer, SetupDraft, SetupFile, SetupReport, SetupState, SetupView, WayOfWorking, SETUP_RUN};
 pub use secrets::{Secret, SecretStatus};
-pub use orchestrator::instructions::WorkflowInstructions;
+pub use orchestrator::instructions::BlueprintInstructions;
 pub use skills::{PinnedSkill, Skill, SkillTexts};
 pub use step_edit::{StepChange, StepEdit, StepMove};
 pub use skills_installed::{InstalledSkill};
-pub use workflow_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, WorkflowImportPreview};
+pub use blueprint_share::{ImportFile, ImportInstructions, ImportLabelConflict, ImportPhase, ImportSkill, BlueprintImportPreview};
 pub use phase_commands::{CommandApproval, CommandToApprove, PhaseCommands};
 pub use readiness_hold::{ProjectReadiness, WaitingCard};
 pub use readiness::{PreparedReadiness, READINESS_RUN, Readiness, ReadinessItem, ReadinessReport, ReadinessView, ReadyState, TryingView};
@@ -129,7 +130,7 @@ pub use types::{
     CriterionProgress, GateDecision, GatedPath, PendingApproval, CriterionState, EngineError, Event, GithubSync, IssueMirror, IssueState,
     AsWrittenCandidate, Kanban, KanbanColumn, LabelConflict, MorningReview, MoveOption, Mover, Phase, PersonTask, WaitingFor, ProjectFolder, RunRecord, RunState, RunSummary, SpecChild, ChildStage, SpecProgress, Status,
     TimelineEntry, TimelineKind, Write, Direction, Plan, PlanDraft, PlanState, CapOverride, ChildDraft, CriterionPlan, ProofKind, CheckResult,
-    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary,
+    ProofItem, ProvingRecord, ProvingRun, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, FailureClass, ResultStatus, FailRoute, PhaseSummary, BlueprintOutline, BlueprintSummary,
     ChecklistOverride, ChecklistResult, ItemScore, PhaseProofFile, CriterionJudgement, Verdict,
 };
 

@@ -5,7 +5,7 @@ A desktop board where a founder captures work, approves a plan, and lets agents 
 ## Language
 
 **Factory**:
-A board set up for one scope of work, named after it: an issue tracker factory, an SEO/AEO factory. It has its own name, description, Workflows and Source, and groups the Codebases that scope covers, for example one for the API and one for the UI. Its files live in one home: a repo or a folder on this machine. One person can have several Factories and works in one at a time.
+A board set up for one scope of work, named after it: an issue tracker factory, an SEO/AEO factory. It has its own name, description, Blueprints and Source, and groups the Codebases that scope covers, for example one for the API and one for the UI. Its files live in one home: a repo or a folder on this machine. One person can have several Factories and works in one at a time.
 _Avoid_: Workspace, organisation (as a container of boards)
 
 **Card**:
@@ -17,7 +17,7 @@ A card captured as a thought, before it has acceptance criteria. Becomes a Ticke
 _Avoid_: Inbox item
 
 **Done check**:
-The proof of work nothing else proves. When an agent finishes a phase that says when it is done, in a Workflow with no checks phase, a fresh read-only agent looks at the work. Done moves the Card on; not done sends the same session back with what is missing, up to the retry limit; something only the founder can supply is asked as a question, and the answer starts the work again. It approves nothing.
+The proof of work nothing else proves. When an agent finishes a phase that says when it is done, in a Blueprint with no checks phase, a fresh read-only agent looks at the work. Done moves the Card on; not done sends the same session back with what is missing, up to the retry limit; something only the founder can supply is asked as a question, and the answer starts the work again. It approves nothing.
 _Avoid_: validation, QA step
 
 **Ticket**:
@@ -39,16 +39,17 @@ Building a Spec's Tickets as one piece of work, in the order their blockers give
 A Ticket of a Spec run that finished its working phases and was merged into the Spec's shared branch. It frees the Tickets it blocked; nothing has reached the base branch.
 _Avoid_: Batch, sprint
 
-**Workflow**:
+**Blueprint**:
 The shareable description of how a Card gets from captured to shipped: which phases it passes through, what runs in each and where the founder is asked.
-_Avoid_: Pipeline, process, flow
+The file is `.factory/blueprint.toml`. It was called a Workflow: `workflow.toml` and `[workflows.*]` in an existing project are still read.
+_Avoid_: Workflow, pipeline, process, flow
 
 **Path**:
-A declared way from one phase of a Workflow to another, or to Done, with an optional condition in plain words. A Card with several takes the first that fits. A phase that declares none has one, to the next phase. The Inbox has them too: they say where a Card enters, and with none declared that is the first phase.
+A declared way from one phase of a Blueprint to another, or to Done, with an optional condition in plain words. A Card with several takes the first that fits. A phase that declares none has one, to the next phase. The Inbox has them too: they say where a Card enters, and with none declared that is the first phase.
 _Avoid_: Transition, edge, branch, Gate (a founder-only move)
 
 **Question**:
-Something the founder is asked on a Card, which stays where it is until they answer. A phase may carry one in the Workflow, with an optional condition in plain words; the Orchestrator may ask its own. It only ever adds a stop: an answer is never an approval.
+Something the founder is asked on a Card, which stays where it is until they answer. A phase may carry one in the Blueprint, with an optional condition in plain words; the Orchestrator may ask its own. It only ever adds a stop: an answer is never an approval.
 _Avoid_: Gate, prompt
 
 **Codebase**:
@@ -56,7 +57,7 @@ One folder a Factory works in, with a sentence saying what it owns ("the React a
 _Avoid_: Project (people say it for the whole product, which is the Factory), repo (when Git is not meant)
 
 **Setup**:
-How a Factory comes to work the way its person does: they say it in their own words, an agent reads every Codebase and drafts the Workflow, each Codebase's file and skills, and nothing is written until they accept. The app calls the result "How you work". Saying what to change later is the same Setup.
+How a Factory comes to work the way its person does: they say it in their own words, an agent reads every Codebase and drafts the Blueprint, each Codebase's file and skills, and nothing is written until they accept. The app calls the result "How you work". Saying what to change later is the same Setup.
 _Avoid_: Onboarding, configuration, wizard
 
 **Template**:
@@ -65,7 +66,7 @@ Shipped: Software, and SEO article (a brief to a saved article).
 _Avoid_: Preset, boilerplate
 
 **Step type**:
-One of the kinds of work a Workflow's phases are built from: agent run, checks and proof, approval, deliver, a person's task or a wait.
+One of the kinds of work a Blueprint's phases are built from: agent run, checks and proof, approval, deliver, a person's task or a wait.
 _Avoid_: Node, action
 
 **Skill**:
@@ -73,7 +74,7 @@ A folder in a Codebase with a SKILL.md, in the format Claude Code uses: a name, 
 _Avoid_: Prompt, plugin, slash command
 
 **Bundle**:
-One text file that shares a Workflow whole, or a whole Factory: the Workflow file, the skills its phases name with their supporting files, and its Orchestrator instructions, and for a Factory also its name, description, Codebases and Source. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Factory or a Codebase is never replaced. A Workflow file shared on its own still imports.
+One text file that shares a Blueprint whole, or a whole Factory: the Blueprint file, the skills its phases name with their supporting files, and its Orchestrator instructions, and for a Factory also its name, description, Codebases and Source. Importing it shows every phase, command, skill and instruction first and adds nothing until the founder accepts. A skill or instruction already in the Factory or a Codebase is never replaced. A Blueprint file shared on its own still imports.
 
 **Source**:
 A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Factory can have either without the other.
@@ -88,7 +89,7 @@ The status of a Card its owner has decided not to work on yet. Nothing starts it
 _Avoid_: Backlog, snoozed
 
 **Phase**:
-One step of a Workflow, and the column a card in it sits in. The Workflow names them, and their number and order are its own; only Inbox and Done are fixed on every board. Its Step type decides who moves the card on. A card waiting to start an agent phase sits inside that phase; there is no separate Ready column.
+One step of a Blueprint, and the column a card in it sits in. The Blueprint names them, and their number and order are its own; only Inbox and Done are fixed on every board. Its Step type decides who moves the card on. A card waiting to start an agent phase sits inside that phase; there is no separate Ready column.
 _Avoid_: Stage, lane
 
 **Goal**:
@@ -128,7 +129,7 @@ A fresh read-only agent session that runs after a checks phase's Checks and Proo
 _Avoid_: Verifier, grader
 
 **Reviewer**:
-A fresh read-only agent session that audits the diff and tests. It runs when a checks phase sets `review` (the shipped software Workflow does), after that phase's Checks, Proof and Criteria judge pass. It reads the diff against the Card's title, text and approved plan, audits the changed test files and the end-to-end suite result the board got fresh, and answers `pass` or `fail` with findings, each saying where, what was tried and what happened. It only reads: its worktree and what this Proving run stored. It does not run or probe the change (an explore run is not built yet). A pass means nothing found, not proved. It never saw the build, and it cannot approve, merge or deliver. The judge settles criteria; the Reviewer looks for what is wrong. A person may override a failed review with a note; the next Proving run reviews afresh. It is not the Review phase, where a person approves.
+A fresh read-only agent session that audits the diff and tests. It runs when a checks phase sets `review` (the shipped software Blueprint does), after that phase's Checks, Proof and Criteria judge pass. It reads the diff against the Card's title, text and approved plan, audits the changed test files and the end-to-end suite result the board got fresh, and answers `pass` or `fail` with findings, each saying where, what was tried and what happened. It only reads: its worktree and what this Proving run stored. It does not run or probe the change (an explore run is not built yet). A pass means nothing found, not proved. It never saw the build, and it cannot approve, merge or deliver. The judge settles criteria; the Reviewer looks for what is wrong. A person may override a failed review with a note; the next Proving run reviews afresh. It is not the Review phase, where a person approves.
 _Avoid_: Verifier, grader, auditor, second judge
 
 **Board browser**:
@@ -164,7 +165,7 @@ The same mistake happening again after it has been seen. Fewer of them is what a
 _Avoid_: mistake caught, reward
 
 **Orchestrator instructions**:
-A file per Workflow in the Factory's home saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Workflow, kept with the Card's version like its skills. They guide; they never grant permission.
+A file per Blueprint in the Factory's home saying how to run that kind of work: what to do first, when to rework, when to ask the founder. The Orchestrator is given the instructions of each Card's Blueprint, kept with the Card's version like its skills. They guide; they never grant permission.
 
 **Orchestrator**:
 A Factory's agent that directs the board through the board's own tools. It reads Cards and decides what should happen next; it never does the work, and never approves, merges or Delivers. Off by default. It drafts plans for Tickets that have none, starts a Worker on a waiting Card with an approved plan, runs Proving and sends failures back, routes a Ticket from the Inbox and moves a Card on along one of its declared Paths, never through a gate, with its reason on the Card, judges whether the condition on a phase's Question holds, and opens or updates the draft pull request only where the Factory lets it. It never promotes an Idea, except one labelled `ready-for-agent` with acceptance criteria where the Factory lets it build those as written, and never completes a person's task or a wait. The Factory's switch for it is off by default.

@@ -1,4 +1,4 @@
-//! Secrets a delivery command needs: named by the Workflow, kept in the keychain, handed only to
+//! Secrets a delivery command needs: named by the Blueprint, kept in the keychain, handed only to
 //! the approved delivery command, and written nowhere else.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
@@ -8,27 +8,27 @@ use factory_board_engine::{Command, CriterionState, Engine, Event, Mover, Phase,
 const REPO: &str = "/repo";
 const VALUE: &str = "tok-9f3a7c-SECRET-VALUE";
 
-const WORKFLOW: &str = r#"
+const BLUEPRINT: &str = r#"
 version = 1
 default = "writing"
 
-[workflows.writing]
+[blueprints.writing]
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Draft"
 step = "agent"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Check"
 step = "checks"
 commands = ["wc -w draft.md"]
 on_fail = { back_to = "Draft", retries = 1 }
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Sign off"
 step = "approval"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Publish"
 step = "deliver"
 commands = ["./publish.sh draft.md"]
@@ -38,7 +38,7 @@ secrets = ["PUBLISH_TOKEN"]
 fn card_at_sign_off() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
-    fakes.repo.put("workflow.toml", WORKFLOW);
+    fakes.repo.put("blueprint.toml", BLUEPRINT);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Essay", "Write it.\n\n## Acceptance criteria\n\n1. Reads well\n", &["inbox"]);
@@ -48,12 +48,12 @@ fn card_at_sign_off() -> (Fakes, Engine) {
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Check"), by: Mover::Agent }).unwrap();
     engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Check".into(), commands: vec!["wc -w draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), blueprint: "writing".into(), phase: "Check".into(), commands: vec!["wc -w draft.md".into()] })
         .unwrap();
     engine.dispatch(Command::RunProving { card: 1, repo: REPO.into() }).unwrap();
     engine.dispatch(Command::SetCriterion { card: 1, number: 1, state: CriterionState::NotApplicable, evidence: None }).unwrap();
     engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), blueprint: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
         .unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Founder }).unwrap();
     (fakes, engine)
@@ -119,7 +119,7 @@ fn the_value_is_written_nowhere_even_when_a_command_echoes_it() {
     let saved = serde_json::to_string(&fakes.store.load().unwrap()).unwrap();
     let live = serde_json::to_string(engine.state()).unwrap();
     let file = fakes.repo.list_all().iter().filter_map(|p| fakes.repo.get(p)).collect::<Vec<_>>().join("\n");
-    for (where_, text) in [("timeline", timeline), ("saved state", saved), ("live state", live), ("workflow file", file), ("events", seen)] {
+    for (where_, text) in [("timeline", timeline), ("saved state", saved), ("live state", live), ("blueprint file", file), ("events", seen)] {
         assert!(!text.contains(VALUE), "the secret leaked into the {where_}");
     }
 }
@@ -140,7 +140,7 @@ fn a_person_can_replace_and_remove_it() {
 }
 
 #[test]
-fn only_a_secret_a_workflow_names_can_be_stored_and_the_debug_form_hides_the_value() {
+fn only_a_secret_a_blueprint_names_can_be_stored_and_the_debug_form_hides_the_value() {
     let (_fakes, mut engine) = card_at_sign_off();
     let err = engine.dispatch(Command::SetSecret { repo: REPO.into(), name: "OTHER".into(), value: Secret("x".into()) }).unwrap_err();
     assert!(err.to_string().contains("OTHER"), "{err}");
@@ -156,13 +156,13 @@ fn secret_names_must_be_environment_variable_names_on_a_delivery_with_commands()
         ("secrets = [\"PUBLISH_TOKEN\"]", "secrets = [\"not a name\"]", "environment variable"),
         ("secrets = [\"PUBLISH_TOKEN\"]", "secrets = [\"A\", \"A\"]", "twice"),
     ] {
-        fakes.repo.put("workflow.toml", &WORKFLOW.replace(from, to));
+        fakes.repo.put("blueprint.toml", &BLUEPRINT.replace(from, to));
         let engine = Engine::new(fakes.ports(100)).unwrap();
-        let problem = engine.workflow_problem(REPO).unwrap_or_default();
+        let problem = engine.blueprint_problem(REPO).unwrap_or_default();
         assert!(problem.contains(expect), "{problem}");
     }
-    let on_agent = WORKFLOW.replace("name = \"Draft\"\nstep = \"agent\"", "name = \"Draft\"\nstep = \"agent\"\nsecrets = [\"X\"]");
-    fakes.repo.put("workflow.toml", &on_agent);
+    let on_agent = BLUEPRINT.replace("name = \"Draft\"\nstep = \"agent\"", "name = \"Draft\"\nstep = \"agent\"\nsecrets = [\"X\"]");
+    fakes.repo.put("blueprint.toml", &on_agent);
     let engine = Engine::new(fakes.ports(100)).unwrap();
-    assert!(engine.workflow_problem(REPO).unwrap_or_default().contains("deliver"), "an agent step cannot name secrets");
+    assert!(engine.blueprint_problem(REPO).unwrap_or_default().contains("deliver"), "an agent step cannot name secrets");
 }

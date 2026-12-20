@@ -14,7 +14,7 @@ pub fn factory_dispatch(engine: State<AppEngine>, command: FactoryCommand) -> Re
     engine.factories().dispatch(command).map_err(|e| e.to_string())
 }
 
-/// Start drafting the Workflow from words, over every Codebase. The agent runs on a thread of
+/// Start drafting the Blueprint from words, over every Codebase. The agent runs on a thread of
 /// its own with no engine held; progress and the end arrive as `run-event`s (`setup_*`). Stopping
 /// it is `stop_setup`.
 #[tauri::command(async)]
@@ -64,7 +64,7 @@ pub async fn factory_draft_owns(engine: State<'_, AppEngine>, names: Vec<String>
     engine.factories().finish_owns(report).map_err(|e| e.to_string())
 }
 
-/// What adding a Bundle (a whole Factory, or only a Workflow) would do. Writes nothing.
+/// What adding a Bundle (a whole Factory, or only a Blueprint) would do. Writes nothing.
 #[tauri::command(async)]
 pub fn factory_preview_bundle(engine: State<AppEngine>, text: String) -> BundleImportView {
     engine.factories().preview_bundle(&text)

@@ -9,9 +9,9 @@ use std::borrow::Cow;
 
 use serde_json::{json, Value};
 
-/// The Workflows file, `workflow.toml`.
-pub fn workflow_schema() -> Value {
-    finish(schemars::schema_for!(crate::workflow::WorkflowFile), "workflow.toml", "How a Project's work moves: its Workflows and their phases.")
+/// The Blueprints file, `blueprint.toml`.
+pub fn blueprint_schema() -> Value {
+    finish(schemars::schema_for!(crate::blueprint::BlueprintFile), "blueprint.toml", "How a Project's work moves: its Blueprints and their phases.")
 }
 
 /// The Codebase file, `project.toml` (`factory.toml` in older Codebases).

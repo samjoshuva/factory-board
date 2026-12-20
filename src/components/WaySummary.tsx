@@ -7,27 +7,27 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { SecretFields } from "@/components/SecretFields";
-import { engine, type StepMove, type PhaseCommands, type PhaseSummary, type SecretStatus, type WayOfWorking, type WorkflowSummary } from "@/lib/engine";
+import { engine, type StepMove, type PhaseCommands, type PhaseSummary, type SecretStatus, type WayOfWorking, type BlueprintSummary } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { cn } from "@/lib/utils";
 import type { WayChanges } from "@/lib/wayChanges";
 import { phaseSentence, routesFrom, stopsForYou } from "@/lib/steps";
 
-/** The Workflow being looked at: the one picked, else the default. */
-export function pickWorkflow(way: WayOfWorking, picked: string | null): WorkflowSummary | undefined {
-  const all = way.outline.workflows;
+/** The Blueprint being looked at: the one picked, else the default. */
+export function pickBlueprint(way: WayOfWorking, picked: string | null): BlueprintSummary | undefined {
+  const all = way.outline.blueprints;
   return all.find((w) => w.name === picked) ?? all.find((w) => w.is_default) ?? all[0];
 }
 
 /** Which kind of work to look at, when the project has more than one. */
-export function WorkflowPicker({ way, value, onChange }: { way: WayOfWorking; value: string | null; onChange: (name: string) => void }) {
-  const all = way.outline.workflows;
+export function BlueprintPicker({ way, value, onChange }: { way: WayOfWorking; value: string | null; onChange: (name: string) => void }) {
+  const all = way.outline.blueprints;
   if (all.length < 2) return null;
   return (
     <SegmentedControl
       className="w-fit"
-      label="Workflow"
-      value={pickWorkflow(way, value)?.name ?? ""}
+      label="Blueprint"
+      value={pickBlueprint(way, value)?.name ?? ""}
       onChange={onChange}
       options={all.map((w) => ({ value: w.name, label: w.is_default ? `${w.name} (default)` : w.name }))}
     />
@@ -81,7 +81,7 @@ export function WaySummary({
   /** Add a step that starts as a copy of this one. */
   onCopyPhase?: (phase: PhaseSummary) => void;
 }) {
-  const shown = pickWorkflow(way, picked);
+  const shown = pickBlueprint(way, picked);
   const [secrets, setSecrets] = useState<SecretStatus[]>([]);
   const readSecrets = useCallback(() => {
     if (folder) void engine.secrets(folder).then(setSecrets, () => setSecrets([]));
@@ -112,7 +112,7 @@ export function WaySummary({
                 number={i + 1}
                 phase={p}
                 routes={routesFrom(shown.diagram, p.name)}
-                commands={way.commands.find((c) => c.workflow === shown.name && c.phase === p.name)}
+                commands={way.commands.find((c) => c.blueprint === shown.name && c.phase === p.name)}
                 secrets={secrets.filter((s) => s.used_by.includes(`${shown.name} / ${p.name}`))}
                 folder={folder}
                 onChanged={onChanged}
@@ -121,7 +121,7 @@ export function WaySummary({
                 changed={changes?.what[`${shown.name} / ${p.name}`]}
                 onEdit={onEditPhase && (() => onEditPhase(p))}
                 menu={
-                  // A Workflow that takes its steps from another has them moved and removed there.
+                  // A Blueprint that takes its steps from another has them moved and removed there.
                   onReshape && onCopyPhase && !shown.base
                     ? { first: i === 0, last: i === shown.phases.length - 1, move: (how) => onReshape(p, how), copy: () => onCopyPhase(p) }
                     : undefined
@@ -139,8 +139,8 @@ export function WaySummary({
         </Card>
       </Tray>
 
-      {way.outline.workflows.length > 1 && (
-        <p className="-mb-2 text-sm text-muted-foreground">What follows applies to every workflow in the project, not only {shown.name}.</p>
+      {way.outline.blueprints.length > 1 && (
+        <p className="-mb-2 text-sm text-muted-foreground">What follows applies to every blueprint in the project, not only {shown.name}.</p>
       )}
       <div className="grid gap-4 lg:grid-cols-2">
         <Facts title="A card is done when">
@@ -372,7 +372,7 @@ function PhaseCommandList({ commands: p, folder, onChanged }: { commands: PhaseC
   const [error, setError] = useState<string | null>(null);
   const waiting = p.commands.some((c) => !c.approved);
   const allow = () =>
-    engine.approveCommands(folder!, p.workflow, p.phase, p.commands.map((c) => c.command)).then(
+    engine.approveCommands(folder!, p.blueprint, p.phase, p.commands.map((c) => c.command)).then(
       () => {
         setError(null);
         onChanged?.();

@@ -383,28 +383,28 @@ const POLISH_FLOW: &str = r#"
 version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 agent = "claude"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Building"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Proving"
 step = "checks"
 project_checks = true
 on_fail = { back_to = "Building" }
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Polish"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Merge"
 step = "deliver"
 pull_request = true
@@ -414,7 +414,7 @@ pull_request = true
 fn after_proving_it_moves_a_card_along_an_agent_edge_when_the_next_phase_is_not_a_gate() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
-    fakes.repo.put("workflow.toml", POLISH_FLOW);
+    fakes.repo.put("blueprint.toml", POLISH_FLOW);
     let mut engine = engine_on(&fakes, &toml(1, ""));
 
     delivered(&fakes, &mut engine, vec![take("Polish")]);
@@ -441,7 +441,7 @@ fn it_never_moves_a_card_across_a_gate() {
 fn it_does_not_move_a_card_whose_proving_has_not_passed() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
-    fakes.repo.put("workflow.toml", POLISH_FLOW);
+    fakes.repo.put("blueprint.toml", POLISH_FLOW);
     let mut engine = engine_on(&fakes, &toml(1, ""));
     orch(&fakes, vec![start(7)]);
     worker(&fakes, "s1");
@@ -855,23 +855,23 @@ fn after_a_failed_turn_it_tries_again_by_itself_a_few_times() {
 }
 
 #[test]
-fn after_a_restart_a_card_it_starts_follows_the_workflow_file_as_it_is_now() {
+fn after_a_restart_a_card_it_starts_follows_the_blueprint_file_as_it_is_now() {
     let fakes = Fakes::new();
     let flow = |extra: &str| {
         format!(
-            "version = 1\ndefault = \"software\"\n[workflows.software]\nagent = \"claude\"\n\
-[[workflows.software.phases]]\nname = \"Planning\"\nstep = \"agent\"\nwait = true\n\
-[[workflows.software.phases]]\nname = \"Building\"\nstep = \"agent\"\n\
-[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\n{extra}on_fail = {{ back_to = \"Building\" }}\n\
-[[workflows.software.phases]]\nname = \"Review\"\nstep = \"approval\"\n\
-[[workflows.software.phases]]\nname = \"Merge\"\nstep = \"deliver\"\npull_request = true\n"
+            "version = 1\ndefault = \"software\"\n[blueprints.software]\nagent = \"claude\"\n\
+[[blueprints.software.phases]]\nname = \"Planning\"\nstep = \"agent\"\nwait = true\n\
+[[blueprints.software.phases]]\nname = \"Building\"\nstep = \"agent\"\n\
+[[blueprints.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\n{extra}on_fail = {{ back_to = \"Building\" }}\n\
+[[blueprints.software.phases]]\nname = \"Review\"\nstep = \"approval\"\n\
+[[blueprints.software.phases]]\nname = \"Merge\"\nstep = \"deliver\"\npull_request = true\n"
         )
     };
-    fakes.repo.put("workflow.toml", &flow(""));
+    fakes.repo.put("blueprint.toml", &flow(""));
     ready_issue(&fakes, 3, BODY);
     engine_on(&fakes, &toml(1, BUILD_READY));
 
-    fakes.repo.put("workflow.toml", &flow("review = true\n"));
+    fakes.repo.put("blueprint.toml", &flow("review = true\n"));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     orch(&fakes, vec![start(3)]);
     let turn = engine.start_turn("/repo").unwrap();

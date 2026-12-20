@@ -6,7 +6,7 @@ use factory_board_engine::fakes::Fakes;
 use factory_board_engine::{DraftCodebase, DraftStart, DraftStep, DraftView, Factories, FactoryCommand, SourceChoice};
 
 const HOME: &str = "/home/issues";
-const WORKFLOW: &str = include_str!("../src/software.toml");
+const BLUEPRINT: &str = include_str!("../src/software.toml");
 const FACTORY: &str = r#"name = "Issue tracker factory"
 description = "Builds the tracker."
 
@@ -47,8 +47,8 @@ fn cb(name: &str, folder: &str, owns: &str) -> DraftCodebase {
 
 fn with_factory_home(fakes: &Fakes) {
     fakes.repo.put(".factory/factory.toml", FACTORY);
-    fakes.repo.put(".factory/workflow.toml", WORKFLOW);
-    // The Codebases carry the skills the Workflow names.
+    fakes.repo.put(".factory/blueprint.toml", BLUEPRINT);
+    // The Codebases carry the skills the Blueprint names.
     for skill in ["triage-bug", "plan-ticket", "build-ticket"] {
         fakes.repo.put(&format!(".claude/skills/{skill}/SKILL.md"), "mine\n");
     }
@@ -69,8 +69,8 @@ fn linking_a_home_with_a_factory_fills_the_draft_from_its_file() {
     assert_eq!(v.draft.codebases.len(), 2);
     assert_eq!(v.draft.codebases[1].owns, "The React app");
     assert_eq!(v.draft.source, Some(SourceChoice::None));
-    assert!(v.draft.workflow_in_home);
-    assert!(v.done.contains(&DraftStep::Home) && v.done.contains(&DraftStep::Workflow));
+    assert!(v.draft.blueprint_in_home);
+    assert!(v.done.contains(&DraftStep::Home) && v.done.contains(&DraftStep::Blueprint));
     // Nothing was written by linking.
     assert_eq!(fakes.repo.list_all(), before);
 }
@@ -131,12 +131,12 @@ fn create_opens_the_factory_without_writing_what_is_already_in_the_home() {
     say(&mut f, FactoryCommand::ReviewDraft);
     let v = view(&f);
     assert!(!v.files.iter().any(|x| x.path.starts_with(".factory/")), "{:?}", v.files.iter().map(|x| &x.path).collect::<Vec<_>>());
-    let way = v.way.expect("the home's Workflow is still read and shown");
-    assert!(!way.outline.workflows[0].phases.is_empty());
+    let way = v.way.expect("the home's Blueprint is still read and shown");
+    assert!(!way.outline.blueprints[0].phases.is_empty());
 
     say(&mut f, FactoryCommand::CreateFactory);
     assert_eq!(fakes.repo.get(".factory/factory.toml").as_deref(), Some(FACTORY));
-    assert_eq!(fakes.repo.get(".factory/workflow.toml").as_deref(), Some(WORKFLOW));
+    assert_eq!(fakes.repo.get(".factory/blueprint.toml").as_deref(), Some(BLUEPRINT));
     assert_eq!(f.list().last().unwrap().name, "Issue tracker factory");
     assert_eq!(f.list().last().unwrap().home.as_deref(), Some(HOME));
     assert_eq!(f.list().last().unwrap().codebases[0].folder, "/mine/api");
@@ -155,15 +155,15 @@ fn linking_does_not_trip_the_already_holds_a_factory_check_and_the_home_cannot_c
 }
 
 #[test]
-fn a_linked_home_with_no_workflow_asks_for_a_template_and_writes_only_that() {
+fn a_linked_home_with_no_blueprint_asks_for_a_template_and_writes_only_that() {
     let fakes = Fakes::new();
     fakes.repo.put(".factory/factory.toml", FACTORY);
     fakes.folders.set_folder("/mine/api", true);
     fakes.folders.set_folder("/mine/ui", true);
     let mut f = factories(&fakes);
     say(&mut f, link());
-    assert!(!view(&f).draft.workflow_in_home);
-    assert!(!view(&f).done.contains(&DraftStep::Workflow));
+    assert!(!view(&f).draft.blueprint_in_home);
+    assert!(!view(&f).done.contains(&DraftStep::Blueprint));
     say(&mut f, FactoryCommand::ChooseDraftTemplate { template: "software".into() });
     say(
         &mut f,
@@ -171,5 +171,5 @@ fn a_linked_home_with_no_workflow_asks_for_a_template_and_writes_only_that() {
     );
     say(&mut f, FactoryCommand::ReviewDraft);
     let paths: Vec<String> = view(&f).files.iter().filter(|x| x.path.starts_with(".factory/")).map(|x| x.path.clone()).collect();
-    assert_eq!(paths, vec![".factory/workflow.toml".to_string()]);
+    assert_eq!(paths, vec![".factory/blueprint.toml".to_string()]);
 }

@@ -57,7 +57,7 @@ A row shows the number, kind, title, one line saying why it is here, how long it
 
 ### Board
 
-Columns are the Workflow's phases between Inbox and Done. They share the width (144px to 256px), so a usual Workflow fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
+Columns are the Blueprint's phases between Inbox and Done. They share the width (144px to 256px), so a usual Blueprint fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
 
 ### Settings
 
@@ -73,13 +73,13 @@ With no working Project the Morning review is titled "Set up", shows three numbe
 
 ### How you work
 
-The Project's way of working as sentences: each phase with what happens in it and where it stops for you, then what done means and what runs by itself. Every line comes from a setting in the files. A box at the foot, always in view, changes it in words. Diagram and Text (`workflow.toml`, with its own Save) are the other two views.
+The Project's way of working as sentences: each phase with what happens in it and where it stops for you, then what done means and what runs by itself. Every line comes from a setting in the files. A box at the foot, always in view, changes it in words. Diagram and Text (`blueprint.toml`, with its own Save) are the other two views.
 
 Without a Project or a way of working, this page is the setup, one question at a time: where the work is, how you work, is this right. Morning review shows the same setup while the board is empty. A draft is read in the same summary, with the agent's note above it and every file in full under Files. "Use this" is the primary button until a change is typed; then it is "Draft again", so an unsent change is never accepted over. A failed draft keeps what was typed and says why at the top.
 
 ### State diagram
 
-One component (`WorkflowDiagram.tsx`) for a Workflow, a Template, an import preview and a Card's Route tab. Phases run top to bottom in file order; a step to the next is a straight arrow and every other path runs down a lane at the right with its condition where it leaves. Paths back are dashed. A Card's route is the thick `status-info` line, its phase is marked "Card is here", and the order is also written out below. Read only: the engine says what the paths are.
+One component (`BlueprintDiagram.tsx`) for a Blueprint, a Template, an import preview and a Card's Route tab. Phases run top to bottom in file order; a step to the next is a straight arrow and every other path runs down a lane at the right with its condition where it leaves. Paths back are dashed. A Card's route is the thick `status-info` line, its phase is marked "Card is here", and the order is also written out below. Read only: the engine says what the paths are.
 
 ### Card
 

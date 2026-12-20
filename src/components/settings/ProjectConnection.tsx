@@ -37,7 +37,7 @@ export function ProjectConnection() {
   /** Straight on to saying how you work, when the project has no setup yet. */
   const connected = (path: string) => {
     setChanging(false);
-    void engine.wayOfWorking(path).then((way) => !way.set_up && navigate("workflows"), () => undefined);
+    void engine.wayOfWorking(path).then((way) => !way.set_up && navigate("blueprints"), () => undefined);
   };
 
   return (

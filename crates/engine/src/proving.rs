@@ -794,12 +794,12 @@ impl Engine {
         config: &ProjectConfig,
         worktree: &str,
     ) -> Result<PhaseAsks, EngineError> {
-        let workflow = self.card_workflow(card, repo)?;
-        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
-        let Some(phase) = here.filter(|p| p.step == crate::workflow::StepType::Checks) else {
+        let blueprint = self.card_blueprint(card, repo)?;
+        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| blueprint.phase(c.phase.as_str()));
+        let Some(phase) = here.filter(|p| p.step == crate::blueprint::StepType::Checks) else {
             return Ok(PhaseAsks { project_checks: true, checklist: None, judges: false, reviews: false });
         };
-        // A Card keeps the version it started with, so the switch comes from its pinned Workflow.
+        // A Card keeps the version it started with, so the switch comes from its pinned Blueprint.
         let pinned = self
             .state
             .placements
@@ -1233,7 +1233,7 @@ impl Engine {
             // ends here: the card waits as ready to send to review, and that is the founder's call.
             let to_gate = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
                 next.next_dest(c).is_some_and(|to| {
-                    to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Approval)
+                    to.phase.is_done() || next.flow_of(c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == crate::blueprint::StepType::Approval)
                 })
             });
             // A next phase that is not a gate is the Orchestrator's to move on (take_path).
@@ -1285,7 +1285,7 @@ impl Engine {
             return None;
         }
         let to = next.next_dest(&found)?;
-        let approval = next.flow_of(&found)?.phase(to.phase.as_str())?.step == crate::workflow::StepType::Approval;
+        let approval = next.flow_of(&found)?.phase(to.phase.as_str())?.step == crate::blueprint::StepType::Approval;
         if !approval || next.has_choice(&found) || self.unchecked_refusal(next, &found, &to).is_some() {
             return None;
         }

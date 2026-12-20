@@ -1,8 +1,8 @@
-//! The state diagram of a Workflow: its phases and the paths between them, as the board would
-//! follow them, for a Workflow, a Template, an import preview and a Card (with its route).
+//! The state diagram of a Blueprint: its phases and the paths between them, as the board would
+//! follow them, for a Blueprint, a Template, an import preview and a Card (with its route).
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::workflow::{PathKind, DEFAULT_WORKFLOW};
+use factory_board_engine::blueprint::{PathKind, DEFAULT_BLUEPRINT};
 use factory_board_engine::{Card, Command, Diagram, Engine, Mover, Phase, Status, TimelineEntry, TimelineKind};
 
 fn engine() -> Engine {
@@ -27,12 +27,12 @@ fn names(diagram: &Diagram) -> Vec<&str> {
 }
 
 fn diagram_of(text: &str) -> Diagram {
-    engine().workflow_outline_of(text).workflows.remove(0).diagram
+    engine().blueprint_outline_of(text).blueprints.remove(0).diagram
 }
 
 #[test]
-fn a_workflow_is_drawn_from_the_inbox_through_delivery_to_done() {
-    let diagram = diagram_of(DEFAULT_WORKFLOW);
+fn a_blueprint_is_drawn_from_the_inbox_through_delivery_to_done() {
+    let diagram = diagram_of(DEFAULT_BLUEPRINT);
     assert_eq!(names(&diagram), ["Inbox", "Planning", "Building", "Proving", "Review", "Merge", "Done"]);
     assert_eq!(
         lines(&diagram),
@@ -51,14 +51,14 @@ fn a_workflow_is_drawn_from_the_inbox_through_delivery_to_done() {
 
 #[test]
 fn declared_paths_carry_their_conditions_in_the_order_they_are_tried() {
-    let text = DEFAULT_WORKFLOW
+    let text = DEFAULT_BLUEPRINT
         .replace(
             "name = \"Building\"\nstep = \"agent\"",
             "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Docs\", when = \"docs change\" }, { to = \"Proving\" }]",
         )
         .replace(
-            "[[workflows.software.phases]]\nname = \"Proving\"",
-            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
         )
         .replace("name = \"Review\"\nstep = \"approval\"", "name = \"Review\"\nstep = \"approval\"\napproved = \"Done\"\nchanges = \"Docs\"");
     let diagram = diagram_of(&text);
@@ -71,7 +71,7 @@ fn declared_paths_carry_their_conditions_in_the_order_they_are_tried() {
 
 #[test]
 fn a_template_shows_its_diagram_before_it_is_added() {
-    let templates = engine().workflow_templates();
+    let templates = engine().blueprint_templates();
     let article = templates.iter().find(|t| t.id == "seo-article").unwrap();
     assert_eq!(article.diagram.nodes.first().unwrap().name, "Inbox");
     assert_eq!(article.diagram.nodes.len(), article.phases.len() + 2);
@@ -79,16 +79,16 @@ fn a_template_shows_its_diagram_before_it_is_added() {
 
 #[test]
 fn an_import_preview_shows_the_diagram_of_the_file() {
-    let preview = engine().preview_workflow_import("me/app", DEFAULT_WORKFLOW);
-    assert_eq!(preview.diagram, diagram_of(DEFAULT_WORKFLOW));
+    let preview = engine().preview_blueprint_import("me/app", DEFAULT_BLUEPRINT);
+    assert_eq!(preview.diagram, diagram_of(DEFAULT_BLUEPRINT));
 }
 
 const FACTORY_TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n\n[limits]\nretries = 2\n";
 
-/// An engine on the built-in Workflow, with a repo connected.
+/// An engine on the built-in Blueprint, with a repo connected.
 fn connected(fakes: &Fakes) -> Engine {
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
+    fakes.repo.put("blueprint.toml", DEFAULT_BLUEPRINT);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     engine
@@ -121,8 +121,8 @@ fn a_card_shows_the_route_it_has_taken_from_the_inbox() {
     assert_eq!(route(&engine, card), ["Inbox", "Planning", "Proving", "Building"]);
 
     let drawn = engine.card_page(card).unwrap().diagram.unwrap();
-    assert_eq!(drawn.workflow, "software");
-    assert_eq!(drawn.diagram, diagram_of(DEFAULT_WORKFLOW));
+    assert_eq!(drawn.blueprint, "software");
+    assert_eq!(drawn.diagram, diagram_of(DEFAULT_BLUEPRINT));
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_card_keeps_the_diagram_of_the_version_it_started_with() {
     let fakes = Fakes::new();
     let mut engine = connected(&fakes);
     let card = capture(&mut engine);
-    fakes.repo.put("workflow.toml", &DEFAULT_WORKFLOW.replace("name = \"Proving\"", "name = \"Checking\""));
+    fakes.repo.put("blueprint.toml", &DEFAULT_BLUEPRINT.replace("name = \"Proving\"", "name = \"Checking\""));
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
 
     let drawn = engine.card_page(card).unwrap().diagram.unwrap();
@@ -166,7 +166,7 @@ fn a_route_out_of_an_approval_to_done_passes_the_delivery() {
 
 #[test]
 fn a_path_to_done_that_delivers_nothing_is_drawn_to_done() {
-    let text = DEFAULT_WORKFLOW.replace(
+    let text = DEFAULT_BLUEPRINT.replace(
         "name = \"Building\"\nstep = \"agent\"",
         "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Done\", when = \"nothing to change\" }, { to = \"Proving\" }]",
     );
@@ -185,7 +185,7 @@ fn back_is_a_path_to_a_phase_every_card_there_has_been_in_wherever_it_is_written
     let text = r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 inbox = [{ to = "Building" }]
 phases = [
   { name = "Docs", step = "agent", paths = [{ to = "Proving" }] },

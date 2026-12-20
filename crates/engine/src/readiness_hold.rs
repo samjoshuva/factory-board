@@ -8,7 +8,7 @@
 use crate::config::BeforeBuild;
 use crate::readiness::{ReadinessItem, ReadyState};
 use crate::usage::{HeldKind, HeldWork};
-use crate::workflow::StepType;
+use crate::blueprint::StepType;
 use crate::{BoardState, CardId, Engine, EngineError, Event, FailureClass, ProofKind, Status, TimelineKind};
 
 /// The item that says the Project has not been tried.
@@ -42,10 +42,10 @@ impl Engine {
     }
 
     /// Which of the items a Card waits for, by the table in the spec: some hold every Card,
-    /// Checks hold a Card whose Workflow runs them, and a proof recipe holds a Card whose
+    /// Checks hold a Card whose Blueprint runs them, and a proof recipe holds a Card whose
     /// approved plan asks for that kind of proof.
     fn items_holding(&self, state: &BoardState, card: CardId, repo: &str, items: &[ReadinessItem]) -> Vec<String> {
-        let flow = self.card_workflow_named(card, repo).ok();
+        let flow = self.card_blueprint_named(card, repo).ok();
         let runs_checks = flow.as_ref().is_some_and(|(_, w)| w.phases.iter().any(|p| p.step == StepType::Checks && p.project_checks));
         let plan = state.plans.get(&card).filter(|p| matches!(p.state, crate::PlanState::Approved));
         let asks = |kind: ProofKind| plan.is_some_and(|p| p.proof_kinds.contains(&kind));

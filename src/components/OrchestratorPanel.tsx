@@ -91,7 +91,7 @@ export function OrchestratorPanel() {
             </IconButton>
           )}
           <OrchestratorInstructionsDialog>
-            <Button size="icon" variant="ghost" aria-label="Orchestrator instructions" title="Instructions per workflow">
+            <Button size="icon" variant="ghost" aria-label="Orchestrator instructions" title="Instructions per blueprint">
               <NotebookPen aria-hidden />
             </Button>
           </OrchestratorInstructionsDialog>

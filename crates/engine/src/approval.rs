@@ -1,11 +1,11 @@
 //! Where a person must act, chosen by Step type and the phase's wait setting, not by phase name.
 //! A card leaving a phase that waits (an agent step with `wait = true`, an approval, a delivery)
-//! needs the founder; so does entering an approval step or leaving the Workflow for Done. No
-//! Workflow can switch this off: validation refuses `wait = false` on an approval or a delivery,
+//! needs the founder; so does entering an approval step or leaving the Blueprint for Done. No
+//! Blueprint can switch this off: validation refuses `wait = false` on an approval or a delivery,
 //! and refuses a delivery that does not come right after an approval.
 
 use crate::placement::{Dest, Stage};
-use crate::workflow::{PathKind, PathTo, StepType};
+use crate::blueprint::{PathKind, PathTo, StepType};
 use crate::{BoardState, Card, Engine, MoveOption, Mover, Phase, PlanState, Status};
 
 /// What a move needs a person for.
@@ -17,7 +17,7 @@ pub(crate) enum Hold {
     Approval,
     /// Entering an approval step: someone sends the work to review.
     SendToReview,
-    /// Leaving the Workflow: work is delivered, for example by merging a pull request.
+    /// Leaving the Blueprint: work is delivered, for example by merging a pull request.
     Delivery,
 }
 
@@ -87,7 +87,7 @@ impl Engine {
         None
     }
 
-    /// Why the founder may not put the card in the approval before delivery: the Workflow has a
+    /// Why the founder may not put the card in the approval before delivery: the Blueprint has a
     /// checks phase and they have not passed since an agent last worked on the card.
     pub(crate) fn unchecked_refusal(&self, state: &BoardState, card: &Card, to: &Dest) -> Option<String> {
         if to.phase == card.phase.as_str() {
@@ -106,7 +106,7 @@ impl Engine {
         state.cards.iter().filter(|c| tickets.contains(&c.id)).find_map(|c| self.not_checked_refusal(state, c))
     }
 
-    /// Why the card's work may not go towards delivery: the Workflow has a checks phase and they
+    /// Why the card's work may not go towards delivery: the Blueprint has a checks phase and they
     /// have not passed since an agent last worked on it, or a reviewing phase on its way has not
     /// cleared it since then.
     pub(crate) fn not_checked_refusal(&self, state: &BoardState, card: &Card) -> Option<String> {

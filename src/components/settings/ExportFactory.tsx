@@ -31,7 +31,7 @@ export function ExportFactory() {
     <>
       <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-2.5 shadow-card">
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">
-          One file with this Factory&apos;s name, Codebases, Source, Workflow, skills and instructions. It holds no folders and no passwords.
+          One file with this Factory&apos;s name, Codebases, Source, Blueprint, skills and instructions. It holds no folders and no passwords.
         </p>
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
           <Share2 aria-hidden /> Export as a Bundle

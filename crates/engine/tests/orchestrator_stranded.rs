@@ -2,7 +2,7 @@
 //! offered Cards it has no room to start.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{Card, CardKind, Command, Engine, Phase, Plan, PlanState, ProofKind, Status};
 use serde_json::json;
 
@@ -11,7 +11,7 @@ const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"te
 fn board(limits: &str) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n{limits}"));
-    fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
+    fakes.repo.put("blueprint.toml", DEFAULT_BLUEPRINT);
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards.push(Card {

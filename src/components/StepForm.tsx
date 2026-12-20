@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { DiffLines } from "@/components/DiffLines";
-import { engine, type InstalledSkill, type PhasePath, type PhaseSummary, type Skill, type StepChange, type StepEdit, type StepType, type WorkflowSummary } from "@/lib/engine";
+import { engine, type InstalledSkill, type PhasePath, type PhaseSummary, type Skill, type StepChange, type StepEdit, type StepType, type BlueprintSummary } from "@/lib/engine";
 import { lineDiff } from "@/lib/lineDiff";
 import { message } from "@/lib/message";
 import { STEP_LABEL } from "@/lib/steps";
@@ -26,9 +26,9 @@ const KIND_HELP: Record<StepType, string> = {
 const START = "__start__";
 const STOP = "__stop__";
 
-function fromPhase(workflow: string, p: PhaseSummary): StepEdit {
+function fromPhase(blueprint: string, p: PhaseSummary): StepEdit {
   return {
-    workflow,
+    blueprint,
     original: p.name,
     after: null,
     name: p.name,
@@ -54,19 +54,19 @@ function fromPhase(workflow: string, p: PhaseSummary): StepEdit {
   };
 }
 
-const blank = (workflow: string, after: string | null): StepEdit => ({
-  workflow, original: null, after, name: "", step: "agent", goal: "", done_when: "", skills: [], tools: [], prompt: "", wait: false, question: null, paths: [],
+const blank = (blueprint: string, after: string | null): StepEdit => ({
+  blueprint, original: null, after, name: "", step: "agent", goal: "", done_when: "", skills: [], tools: [], prompt: "", wait: false, question: null, paths: [],
   project_checks: false, judge_criteria: false, review: false, checklist: "", back_to: null, retries: null, commands: [], file: "", pull_request: false, save_to_folder: false,
 });
 
 /**
- * A step of a Workflow as a form: add one, or change one. What it writes is shown as a change to
- * workflow.toml first, and the engine edits only the lines concerned. `step` is the one being
+ * A step of a Blueprint as a form: add one, or change one. What it writes is shown as a change to
+ * blueprint.toml first, and the engine edits only the lines concerned. `step` is the one being
  * changed; null adds one after `after`.
  */
 export function StepForm({
   folder,
-  workflow,
+  blueprint,
   step,
   after,
   copyOf,
@@ -75,7 +75,7 @@ export function StepForm({
   onSaved,
 }: {
   folder: string;
-  workflow: WorkflowSummary;
+  blueprint: BlueprintSummary;
   step: PhaseSummary | null;
   after: string | null;
   /** Adds a step that starts as a copy of this one. */
@@ -85,21 +85,21 @@ export function StepForm({
   onSaved: () => void;
 }) {
   const start = (): StepEdit => {
-    if (step) return fromPhase(workflow.name, step);
-    if (copyOf) return { ...fromPhase(workflow.name, copyOf), original: null, after, name: `${copyOf.name} copy` };
-    return blank(workflow.name, after);
+    if (step) return fromPhase(blueprint.name, step);
+    if (copyOf) return { ...fromPhase(blueprint.name, copyOf), original: null, after, name: `${copyOf.name} copy` };
+    return blank(blueprint.name, after);
   };
   const [e, setE] = useState<StepEdit>(start);
   const [dirty, setDirty] = useState(false);
   const [change, setChange] = useState<StepChange | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const based = !!workflow.base;
+  const based = !!blueprint.base;
   const adding = !step;
   const [more, setMore] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const seen = useRef(false);
-  const original = useMemo(() => (step ? JSON.stringify(fromPhase(workflow.name, step)) : null), [step, workflow.name]);
+  const original = useMemo(() => (step ? JSON.stringify(fromPhase(blueprint.name, step)) : null), [step, blueprint.name]);
   // Why "Review the change" is not offered yet, said where the person is looking.
   const why = !e.name.trim() ? "Give the step a name to review the change." : original !== null && JSON.stringify({ ...e, name: e.name.trim() }) === original ? "Nothing is different yet." : null;
 
@@ -113,7 +113,7 @@ export function StepForm({
     setChange(null);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, step, copyOf, workflow.name, after]);
+  }, [open, step, copyOf, blueprint.name, after]);
 
   // Reading the change and coming back are new places: the keyboard follows to the title.
   useEffect(() => {
@@ -125,7 +125,7 @@ export function StepForm({
     setE((now) => ({ ...now, ...patch }));
     setDirty(true);
   };
-  const others = workflow.phases.filter((p) => p.name !== e.original);
+  const others = blueprint.phases.filter((p) => p.name !== e.original);
 
   const review = async () => {
     setBusy(true);
@@ -143,7 +143,7 @@ export function StepForm({
     setBusy(true);
     setError(null);
     try {
-      await engine.saveWorkflow(folder, change.after, change.before);
+      await engine.saveBlueprint(folder, change.after, change.before);
       toast.success(`${adding ? "Added" : "Saved"} ${e.name.trim()}`, { description: "Cards that start from now use it. Cards already under way keep their version." });
       onSaved();
       onClose();
@@ -164,16 +164,16 @@ export function StepForm({
       >
         <DialogHeader>
           <DialogTitle ref={title} tabIndex={-1} className="outline-none">
-            {change ? `Review the change to ${workflow.name}` : adding ? `Add a step to ${workflow.name}` : `${step.name}`}
+            {change ? `Review the change to ${blueprint.name}` : adding ? `Add a step to ${blueprint.name}` : `${step.name}`}
           </DialogTitle>
           <DialogDescription>
-            {change ? "This is what changes in workflow.toml. Nothing is written until you save." : adding ? "Say what the step is and what it does. You read the change before it is written." : "Change what this step does. You read the change before it is written."}
+            {change ? "This is what changes in blueprint.toml. Nothing is written until you save." : adding ? "Say what the step is and what it does. You read the change before it is written." : "Change what this step does. You read the change before it is written."}
           </DialogDescription>
         </DialogHeader>
         <div className="-mx-6 flex min-h-0 flex-col gap-4 overflow-y-auto px-6 py-0.5">
         {change && diff ? (
           <div className="flex min-w-0 flex-col gap-2">
-            {change.before === null && <p className="text-sm text-muted-foreground">This project has no workflow.toml yet, so this writes the whole file, with this step in it.</p>}
+            {change.before === null && <p className="text-sm text-muted-foreground">This project has no blueprint.toml yet, so this writes the whole file, with this step in it.</p>}
             <DiffLines lines={diff.lines} className="max-h-80" />
           </div>
         ) : (
@@ -201,7 +201,7 @@ export function StepForm({
                     <SelectTrigger id="step-after"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value={START}>The start</SelectItem>
-                      {workflow.phases.map((p) => (
+                      {blueprint.phases.map((p) => (
                         <SelectItem key={p.name} value={p.name}>{p.name}</SelectItem>
                       ))}
                     </SelectContent>
@@ -299,7 +299,7 @@ export function StepForm({
                 )}
               </div>
             )}
-            {based && <p className="text-sm text-muted-foreground">This Workflow takes its steps from {workflow.base}, so this is saved as a change to that step in this Workflow only.</p>}
+            {based && <p className="text-sm text-muted-foreground">This Blueprint takes its steps from {blueprint.base}, so this is saved as a change to that step in this Blueprint only.</p>}
           </div>
         )}
         {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}

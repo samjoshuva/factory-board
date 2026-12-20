@@ -6,7 +6,7 @@ use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{Command, Engine, Status};
 
 const NOTES: &str = "/notes";
-const FLOW: &str = "version = 1\ndefault = \"letter\"\n\n[workflows.letter]\n\n[[workflows.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\ndone_when = \"reply.txt answers the letter\"\n\n[[workflows.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n";
+const FLOW: &str = "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\ndone_when = \"reply.txt answers the letter\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n";
 
 fn says(verdict: DoneState, reason: &str) -> ScriptedRun {
     ScriptedRun {
@@ -19,7 +19,7 @@ fn says(verdict: DoneState, reason: &str) -> ScriptedRun {
 fn started(script: Vec<ScriptedRun>) -> (Fakes, Engine, u64) {
     let fakes = Fakes::new();
     fakes.folders.set_folder(NOTES, false);
-    fakes.repo.put("workflow.toml", FLOW);
+    fakes.repo.put("blueprint.toml", FLOW);
     fakes.agent.scripted.lock().unwrap().extend(script);
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();

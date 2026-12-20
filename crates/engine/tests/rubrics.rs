@@ -80,19 +80,19 @@ fn the_software_template_writes_the_default_rubrics_into_the_project() {
 const OWN: &str = "---\nlabels: shows, does_not_show, cannot_tell\n---\nCHECK THE FILE NAME LITERALLY.\n";
 const NEWER: &str = "---\nlabels: shows, does_not_show, cannot_tell\n---\nCHECK THE PAGE LITERALLY.\n";
 
-/// Card 1 started on the shipped software Workflow, in a Project that holds its own judge rubric.
+/// Card 1 started on the shipped software Blueprint, in a Project that holds its own judge rubric.
 fn started_card() -> (Fakes, Engine) {
-    use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+    use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
-    fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
+    fakes.repo.put("blueprint.toml", DEFAULT_BLUEPRINT);
     fakes.repo.put(".claude/rubrics/judge.md", OWN);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Export", "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n", &["inbox"]);
     engine.dispatch(Command::Sync).unwrap();
-    let previous = fakes.repo.get("workflow.toml");
-    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: DEFAULT_WORKFLOW.into(), previous }).unwrap();
+    let previous = fakes.repo.get("blueprint.toml");
+    engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: DEFAULT_BLUEPRINT.into(), previous }).unwrap();
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     (fakes, engine)
 }
@@ -102,16 +102,16 @@ fn a_started_card_keeps_its_rubric_and_a_change_is_offered_as_the_newer_version(
     let (fakes, mut engine) = started_card();
     let kept = |engine: &Engine| engine.placement(1).unwrap().pinned_skills.get("rubrics/judge").map(|s| s.content.clone());
     assert_eq!(kept(&engine).as_deref(), Some(OWN), "the card holds the text it started with");
-    assert!(engine.card_page(1).unwrap().workflow_update.is_none());
+    assert!(engine.card_page(1).unwrap().blueprint_update.is_none());
 
     fakes.repo.put(".claude/rubrics/judge.md", NEWER);
     engine.dispatch(Command::Sync).unwrap();
 
     assert_eq!(kept(&engine).as_deref(), Some(OWN), "an edit changes nothing for a started card");
-    let update = engine.card_page(1).unwrap().workflow_update.expect("the card offers the newer version");
+    let update = engine.card_page(1).unwrap().blueprint_update.expect("the card offers the newer version");
     assert_eq!(update.changed_skills, vec!["rubrics/judge"]);
 
-    engine.dispatch(Command::UseCurrentWorkflow { card: 1 }).unwrap();
+    engine.dispatch(Command::UseCurrentBlueprint { card: 1 }).unwrap();
     assert_eq!(kept(&engine).as_deref(), Some(NEWER));
-    assert!(engine.card_page(1).unwrap().workflow_update.is_none());
+    assert!(engine.card_page(1).unwrap().blueprint_update.is_none());
 }

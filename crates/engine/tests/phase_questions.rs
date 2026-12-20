@@ -1,7 +1,7 @@
 //! A phase's own question for the founder, through the engine interface.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{Card, CardKind, Command, Engine, Event, Mover, Phase, Plan, PlanState, ProofKind, Status};
 use serde_json::json;
 
@@ -12,21 +12,21 @@ const ASK_WHEN: &str = "question = { ask = \"Which export format?\", when = \"th
 /// One declared way out of Building, so the board could move the card by itself.
 const ONWARD: &str = "paths = [{ to = \"Docs\" }]";
 
-/// The software Workflow with a Docs phase after Building, and `lines` on Building.
+/// The software Blueprint with a Docs phase after Building, and `lines` on Building.
 fn with(lines: &str) -> String {
-    DEFAULT_WORKFLOW
+    DEFAULT_BLUEPRINT
         .replace(
-            "[[workflows.software.phases]]\nname = \"Proving\"",
-            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
         )
         .replace("name = \"Building\"\nstep = \"agent\"", &format!("name = \"Building\"\nstep = \"agent\"\n{lines}"))
 }
 
-/// A board with card #7 waiting to start the build under `workflow`, with an approved plan.
-fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine) {
+/// A board with card #7 waiting to start the build under `blueprint`, with an approved plan.
+fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n[limits]\nretries = 2\n"));
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards.push(Card {
@@ -196,7 +196,7 @@ fn turning_the_orchestrator_off_asks_what_it_had_not_judged() {
 
 #[test]
 fn an_unanswered_question_keeps_the_card_where_proving_would_take_it() {
-    let (fakes, mut engine) = board(&with(ASK).replace("name = \"Docs\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\n", ""), true);
+    let (fakes, mut engine) = board(&with(ASK).replace("name = \"Docs\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\n", ""), true);
     worker_builds(&fakes, &mut engine);
 
     let (text, is_error) = call(&fakes, &mut engine, "run_proving", json!({"card": 7}));
@@ -284,11 +284,11 @@ fn the_founder_may_still_move_the_card_and_the_question_is_withdrawn() {
 
 /// Proving asks, then leads to a Polish phase or to Review.
 fn asking_checks() -> String {
-    DEFAULT_WORKFLOW
+    DEFAULT_BLUEPRINT
         .replace("name = \"Proving\"\nstep = \"checks\"", &format!("name = \"Proving\"\nstep = \"checks\"\n{ASK}\npaths = [{{ to = \"Polish\", when = \"the change is risky\" }}, {{ to = \"Review\" }}]"))
         .replace(
-            "[[workflows.software.phases]]\nname = \"Review\"",
-            "[[workflows.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Review\"",
         )
 }
 
@@ -311,7 +311,7 @@ fn a_checks_phase_asks_once_its_checks_pass() {
 
 /// A board whose card is in the plan phase, which asks.
 fn planned(orchestrator: bool) -> (Fakes, Engine) {
-    let text = DEFAULT_WORKFLOW.replacen("step = \"agent\"", &format!("step = \"agent\"\n{ASK}"), 1);
+    let text = DEFAULT_BLUEPRINT.replacen("step = \"agent\"", &format!("step = \"agent\"\n{ASK}"), 1);
     let (fakes, _) = board(&text, orchestrator);
     {
         let mut state = fakes.store.saved.lock().unwrap();
@@ -365,22 +365,22 @@ fn a_question_where_it_cannot_be_asked_or_says_nothing_is_a_problem() {
         ("name = \"Building\"\nstep = \"agent\"", "question = { ask = \"Sure?\", when = \"\" }", "condition on the question is empty"),
     ];
     for (at, line, said) in wrong {
-        let text = DEFAULT_WORKFLOW.replace(at, &format!("{at}\n{line}"));
-        let problems = engine.workflow_text_problems(&text);
+        let text = DEFAULT_BLUEPRINT.replace(at, &format!("{at}\n{line}"));
+        let problems = engine.blueprint_text_problems(&text);
         assert!(problems.iter().any(|p| p.contains(said)), "{said}: {problems:?}");
     }
 }
 
-const BASED: &str = "\n[workflows.bugs]\nbase = \"software\"\n\n[workflows.bugs.override.Building]\nquestion = { ask = \"Is this a regression?\" }\n";
+const BASED: &str = "\n[blueprints.bugs]\nbase = \"software\"\n\n[blueprints.bugs.override.Building]\nquestion = { ask = \"Is this a regression?\" }\n";
 
 #[test]
 fn an_override_changes_a_phases_question_and_the_outline_says_so() {
     let engine = Engine::new(Fakes::new().ports(100)).unwrap();
 
-    let outline = engine.workflow_outline_of(&format!("{}{BASED}", with(ASK_WHEN)));
+    let outline = engine.blueprint_outline_of(&format!("{}{BASED}", with(ASK_WHEN)));
 
     let building = |name: &str| {
-        let flow = outline.workflows.iter().find(|w| w.name == name).unwrap();
+        let flow = outline.blueprints.iter().find(|w| w.name == name).unwrap();
         flow.phases.iter().find(|p| p.name == "Building").unwrap().clone()
     };
     assert_eq!(building("software").question.unwrap().when.unwrap(), "the issue names no format");

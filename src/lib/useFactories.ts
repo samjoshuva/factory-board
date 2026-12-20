@@ -17,7 +17,7 @@ const subscribe = (l: () => void) => {
 export const useFactoryEpoch = () => useSyncExternalStore(subscribe, () => epoch, () => 0);
 /** Call when another Factory became the open one (switched to, or just made): the board starts afresh. */
 export const factoryOpened = () => {
-  writePref("kanban.workflow", "");
+  writePref("kanban.blueprint", "");
   epoch += 1;
   listeners.forEach((l) => l());
 };

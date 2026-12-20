@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::placement::{Dest, Stage};
-use crate::workflow::{StepType, Workflow};
+use crate::blueprint::{StepType, Blueprint};
 use crate::{
     BoardState, Card, CardId, CardKind, ChildStage, Engine, EngineError, Event, IssueState, Phase, Plan, PlanState, RunState, SpecChild, Status,
     TimelineKind,
@@ -92,7 +92,7 @@ impl BoardState {
         None
     }
 
-    /// The parent's Workflow asks for each child to be reviewed and delivered on its own.
+    /// The parent's Blueprint asks for each child to be reviewed and delivered on its own.
     pub(crate) fn reviews_children(&self, spec: CardId) -> bool {
         self.cards.iter().find(|c| c.id == spec).and_then(|c| self.flow_of(c)).is_some_and(|f| f.review_children)
     }
@@ -133,7 +133,7 @@ impl BoardState {
         children.iter().find_map(|c| walk(self, *c, children, &mut vec![], &mut clear))
     }
 
-    /// Whether a child has finished the working phases of its Workflow.
+    /// Whether a child has finished the working phases of its Blueprint.
     fn working_done(&self, card: &Card) -> bool {
         if matches!(card.status, Status::Running | Status::Failed) || self.question_pending(card) {
             return false;
@@ -145,7 +145,7 @@ impl BoardState {
             Stage::Review | Stage::Done => true,
             // Its checks passed. What is left to judge is judged at the one review of the whole.
             Stage::Prove => self.proving.get(&card.id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed && !r.superseded),
-            // A Workflow with no checks phase: the build itself is the last of the work.
+            // A Blueprint with no checks phase: the build itself is the last of the work.
             Stage::Build => {
                 !card.waiting
                     && card.status == Status::Idle
@@ -160,7 +160,7 @@ impl BoardState {
     }
 
     /// Where a child, or the parent, goes back to for more work: queued in its last agent phase.
-    fn rework(flow: &Workflow) -> Option<Dest> {
+    fn rework(flow: &Blueprint) -> Option<Dest> {
         flow.phases.iter().rev().find(|p| p.step == StepType::Agent).map(|p| Dest { phase: Phase::new(&p.name), waiting: true })
     }
 }
@@ -215,21 +215,21 @@ impl Engine {
         // Those still waiting to come in: the new ones, and any taken up again since.
         let new: Vec<CardId> = run.members.iter().copied().filter(|m| !left.contains(m)).collect();
         let repo = run.repo.clone();
-        let parent_flow = next.placements.get(&spec).map(|p| p.workflow.clone());
+        let parent_flow = next.placements.get(&spec).map(|p| p.blueprint.clone());
         for child in new {
             let Some(card) = next.cards.iter().find(|c| c.id == child).cloned() else { continue };
             // A parent inside a parent is its own Spec.
             if card.kind == CardKind::Spec || !card.phase.is_inbox() || card.status != Status::Idle && card.status != Status::Blocked {
                 continue;
             }
-            // Its own label picks its Workflow; without one it follows the parent's.
+            // Its own label picks its Blueprint; without one it follows the parent's.
             let labels = next.github.issues.get(&child).map(|m| m.labels.clone()).unwrap_or_default();
             let own = self
-                .project_workflows(&repo)
+                .project_blueprints(&repo)
                 .ok()
-                .is_some_and(|f| f.workflows.values().any(|w| w.labels.iter().any(|l| labels.iter().any(|x| x.eq_ignore_ascii_case(l)))));
+                .is_some_and(|f| f.blueprints.values().any(|w| w.labels.iter().any(|l| labels.iter().any(|x| x.eq_ignore_ascii_case(l)))));
             if let (false, Some(flow)) = (own, &parent_flow) {
-                next.placements.entry(child).or_insert_with(|| crate::placement::Placement::in_inbox(flow)).workflow = flow.clone();
+                next.placements.entry(child).or_insert_with(|| crate::placement::Placement::in_inbox(flow)).blueprint = flow.clone();
             }
             if card.kind == CardKind::Idea {
                 self.make_ticket(next, child);

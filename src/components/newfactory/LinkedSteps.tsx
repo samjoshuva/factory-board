@@ -69,13 +69,13 @@ export function LinkedCodebasesStep({ view, setPending }: StepProps & { view: Dr
   );
 }
 
-/** The Workflow step for a linked home: its own Workflows file is read, never replaced. */
-export function LinkedWorkflowStep({ setPending }: StepProps & { view: DraftView }) {
+/** The Blueprint step for a linked home: its own Blueprints file is read, never replaced. */
+export function LinkedBlueprintStep({ setPending }: StepProps & { view: DraftView }) {
   useEffect(() => setPending([]), [setPending]);
   return (
     <>
-      <Heading title="The Workflow comes with the home">
-        This home already holds its Workflows file, <span className="font-mono text-xs">.factory/workflow.toml</span>. It is used as it is and not written again. The review shows
+      <Heading title="The Blueprint comes with the home">
+        This home already holds its Blueprints file, <span className="font-mono text-xs">.factory/blueprint.toml</span>. It is used as it is and not written again. The review shows
         every phase and command it will run.
       </Heading>
     </>

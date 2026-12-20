@@ -20,8 +20,8 @@ pub struct CardOrigin {
     pub url: Option<String>,
 }
 
-/// A card's phase: the name of one of its Workflow's phases, or the two the board keeps for every
-/// Workflow, `Inbox` before the first phase and `Done` after the last. A workflow's own phases can
+/// A card's phase: the name of one of its Blueprint's phases, or the two the board keeps for every
+/// Blueprint, `Inbox` before the first phase and `Done` after the last. A blueprint's own phases can
 /// be named anything but those two.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -207,7 +207,7 @@ pub struct Card {
 /// The whole board as the UI sees it. Serialisable so the shell can pass it through unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BoardState {
-    /// Format of the saved board; absent (0) in a board saved before cards recorded a Workflow.
+    /// Format of the saved board; absent (0) in a board saved before cards recorded a Blueprint.
     /// `Engine::new` migrates it, see `placement.rs`.
     #[serde(default)]
     pub version: u32,
@@ -225,23 +225,26 @@ pub struct BoardState {
     /// When stops began to be recorded on this board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops_since: Option<u64>,
-    /// Each card's Workflow and its phase in it, by name and step type. Derived from the card
-    /// and `workflows` on every save; the Workflow a card follows is kept here once it leaves
+    /// Each card's Blueprint and its phase in it, by name and step type. Derived from the card
+    /// and `blueprints` on every save; the Blueprint a card follows is kept here once it leaves
     /// the Inbox. Boards saved before version 2 are read through it, see `placement.rs`.
     #[serde(default)]
     pub placements: std::collections::BTreeMap<CardId, crate::placement::Placement>,
-    /// The Workflows as the board last read them, by name. Cards are placed and moved by these,
+    /// The Blueprints as the board last read them, by name. Cards are placed and moved by these,
     /// so the board needs no file at hand to know what comes after a phase.
     #[serde(default)]
-    pub workflows: std::collections::BTreeMap<String, crate::workflow::Workflow>,
-    /// The text of the skills each Workflow's phases name, as the Project had them when last
+    #[serde(alias = "workflows")]
+    pub blueprints: std::collections::BTreeMap<String, crate::blueprint::Blueprint>,
+    /// The text of the skills each Blueprint's phases name, as the Project had them when last
     /// read. A Card takes a copy when it leaves the Inbox (`Placement.pinned_skills`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub workflow_skills: std::collections::BTreeMap<String, crate::skills::SkillTexts>,
-    /// The Orchestrator's instructions for each Workflow as the Project had them when last read
+    #[serde(alias = "workflow_skills")]
+    pub blueprint_skills: std::collections::BTreeMap<String, crate::skills::SkillTexts>,
+    /// The Orchestrator's instructions for each Blueprint as the Project had them when last read
     /// (`orchestrator/instructions.rs`); a Card takes a copy when it leaves the Inbox.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub workflow_instructions: std::collections::BTreeMap<String, String>,
+    #[serde(alias = "workflow_instructions")]
+    pub blueprint_instructions: std::collections::BTreeMap<String, String>,
     /// The local mirror of GitHub: connected repo, sync cursor, pending writes, per-issue fields.
     #[serde(default)]
     pub github: GithubSync,
@@ -350,7 +353,7 @@ pub struct BoardState {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub repairs: std::collections::BTreeMap<CardId, String>,
     /// The folder a person chose for each save-to-folder delivery phase, by phase name. It lives
-    /// here, not in `workflow.toml`, so a file an agent can edit never picks where work goes.
+    /// here, not in `blueprint.toml`, so a file an agent can edit never picks where work goes.
     #[serde(default)]
     pub delivery_folders: std::collections::BTreeMap<String, String>,
     /// The setup being worked out, if any. Nothing in it is in the Project yet (`setup/`).
@@ -1017,10 +1020,10 @@ pub struct TimelineEntry {
 /// One column of the Kanban view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KanbanColumn {
-    /// The Workflow's name for the phase; "Inbox" first and "Done" last.
+    /// The Blueprint's name for the phase; "Inbox" first and "Done" last.
     pub name: String,
     /// What the phase does; none for Inbox and Done.
-    pub step: Option<crate::workflow::StepType>,
+    pub step: Option<crate::blueprint::StepType>,
     /// The phase drafts a plan that a person approves before the card moves on.
     #[serde(default)]
     pub plan: bool,
@@ -1036,25 +1039,27 @@ pub struct KanbanColumn {
     pub waiting: Vec<CardId>,
 }
 
-/// The Kanban view: Inbox, the Workflow's phases and Done, in order, and how many cards need the founder.
+/// The Kanban view: Inbox, the Blueprint's phases and Done, in order, and how many cards need the founder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kanban {
     /// When each card entered its current phase and status.
     #[serde(default)]
     pub since: std::collections::BTreeMap<CardId, u64>,
-    /// The Workflow these columns belong to.
+    /// The Blueprint these columns belong to.
     #[serde(default)]
-    pub workflow: String,
-    /// Every Workflow the project has: the default first, then the rest by name.
+    #[serde(alias = "workflow")]
+    pub blueprint: String,
+    /// Every Blueprint the project has: the default first, then the rest by name.
     #[serde(default)]
-    pub workflows: Vec<String>,
+    #[serde(alias = "workflows")]
+    pub blueprints: Vec<String>,
     pub columns: Vec<KanbanColumn>,
     /// The Tickets each Review card carries, by the Review card's id.
     #[serde(default)]
     pub carries: std::collections::BTreeMap<CardId, Vec<CardId>>,
-    /// How many cards, across every Workflow, need the founder.
+    /// How many cards, across every Blueprint, need the founder.
     pub need_you: usize,
-    /// Inbox cards the board cannot place; they show in every Workflow's Inbox.
+    /// Inbox cards the board cannot place; they show in every Blueprint's Inbox.
     #[serde(default)]
     pub conflicts: Vec<LabelConflict>,
     /// The pause at Claude's usage limit, and the cards that go on by themselves.
@@ -1065,11 +1070,11 @@ pub struct Kanban {
     pub codebases: std::collections::BTreeMap<CardId, String>,
 }
 
-/// An Inbox card whose labels match more than one Workflow.
+/// An Inbox card whose labels match more than one Blueprint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LabelConflict {
     pub card: CardId,
-    /// Names both Workflows and the fix.
+    /// Names both Blueprints and the fix.
     pub reason: String,
 }
 
@@ -1082,8 +1087,8 @@ pub struct CardPage {
     pub codebase: Option<crate::Codebase>,
     pub criteria: Vec<Criterion>,
     pub timeline: Vec<TimelineEntry>,
-    /// The Workflow the card follows as a state diagram, with the route it has taken. None when
-    /// the board cannot tell which Workflow that is.
+    /// The Blueprint the card follows as a state diagram, with the route it has taken. None when
+    /// the board cannot tell which Blueprint that is.
     #[serde(default)]
     pub diagram: Option<crate::CardDiagram>,
     /// Comments not yet passed to an agent run.
@@ -1145,13 +1150,14 @@ pub struct CardPage {
     /// For a Retro card: the report, figures, proposals and re-measures.
     #[serde(default)]
     pub retro: Option<crate::retro::RetroRecord>,
-    /// A newer version of the card's Workflow exists than the one it started with.
+    /// A newer version of the card's Blueprint exists than the one it started with.
     #[serde(default)]
-    pub workflow_update: Option<WorkflowUpdate>,
+    #[serde(alias = "workflow_update")]
+    pub blueprint_update: Option<BlueprintUpdate>,
     /// The person's task the card waits on, with the phase's instructions.
     #[serde(default)]
     pub task: Option<PersonTask>,
-    /// The question the Workflow asks the person who approves, when the approval phase has one.
+    /// The question the Blueprint asks the person who approves, when the approval phase has one.
     #[serde(default)]
     pub approval_question: Option<PersonTask>,
     /// What the card waits for in a wait phase.
@@ -1243,17 +1249,18 @@ pub struct PersonTask {
     pub instructions: String,
 }
 
-/// An offer to move a started Card to the current version of its Workflow.
+/// An offer to move a started Card to the current version of its Blueprint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkflowUpdate {
-    /// The Workflow's name.
-    pub workflow: String,
+pub struct BlueprintUpdate {
+    /// The Blueprint's name.
+    #[serde(alias = "workflow")]
+    pub blueprint: String,
     /// The phase the Card would land in.
     pub lands_in: Phase,
     /// The skills whose text differs between the Card's version and the current one.
     #[serde(default)]
     pub changed_skills: Vec<String>,
-    /// The Orchestrator's instructions for the Workflow differ between the Card's version and
+    /// The Orchestrator's instructions for the Blueprint differ between the Card's version and
     /// the current one.
     #[serde(default)]
     pub instructions_changed: bool,
@@ -1445,13 +1452,14 @@ pub struct ConfigFile {
     pub ignored: Option<String>,
 }
 
-/// A Project's Workflows as a list of phases, for reading. Built from the file the board runs.
+/// A Project's Blueprints as a list of phases, for reading. Built from the file the board runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkflowOutline {
-    /// False when the repo has no `workflow.toml` and these are the built-in Workflow.
+pub struct BlueprintOutline {
+    /// False when the repo has no `blueprint.toml` and these are the built-in Blueprint.
     pub on_disk: bool,
     /// By name. Empty when the file cannot be read; `problems` then says why.
-    pub workflows: Vec<WorkflowSummary>,
+    #[serde(alias = "workflows")]
+    pub blueprints: Vec<BlueprintSummary>,
     /// Everything wrong with the file, in plain words.
     pub problems: Vec<String>,
     /// The problems not about one phase: shown above the list. The rest sit on their phase.
@@ -1460,13 +1468,13 @@ pub struct WorkflowOutline {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkflowSummary {
+pub struct BlueprintSummary {
     pub name: String,
-    /// The Workflow a Card takes when no label picks another.
+    /// The Blueprint a Card takes when no label picks another.
     pub is_default: bool,
-    /// A Card with one of these labels takes this Workflow.
+    /// A Card with one of these labels takes this Blueprint.
     pub labels: Vec<String>,
-    /// The Workflow this one is based on, when it has one. `phases` is the combined result.
+    /// The Blueprint this one is based on, when it has one. `phases` is the combined result.
     #[serde(default)]
     pub base: Option<String>,
     pub phases: Vec<PhaseSummary>,
@@ -1478,7 +1486,7 @@ pub struct WorkflowSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhaseSummary {
     pub name: String,
-    pub step: crate::workflow::StepType,
+    pub step: crate::blueprint::StepType,
     /// Whether a person must say so before the card leaves.
     pub waits: bool,
     /// Where a failure goes; none means it stops and asks.
@@ -1503,7 +1511,7 @@ pub struct PhaseSummary {
     pub file: Option<String>,
     /// Where an agent, checks, task or wait phase may go next, in order. Empty: the next phase.
     #[serde(default)]
-    pub paths: Vec<crate::workflow::PhasePath>,
+    pub paths: Vec<crate::blueprint::PhasePath>,
     /// Where an approval leads when approved. Absent: the next phase.
     #[serde(default)]
     pub approved: Option<String>,
@@ -1512,7 +1520,7 @@ pub struct PhaseSummary {
     pub changes: Option<String>,
     /// The question an agent or checks phase asks the founder when its work is done.
     #[serde(default)]
-    pub question: Option<crate::workflow::PhaseQuestion>,
+    pub question: Option<crate::blueprint::PhaseQuestion>,
     /// Whether a checks phase runs the reviewer after everything else has passed.
     #[serde(default)]
     pub review: bool,
@@ -1537,7 +1545,7 @@ pub struct PhaseSummary {
     #[serde(default)]
     pub problems: Vec<String>,
     /// Settings in which this phase differs from the base (their names in the file); empty when
-    /// the Workflow has no base or the phase is the base's.
+    /// the Blueprint has no base or the phase is the base's.
     #[serde(default)]
     pub changed: Vec<String>,
 }
@@ -1650,8 +1658,9 @@ pub enum Command {
     /// The founder's own edit of the project file. Refused when the text is not valid, or when
     /// the file on disk no longer reads `previous` (`None`: there was no file).
     SaveConfig { repo: String, text: String, previous: Option<String> },
-    /// The founder saving `workflow.toml`. Refused when the board could not run it.
-    SaveWorkflow { repo: String, text: String, previous: Option<String> },
+    /// The founder saving `blueprint.toml`. Refused when the board could not run it.
+    #[serde(alias = "save_workflow")]
+    SaveBlueprint { repo: String, text: String, previous: Option<String> },
     /// Run a card's agent in its own worktree. `repo` is the local checkout. Blocks until the
     /// run ends; progress arrives as events while it runs (see `Engine::dispatch_with`).
     StartRun { card: CardId, repo: String, prompt: Option<String> },
@@ -1697,8 +1706,9 @@ pub enum Command {
     PlanCard { card: CardId, repo: String },
     /// Approve the card's proposed plan: stores it as approved and moves the card to Ready.
     ApprovePlan { card: CardId },
-    /// Move a started card to the current version of its Workflow, landing in the phase the card page says.
-    UseCurrentWorkflow { card: CardId },
+    /// Move a started card to the current version of its Blueprint, landing in the phase the card page says.
+    #[serde(alias = "use_current_workflow")]
+    UseCurrentBlueprint { card: CardId },
     /// The founder takes a Ticket as it is written, with no planning run: the issue is the plan.
     /// Needs acceptance criteria. Moves it from Inbox or Planning to Ready, running the Proof
     /// kinds given (none by default). No criterion is linked to a Proof, so the founder judges
@@ -1742,10 +1752,10 @@ pub enum Command {
     /// run, not superseded, with the card in its checks phase and not running. Only a person can:
     /// no agent or Orchestrator tool does this, and the next Proving run reviews afresh.
     OverrideReview { card: CardId, run: u32, note: String },
-    /// A person approves the commands of one phase as they stand in `workflow.toml`. Refused when
+    /// A person approves the commands of one phase as they stand in `blueprint.toml`. Refused when
     /// the file no longer lists exactly these, so what is approved is what was shown. Until then
     /// the board runs none of them.
-    ApproveCommands { repo: String, workflow: String, phase: String, commands: Vec<String> },
+    ApproveCommands { repo: String, #[serde(alias = "workflow")] blueprint: String, phase: String, commands: Vec<String> },
     /// Draft how the project works from what the person wrote (or a change to the draft, or to the
     /// project's files when there is none). An agent reads the project; nothing is written to it.
     /// Blocks until done.
@@ -1758,28 +1768,29 @@ pub enum Command {
     AcceptSetup { repo: String, number: u32 },
     /// Throw the draft away. One being drafted is dropped when it ends.
     DiscardSetup,
-    /// A person enters or replaces a secret a Workflow's delivery names. It goes to the keychain
+    /// A person enters or replaces a secret a Blueprint's delivery names. It goes to the keychain
     /// and nowhere else; see `secrets.rs`.
     SetSecret { repo: String, name: String, value: crate::Secret },
     /// A person removes a stored secret. A delivery that needs it asks again.
     RemoveSecret { repo: String, name: String },
-    /// Add a shared Workflow bundle (or plain Workflow file) to the project, under `name` when
+    /// Add a shared Blueprint bundle (or plain Blueprint file) to the project, under `name` when
     /// given, with its skills and Orchestrator instructions. Refused when it does not parse or the
     /// board cannot run it, when the name is taken, when a label is in use (unless `without_labels`),
     /// when a skill or the instructions are already here with other text, or when any file looks
     /// like it holds a credential; then nothing is written. Its commands stay unapproved.
-    ImportWorkflow { repo: String, text: String, name: Option<String>, without_labels: bool },
+    #[serde(alias = "import_workflow")]
+    ImportBlueprint { repo: String, text: String, name: Option<String>, without_labels: bool },
     /// Create or edit a skill of the project: the folder `.claude/skills/<name>` with its
     /// `SKILL.md`. `previous` is the text the person opened (`None` when creating): creating never
     /// overwrites a skill, and an edit is refused when the file changed since. Refused for an
     /// invalid name, empty content and credential-like content (the message never repeats it).
     SaveSkill { repo: String, name: String, text: String, previous: Option<String> },
-    /// Create or edit the Orchestrator's instructions for one Workflow: the file
-    /// `.claude/orchestrator/<workflow>.md`. `previous` is the text the person opened (`None` when
-    /// creating). Refused for an unknown Workflow, a file that changed since, and credential-like
+    /// Create or edit the Orchestrator's instructions for one Blueprint: the file
+    /// `.claude/orchestrator/<blueprint>.md`. `previous` is the text the person opened (`None` when
+    /// creating). Refused for an unknown Blueprint, a file that changed since, and credential-like
     /// content (the message never repeats it). The text steers the Orchestrator; it cannot widen
     /// what it may do.
-    SaveOrchestratorInstructions { repo: String, workflow: String, text: String, previous: Option<String> },
+    SaveOrchestratorInstructions { repo: String, #[serde(alias = "workflow")] blueprint: String, text: String, previous: Option<String> },
     /// Delete a skill's whole folder. Refused while a phase uses it, naming the phases, unless
     /// `even_if_used`.
     DeleteSkill { repo: String, name: String, even_if_used: bool },
@@ -1813,7 +1824,7 @@ pub enum Command {
     /// group's) into the local base branch.
     MergeLocally { card: CardId, repo: String },
     /// A person chooses the folder a save-to-folder delivery phase saves to. It is kept on the
-    /// board, not in the Workflow file.
+    /// board, not in the Blueprint file.
     ChooseDestination { phase: String, folder: String },
     /// A person delivers a Card waiting at the approval phase before a save-to-folder delivery:
     /// the board copies the Card's files into `folder` (or the phase's chosen folder). An
@@ -1898,7 +1909,7 @@ pub enum Event {
     /// A sync finished. `error` is set if sending writes stopped early; the rest stay queued.
     Synced { imported: usize, pending_writes: usize, error: Option<String> },
     ConfigApproved { repo: String, path: String },
-    CommandsApproved { workflow: String, phase: String, commands: Vec<String> },
+    CommandsApproved { #[serde(alias = "workflow")] blueprint: String, phase: String, commands: Vec<String> },
     /// One live line of what the agent drafting a setup is doing.
     SetupProgress { text: String },
     SetupDrafted { repo: String, number: u32 },
@@ -1909,13 +1920,14 @@ pub enum Event {
     /// A secret was stored or replaced. Never carries the value.
     SecretStored { name: String },
     SecretRemoved { name: String },
-    /// A shared Workflow was added to the project's `workflow.toml`, with the skills (names) and
+    /// A shared Blueprint was added to the project's `blueprint.toml`, with the skills (names) and
     /// Orchestrator instructions its bundle brought.
-    WorkflowImported { repo: String, workflow: String, skills: Vec<String>, instructions: bool },
+    #[serde(alias = "workflow_imported")]
+    BlueprintImported { repo: String, #[serde(alias = "workflow")] blueprint: String, skills: Vec<String>, instructions: bool },
     /// A skill was created or edited in the project's `.claude/skills`.
     SkillSaved { repo: String, name: String },
-    /// The Orchestrator's instructions for a Workflow were created or edited.
-    OrchestratorInstructionsSaved { repo: String, workflow: String },
+    /// The Orchestrator's instructions for a Blueprint were created or edited.
+    OrchestratorInstructionsSaved { repo: String, #[serde(alias = "workflow")] blueprint: String },
     SkillDeleted { repo: String, name: String },
     /// An installed skill was copied into the project. `skipped` lists files that are not text and were left out.
     SkillCopied { repo: String, name: String, files: Vec<String>, skipped: Vec<String> },
@@ -2024,7 +2036,7 @@ impl Command {
             | Command::StartSpec { repo, .. }
             | Command::RunSpecs { repo }
             | Command::SaveConfig { repo, .. }
-            | Command::SaveWorkflow { repo, .. }
+            | Command::SaveBlueprint { repo, .. }
             | Command::ApproveCommands { repo, .. }
             | Command::DraftSetup { repo, .. }
             | Command::AskForFix { repo, .. }
@@ -2033,7 +2045,7 @@ impl Command {
             | Command::AcceptSetup { repo, .. }
             | Command::SetSecret { repo, .. }
             | Command::RemoveSecret { repo, .. }
-            | Command::ImportWorkflow { repo, .. }
+            | Command::ImportBlueprint { repo, .. }
             | Command::SaveSkill { repo, .. }
             | Command::SaveOrchestratorInstructions { repo, .. }
             | Command::DeleteSkill { repo, .. }

@@ -1,7 +1,7 @@
-//! Every card records its Workflow and its phase in it, by name and step type.
+//! Every card records its Blueprint and its phase in it, by name and step type.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
-use factory_board_engine::workflow::{StepType, DEFAULT_WORKFLOW};
+use factory_board_engine::blueprint::{StepType, DEFAULT_BLUEPRINT};
 use factory_board_engine::{
     BoardState, Command, CriterionPlan, Engine, Event, Mover, Phase, PlanDraft, ProofKind,
 };
@@ -29,10 +29,10 @@ fn connected() -> (Fakes, Engine) {
     (fakes, engine)
 }
 
-/// Where card `id` stands: (workflow, phase name, step type, waiting).
+/// Where card `id` stands: (blueprint, phase name, step type, waiting).
 fn at(engine: &Engine, id: u64) -> (String, String, Option<StepType>, bool) {
     let p = engine.placement(id).unwrap_or_else(|| panic!("card #{id} has no placement"));
-    (p.workflow, p.phase, p.step, p.waiting)
+    (p.blueprint, p.phase, p.step, p.waiting)
 }
 
 fn now(engine: &Engine, id: u64) -> (String, Option<StepType>, bool) {
@@ -47,17 +47,17 @@ fn imported(fakes: &Fakes, engine: &mut Engine, labels: &[&str]) -> u64 {
 }
 
 #[test]
-fn a_new_card_follows_the_default_workflow_when_the_project_has_no_file() {
+fn a_new_card_follows_the_default_blueprint_when_the_project_has_no_file() {
     let (fakes, mut engine) = connected();
     let n = imported(&fakes, &mut engine, &["inbox"]);
     assert_eq!(at(&engine, n), ("software".into(), "Inbox".into(), None, false));
 }
 
 #[test]
-fn a_card_follows_the_workflow_its_labels_pick() {
+fn a_card_follows_the_blueprint_its_labels_pick() {
     let (fakes, mut engine) = connected();
-    let hotfix = DEFAULT_WORKFLOW.split("[workflows.software]").nth(1).unwrap().replace("workflows.software", "workflows.hotfix");
-    fakes.repo.put("workflow.toml", &format!("{DEFAULT_WORKFLOW}\n[workflows.hotfix]\nlabels = [\"hotfix\"]\n{hotfix}"));
+    let hotfix = DEFAULT_BLUEPRINT.split("[blueprints.software]").nth(1).unwrap().replace("blueprints.software", "blueprints.hotfix");
+    fakes.repo.put("blueprint.toml", &format!("{DEFAULT_BLUEPRINT}\n[blueprints.hotfix]\nlabels = [\"hotfix\"]\n{hotfix}"));
     let plain = imported(&fakes, &mut engine, &["inbox"]);
     let urgent = imported(&fakes, &mut engine, &["inbox", "hotfix"]);
     assert_eq!(at(&engine, plain).0, "software");
@@ -124,7 +124,7 @@ fn the_phase_follows_the_card_through_every_move() {
     assert_eq!(now(&engine, review).0, "Done");
 }
 
-/// A board file written before cards recorded a Workflow: no version, no placements.
+/// A board file written before cards recorded a Blueprint: no version, no placements.
 fn old_board(phases: &[(u64, &str)]) -> BoardState {
     let cards: Vec<String> = phases
         .iter()
@@ -172,7 +172,7 @@ fn an_old_board_is_saved_in_the_new_format_on_the_next_change() {
     assert!(!saved.placements[&1].waiting);
 }
 
-/// A board file as version 1 wrote it: the phase is one of seven fixed words, and the card's Workflow
+/// A board file as version 1 wrote it: the phase is one of seven fixed words, and the card's Blueprint
 /// and phase name sit beside it in a placement.
 const BOARD_V1: &str = r#"{
   "version": 1,
@@ -182,9 +182,9 @@ const BOARD_V1: &str = r#"{
     {"id": 3, "title": "Shipped", "phase": "shipped", "created_at": 0}
   ],
   "placements": {
-    "1": {"workflow": "software", "phase": "Make", "step": "agent", "waiting": true},
-    "2": {"workflow": "software", "phase": "Make", "step": "agent", "waiting": false},
-    "3": {"workflow": "software", "phase": "Done", "step": null, "waiting": false}
+    "1": {"blueprint": "software", "phase": "Make", "step": "agent", "waiting": true},
+    "2": {"blueprint": "software", "phase": "Make", "step": "agent", "waiting": false},
+    "3": {"blueprint": "software", "phase": "Done", "step": null, "waiting": false}
   },
   "timelines": {
     "1": [{"at": 5, "kind": {"type": "moved", "from": "planning", "to": "ready", "by": "founder"}, "text": "Moved from Planning to Ready", "delivered": false}]
@@ -207,7 +207,7 @@ fn a_board_saved_with_the_fixed_phases_and_placements_is_read_by_name() {
     assert_eq!(by(3), ("Done".into(), false));
     assert_eq!(engine.state().waiting_order, vec![1], "the hand order of Ready is kept");
     // History is renamed too, so activity and retros read old moves by name (the built-in
-    // Workflow's, as this board has no file of its own).
+    // Blueprint's, as this board has no file of its own).
     let moved = engine.timeline(1).iter().find_map(|e| match &e.kind {
         factory_board_engine::TimelineKind::Moved { from, to, .. } => Some((from.to_string(), to.to_string())),
         _ => None,

@@ -56,31 +56,31 @@ pub fn edit_config_text(engine: State<AppEngine>, text: String, change: factory_
 }
 
 #[tauri::command(async)]
-pub fn check_workflow(engine: State<AppEngine>, folder: String) -> Option<String> {
-    engine.lock().workflow_problem(folder.trim())
+pub fn check_blueprint(engine: State<AppEngine>, folder: String) -> Option<String> {
+    engine.lock().blueprint_problem(folder.trim())
 }
 
 #[tauri::command(async)]
-pub fn read_workflow(engine: State<AppEngine>, folder: String) -> Result<ConfigFile, String> {
-    engine.lock().workflow_source(folder.trim()).map_err(|e| e.to_string())
+pub fn read_blueprint(engine: State<AppEngine>, folder: String) -> Result<ConfigFile, String> {
+    engine.lock().blueprint_source(folder.trim()).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
-pub fn workflow_outline(engine: State<AppEngine>, folder: String) -> factory_board_engine::WorkflowOutline {
-    engine.lock().workflow_outline(folder.trim())
+pub fn blueprint_outline(engine: State<AppEngine>, folder: String) -> factory_board_engine::BlueprintOutline {
+    engine.lock().blueprint_outline(folder.trim())
 }
 
 #[tauri::command(async)]
-pub fn workflow_outline_of(engine: State<AppEngine>, text: String, folder: Option<String>) -> factory_board_engine::WorkflowOutline {
+pub fn blueprint_outline_of(engine: State<AppEngine>, text: String, folder: Option<String>) -> factory_board_engine::BlueprintOutline {
     match folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
-        Some(folder) => engine.lock().workflow_outline_in(folder, &text),
-        None => engine.lock().workflow_outline_of(&text),
+        Some(folder) => engine.lock().blueprint_outline_in(folder, &text),
+        None => engine.lock().blueprint_outline_of(&text),
     }
 }
 
 #[tauri::command(async)]
-pub fn step_reshape(engine: State<AppEngine>, folder: String, workflow: String, step: String, how: factory_board_engine::StepMove) -> Result<factory_board_engine::StepChange, String> {
-    engine.lock().step_reshape(folder.trim(), &workflow, &step, how).map_err(|e| e.to_string())
+pub fn step_reshape(engine: State<AppEngine>, folder: String, blueprint: String, step: String, how: factory_board_engine::StepMove) -> Result<factory_board_engine::StepChange, String> {
+    engine.lock().step_reshape(folder.trim(), &blueprint, &step, how).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -89,13 +89,13 @@ pub fn step_change(engine: State<AppEngine>, folder: String, edit: factory_board
 }
 
 #[tauri::command(async)]
-pub fn workflow_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
-    engine.lock().workflow_templates()
+pub fn blueprint_templates(engine: State<AppEngine>) -> Vec<factory_board_engine::TemplateSummary> {
+    engine.lock().blueprint_templates()
 }
 
 #[tauri::command(async)]
-pub fn check_workflow_text(engine: State<AppEngine>, text: String) -> Vec<String> {
-    engine.lock().workflow_text_problems(&text)
+pub fn check_blueprint_text(engine: State<AppEngine>, text: String) -> Vec<String> {
+    engine.lock().blueprint_text_problems(&text)
 }
 
 pub(super) fn home_dir() -> Result<std::path::PathBuf, String> {
@@ -175,13 +175,13 @@ mod link_tests {
 }
 
 #[tauri::command(async)]
-pub fn export_workflow(engine: State<AppEngine>, folder: String, workflow: String) -> Result<String, String> {
-    engine.lock().export_workflow(folder.trim(), &workflow).map_err(|e| e.to_string())
+pub fn export_blueprint(engine: State<AppEngine>, folder: String, blueprint: String) -> Result<String, String> {
+    engine.lock().export_blueprint(folder.trim(), &blueprint).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
-pub fn preview_workflow_import(engine: State<AppEngine>, folder: String, text: String) -> factory_board_engine::WorkflowImportPreview {
-    engine.lock().preview_workflow_import(folder.trim(), &text)
+pub fn preview_blueprint_import(engine: State<AppEngine>, folder: String, text: String) -> factory_board_engine::BlueprintImportPreview {
+    engine.lock().preview_blueprint_import(folder.trim(), &text)
 }
 
 #[tauri::command(async)]
@@ -189,7 +189,7 @@ pub fn command_approvals(engine: State<AppEngine>, folder: String) -> Vec<factor
     engine.lock().command_approvals(folder.trim())
 }
 
-/// The secrets the Workflows name and whether each is stored. Never the value.
+/// The secrets the Blueprints name and whether each is stored. Never the value.
 #[tauri::command(async)]
 pub fn secrets(engine: State<AppEngine>, folder: String) -> Vec<factory_board_engine::SecretStatus> {
     engine.lock().secrets(folder.trim())
@@ -201,10 +201,10 @@ pub fn skills(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_bo
     engine.lock().skills(folder.trim()).map_err(|e| e.to_string())
 }
 
-/// The Orchestrator's instructions for each Workflow of the Project. Create and edit them with
+/// The Orchestrator's instructions for each Blueprint of the Project. Create and edit them with
 /// the `save_orchestrator_instructions` command through `dispatch`.
 #[tauri::command(async)]
-pub fn orchestrator_instructions(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::WorkflowInstructions>, String> {
+pub fn orchestrator_instructions(engine: State<AppEngine>, folder: String) -> Result<Vec<factory_board_engine::BlueprintInstructions>, String> {
     engine.lock().orchestrator_instructions(folder.trim()).map_err(|e| e.to_string())
 }
 

@@ -117,8 +117,8 @@ fn the_phases_instructions_are_in_the_brief() {
     let fakes = Fakes::new();
     ready_card(&fakes, 1, BODY);
     fakes.repo.put(
-        "workflow.toml",
-        "version = 1\ndefault = \"w\"\n\n[workflows.w]\nagent = \"claude\"\n\n[[workflows.w.phases]]\nname = \"Building\"\nstep = \"agent\"\nprompt = \"Keep the diff small.\"\n\n[[workflows.w.phases]]\nname = \"Review\"\nstep = \"approval\"\n",
+        "blueprint.toml",
+        "version = 1\ndefault = \"w\"\n\n[blueprints.w]\nagent = \"claude\"\n\n[[blueprints.w.phases]]\nname = \"Building\"\nstep = \"agent\"\nprompt = \"Keep the diff small.\"\n\n[[blueprints.w.phases]]\nname = \"Review\"\nstep = \"approval\"\n",
     );
     let mut engine = engine_on(&fakes, "");
 
@@ -348,9 +348,9 @@ fn a_run_the_founder_starts_afresh_is_no_workers() {
 }
 
 #[test]
-fn a_workflow_with_no_planning_step_needs_no_approved_plan() {
+fn a_blueprint_with_no_planning_step_needs_no_approved_plan() {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", "version = 1\ndefault = \"w\"\n\n[workflows.w]\n\n[[workflows.w.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[workflows.w.phases]]\nname = \"Read\"\nstep = \"approval\"\n");
+    fakes.repo.put("blueprint.toml", "version = 1\ndefault = \"w\"\n\n[blueprints.w]\n\n[[blueprints.w.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[blueprints.w.phases]]\nname = \"Read\"\nstep = \"approval\"\n");
     ready_card(&fakes, 7, BODY);
     fakes.store.saved.lock().unwrap().plans.clear();
     fakes.store.saved.lock().unwrap().cards[0].phase = factory_board_engine::Phase::new("Write");

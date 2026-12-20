@@ -32,24 +32,24 @@ export function Secrets() {
   return (
     <SettingsSection
       title="Secrets"
-      intro="Values your delivery commands need, such as a publishing token. A Workflow names them. They are kept in your keychain, given only to the approved delivery command, never to an agent, and never shown again."
+      intro="Values your delivery commands need, such as a publishing token. A Blueprint names them. They are kept in your keychain, given only to the approved delivery command, never to an agent, and never shown again."
     >
       {error && !secrets ? (
         <ErrorState message={error} onRetry={() => void load()} />
       ) : !secrets ? (
-        <p role="status" className="text-sm text-muted-foreground">Reading the Workflows</p>
+        <p role="status" className="text-sm text-muted-foreground">Reading the Blueprints</p>
       ) : !folder ? (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-sm">Connect a Project first: its Workflows say which secrets are needed.</p>
+          <p className="text-sm">Connect a Project first: its Blueprints say which secrets are needed.</p>
           <Button onClick={() => openSettings("project")}>Connect a project</Button>
         </div>
       ) : secrets.length === 0 ? (
         <div className="flex flex-col items-start gap-3">
           <p className="flex items-center gap-2 text-sm font-medium">
-            <KeyRound className="size-4 text-muted-foreground" aria-hidden /> No Workflow in this Project asks for a secret.
+            <KeyRound className="size-4 text-muted-foreground" aria-hidden /> No Blueprint in this Project asks for a secret.
           </p>
           <p className="max-w-[65ch] text-sm text-muted-foreground">To use one, say in How you work which delivery step needs it.</p>
-          <Button variant="outline" onClick={() => navigate("workflows")}>
+          <Button variant="outline" onClick={() => navigate("blueprints")}>
             How you work <ArrowRight aria-hidden />
           </Button>
         </div>

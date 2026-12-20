@@ -96,7 +96,7 @@ pub enum FactoryCommand {
     SetDraftCodebases { codebases: Vec<DraftCodebase> },
     ChooseDraftTemplate { template: String },
     /// Say how you work in your own words, or what is wrong with the draft: the drafting agent
-    /// reads every Codebase and drafts the Workflow, the Orchestrator's instructions and a
+    /// reads every Codebase and drafts the Blueprint, the Orchestrator's instructions and a
     /// Codebase file for each Codebase that has none. Runs the agent inside the call; the shell
     /// uses [`Factories::start_draft_setup`] and [`Factories::finish_draft_setup`] instead, so
     /// that nothing is held while it works.
@@ -153,7 +153,8 @@ pub const FIRST_FACTORY_ID: &str = "factory-1";
 impl Factories {
     /// Load the index, or make it. With none saved, a board saved before Factories (read once,
     /// never changed) becomes one Factory with one Codebase; with no board either, one empty Factory.
-    pub fn new(ports: Ports, store: Arc<dyn FactoryStore>) -> Result<Self, EngineError> {
+    pub fn new(mut ports: Ports, store: Arc<dyn FactoryStore>) -> Result<Self, EngineError> {
+        ports.repo = Arc::new(crate::old_names::OldNames(ports.repo.clone()));
         let (index, fresh) = match store.load_index()? {
             Some(index) => (index, None),
             None => {

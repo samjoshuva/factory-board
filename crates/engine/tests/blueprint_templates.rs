@@ -1,9 +1,9 @@
-//! The ready-made Workflows: each is whole, runnable, and comes with the skills its phases name.
+//! The ready-made Blueprints: each is whole, runnable, and comes with the skills its phases name.
 
 use std::collections::BTreeSet;
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::workflow::StepType;
+use factory_board_engine::blueprint::StepType;
 use factory_board_engine::{Command, Engine, PhaseSummary};
 
 const REPO: &str = "/repo";
@@ -25,7 +25,7 @@ fn set_up(engine: &mut Engine, template: &str) {
 #[test]
 fn the_list_shows_each_ones_phases_before_anything_is_written() {
     let (fakes, engine) = board(true);
-    let software = engine.workflow_templates().into_iter().find(|t| t.id == "software").expect("software template");
+    let software = engine.blueprint_templates().into_iter().find(|t| t.id == "software").expect("software template");
     let names: Vec<_> = software.phases.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Planning", "Building", "Proving", "Review", "Merge"]);
     assert!(!software.summary.is_empty() && fakes.repo.list_all().is_empty());
@@ -33,10 +33,10 @@ fn the_list_shows_each_ones_phases_before_anything_is_written() {
 
 #[test]
 fn every_template_is_runnable_with_the_skills_it_ships() {
-    for t in board(true).1.workflow_templates() {
+    for t in board(true).1.blueprint_templates() {
         let (_f, mut engine) = board(t.phases.iter().any(|p| p.pull_request));
         set_up(&mut engine, &t.id);
-        assert_eq!(engine.workflow_problem(REPO), None, "{}", t.id);
+        assert_eq!(engine.blueprint_problem(REPO), None, "{}", t.id);
         let skills = engine.skills(REPO).unwrap();
         for s in &skills {
             assert!(s.problems.is_empty(), "{}: {:?}", s.name, s.problems);
@@ -44,7 +44,7 @@ fn every_template_is_runnable_with_the_skills_it_ships() {
         }
         let names: BTreeSet<_> = skills.iter().map(|s| s.name.clone()).collect();
         assert_eq!(names, t.skills.iter().cloned().collect(), "{}", t.id);
-        for p in engine.workflow_outline(REPO).workflows[0].phases.iter().filter(|p| p.step == StepType::Agent) {
+        for p in engine.blueprint_outline(REPO).blueprints[0].phases.iter().filter(|p| p.step == StepType::Agent) {
             assert!(p.goal.is_some() && p.done_when.is_some(), "{} / {} needs a goal and done-when", t.id, p.name);
             assert!(!p.skills.is_empty() && p.skills.iter().all(|s| names.contains(s)), "{} / {}", t.id, p.name);
         }
@@ -62,13 +62,13 @@ fn an_existing_skill_of_the_same_name_is_kept() {
 }
 
 #[test]
-fn the_software_template_is_the_built_in_workflow_with_skills() {
+fn the_software_template_is_the_built_in_blueprint_with_skills() {
     let (_f, engine) = board(true);
-    let built_in = engine.workflow_outline(REPO);
+    let built_in = engine.blueprint_outline(REPO);
     assert!(built_in.problems.is_empty(), "{:?}", built_in.problems);
-    let template = engine.workflow_templates().into_iter().find(|t| t.id == "software").unwrap();
+    let template = engine.blueprint_templates().into_iter().find(|t| t.id == "software").unwrap();
     let phases = |ps: &[PhaseSummary]| ps.iter().map(|p| (p.name.clone(), p.step)).collect::<Vec<_>>();
-    assert_eq!(phases(&template.phases), phases(&built_in.workflows[0].phases));
+    assert_eq!(phases(&template.phases), phases(&built_in.blueprints[0].phases));
 }
 
 #[test]

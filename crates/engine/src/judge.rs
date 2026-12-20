@@ -330,7 +330,7 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
     // An override that passes the latest run counts as the checks passing, while the card is
     // still in the phase that run was in (not sent back to an agent, or moved on, since).
     let in_checks = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
-        let checks = next.flow_of(c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+        let checks = next.flow_of(c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| p.step == crate::blueprint::StepType::Checks);
         checks && (ran_in.is_empty() || c.phase == ran_in.as_str())
     });
     if latest && in_checks {

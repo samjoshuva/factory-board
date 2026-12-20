@@ -4,18 +4,18 @@
 version = 1
 default = "seo-article"
 
-[workflows.seo-article]
+[blueprints.seo-article]
 agent = "claude"
 labels = ["article", "seo"]
 
-[[workflows.seo-article.phases]]
+[[blueprints.seo-article.phases]]
 name = "Drafting"
 step = "agent"
 skills = ["read-seo-brief", "write-seo-article"]
 goal = "Turn the brief on the card into a finished article in article.md. If a note from the writer is attached, change the draft to answer it."
 done_when = "article.md has one H1 naming the target keyword, a short intro, H2 sections that answer the brief, a closing call to action, a source for every claim and a meta description of at most 155 characters on the last line."
 
-[[workflows.seo-article.phases]]
+[[blueprints.seo-article.phases]]
 name = "Checking"
 step = "checks"
 project_checks = false
@@ -28,11 +28,11 @@ checklist = """
 """
 on_fail = { back_to = "Drafting", retries = 2 }
 
-[[workflows.seo-article.phases]]
+[[blueprints.seo-article.phases]]
 name = "Approval"
 step = "approval"
 
-[[workflows.seo-article.phases]]
+[[blueprints.seo-article.phases]]
 name = "Save"
 step = "deliver"
 save_to_folder = true

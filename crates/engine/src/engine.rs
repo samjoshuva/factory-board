@@ -4,8 +4,8 @@ use crate::config::{self, ProjectConfig};
 use crate::approval::Hold;
 use crate::placement::Stage;
 use crate::connect;
-use crate::workflow::{self, WorkflowFile};
-use crate::{ConfigFile, FailRoute, PhaseSummary, WorkflowOutline, WorkflowSummary};
+use crate::blueprint::{self, BlueprintFile};
+use crate::{ConfigFile, FailRoute, PhaseSummary, BlueprintOutline, BlueprintSummary};
 use crate::ports::{AgentRunner, Clock, GitHub, ProofFolder, RepoFiles, Store, Worktrees};
 use crate::gates::{DeniedAction, Gate, Grant};
 use crate::{
@@ -74,7 +74,7 @@ pub struct Engine {
     /// The try that is running: when it began, its stop flag and where it is at.
     pub(crate) trying: Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::Arc<crate::readiness::TryProgress>)>,
     auth: Arc<crate::auth::GithubAuthService>,
-    /// The project folder the last command named, for reading the workflow file when no command
+    /// The project folder the last command named, for reading the blueprint file when no command
     /// is at hand (a sync). Not saved.
     pub(crate) project_folder: Option<String>,
     /// The home of the Factory this engine serves (`.factory/` is there). Not saved.
@@ -85,7 +85,8 @@ pub struct Engine {
 
 impl Engine {
     /// Build an engine, loading saved state from the store.
-    pub fn new(ports: Ports) -> Result<Self, EngineError> {
+    pub fn new(mut ports: Ports) -> Result<Self, EngineError> {
+        ports.repo = Arc::new(crate::old_names::OldNames(ports.repo.clone()));
         let state = ports.store.load()?;
         // Cards already waiting for the founder are old news; ones recovery fails now are new.
         let notified = crate::recovery::attention(&state);
@@ -97,13 +98,13 @@ impl Engine {
             ports.env_client_id.clone(),
             state.github.client_id.clone(),
         ));
-        // Its Workflows are read from the folder, so a restart must know it before any command does.
+        // Its Blueprints are read from the folder, so a restart must know it before any command does.
         // The Orchestrator works without anyone opening the Project, so its checkout counts as known:
-        // otherwise its Cards would start on the Workflow as saved and not as the file has it now.
+        // otherwise its Cards would start on the Blueprint as saved and not as the file has it now.
         let project_folder = state.project.as_ref().map(|p| p.folder.clone()).or_else(|| state.orchestrator.repo.clone());
         let mut engine =
             Self { ports, state, proof_runners: crate::proving::builtin_runners(), connected: false, notified, auth, project_folder, factory_home: None, workers: Default::default(), sending_pr: Default::default(), readiness_running: false, merging: Default::default(), readiness_stopped: false, trying: None, opened: Default::default() };
-        // A board saved before cards recorded their Workflow is brought up to date here; it is
+        // A board saved before cards recorded their Blueprint is brought up to date here; it is
         // written back with the next change.
         let mut migrated = engine.state.clone();
         migrated.settle_origins();
@@ -170,13 +171,13 @@ impl Engine {
         config::parse(&text).map_err(|p| EngineError::Invalid(config::describe(&p)))
     }
 
-    /// The repo's `workflow.toml`, or the built-in default when it has none. An invalid file, or
+    /// The repo's `blueprint.toml`, or the built-in default when it has none. An invalid file, or
     /// one asking for what the board cannot do yet, is an error that says what to change.
-    pub fn project_workflows(&self, repo: &str) -> Result<WorkflowFile, EngineError> {
-        let own = self.read_workflow_text(repo)?;
-        let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
-        let file = workflow::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
-        let problems = workflow::not_runnable(&file);
+    pub fn project_blueprints(&self, repo: &str) -> Result<BlueprintFile, EngineError> {
+        let own = self.read_blueprint_text(repo)?;
+        let text = own.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT);
+        let file = blueprint::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
+        let problems = blueprint::not_runnable(&file);
         if problems.is_empty() {
             Ok(file)
         } else {
@@ -184,27 +185,27 @@ impl Engine {
         }
     }
 
-    /// What is wrong with the repo's `workflow.toml`, so it can be shown before a run needs it.
-    pub fn workflow_problem(&self, repo: &str) -> Option<String> {
-        self.project_workflows(repo).err().map(|e| e.to_string())
+    /// What is wrong with the repo's `blueprint.toml`, so it can be shown before a run needs it.
+    pub fn blueprint_problem(&self, repo: &str) -> Option<String> {
+        self.project_blueprints(repo).err().map(|e| e.to_string())
     }
 
-    /// The Project's Workflows as a list of phases. Reads the file the board runs and writes
-    /// nothing. A file that cannot be read lists no Workflows; one the board cannot run lists them
+    /// The Project's Blueprints as a list of phases. Reads the file the board runs and writes
+    /// nothing. A file that cannot be read lists no Blueprints; one the board cannot run lists them
     /// and the problems.
-    pub fn workflow_outline(&self, repo: &str) -> WorkflowOutline {
-        let own = self.read_workflow_text(repo).ok().flatten();
+    pub fn blueprint_outline(&self, repo: &str) -> BlueprintOutline {
+        let own = self.read_blueprint_text(repo).ok().flatten();
         let on_disk = own.is_some();
-        let mut out = self.workflow_outline_in(repo, own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW));
+        let mut out = self.blueprint_outline_in(repo, own.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT));
         out.on_disk = on_disk;
         out
     }
 
     /// The list for text the editor holds, with a problem on each phase that names a skill the
     /// Project does not have or that cannot be used.
-    pub fn workflow_outline_in(&self, repo: &str, text: &str) -> WorkflowOutline {
-        let mut out = self.workflow_outline_of(text);
-        for w in &mut out.workflows {
+    pub fn blueprint_outline_in(&self, repo: &str, text: &str) -> BlueprintOutline {
+        let mut out = self.blueprint_outline_of(text);
+        for w in &mut out.blueprints {
             for p in &mut w.phases {
                 let blockers = self.skill_blockers(repo, &p.skills);
                 p.problems.extend(blockers);
@@ -215,19 +216,19 @@ impl Engine {
 
     /// The same list for text the editor holds, saved or not. Problems sit on the phase they are
     /// about (`PhaseSummary::problems`); the rest are `file_problems`.
-    pub fn workflow_outline_of(&self, text: &str) -> WorkflowOutline {
-        let (file, problems) = match workflow::read(text) {
+    pub fn blueprint_outline_of(&self, text: &str) -> BlueprintOutline {
+        let (file, problems) = match blueprint::read(text) {
             Err(problems) => {
-                return WorkflowOutline { on_disk: true, workflows: vec![], file_problems: problems.clone(), problems }
+                return BlueprintOutline { on_disk: true, blueprints: vec![], file_problems: problems.clone(), problems }
             }
             Ok(read) => read,
         };
         let mut rest = problems.clone();
-        let workflows = file
-            .workflows
+        let blueprints = file
+            .blueprints
             .iter()
-            .map(|(name, w)| (name, w, workflow::stuck_phases(w)))
-            .map(|(name, w, stuck)| WorkflowSummary {
+            .map(|(name, w)| (name, w, blueprint::stuck_phases(w)))
+            .map(|(name, w, stuck)| BlueprintSummary {
                 name: name.clone(),
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
@@ -238,15 +239,15 @@ impl Engine {
                     .iter()
                     .enumerate()
                     .map(|(at, p)| {
-                        let prefix = format!("workflow \"{name}\", phase \"{}\": ", p.name);
+                        let prefix = format!("blueprint \"{name}\", phase \"{}\": ", p.name);
                         let mut mine: Vec<String> =
                             problems.iter().filter_map(|x| x.strip_prefix(&prefix)).map(str::to_string).collect();
                         rest.retain(|x| !x.starts_with(&prefix));
-                        // Said once for the whole Workflow too; beside the phase it names the paths.
+                        // Said once for the whole Blueprint too; beside the phase it names the paths.
                         if stuck.contains(&at) {
                             let to: Vec<String> = w.paths_from(at).iter().filter_map(|path| match path.to {
-                                workflow::PathTo::Phase(i) => Some(format!("\"{}\"", w.phases[i].name)),
-                                workflow::PathTo::Done | workflow::PathTo::Finished => None,
+                                blueprint::PathTo::Phase(i) => Some(format!("\"{}\"", w.phases[i].name)),
+                                blueprint::PathTo::Done | blueprint::PathTo::Finished => None,
                             }).collect();
                             mine.push(format!("there is no way to Done: the paths from here to {} only lead round. Fix: give one of them a path that leads on.", to.join(" and ")));
                         }
@@ -258,7 +259,7 @@ impl Engine {
                             skills: p.skills.clone(),
                             tools: p.tools.clone(),
                             prompt: p.prompt.clone(),
-                            goal: if p.step == crate::workflow::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
+                            goal: if p.step == crate::blueprint::StepType::Agent { p.goal.clone().or_else(|| p.prompt.clone()) } else { None },
                             done_when: p.done_when.clone(),
                             file: p.file.clone(),
                             paths: p.paths.clone(),
@@ -275,7 +276,7 @@ impl Engine {
                             changed: w
                                 .base
                                 .as_ref()
-                                .and_then(|b| file.workflows.get(b))
+                                .and_then(|b| file.blueprints.get(b))
                                 .and_then(|b| b.phase(&p.name))
                                 .map(|b| p.differences(b))
                                 .unwrap_or_default(),
@@ -285,14 +286,14 @@ impl Engine {
                     .collect(),
             })
             .collect();
-        WorkflowOutline { on_disk: true, workflows, problems, file_problems: rest }
+        BlueprintOutline { on_disk: true, blueprints, problems, file_problems: rest }
     }
 
     /// The built-in Templates with their phases, to show before anything is written.
-    pub fn workflow_templates(&self) -> Vec<crate::TemplateSummary> {
+    pub fn blueprint_templates(&self) -> Vec<crate::TemplateSummary> {
         crate::templates::ALL
             .iter()
-            .map(|t| (t, self.workflow_outline_of(t.text).workflows.into_iter().next()))
+            .map(|t| (t, self.blueprint_outline_of(t.text).blueprints.into_iter().next()))
             .map(|(t, flow)| crate::TemplateSummary {
                 id: t.id.into(),
                 name: t.name.into(),
@@ -304,42 +305,42 @@ impl Engine {
             .collect()
     }
 
-    /// The workflow file as it is on disk (`on_disk`), or the built-in one for a repo with none.
-    pub fn workflow_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
-        let path: String = self.workflow_path(repo).into();
-        Ok(match self.read_workflow_text(repo)? {
+    /// The blueprint file as it is on disk (`on_disk`), or the built-in one for a repo with none.
+    pub fn blueprint_source(&self, repo: &str) -> Result<ConfigFile, EngineError> {
+        let path: String = self.blueprint_path(repo).into();
+        Ok(match self.read_blueprint_text(repo)? {
             Some(text) => ConfigFile { text, on_disk: true, path, ignored: None },
-            None => ConfigFile { text: workflow::DEFAULT_WORKFLOW.into(), on_disk: false, path, ignored: None },
+            None => ConfigFile { text: blueprint::DEFAULT_BLUEPRINT.into(), on_disk: false, path, ignored: None },
         })
     }
 
-    /// The workflow file as it would be with one step added or changed, to read before it is
-    /// saved with `SaveWorkflow`. Refused, with the reason, when the board could not run it.
+    /// The blueprint file as it would be with one step added or changed, to read before it is
+    /// saved with `SaveBlueprint`. Refused, with the reason, when the board could not run it.
     pub fn step_change(&self, repo: &str, edit: &crate::StepEdit) -> Result<crate::StepChange, EngineError> {
-        let before = self.read_workflow_text(repo)?;
-        let after = crate::step_edit::apply(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), edit).map_err(EngineError::Invalid)?;
-        let problems = self.workflow_text_problems(&after);
+        let before = self.read_blueprint_text(repo)?;
+        let after = crate::step_edit::apply(before.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT), edit).map_err(EngineError::Invalid)?;
+        let problems = self.blueprint_text_problems(&after);
         if !problems.is_empty() {
             return Err(EngineError::Invalid(problems.join("\n")));
         }
         Ok(crate::StepChange { before, after })
     }
 
-    /// The workflow file as it would be with a step moved or taken out, to read before it is saved.
-    pub fn step_reshape(&self, repo: &str, workflow: &str, step: &str, how: crate::StepMove) -> Result<crate::StepChange, EngineError> {
-        let before = self.read_workflow_text(repo)?;
-        let after = crate::step_edit::reshape(before.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW), workflow, step, how).map_err(EngineError::Invalid)?;
-        let problems = self.workflow_text_problems(&after);
+    /// The blueprint file as it would be with a step moved or taken out, to read before it is saved.
+    pub fn step_reshape(&self, repo: &str, blueprint: &str, step: &str, how: crate::StepMove) -> Result<crate::StepChange, EngineError> {
+        let before = self.read_blueprint_text(repo)?;
+        let after = crate::step_edit::reshape(before.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT), blueprint, step, how).map_err(EngineError::Invalid)?;
+        let problems = self.blueprint_text_problems(&after);
         if !problems.is_empty() {
             return Err(EngineError::Invalid(problems.join("\n")));
         }
         Ok(crate::StepChange { before, after })
     }
 
-    /// Everything that would stop this text running as a workflow file; empty when it can be saved.
-    pub fn workflow_text_problems(&self, text: &str) -> Vec<String> {
-        match workflow::parse(text) {
-            Ok(file) => workflow::not_runnable(&file),
+    /// Everything that would stop this text running as a blueprint file; empty when it can be saved.
+    pub fn blueprint_text_problems(&self, text: &str) -> Vec<String> {
+        match blueprint::parse(text) {
+            Ok(file) => blueprint::not_runnable(&file),
             Err(problems) => problems,
         }
     }
@@ -395,21 +396,21 @@ impl Engine {
         review
     }
 
-    /// The Kanban view: Inbox, the Workflow's phases, then Done. A card waiting to start is in
+    /// The Kanban view: Inbox, the Blueprint's phases, then Done. A card waiting to start is in
     /// its phase's column, after the running ones, in the order it will start. Specs are not
     /// cards in a column.
     pub fn kanban(&self) -> Kanban {
         self.kanban_of("")
     }
 
-    /// The Kanban of the Workflow called `workflow`, with only its own cards; the default
-    /// Workflow's when there is none of that name. A card the board cannot place (its labels match
-    /// two Workflows) shows in every Workflow's Inbox.
-    pub fn kanban_of(&self, workflow: &str) -> Kanban {
+    /// The Kanban of the Blueprint called `blueprint`, with only its own cards; the default
+    /// Blueprint's when there is none of that name. A card the board cannot place (its labels match
+    /// two Blueprints) shows in every Blueprint's Inbox.
+    pub fn kanban_of(&self, blueprint: &str) -> Kanban {
         let default = self.default_flow_name();
-        let mut workflows: Vec<String> = self.state.workflows.keys().filter(|n| **n != default).cloned().collect();
-        workflows.insert(0, default.clone());
-        let name = if workflows.iter().any(|n| n == workflow) { workflow.to_string() } else { default };
+        let mut blueprints: Vec<String> = self.state.blueprints.keys().filter(|n| **n != default).cloned().collect();
+        blueprints.insert(0, default.clone());
+        let name = if blueprints.iter().any(|n| n == blueprint) { blueprint.to_string() } else { default };
         let conflicts = self.label_conflicts();
         let all = || self.state.cards.iter().filter(|c| c.kind != CardKind::Spec);
         let mine = |c: &Card| self.flow_name_of(c.id) == name || conflicts.iter().any(|x| x.card == c.id);
@@ -433,7 +434,7 @@ impl Engine {
         let since = all().map(|c| (c.id, self.since_of(c))).collect();
         let carries = self.state.carries.clone();
         let codebases = self.state.cards.iter().filter_map(|c| Some((c.id, self.card_codebase(c.id)?.name))).collect();
-        Kanban { since, workflow: name, workflows, columns, carries, need_you, conflicts, usage: self.usage_view(), codebases }
+        Kanban { since, blueprint: name, blueprints, columns, carries, need_you, conflicts, usage: self.usage_view(), codebases }
     }
 
     /// A card's timeline, oldest first.
@@ -466,7 +467,7 @@ impl Engine {
             codebase: self.card_codebase(card),
             plan_codebase: self.plan_codebase_view(card),
             diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
-                workflow: self.flow_name_of(card),
+                blueprint: self.flow_name_of(card),
                 diagram: crate::diagram::of(flow),
                 route: crate::diagram::route(flow, c, self.timeline(card)),
             }),
@@ -532,7 +533,7 @@ impl Engine {
             }),
             pull_request: crate::pr::pull_request_of(&self.state, card).cloned(),
             retro: self.state.retros.get(&card).cloned(),
-            workflow_update: self.workflow_update(c),
+            blueprint_update: self.blueprint_update(c),
             task: self.person_task(c),
             approval_question: self.approval_question(c),
             waiting_for: self.waiting_for(c),
@@ -803,8 +804,8 @@ impl Engine {
         if let Some(folder) = command.project_folder() {
             self.project_folder = Some(folder.to_string());
             // The file may have changed since the last command: cards are placed by what it says now.
-            if let Ok(file) = self.project_workflows(folder) {
-                self.state.workflows = file.workflows;
+            if let Ok(file) = self.project_blueprints(folder) {
+                self.state.blueprints = file.blueprints;
             }
         }
         let command = self.in_cards_codebase(command);
@@ -954,7 +955,7 @@ impl Engine {
                 };
                 let Some(dest) = next.dest_named(&c, &to) else {
                     return Err(EngineError::Invalid(format!(
-                        "there is no phase called {to} in this card's workflow. Fix: choose one of its columns."
+                        "there is no phase called {to} in this card's blueprint. Fix: choose one of its columns."
                     )));
                 };
                 let from = c.phase.clone();
@@ -1044,20 +1045,20 @@ impl Engine {
                 Ok(vec![Event::ConfigApproved { repo, path: path.into() }])
             }
             Command::SaveSkill { repo, name, text, previous } => self.save_skill(&repo, &name, &text, previous),
-            Command::SaveOrchestratorInstructions { repo, workflow, text, previous } => {
-                self.save_orchestrator_instructions(&repo, &workflow, &text, previous)
+            Command::SaveOrchestratorInstructions { repo, blueprint, text, previous } => {
+                self.save_orchestrator_instructions(&repo, &blueprint, &text, previous)
             }
             Command::DeleteSkill { repo, name, even_if_used } => self.delete_skill(&repo, &name, even_if_used),
             Command::CopySkill { repo, name, source } => self.copy_skill(&repo, &name, source.as_deref()),
-            Command::ImportWorkflow { repo, text, name, without_labels } => self.import_workflow(next, &repo, &text, name, without_labels),
-            Command::SaveWorkflow { repo, text, previous } => {
-                let path = self.workflow_path(&repo);
-                if self.read_workflow_text(&repo)? != previous {
+            Command::ImportBlueprint { repo, text, name, without_labels } => self.import_blueprint(next, &repo, &text, name, without_labels),
+            Command::SaveBlueprint { repo, text, previous } => {
+                let path = self.blueprint_path(&repo);
+                if self.read_blueprint_text(&repo)? != previous {
                     return Err(EngineError::Invalid(format!(
                         "{path} changed on disk since you opened it. Fix: reload it, then make your edit again."
                     )));
                 }
-                let problems = self.workflow_text_problems(&text);
+                let problems = self.blueprint_text_problems(&text);
                 if !problems.is_empty() {
                     return Err(EngineError::Invalid(problems.join("\n")));
                 }
@@ -1144,7 +1145,7 @@ impl Engine {
             Command::OverrideChecklist { card, run, item, note } => self.override_checklist(next, card, run, item, &note),
             Command::OverrideCriterion { card, run, criterion, note } => self.override_criterion(next, card, run, criterion, &note),
             Command::OverrideReview { card, run, note } => self.override_review(next, card, run, &note),
-            Command::ApproveCommands { repo, workflow, phase, commands } => self.approve_commands(next, &repo, &workflow, &phase, &commands),
+            Command::ApproveCommands { repo, blueprint, phase, commands } => self.approve_commands(next, &repo, &blueprint, &phase, &commands),
             Command::StandardSetup { repo, template } => self.standard_setup(next, &repo, &template),
             Command::AcceptSetup { repo, number } => self.accept_setup(next, &repo, number),
             Command::DiscardSetup => Ok(next.setup.take().map(|_| Event::SetupDiscarded).into_iter().collect()),
@@ -1276,7 +1277,7 @@ impl Engine {
                 self.wake_for(next, format!("The founder approved the plan on card #{card}: it can start."), true);
                 Ok(events)
             }
-            Command::UseCurrentWorkflow { card } => self.use_current_workflow(next, card),
+            Command::UseCurrentBlueprint { card } => self.use_current_blueprint(next, card),
             Command::DenyPlan { card, note } => self.deny_plan(next, card, &note),
             Command::ApproveAsWritten { card, proof_kinds } => self.approve_as_written(next, card, proof_kinds, Mover::Founder),
             Command::MoveInReady { card, direction } => Self::move_in_waiting(next, card, direction),
@@ -1541,13 +1542,13 @@ impl Engine {
         }
     }
 
-    /// An Idea becomes a Ticket and, from the Inbox, goes on along its Workflow.
+    /// An Idea becomes a Ticket and, from the Inbox, goes on along its Blueprint.
     pub(crate) fn make_ticket(&mut self, next: &mut BoardState, card: CardId) {
-        // A card just arrived has no Workflow yet: its own labels pick it, not the default.
+        // A card just arrived has no Blueprint yet: its own labels pick it, not the default.
         if !next.placements.contains_key(&card) {
             let labels = next.github.issues.get(&card).map(|m| m.labels.clone()).unwrap_or_default();
             let folder = self.project_folder.clone().unwrap_or_default();
-            if let Ok(file) = self.project_workflows(&folder) {
+            if let Ok(file) = self.project_blueprints(&folder) {
                 if let Ok((name, _)) = file.for_labels(&labels) {
                     next.placements.insert(card, crate::placement::Placement::in_inbox(name));
                 }

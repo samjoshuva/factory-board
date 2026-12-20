@@ -7,27 +7,27 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { engine, type ImportSkill, type WorkflowImportPreview } from "@/lib/engine";
+import { engine, type ImportSkill, type BlueprintImportPreview } from "@/lib/engine";
 import { message } from "@/lib/message";
-import { WorkflowDiagram } from "@/components/WorkflowDiagram";
+import { BlueprintDiagram } from "@/components/BlueprintDiagram";
 import { STEP_LABEL } from "@/lib/steps";
 
 
-/** Save one Workflow out as a file to give to another team. */
-export function ShareWorkflowDialog({ folder, workflow, open, onClose }: { folder: string; workflow: string; open: boolean; onClose: () => void }) {
+/** Save one Blueprint out as a file to give to another team. */
+export function ShareBlueprintDialog({ folder, blueprint, open, onClose }: { folder: string; blueprint: string; open: boolean; onClose: () => void }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setText(null);
     setError(null);
-    if (open) engine.exportWorkflow(folder, workflow).then(setText, (e) => setError(message(e)));
-  }, [open, folder, workflow]);
+    if (open) engine.exportBlueprint(folder, blueprint).then(setText, (e) => setError(message(e)));
+  }, [open, folder, blueprint]);
   const files = [...(text ?? "").matchAll(/^=== file: (.+) ===$/gm)].map((m) => m[1]);
   const download = () => {
     const url = URL.createObjectURL(new Blob([text ?? ""], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${workflow.replace(/[^\w.-]+/g, "-")}.bundle.txt`;
+    a.download = `${blueprint.replace(/[^\w.-]+/g, "-")}.bundle.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -36,9 +36,9 @@ export function ShareWorkflowDialog({ folder, workflow, open, onClose }: { folde
       <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Share {workflow}</DialogTitle>
+            <DialogTitle>Share {blueprint}</DialogTitle>
             <DialogDescription>
-              One text file holding this Workflow, the skills its phases name and its Orchestrator instructions. Read it before you send
+              One text file holding this Blueprint, the skills its phases name and its Orchestrator instructions. Read it before you send
               it. Whoever imports it reads every phase, command, skill and instruction first, nothing is added until they accept, and no
               command runs until they approve it.
             </DialogDescription>
@@ -51,7 +51,7 @@ export function ShareWorkflowDialog({ folder, workflow, open, onClose }: { folde
               </li>
             ))}
           </ul>
-          <Textarea readOnly value={text ?? ""} className="h-64 font-mono text-xs" aria-label="Workflow bundle" />
+          <Textarea readOnly value={text ?? ""} className="h-64 font-mono text-xs" aria-label="Blueprint bundle" />
           <DialogFooter>
             <Button variant="outline" onClick={() => navigator.clipboard.writeText(text ?? "").then(() => toast.success("Copied"))}>
               <Copy /> Copy
@@ -66,10 +66,10 @@ export function ShareWorkflowDialog({ folder, workflow, open, onClose }: { folde
   );
 }
 
-/** Bring a shared Workflow file into this Project: read it, show every phase and command, then add it. */
-export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }: { folder: string; open: boolean; onOpenChange: (open: boolean) => void; onImported: () => void }) {
+/** Bring a shared Blueprint file into this Project: read it, show every phase and command, then add it. */
+export function ImportBlueprintDialog({ folder, open, onOpenChange, onImported }: { folder: string; open: boolean; onOpenChange: (open: boolean) => void; onImported: () => void }) {
   const [text, setText] = useState("");
-  const [preview, setPreview] = useState<WorkflowImportPreview | null>(null);
+  const [preview, setPreview] = useState<BlueprintImportPreview | null>(null);
   const [name, setName] = useState("");
   const [withoutLabels, setWithoutLabels] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -90,9 +90,9 @@ export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }:
     setName("");
     setWithoutLabels(false);
     setAccepted(false);
-    engine.previewWorkflowImport(folder, t).then(setPreview, (e) => setError(message(e)));
+    engine.previewBlueprintImport(folder, t).then(setPreview, (e) => setError(message(e)));
   };
-  const finalName = name.trim() || preview?.workflow || "";
+  const finalName = name.trim() || preview?.blueprint || "";
   const taken = !!preview && (name.trim() ? false : preview.name_taken);
   const labelsClash = !!preview && !withoutLabels && preview.label_conflicts.length > 0;
   const skillClash = !!preview && preview.skills.some((k) => k.taken);
@@ -101,7 +101,7 @@ export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }:
   const ready = !!preview && preview.problems.length === 0 && !taken && !labelsClash && !skillClash && !instructionsClash && (!needsReading || accepted);
 
   const add = () =>
-    engine.importWorkflow(folder, text, name.trim() || null, withoutLabels).then(
+    engine.importBlueprint(folder, text, name.trim() || null, withoutLabels).then(
       () => {
         toast.success(`Imported ${finalName}`, { description: "Its commands are not approved yet. Approve them on this page, where each phase shows its own." });
         onOpenChange(false);
@@ -122,9 +122,9 @@ export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }:
       >
         <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Import a Workflow</DialogTitle>
+            <DialogTitle>Import a Blueprint</DialogTitle>
             <DialogDescription>
-              Choose a bundle or Workflow file someone shared, or paste its text. You see every phase, command, skill and instruction
+              Choose a bundle or Blueprint file someone shared, or paste its text. You see every phase, command, skill and instruction
               before anything is added, nothing you already have is replaced, and no command runs until you approve it.
             </DialogDescription>
           </DialogHeader>
@@ -134,7 +134,7 @@ export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }:
               type="file"
               accept=".toml,.txt,text/plain"
               className="hidden"
-              aria-label="Workflow file"
+              aria-label="Blueprint file"
               onChange={(e) => e.target.files?.[0]?.text().then(read)}
             />
             <Button size="sm" variant="outline" onClick={() => file.current?.click()}>
@@ -157,10 +157,10 @@ export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }:
               ))}
             </div>
           )}
-          {preview && preview.workflow && (
+          {preview && preview.blueprint && (
             <div className="flex flex-col gap-2">
               <p className="text-sm font-medium">{finalName}</p>
-              <WorkflowDiagram diagram={preview.diagram} label={`State diagram of ${finalName}`} />
+              <BlueprintDiagram diagram={preview.diagram} label={`State diagram of ${finalName}`} />
               <ol className="flex flex-col gap-2">
                 {preview.phases.map((p, i) => (
                   <li key={`${i}-${p.phase}`} className="rounded-md border bg-card px-3 py-2">
@@ -196,21 +196,21 @@ export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }:
                 ))}
               </ol>
               {preview.labels.length > 0 && (
-                <p className="text-sm text-muted-foreground">Cards labelled {preview.labels.join(", ")} would take this Workflow.</p>
+                <p className="text-sm text-muted-foreground">Cards labelled {preview.labels.join(", ")} would take this Blueprint.</p>
               )}
               {taken && (
                 <p role="alert" className="text-sm text-status-danger-fg">
-                  A Workflow named {preview.workflow} already exists here and is not replaced. Give this one another name.
+                  A Blueprint named {preview.blueprint} already exists here and is not replaced. Give this one another name.
                 </p>
               )}
               {(preview.name_taken || preview.instructions?.taken) && (
-                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Another name" aria-label="Name for the imported Workflow" />
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Another name" aria-label="Name for the imported Blueprint" />
               )}
               {preview.label_conflicts.length > 0 && (
                 <label className="flex items-start gap-2 text-sm">
                   <Checkbox className="mt-1" checked={withoutLabels} onCheckedChange={(v) => setWithoutLabels(v === true)} aria-label="Import without its labels" />
                   <span className={labelsClash ? "text-status-danger-fg" : ""}>
-                    {preview.label_conflicts.map((c) => `Label ${c.label} is already used by ${c.workflow}`).join(". ")}. Import without its labels.
+                    {preview.label_conflicts.map((c) => `Label ${c.label} is already used by ${c.blueprint}`).join(". ")}. Import without its labels.
                   </span>
                 </label>
               )}
@@ -250,7 +250,7 @@ export function ImportWorkflowDialog({ folder, open, onOpenChange, onImported }:
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button disabled={!ready} onClick={() => void add()}>{needsReading ? "Accept and add" : "Add this Workflow"}</Button>
+            <Button disabled={!ready} onClick={() => void add()}>{needsReading ? "Accept and add" : "Add this Blueprint"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

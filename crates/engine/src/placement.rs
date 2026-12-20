@@ -1,33 +1,34 @@
-//! Where a card stands in its Workflow, and where it goes next. A card's `phase` is the name of one
-//! of its Workflow's phases, or Inbox or Done; `waiting` says it is queued at the start of an
+//! Where a card stands in its Blueprint, and where it goes next. A card's `phase` is the name of one
+//! of its Blueprint's phases, or Inbox or Done; `waiting` says it is queued at the start of an
 //! agent phase. What the board does with a card follows from the phase's step type and the order of
-//! the Workflow's phases, read from `BoardState::workflows`, never from a phase's name.
+//! the Blueprint's phases, read from `BoardState::blueprints`, never from a phase's name.
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflow::{self, StepType, Workflow};
+use crate::blueprint::{self, StepType, Blueprint};
 use crate::{BoardState, Card, Engine, Phase, TimelineKind};
 
 /// The version of the saved board. 0 (no field) is a board saved before placements existed; 1
 /// kept the phase in a fixed list of seven; 2 holds the phase's name and whether the card waits.
 pub const BOARD_VERSION: u32 = 2;
 
-/// A card's Workflow and phase in it.
+/// A card's Blueprint and phase in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
-    /// The Workflow the card follows.
-    pub workflow: String,
-    /// The phase's name in that Workflow; "Inbox" before the first phase, "Done" after the last.
+    /// The Blueprint the card follows.
+    #[serde(alias = "workflow")]
+    pub blueprint: String,
+    /// The phase's name in that Blueprint; "Inbox" before the first phase, "Done" after the last.
     pub phase: String,
     /// What the phase does; none for Inbox and Done.
     pub step: Option<StepType>,
     /// The card is queued at the start of this phase, not yet started.
     #[serde(default)]
     pub waiting: bool,
-    /// The version of the Workflow the card started with, kept so editing the file does not
+    /// The version of the Blueprint the card started with, kept so editing the file does not
     /// disturb it. None while the card is in the Inbox, which takes the current version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pinned: Option<Workflow>,
+    pub pinned: Option<Blueprint>,
     /// The text of the skills `pinned` names, as they were when the card started: part of the
     /// version it keeps. Empty in the Inbox and in a board saved before skills were kept; a skill
     /// missing here is then read from the Project when a run needs it.
@@ -38,7 +39,7 @@ pub struct Placement {
     /// offers the newer version instead. False for older boards, which read it from the Project.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skills_read: bool,
-    /// The Orchestrator's instructions for the Workflow as they were when the card started: part
+    /// The Orchestrator's instructions for the Blueprint as they were when the card started: part
     /// of the version it keeps, like its skills. Some("") when there were none; None before the
     /// Project's files were read (an older board), when the current text is used until the next
     /// save fills it in.
@@ -47,10 +48,10 @@ pub struct Placement {
 }
 
 impl Placement {
-    /// A card in the Inbox that will take `workflow` when it leaves.
-    pub(crate) fn in_inbox(workflow: &str) -> Self {
+    /// A card in the Inbox that will take `blueprint` when it leaves.
+    pub(crate) fn in_inbox(blueprint: &str) -> Self {
         Placement {
-            workflow: workflow.to_string(),
+            blueprint: blueprint.to_string(),
             phase: Phase::inbox().to_string(),
             step: None,
             waiting: false,
@@ -63,7 +64,7 @@ impl Placement {
 }
 
 /// What a card is doing in its phase, by step type. These are the roles the board's behaviour
-/// hangs on; which phase has which role is up to the Workflow.
+/// hangs on; which phase has which role is up to the Blueprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
     /// Before the first phase.
@@ -84,7 +85,7 @@ pub(crate) enum Stage {
     Wait,
     /// After the last phase.
     Done,
-    /// In a phase its Workflow no longer has.
+    /// In a phase its Blueprint no longer has.
     Lost,
 }
 
@@ -101,9 +102,9 @@ impl Dest {
     }
 }
 
-/// The names the fixed phases of boards saved before version 2 had, in the built-in Workflow.
-fn legacy_phase(old: &str, flow: Option<&Workflow>) -> Option<(String, bool)> {
-    let by_step = |step: StepType, fallback: &str, pick: fn(&Workflow) -> Option<&workflow::WorkflowPhase>| {
+/// The names the fixed phases of boards saved before version 2 had, in the built-in Blueprint.
+fn legacy_phase(old: &str, flow: Option<&Blueprint>) -> Option<(String, bool)> {
+    let by_step = |step: StepType, fallback: &str, pick: fn(&Blueprint) -> Option<&blueprint::BlueprintPhase>| {
         flow.and_then(pick).filter(|p| p.step == step).map(|p| p.name.clone()).unwrap_or_else(|| fallback.to_string())
     };
     Some(match old {
@@ -111,7 +112,7 @@ fn legacy_phase(old: &str, flow: Option<&Workflow>) -> Option<(String, bool)> {
         "planning" => (by_step(StepType::Agent, "Planning", |w| w.phases.first()), false),
         "ready" => (by_step(StepType::Agent, "Building", |w| w.phases.get(1)), true),
         "building" => (by_step(StepType::Agent, "Building", |w| w.phases.get(1)), false),
-        "proving" => (by_step(StepType::Checks, "Proving", Workflow::checks_phase), false),
+        "proving" => (by_step(StepType::Checks, "Proving", Blueprint::checks_phase), false),
         "review" => (by_step(StepType::Approval, "Review", |w| w.phases.iter().find(|p| p.step == StepType::Approval)), false),
         "shipped" => ("Done".into(), false),
         _ => return None,
@@ -119,18 +120,18 @@ fn legacy_phase(old: &str, flow: Option<&Workflow>) -> Option<(String, bool)> {
 }
 
 impl BoardState {
-    /// The Workflow a card follows: the version it started with, else the current one it was
+    /// The Blueprint a card follows: the version it started with, else the current one it was
     /// placed in, else the built-in one's name.
-    pub(crate) fn flow_of(&self, card: &Card) -> Option<&Workflow> {
+    pub(crate) fn flow_of(&self, card: &Card) -> Option<&Blueprint> {
         let placement = self.placements.get(&card.id);
         if let Some(pinned) = placement.and_then(|p| p.pinned.as_ref()) {
             return Some(pinned);
         }
-        let name = placement.map(|p| p.workflow.as_str()).unwrap_or(workflow::DEFAULT_WORKFLOW_NAME);
-        self.workflows.get(name).or_else(|| self.workflows.get(workflow::DEFAULT_WORKFLOW_NAME)).or_else(|| self.workflows.values().next())
+        let name = placement.map(|p| p.blueprint.as_str()).unwrap_or(blueprint::DEFAULT_BLUEPRINT_NAME);
+        self.blueprints.get(name).or_else(|| self.blueprints.get(blueprint::DEFAULT_BLUEPRINT_NAME)).or_else(|| self.blueprints.values().next())
     }
 
-    /// The position of a card's phase in its Workflow.
+    /// The position of a card's phase in its Blueprint.
     pub(crate) fn index_of(&self, card: &Card) -> Option<usize> {
         self.flow_of(card)?.index_of(card.phase.as_str())
     }
@@ -175,12 +176,12 @@ impl BoardState {
 
     /// Where a move into phase index `at` of `flow` puts a card: queued when it enters an agent
     /// phase from before it, started when it comes back.
-    fn dest_at(flow: &Workflow, at: usize, forward: bool) -> Dest {
+    fn dest_at(flow: &Blueprint, at: usize, forward: bool) -> Dest {
         let waiting = forward && flow.phases[at].step == StepType::Agent && !flow.is_plan(at);
         Dest { phase: Phase::new(flow.phases[at].name.clone()), waiting }
     }
 
-    /// The first phase of the card's Workflow, or Done when it has none.
+    /// The first phase of the card's Blueprint, or Done when it has none.
     pub(crate) fn first_dest(&self, card: &Card) -> Dest {
         match self.flow_of(card) {
             Some(flow) if !flow.phases.is_empty() => Self::dest_at(flow, 0, true),
@@ -189,13 +190,13 @@ impl BoardState {
     }
 
     /// Where a card from the Inbox goes when its plan is skipped: the phase after the plan phase,
-    /// or the first phase when the Workflow has no plan phase.
+    /// or the first phase when the Blueprint has no plan phase.
     pub(crate) fn after_plan_dest(&self, card: &Card) -> Dest {
         match self.flow_of(card) {
             // A plan phase that declares where it leads is followed; with a choice to make the
             // card waits in it, planned, for the choice.
             Some(flow) if flow.plan_phase().is_some_and(|p| !p.paths.is_empty()) => {
-                let mut paths = flow.paths_from(0).into_iter().filter(|p| p.kind == workflow::PathKind::Next);
+                let mut paths = flow.paths_from(0).into_iter().filter(|p| p.kind == blueprint::PathKind::Next);
                 match (paths.next(), paths.next()) {
                     (Some(only), None) if only.when.is_none() => self.path_dest(card, flow, 0, only),
                     _ => Self::dest_at(flow, 0, true),
@@ -215,8 +216,8 @@ impl BoardState {
         flow.inbox_paths()
             .into_iter()
             .map(|p| match p.to {
-                workflow::PathTo::Done | workflow::PathTo::Finished => (Dest::done(), p.when),
-                workflow::PathTo::Phase(at) => (Self::dest_at(flow, at, true), p.when),
+                blueprint::PathTo::Done | blueprint::PathTo::Finished => (Dest::done(), p.when),
+                blueprint::PathTo::Phase(at) => (Self::dest_at(flow, at, true), p.when),
             })
             .collect()
     }
@@ -257,9 +258,9 @@ impl BoardState {
     }
 
     /// Whether going from the phase at `from` to the one at `at` is going forward. In a plain
-    /// line that is file order. In a Workflow that declares paths, back means a phase the card has
+    /// line that is file order. In a Blueprint that declares paths, back means a phase the card has
     /// already been in, wherever the file writes it.
-    fn is_forward(&self, card: &Card, flow: &Workflow, from: usize, at: usize) -> bool {
+    fn is_forward(&self, card: &Card, flow: &Blueprint, from: usize, at: usize) -> bool {
         if flow.declares_paths() {
             !self.has_visited(card, &flow.phases[at].name)
         } else {
@@ -286,25 +287,25 @@ impl BoardState {
 
     /// Where a path out of a card's phase puts it: queued when it enters an agent phase going
     /// forward, started when it comes back. A failure's way is always back.
-    fn path_dest(&self, card: &Card, flow: &Workflow, from: usize, path: workflow::Path) -> Dest {
+    fn path_dest(&self, card: &Card, flow: &Blueprint, from: usize, path: blueprint::Path) -> Dest {
         match path.to {
-            workflow::PathTo::Done | workflow::PathTo::Finished => Dest::done(),
-            workflow::PathTo::Phase(at) => {
-                Self::dest_at(flow, at, path.kind == workflow::PathKind::Next && self.is_forward(card, flow, from, at))
+            blueprint::PathTo::Done | blueprint::PathTo::Finished => Dest::done(),
+            blueprint::PathTo::Phase(at) => {
+                Self::dest_at(flow, at, path.kind == blueprint::PathKind::Next && self.is_forward(card, flow, from, at))
             }
         }
     }
 
     /// The paths out of the card's phase, as the places they put it.
-    pub(crate) fn path_dests(&self, card: &Card) -> Vec<(workflow::PathKind, Dest)> {
+    pub(crate) fn path_dests(&self, card: &Card) -> Vec<(blueprint::PathKind, Dest)> {
         if card.phase.is_inbox() {
-            return self.inbox_dests(card).into_iter().map(|(d, _)| (workflow::PathKind::Next, d)).collect();
+            return self.inbox_dests(card).into_iter().map(|(d, _)| (blueprint::PathKind::Next, d)).collect();
         }
         let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
         flow.paths_from(at).into_iter().map(|p| (p.kind, self.path_dest(card, flow, at, p))).collect()
     }
 
-    fn path_dest_of(&self, card: &Card, kind: workflow::PathKind) -> Option<Dest> {
+    fn path_dest_of(&self, card: &Card, kind: blueprint::PathKind) -> Option<Dest> {
         self.path_dests(card).into_iter().find(|(k, _)| *k == kind).map(|(_, d)| d)
     }
 
@@ -317,7 +318,7 @@ impl BoardState {
         let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
         flow.paths_from(at)
             .into_iter()
-            .filter(|p| p.kind == workflow::PathKind::Next)
+            .filter(|p| p.kind == blueprint::PathKind::Next)
             .map(|p| {
                 let when = p.when.clone();
                 (self.path_dest(card, flow, at, p), when)
@@ -338,7 +339,7 @@ impl BoardState {
         if self.has_choice(card) {
             return None;
         }
-        Some(self.path_dest_of(card, workflow::PathKind::Next).unwrap_or_else(Dest::done))
+        Some(self.path_dest_of(card, blueprint::PathKind::Next).unwrap_or_else(Dest::done))
     }
 
     /// Whether a path out of the card's phase ends it with nothing delivered.
@@ -349,7 +350,7 @@ impl BoardState {
         } else {
             self.index_of(card).map(|at| flow.paths_from(at)).unwrap_or_default()
         };
-        paths.iter().any(|p| p.to == workflow::PathTo::Finished)
+        paths.iter().any(|p| p.to == blueprint::PathTo::Finished)
     }
 
     /// The approval a path out of the card's phase enters, if one does.
@@ -375,7 +376,7 @@ impl BoardState {
     /// Where a failed check sends the card: the phase named in `on_fail`, else the nearest agent
     /// phase before it.
     pub(crate) fn back_dest(&self, card: &Card) -> Option<Dest> {
-        self.path_dest_of(card, workflow::PathKind::Fail)
+        self.path_dest_of(card, blueprint::PathKind::Fail)
     }
 
     /// Where changes requested on a pull request send the card: the way back from the approval it
@@ -384,7 +385,7 @@ impl BoardState {
         self.back_dest(card)
     }
 
-    /// Where a move to the phase called `to` puts the card, or none if the Workflow has no such
+    /// Where a move to the phase called `to` puts the card, or none if the Blueprint has no such
     /// phase. A delivery's own phase is Done: the card never sits in it.
     pub(crate) fn dest_named(&self, card: &Card, to: &Phase) -> Option<Dest> {
         if to.is_inbox() {
@@ -402,10 +403,10 @@ impl BoardState {
         Some(Self::dest_at(flow, at, forward))
     }
 
-    /// Put a card in the review phase of the default Workflow, or leave it in the Inbox when the
-    /// Workflow has none. For cards the board makes itself, such as a Retro.
+    /// Put a card in the review phase of the default Blueprint, or leave it in the Inbox when the
+    /// Blueprint has none. For cards the board makes itself, such as a Retro.
     pub(crate) fn put_in_review(&self, card: &mut Card) {
-        let flow = self.workflows.get(workflow::DEFAULT_WORKFLOW_NAME).or_else(|| self.workflows.values().next());
+        let flow = self.blueprints.get(blueprint::DEFAULT_BLUEPRINT_NAME).or_else(|| self.blueprints.values().next());
         let review = flow.and_then(|f| f.phases.iter().find(|p| p.step == StepType::Approval));
         card.phase = review.map(|p| Phase::new(p.name.clone())).unwrap_or_else(Phase::inbox);
         card.waiting = false;
@@ -425,7 +426,7 @@ impl BoardState {
 
     /// The card's work changed in the agent phase called `phase`: no review of it counts any
     /// more. A review that failed or never ran stays owed, wherever the card has got to.
-    fn owe_reviews(&mut self, card: crate::CardId, flow: &Workflow, phase: &str) {
+    fn owe_reviews(&mut self, card: crate::CardId, flow: &Blueprint, phase: &str) {
         let Some(at) = flow.index_of(phase) else { return };
         let (required, some) = flow.reviews_after(at);
         // Once a card has needed a review, later work on it needs one too.
@@ -481,10 +482,10 @@ impl BoardState {
     /// can be trusted, as for a card back in the Inbox). Unless `new` has the same phases in the
     /// same order, checking the same things along the same paths, the checks already passed may
     /// not cover the work an agent has done, so they have to pass again.
-    pub(crate) fn hold_to_version(&mut self, card: crate::CardId, old: Option<&Workflow>, new: &Workflow) {
+    pub(crate) fn hold_to_version(&mut self, card: crate::CardId, old: Option<&Blueprint>, new: &Blueprint) {
         // What decides whether passed checks cover the work: the phases, their order, what the
         // checks phases run and the paths between them. Not wording, such as prompts.
-        fn shape(flow: &Workflow) -> impl PartialEq + '_ {
+        fn shape(flow: &Blueprint) -> impl PartialEq + '_ {
             let phases: Vec<_> = flow
                 .phases
                 .iter()
@@ -541,8 +542,8 @@ impl BoardState {
     }
 }
 
-/// Whether a Workflow has a plan phase.
-fn file_plan(flow: Option<&Workflow>) -> bool {
+/// Whether a Blueprint has a plan phase.
+fn file_plan(flow: Option<&Blueprint>) -> bool {
     flow.is_some_and(|w| w.plan_phase().is_some())
 }
 
@@ -556,35 +557,35 @@ pub(crate) struct ColumnDef {
 }
 
 impl Engine {
-    /// The default Workflow's phases, as the board last read them.
-    fn default_flow(&self) -> Option<&Workflow> {
+    /// The default Blueprint's phases, as the board last read them.
+    fn default_flow(&self) -> Option<&Blueprint> {
         let state = &self.state;
-        state.workflows.get(workflow::DEFAULT_WORKFLOW_NAME).or_else(|| state.workflows.values().next())
+        state.blueprints.get(blueprint::DEFAULT_BLUEPRINT_NAME).or_else(|| state.blueprints.values().next())
     }
 
-    /// The project's workflow file as the board reads it now, else the built-in one.
-    pub(crate) fn workflow_file(&self) -> Option<workflow::WorkflowFile> {
-        self.project_workflows(self.project_folder.as_deref().unwrap_or(""))
+    /// The project's blueprint file as the board reads it now, else the built-in one.
+    pub(crate) fn blueprint_file(&self) -> Option<blueprint::BlueprintFile> {
+        self.project_blueprints(self.project_folder.as_deref().unwrap_or(""))
             .ok()
-            .or_else(|| workflow::parse(workflow::DEFAULT_WORKFLOW).ok())
+            .or_else(|| blueprint::parse(blueprint::DEFAULT_BLUEPRINT).ok())
     }
 
-    /// The name of the Workflow the Kanban shows when none is chosen.
+    /// The name of the Blueprint the Kanban shows when none is chosen.
     pub(crate) fn default_flow_name(&self) -> String {
-        self.workflow_file()
+        self.blueprint_file()
             .map(|f| f.default)
-            .or_else(|| self.state.workflows.keys().next().cloned())
-            .unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string())
+            .or_else(|| self.state.blueprints.keys().next().cloned())
+            .unwrap_or_else(|| blueprint::DEFAULT_BLUEPRINT_NAME.to_string())
     }
 
-    /// The Kanban columns of the Workflow called `name` (the default when there is none of that
+    /// The Kanban columns of the Blueprint called `name` (the default when there is none of that
     /// name): Inbox, its phases, then Done.
     pub(crate) fn column_defs_for(&self, name: &str) -> Vec<ColumnDef> {
-        let file = self.workflow_file();
+        let file = self.blueprint_file();
         let flow = file
             .as_ref()
-            .and_then(|f| f.workflows.get(name).or_else(|| f.workflows.get(&f.default)))
-            .or_else(|| self.state.workflows.get(name))
+            .and_then(|f| f.blueprints.get(name).or_else(|| f.blueprints.get(&f.default)))
+            .or_else(|| self.state.blueprints.get(name))
             .or_else(|| self.default_flow());
         let phases = flow.map(|w| w.phases.clone()).unwrap_or_default();
         let plan = file_plan(flow);
@@ -599,15 +600,15 @@ impl Engine {
         out
     }
 
-    /// The Workflow a card follows: where it was placed, else the default.
+    /// The Blueprint a card follows: where it was placed, else the default.
     pub(crate) fn flow_name_of(&self, card: crate::CardId) -> String {
-        self.state.placements.get(&card).map(|p| p.workflow.clone()).unwrap_or_else(|| self.default_flow_name())
+        self.state.placements.get(&card).map(|p| p.blueprint.clone()).unwrap_or_else(|| self.default_flow_name())
     }
 
-    /// Inbox cards whose labels match more than one Workflow. They cannot leave the Inbox until
-    /// a label is removed, and show on every Workflow's board so they are not lost.
+    /// Inbox cards whose labels match more than one Blueprint. They cannot leave the Inbox until
+    /// a label is removed, and show on every Blueprint's board so they are not lost.
     pub(crate) fn label_conflicts(&self) -> Vec<crate::LabelConflict> {
-        let Some(file) = self.workflow_file() else { return vec![] };
+        let Some(file) = self.blueprint_file() else { return vec![] };
         self.state
             .cards
             .iter()
@@ -619,7 +620,7 @@ impl Engine {
             .collect()
     }
 
-    /// Why this card may not leave the Inbox: its labels match more than one Workflow.
+    /// Why this card may not leave the Inbox: its labels match more than one Blueprint.
     pub(crate) fn label_conflict(&self, card: crate::CardId) -> Option<String> {
         self.label_conflicts().into_iter().find(|c| c.card == card).map(|c| c.reason)
     }
@@ -651,7 +652,7 @@ impl Engine {
         Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: phase.prompt.clone().unwrap_or_default() })
     }
 
-    /// The question an approval phase asks the person, if its Workflow wrote one.
+    /// The question an approval phase asks the person, if its Blueprint wrote one.
     pub(crate) fn approval_question(&self, card: &Card) -> Option<crate::types::PersonTask> {
         if self.state.stage_of(card) != Stage::Review {
             return None;
@@ -674,16 +675,16 @@ impl Engine {
         })
     }
 
-    /// The newer version of a started card's Workflow, with the phase the card would land in.
-    /// None when the card follows the current version, is in the Inbox or Done, or its Workflow
+    /// The newer version of a started card's Blueprint, with the phase the card would land in.
+    /// None when the card follows the current version, is in the Inbox or Done, or its Blueprint
     /// is no longer in the file.
-    pub(crate) fn workflow_update(&self, card: &Card) -> Option<crate::types::WorkflowUpdate> {
+    pub(crate) fn blueprint_update(&self, card: &Card) -> Option<crate::types::BlueprintUpdate> {
         let state = &self.state;
         let placement = state.placements.get(&card.id)?;
         let pinned = placement.pinned.as_ref()?;
-        let current = state.workflows.get(&placement.workflow)?;
-        let current_skills = state.workflow_skills.get(&placement.workflow).cloned().unwrap_or_default();
-        let current_instructions = state.workflow_instructions.get(&placement.workflow).map(String::as_str).unwrap_or_default();
+        let current = state.blueprints.get(&placement.blueprint)?;
+        let current_skills = state.blueprint_skills.get(&placement.blueprint).cloned().unwrap_or_default();
+        let current_instructions = state.blueprint_instructions.get(&placement.blueprint).map(String::as_str).unwrap_or_default();
         let instructions_changed = placement.pinned_instructions.as_deref().is_some_and(|kept| kept != current_instructions);
         if (pinned == current && placement.pinned_skills == current_skills && !instructions_changed) || card.phase.is_inbox() || card.phase.is_done() {
             return None;
@@ -698,12 +699,12 @@ impl Engine {
             .filter(|n| placement.pinned_skills.get(*n) != current_skills.get(*n))
             .cloned()
             .collect();
-        Some(crate::types::WorkflowUpdate { workflow: placement.workflow.clone(), lands_in: dest.phase, changed_skills, instructions_changed })
+        Some(crate::types::BlueprintUpdate { blueprint: placement.blueprint.clone(), lands_in: dest.phase, changed_skills, instructions_changed })
     }
 
     /// Where a card in `old` lands in `new`: the phase of the same name, else the one in the same
     /// place of the same step type, else the first of that step type, else the first phase.
-    fn landing(card: &Card, old: &Workflow, new: &Workflow) -> Dest {
+    fn landing(card: &Card, old: &Blueprint, new: &Blueprint) -> Dest {
         if new.phases.is_empty() {
             return Dest::done();
         }
@@ -827,7 +828,7 @@ impl Engine {
         false
     }
 
-    /// A Ticket leaving the Inbox past the plan phase, by a Workflow that says its Inbox may:
+    /// A Ticket leaving the Inbox past the plan phase, by a Blueprint that says its Inbox may:
     /// its acceptance criteria stand in for a plan, recorded as such so a Worker can start. Call
     /// before the card moves. Nothing is recorded when it lacks them or already has a plan.
     pub(crate) fn stand_as_written(&self, next: &mut BoardState, card: crate::CardId, to: &Dest) {
@@ -851,7 +852,7 @@ impl Engine {
                 approved_at: Some(self.ports.clock.now_unix()),
             },
         );
-        let text = format!("No plan: the Inbox of its Workflow leads to {}, so the Ticket is built as written.", to.phase);
+        let text = format!("No plan: the Inbox of its Blueprint leads to {}, so the Ticket is built as written.", to.phase);
         self.record(next, card, TimelineKind::Decision, text);
     }
 
@@ -864,8 +865,8 @@ impl Engine {
         self.record(next, card.id, TimelineKind::Decision, text);
     }
 
-    /// Apply `UseCurrentWorkflow`: move a started card to the current version of its Workflow.
-    pub(crate) fn use_current_workflow(
+    /// Apply `UseCurrentBlueprint`: move a started card to the current version of its Blueprint.
+    pub(crate) fn use_current_blueprint(
         &self,
         next: &mut BoardState,
         card: crate::CardId,
@@ -882,14 +883,14 @@ impl Engine {
                 "card #{card} has a run going. Fix: wait for it to stop, then move it to the new version."
             )));
         }
-        let name = next.placements.get(&card).map(|p| p.workflow.clone()).unwrap_or_default();
+        let name = next.placements.get(&card).map(|p| p.blueprint.clone()).unwrap_or_default();
         let kept = next.placements.get(&card).and_then(|p| p.pinned.clone());
-        let (Some(pinned), Some(current)) = (kept, next.workflows.get(&name).cloned()) else {
-            return Err(EngineError::Invalid(format!("card #{card} has no newer Workflow version to move to.")));
+        let (Some(pinned), Some(current)) = (kept, next.blueprints.get(&name).cloned()) else {
+            return Err(EngineError::Invalid(format!("card #{card} has no newer Blueprint version to move to.")));
         };
-        let current_skills = next.workflow_skills.get(&name).cloned().unwrap_or_default();
+        let current_skills = next.blueprint_skills.get(&name).cloned().unwrap_or_default();
         let kept_skills = next.placements.get(&card).map(|p| p.pinned_skills.clone()).unwrap_or_default();
-        let current_instructions = next.workflow_instructions.get(&name).cloned();
+        let current_instructions = next.blueprint_instructions.get(&name).cloned();
         let instructions_changed = next
             .placements
             .get(&card)
@@ -903,7 +904,7 @@ impl Engine {
         if let Some(p) = next.placements.get_mut(&card) {
             p.pinned = Some(current);
             p.pinned_skills = current_skills;
-            p.skills_read = next.workflow_skills.contains_key(&name);
+            p.skills_read = next.blueprint_skills.contains_key(&name);
             p.pinned_instructions = current_instructions;
         }
         next.put_card(card, &dest);
@@ -918,24 +919,24 @@ impl Engine {
         Ok(vec![Event::CardMoved { card, from, to, by: Mover::Founder }])
     }
 
-    /// Where a card stands in its Workflow, once the board has seen it.
+    /// Where a card stands in its Blueprint, once the board has seen it.
     pub fn placement(&self, card: crate::CardId) -> Option<Placement> {
         self.state.placements.get(&card).cloned()
     }
 
-    /// Bring the board up to date before it is saved: read the Workflows, stamp the version and
-    /// give every card its placement. A card takes its Workflow from its labels while it is still
+    /// Bring the board up to date before it is saved: read the Blueprints, stamp the version and
+    /// give every card its placement. A card takes its Blueprint from its labels while it is still
     /// in the Inbox, then keeps it. Cheap and idempotent, so it runs on load and before every save.
     pub(crate) fn place_cards(&self, state: &mut BoardState) {
         state.version = BOARD_VERSION;
-        let file = self.project_workflows(self.project_folder.as_deref().unwrap_or("")).ok();
+        let file = self.project_blueprints(self.project_folder.as_deref().unwrap_or("")).ok();
         match &file {
-            Some(file) if self.project_folder.is_some() || state.workflows.is_empty() => {
-                state.workflows = file.workflows.clone();
+            Some(file) if self.project_folder.is_some() || state.blueprints.is_empty() => {
+                state.blueprints = file.blueprints.clone();
                 // The skills' text is part of each version; read only when the Project is known.
                 if let Some(repo) = self.project_folder.as_deref() {
-                    state.workflow_skills = file
-                        .workflows
+                    state.blueprint_skills = file
+                        .blueprints
                         .iter()
                         .map(|(name, w)| {
                             // The rubrics are kept with the skills: part of the version a Card starts with.
@@ -944,16 +945,16 @@ impl Engine {
                             (name.clone(), texts)
                         })
                         .collect();
-                    state.workflow_instructions = file
-                        .workflows
+                    state.blueprint_instructions = file
+                        .blueprints
                         .keys()
                         .map(|name| (name.clone(), self.current_instructions(repo, name).unwrap_or_default()))
                         .collect();
                 }
             }
-            None if state.workflows.is_empty() => {
-                if let Ok(file) = workflow::parse(workflow::DEFAULT_WORKFLOW) {
-                    state.workflows = file.workflows;
+            None if state.blueprints.is_empty() => {
+                if let Ok(file) = blueprint::parse(blueprint::DEFAULT_BLUEPRINT) {
+                    state.blueprints = file.blueprints;
                 }
             }
             _ => {}
@@ -962,16 +963,16 @@ impl Engine {
         state.placements.retain(|id, _| live.contains(id));
         let mut placed = std::collections::BTreeMap::new();
         // Cards with no version kept that holds: back in the Inbox, or the one kept fails the floor.
-        let mut taken_on: Vec<(crate::CardId, Workflow)> = vec![];
+        let mut taken_on: Vec<(crate::CardId, Blueprint)> = vec![];
         for card in &state.cards {
-            let kept = state.placements.get(&card.id).map(|p| p.workflow.clone());
-            let workflow = match kept {
+            let kept = state.placements.get(&card.id).map(|p| p.blueprint.clone());
+            let blueprint = match kept {
                 Some(w) if !card.phase.is_inbox() => w,
                 _ => {
                     let labels = state.github.issues.get(&card.id).map(|m| m.labels.as_slice()).unwrap_or_default();
                     file.as_ref()
                         .and_then(|f| f.for_labels(labels).ok().map(|(name, _)| name.to_string()))
-                        .unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string())
+                        .unwrap_or_else(|| blueprint::DEFAULT_BLUEPRINT_NAME.to_string())
                 }
             };
             // A card that has started keeps the version it started with, unless that version no
@@ -979,11 +980,11 @@ impl Engine {
             let kept = state
                 .placements
                 .get(&card.id)
-                .filter(|p| p.workflow == workflow)
-                .filter(|p| p.pinned.as_ref().is_some_and(|w| workflow::holds_floor(&workflow, w)));
+                .filter(|p| p.blueprint == blueprint)
+                .filter(|p| p.pinned.as_ref().is_some_and(|w| blueprint::holds_floor(&blueprint, w)));
             let (pinned, pinned_skills, skills_read, pinned_instructions) = if card.phase.is_inbox() {
                 // Held to the current version already, so a move out is judged by it.
-                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.workflows.get(&workflow)) {
+                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.blueprints.get(&blueprint)) {
                     taken_on.push((card.id, new.clone()));
                 }
                 (None, Default::default(), false, None)
@@ -992,29 +993,29 @@ impl Engine {
                     p.pinned.clone(),
                     p.pinned_skills.clone(),
                     p.skills_read,
-                    p.pinned_instructions.clone().or_else(|| state.workflow_instructions.get(&workflow).cloned()),
+                    p.pinned_instructions.clone().or_else(|| state.blueprint_instructions.get(&blueprint).cloned()),
                 )
             } else {
                 // Out of the Inbox: take the current version, skills included.
-                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.workflows.get(&workflow)) {
+                if let (Some(_), Some(new)) = (state.placements.get(&card.id), state.blueprints.get(&blueprint)) {
                     taken_on.push((card.id, new.clone()));
                 }
                 (
-                    state.workflows.get(&workflow).cloned(),
-                    state.workflow_skills.get(&workflow).cloned().unwrap_or_default(),
-                    state.workflow_skills.contains_key(&workflow),
-                    state.workflow_instructions.get(&workflow).cloned(),
+                    state.blueprints.get(&blueprint).cloned(),
+                    state.blueprint_skills.get(&blueprint).cloned().unwrap_or_default(),
+                    state.blueprint_skills.contains_key(&blueprint),
+                    state.blueprint_instructions.get(&blueprint).cloned(),
                 )
             };
             let step = pinned
                 .as_ref()
-                .or_else(|| state.workflows.get(&workflow))
+                .or_else(|| state.blueprints.get(&blueprint))
                 .and_then(|w| w.phase(card.phase.as_str()))
                 .map(|p| p.step)
                 .filter(|_| !card.phase.is_inbox() && !card.phase.is_done());
             placed.insert(
                 card.id,
-                Placement { workflow, phase: card.phase.to_string(), step, waiting: card.waiting, pinned, pinned_skills, skills_read, pinned_instructions },
+                Placement { blueprint, phase: card.phase.to_string(), step, waiting: card.waiting, pinned, pinned_skills, skills_read, pinned_instructions },
             );
         }
         state.placements = placed;
@@ -1024,20 +1025,20 @@ impl Engine {
     }
 
     /// Bring a board saved before version 2 up to date: the fixed phase names become the
-    /// Workflow's own, and a card that was Ready is waiting inside its build phase. A version 1
+    /// Blueprint's own, and a card that was Ready is waiting inside its build phase. A version 1
     /// board knows each card's phase name already, in its placement.
     pub(crate) fn migrate(&self, state: &mut BoardState) {
         if state.version >= BOARD_VERSION {
             return;
         }
-        let file = self.project_workflows(self.project_folder.as_deref().unwrap_or("")).ok();
+        let file = self.project_blueprints(self.project_folder.as_deref().unwrap_or("")).ok();
         let flow_named = |name: &str| {
-            file.as_ref().and_then(|f| f.workflows.get(name).or_else(|| f.workflows.get(&f.default)))
+            file.as_ref().and_then(|f| f.blueprints.get(name).or_else(|| f.blueprints.get(&f.default)))
         };
         let placements = state.placements.clone();
         let mut flows = std::collections::BTreeMap::new();
         for card in state.cards.iter_mut() {
-            let name = placements.get(&card.id).map(|p| p.workflow.clone()).unwrap_or_else(|| workflow::DEFAULT_WORKFLOW_NAME.to_string());
+            let name = placements.get(&card.id).map(|p| p.blueprint.clone()).unwrap_or_else(|| blueprint::DEFAULT_BLUEPRINT_NAME.to_string());
             let flow = flow_named(&name);
             flows.insert(card.id, name);
             match placements.get(&card.id) {
@@ -1075,7 +1076,7 @@ impl Engine {
 }
 
 /// What a wait phase waits for, in words: its own description, else the file it names.
-pub(crate) fn wait_words(phase: &crate::workflow::WorkflowPhase) -> String {
+pub(crate) fn wait_words(phase: &crate::blueprint::BlueprintPhase) -> String {
     match (phase.prompt.as_deref().filter(|p| !p.trim().is_empty()), phase.file.as_deref()) {
         (Some(p), _) => p.to_string(),
         (None, Some(f)) => format!("The file {f} to appear."),

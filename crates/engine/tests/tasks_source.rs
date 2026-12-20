@@ -200,7 +200,7 @@ fn statuses(fakes: &Fakes) -> Vec<WorkStatus> {
         .collect()
 }
 
-/// A project with a Workflow and one Ticket from a Task, ready to build.
+/// A project with a Blueprint and one Ticket from a Task, ready to build.
 fn ticket() -> (Fakes, Engine, u64, String) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n[worktree]\nsetup = []\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n[limits]\nretries = 2\n");

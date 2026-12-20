@@ -1,4 +1,4 @@
-import type { PhaseSummary, StepEdit, WorkflowSummary } from "@/lib/engine";
+import type { PhaseSummary, StepEdit, BlueprintSummary } from "@/lib/engine";
 
 /**
  * The demo's stand-in for the engine's step editor: the same rules on the demo's line-based reading
@@ -63,7 +63,7 @@ function blocks(lines: string[], head: string): [number, number][] {
   lines.forEach((line, i) => {
     if (line.trim() !== head) return;
     let end = i + 1;
-    while (end < lines.length && !/^\[\[?workflows\./.test(lines[end].trim())) end++;
+    while (end < lines.length && !/^\[\[?blueprints\./.test(lines[end].trim())) end++;
     out.push([i, end]);
   });
   return out;
@@ -87,19 +87,19 @@ function write(block: string[], keys: Record<string, string | null>): string[] {
   return out;
 }
 
-export function applyStep(text: string, e: StepEdit, flow: WorkflowSummary | undefined): string {
+export function applyStep(text: string, e: StepEdit, flow: BlueprintSummary | undefined): string {
   const name = e.name.trim();
-  if (!flow) throw new Error(`there is no workflow "${e.workflow}".`);
+  if (!flow) throw new Error(`there is no blueprint "${e.blueprint}".`);
   if (!name) throw new Error("give the step a name.");
   if (flow.phases.some((p) => p.name === name && e.original !== name)) throw new Error(`there is already a step called "${name}". Fix: pick another name.`);
   if (e.step === "checks" && !e.project_checks && !e.judge_criteria && !e.review && !e.checklist.trim() && !clean(e.commands).length)
     throw new Error("this step checks nothing. Fix: run the project's checks, or give it commands or a checklist.");
   let lines = text.split("\n");
-  const named = (at: string) => blocks(lines, `[[workflows.${e.workflow}.phases]]`).find(([a, b]) => lines.slice(a, b).some((l) => l.trim() === `name = ${q(at)}`));
+  const named = (at: string) => blocks(lines, `[[blueprints.${e.blueprint}.phases]]`).find(([a, b]) => lines.slice(a, b).some((l) => l.trim() === `name = ${q(at)}`));
   if (flow.base) {
-    if (!e.original) throw new Error("this Workflow takes its steps from another, so steps are added there.");
-    if (e.original !== name) throw new Error("this Workflow takes its steps from another, so a step cannot be renamed here. Fix: rename it there.");
-    const head = `[workflows.${e.workflow}.override.${/^[\w-]+$/.test(name) ? name : q(name)}]`;
+    if (!e.original) throw new Error("this Blueprint takes its steps from another, so steps are added there.");
+    if (e.original !== name) throw new Error("this Blueprint takes its steps from another, so a step cannot be renamed here. Fix: rename it there.");
+    const head = `[blueprints.${e.blueprint}.override.${/^[\w-]+$/.test(name) ? name : q(name)}]`;
     if (!blocks(lines, head).length) lines = [...lines, "", head];
     const [a, b] = blocks(lines, head)[0];
     lines.splice(a, b - a, ...write(lines.slice(a, b), changed(flow.phases.find((p) => p.name === name)!, e)));
@@ -112,26 +112,26 @@ export function applyStep(text: string, e: StepEdit, flow: WorkflowSummary | und
     lines.splice(a, b - a, ...write(lines.slice(a, b), keys));
     if (e.original !== name) lines = lines.map((l) => l.replace(new RegExp(`\\b(to|back_to|approved|changes)(\\s*=\\s*)"${e.original}"`, "g"), `$1$2${q(name)}`));
   } else {
-    const all = blocks(lines, `[[workflows.${e.workflow}.phases]]`);
+    const all = blocks(lines, `[[blueprints.${e.blueprint}.phases]]`);
     const at = e.after ? (named(e.after)?.[1] ?? lines.length) : (all[0]?.[0] ?? lines.length);
-    const fresh = write([`[[workflows.${e.workflow}.phases]]`, `name = ${q(name)}`, `step = ${q(e.step)}`], changed({ waits: e.step === "task" || e.step === "wait" ? e.wait : false }, e));
+    const fresh = write([`[[blueprints.${e.blueprint}.phases]]`, `name = ${q(name)}`, `step = ${q(e.step)}`], changed({ waits: e.step === "task" || e.step === "wait" ? e.wait : false }, e));
     lines.splice(at, 0, ...fresh, "");
   }
   return lines.join("\n");
 }
 
 /** The demo's stand-in for moving a step a place or taking it out, with the engine's refusals. */
-export function reshapeStep(text: string, workflow: string, step: string, how: "up" | "down" | "remove", flow: WorkflowSummary | undefined): string {
-  if (!flow) throw new Error(`there is no workflow "${workflow}".`);
-  if (flow.base) throw new Error("this Workflow takes its steps from another, so steps are moved and removed there.");
+export function reshapeStep(text: string, blueprint: string, step: string, how: "up" | "down" | "remove", flow: BlueprintSummary | undefined): string {
+  if (!flow) throw new Error(`there is no blueprint "${blueprint}".`);
+  if (flow.base) throw new Error("this Blueprint takes its steps from another, so steps are moved and removed there.");
   const at = flow.phases.findIndex((p) => p.name === step);
   if (at < 0) throw new Error(`there is no step "${step}". Fix: reload, then try again.`);
-  const head = `[[workflows.${workflow}.phases]]`;
+  const head = `[[blueprints.${blueprint}.phases]]`;
   const lines = text.split("\n");
   const all = blocks(lines, head);
   if (all.length !== flow.phases.length) throw new Error("the file cannot be read, so the form cannot change it. Fix: correct it in the File view first.");
   if (how === "remove") {
-    if (flow.phases.length < 2) throw new Error("a Workflow needs at least one step.");
+    if (flow.phases.length < 2) throw new Error("a Blueprint needs at least one step.");
     const pointing = flow.phases.filter((_p, i) => i !== at && new RegExp(`\\b(to|back_to|approved|changes)\\s*=\\s*"${step}"`).test(lines.slice(...all[i]).join("\n"))).map((p) => p.name);
     if (pointing.length) throw new Error(`${pointing.join(", ")} sends cards to "${step}", so it cannot be removed. Fix: change where they go first.`);
     lines.splice(all[at][0], all[at][1] - all[at][0]);

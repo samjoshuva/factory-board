@@ -2,7 +2,7 @@
 //! only when a person marks it done. Neither the agent nor the Orchestrator ever does.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::workflow::{not_runnable, parse, StepType};
+use factory_board_engine::blueprint::{not_runnable, parse, StepType};
 use factory_board_engine::{Command, CriterionPlan, Engine, Event, Mover, Phase, PlanDraft, ProofKind, TimelineKind};
 
 const FACTORY_TOML: &str = r#"
@@ -22,27 +22,27 @@ const WITH_TASK: &str = r#"
 version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Think"
 step = "agent"
 wait = true
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Make"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Get it signed"
 step = "task"
 prompt = "Get the contract signed by legal."
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Sign off"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Ship"
 step = "deliver"
 pull_request = true
@@ -54,7 +54,7 @@ const REPO: &str = "/repo";
 fn at_the_task() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", WITH_TASK);
+    fakes.repo.put("blueprint.toml", WITH_TASK);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Contract", "Needs a contract.\n\n## Acceptance criteria\n\n1. Signed\n", &["inbox"]);
@@ -81,8 +81,8 @@ fn phase(engine: &Engine) -> Phase {
 }
 
 #[test]
-fn a_workflow_with_a_task_phase_is_accepted_and_the_card_waits_there() {
-    assert!(parse(WITH_TASK).unwrap().workflows["software"].phases[2].step == StepType::Task);
+fn a_blueprint_with_a_task_phase_is_accepted_and_the_card_waits_there() {
+    assert!(parse(WITH_TASK).unwrap().blueprints["software"].phases[2].step == StepType::Task);
     assert!(not_runnable(&parse(WITH_TASK).unwrap()).is_empty());
     let (_fakes, engine) = at_the_task();
     assert_eq!(phase(&engine), Phase::new("Get it signed"));

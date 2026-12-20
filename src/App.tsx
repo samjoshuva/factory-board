@@ -16,7 +16,7 @@ import { SyncBanner } from "@/components/SyncBanner";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { UsageBanner } from "@/components/UsageBanner";
 import { SpecsView } from "@/components/SpecsView";
-import { WorkflowProblem } from "@/components/WorkflowProblem";
+import { BlueprintProblem } from "@/components/BlueprintProblem";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { AppTooltipProvider } from "@/components/ui/tooltip";
@@ -68,14 +68,14 @@ function Shell() {
             <SyncBanner />
             <UsageBanner />
             <UpdateNotice />
-            <WorkflowProblem />
+            <BlueprintProblem />
             {view === "review" && <MorningReview />}
             {view === "kanban" && <Kanban />}
             {view === "specs" && <SpecsView />}
             {view === "activity" && <ActivityView />}
             {view === "retro" && <RetroView />}
             {view === "settings" && <SettingsView />}
-            {view === "workflows" && <HowYouWorkView />}
+            {view === "blueprints" && <HowYouWorkView />}
           </main>
           {activityOpen && <RunActivity />}
           {orchestratorOpen && <OrchestratorPanel />}

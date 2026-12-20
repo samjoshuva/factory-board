@@ -866,7 +866,7 @@ pub trait TokenStore: Send + Sync {
     fn clear(&self) -> Result<(), EngineError>;
 }
 
-/// Where the secrets a Workflow's delivery commands need are kept: the operating system's
+/// Where the secrets a Blueprint's delivery commands need are kept: the operating system's
 /// keychain, by name. A value goes in through `set`, is read back only to be handed to the
 /// approved delivery command, and is never copied anywhere else.
 pub trait SecretStore: Send + Sync {

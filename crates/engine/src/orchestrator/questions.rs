@@ -17,7 +17,7 @@ use crate::{BoardState, CardId, Engine, EngineError, Event, TimelineKind};
 pub enum Asker {
     Worker,
     Orchestrator,
-    /// The Workflow: a phase's own `question`, asked by the board in the file's words.
+    /// The Blueprint: a phase's own `question`, asked by the board in the file's words.
     Phase,
     /// The done check, which needs something only the founder has.
     Check,
@@ -152,7 +152,7 @@ impl Engine {
         let who = match from {
             Asker::Worker => "The Worker asked the Orchestrator",
             Asker::Orchestrator => "The Orchestrator asked the founder",
-            Asker::Phase => "The Workflow asks you",
+            Asker::Phase => "The Blueprint asks you",
             Asker::Check => "The check of the work asks you",
         };
         self.record(next, card, TimelineKind::QuestionAsked { id }, format!("{who}: {text}"));

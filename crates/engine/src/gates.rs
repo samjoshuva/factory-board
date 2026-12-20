@@ -25,14 +25,16 @@ pub enum Gate {
     OutwardAction,
 }
 
-/// The files that set checks, limits, gated paths and workflows. A change to one is always gated at
+/// The files that set checks, limits, gated paths and blueprints. A change to one is always gated at
 /// merge; no project file can turn this off.
-pub const RULE_FILES: [&str; 5] = [
+pub const RULE_FILES: [&str; 7] = [
     crate::config::CONFIG_FILE,
     crate::config::LEGACY_CONFIG_FILE,
-    crate::workflow::WORKFLOW_FILE,
+    crate::blueprint::BLUEPRINT_FILE,
     crate::factory_file::FACTORY_FILE,
-    crate::factory_file::FACTORY_WORKFLOW_FILE,
+    crate::factory_file::FACTORY_BLUEPRINT_FILE,
+    crate::old_names::OLD_BLUEPRINT_FILE,
+    crate::old_names::OLD_FACTORY_BLUEPRINT_FILE,
 ];
 
 /// Folders whose every file steers an agent: skills and the Orchestrator's instructions. A change
@@ -418,7 +420,7 @@ fn classify_connected(policy: &GatePolicy, tool: &str) -> Verdict {
             return Verdict::Deny {
                 gate: Some(Gate::OutwardAction),
                 action: format!("{tool} (an external tool)"),
-                reason: "this phase does not list that connected tool. Fix: add it to the phase's tools in workflow.toml".into(),
+                reason: "this phase does not list that connected tool. Fix: add it to the phase's tools in blueprint.toml".into(),
             };
         }
         if READ_VERBS.iter().any(|v| name == *v || name.starts_with(&format!("{v}_"))) {

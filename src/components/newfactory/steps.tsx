@@ -9,12 +9,12 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { LinkHomeCard } from "@/components/newfactory/LinkHome";
 import { usePickFolder } from "@/components/PickFolder";
-import { WorkflowWords } from "@/components/newfactory/WorkflowWords";
+import { BlueprintWords } from "@/components/newfactory/BlueprintWords";
 import { Files } from "@/components/SetupSteps";
 import { Problems, WaySummary } from "@/components/WaySummary";
 import { CodebasesEditor, codebaseName } from "@/components/newfactory/CodebasesEditor";
 import { HomePicker } from "@/components/newfactory/HomePicker";
-import { engine, factories, type DraftCodebase, type DraftView, type FactoryCommand, type WorkflowTemplate } from "@/lib/engine";
+import { engine, factories, type DraftCodebase, type DraftView, type FactoryCommand, type BlueprintTemplate } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { BundleContents, BundleStart } from "@/components/newfactory/BundleImport";
 import { cn } from "@/lib/utils";
@@ -120,7 +120,7 @@ export function HomeStep({ view, setPending }: StepProps & { view: DraftView }) 
   return (
     <>
       <Heading title="Where do the Factory's files live?">
-        The Factory&apos;s own files (its name, Codebases, Workflows and instructions) are kept in a <span className="font-mono text-xs">.factory</span> folder in one home, so they can be read and
+        The Factory&apos;s own files (its name, Codebases, Blueprints and instructions) are kept in a <span className="font-mono text-xs">.factory</span> folder in one home, so they can be read and
         shared like code.
       </Heading>
       <HomePicker view={view} setPending={setPending} />
@@ -190,13 +190,13 @@ export function FactoryStep({ view, setPending, act }: StepProps & { view: Draft
   );
 }
 
-export function WorkflowStep({ view, setPending, busy, act }: StepProps & { view: DraftView }) {
-  const [all, setAll] = useState<WorkflowTemplate[] | null>(null);
+export function BlueprintStep({ view, setPending, busy, act }: StepProps & { view: DraftView }) {
+  const [all, setAll] = useState<BlueprintTemplate[] | null>(null);
   const [picked, setPicked] = useState<string | null>(view.draft.template);
   useEffect(() => {
-    void engine.workflowTemplates().then(setAll, () => setAll([]));
+    void engine.blueprintTemplates().then(setAll, () => setAll([]));
   }, []);
-  // Words that drafted the Workflow replace the Template that was picked, and the other way round.
+  // Words that drafted the Blueprint replace the Template that was picked, and the other way round.
   useEffect(() => {
     if (!view.draft.template && view.setup) setPicked(null);
   }, [view.draft.template, view.setup]);
@@ -212,7 +212,7 @@ export function WorkflowStep({ view, setPending, busy, act }: StepProps & { view
       {view.draft.bundle && view.import && (
         <section aria-label="The imported Bundle" className="flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">
-            This Workflow came with the Bundle you imported, and it is what Create writes. Choosing a Template below replaces it.
+            This Blueprint came with the Bundle you imported, and it is what Create writes. Choosing a Template below replaces it.
           </p>
           <BundleContents view={view.import} />
         </section>
@@ -235,7 +235,7 @@ export function WorkflowStep({ view, setPending, busy, act }: StepProps & { view
           </Label>
         ))}
       </RadioGroup>
-      <WorkflowWords view={view} busy={busy} act={act} />
+      <BlueprintWords view={view} busy={busy} act={act} />
     </>
   );
 }
@@ -260,7 +260,7 @@ export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }
       </Heading>
       {view.draft.start.type === "folder" && (
         <p className="rounded-md border bg-card px-4 py-3 text-sm">
-          Filled in from your folder. Press Create to go, or pick a step on the left to change the name, the Workflow or where work comes from.
+          Filled in from your folder. Press Create to go, or pick a step on the left to change the name, the Blueprint or where work comes from.
         </p>
       )}
       <Problems title="It cannot be created yet. Go back and change it" problems={view.problems} />

@@ -9,39 +9,39 @@ const DIR: &str = "/repo";
 const BODY: &str = "Do it.\n\n## Acceptance criteria\n\n1. It works\n";
 
 /// Children are ready to build as they stand: no plan phase, one check, one approval.
-const WORKFLOW: &str = r#"
+const BLUEPRINT: &str = r#"
 version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Building"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Proving"
 step = "checks"
 project_checks = true
 on_fail = { back_to = "Building", retries = 1 }
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Merge"
 step = "deliver"
 pull_request = true
 
-[workflows.note]
+[blueprints.note]
 labels = ["note"]
 
-[[workflows.note.phases]]
+[[blueprints.note.phases]]
 name = "Writing"
 step = "agent"
 
-[[workflows.note.phases]]
+[[blueprints.note.phases]]
 name = "Sign off"
 step = "approval"
 "#;
@@ -59,9 +59,9 @@ struct Board {
     children: Vec<u64>,
 }
 
-fn fakes(workflow: &str) -> Fakes {
+fn fakes(blueprint: &str) -> Fakes {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n");
     fakes.agent.reviewer_finds_nothing();
     fakes
@@ -69,7 +69,7 @@ fn fakes(workflow: &str) -> Fakes {
 
 /// A parent with `count` children; `blocks` are (child, blocker) by position.
 fn board(from: From, count: usize, blocks: &[(usize, usize)], labels: &[(usize, &str)]) -> Board {
-    board_from(fakes(WORKFLOW), from, count, blocks, labels)
+    board_from(fakes(BLUEPRINT), from, count, blocks, labels)
 }
 
 fn board_from(fakes: Fakes, from: From, count: usize, blocks: &[(usize, usize)], labels: &[(usize, &str)]) -> Board {
@@ -269,7 +269,7 @@ fn a_conflict_when_landing_goes_back_to_that_child() {
 }
 
 #[test]
-fn a_childs_own_label_picks_its_workflow_and_one_without_checks_lands() {
+fn a_childs_own_label_picks_its_blueprint_and_one_without_checks_lands() {
     for from in BOTH {
         let mut b = board(from, 2, &[], &[(1, "note")]);
         b.start();
@@ -440,9 +440,9 @@ fn a_child_waiting_on_a_persons_task_starts_once_it_is_done() {
 }
 
 #[test]
-fn a_workflow_can_ask_for_a_review_of_each_child() {
+fn a_blueprint_can_ask_for_a_review_of_each_child() {
     let mut b = board(From::Issues, 2, &[], &[]);
-    b.fakes.repo.put("workflow.toml", &WORKFLOW.replace("[workflows.software]\n", "[workflows.software]\nreview_children = true\n"));
+    b.fakes.repo.put("blueprint.toml", &BLUEPRINT.replace("[blueprints.software]\n", "[blueprints.software]\nreview_children = true\n"));
     b.start();
     b.run();
 
@@ -627,7 +627,7 @@ fn the_limit_is_shared_between_every_running_spec() {
 
 #[test]
 fn when_the_checks_fail_on_the_shared_branch_the_child_that_landed_last_gets_the_failure() {
-    // The children's own workflow has no checks, so the only checks are those of the whole.
+    // The children's own blueprint has no checks, so the only checks are those of the whole.
     let mut b = board(From::Issues, 2, &[], &[(0, "note"), (1, "note")]);
     b.fakes.repo.put("factory.toml", TWO_AT_ONCE);
     b.fakes.worktrees.script_check("cargo test", false, "the pieces do not fit");
@@ -642,8 +642,8 @@ fn when_the_checks_fail_on_the_shared_branch_the_child_that_landed_last_gets_the
 
 // ---- Without GitHub and without Git ----
 
-fn folder_board(workflow: &str, count: usize) -> Board {
-    let f = fakes(workflow);
+fn folder_board(blueprint: &str, count: usize) -> Board {
+    let f = fakes(blueprint);
     f.folders.set_folder(DIR, false);
     f.repo.put("factory.toml", TWO_AT_ONCE);
     board_from(f, From::Tasks, count, &[], &[])
@@ -655,7 +655,7 @@ fn spec_folder(b: &Board) -> String {
 
 #[test]
 fn without_git_the_children_share_one_folder_and_run_one_at_a_time_whatever_the_limit() {
-    let mut b = folder_board(WORKFLOW, 3);
+    let mut b = folder_board(BLUEPRINT, 3);
     b.start();
 
     assert_eq!(b.engine.take_ready_jobs().jobs.len(), 1, "the limit is 2 and still one at a time");
@@ -665,7 +665,7 @@ fn without_git_the_children_share_one_folder_and_run_one_at_a_time_whatever_the_
 
 #[test]
 fn without_git_a_version_is_kept_after_each_child_named_for_it_and_can_be_restored() {
-    let mut b = folder_board(WORKFLOW, 2);
+    let mut b = folder_board(BLUEPRINT, 2);
     let folder = spec_folder(&b);
     b.start();
     let (one, two) = (b.children[0], b.children[1]);
@@ -687,24 +687,24 @@ fn without_git_a_version_is_kept_after_each_child_named_for_it_and_can_be_restor
 const SAVES: &str = r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Writing"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Save"
 step = "deliver"
 save_to_folder = true
 "#;
 
 #[test]
-fn without_git_the_finished_folder_is_delivered_once_as_the_workflow_says() {
+fn without_git_the_finished_folder_is_delivered_once_as_the_blueprint_says() {
     let mut b = folder_board(SAVES, 2);
     b.fakes.folders.set_content(&spec_folder(&b), "both parts");
     b.fakes.folders.put_file(&spec_folder(&b), "post.md", "both parts");

@@ -78,7 +78,7 @@ export function GettingStarted({ folder, hasWork }: { folder: string; hasWork: b
     {
       done: checks > 0,
       title: "Say what done means",
-      detail: checks > 0 ? `${checks} ${checks === 1 ? "command" : "commands"} must pass before work counts as done.` : "Add the commands that must pass. Work with no commands relies on the Workflow's checklist.",
+      detail: checks > 0 ? `${checks} ${checks === 1 ? "command" : "commands"} must pass before work counts as done.` : "Add the commands that must pass. Work with no commands relies on the Blueprint's checklist.",
       action: "Checks",
       go: () => openProjectFileAt("checks"),
     },

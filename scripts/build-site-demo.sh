@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 for f in src public design-tokens index.html package.json vite.config.ts tsconfig.json tailwind.config.ts postcss.config.js; do
   cp -R "$from/$f" "$work/"
 done
-# The sample data reads the engine's built-in workflow and skill files.
+# The sample data reads the engine's built-in blueprint and skill files.
 mkdir -p "$work/crates/engine" && cp -R "$from/crates/engine/src" "$work/crates/engine/src"
 ln -s "$root/node_modules" "$work/node_modules"
 cd "$work"

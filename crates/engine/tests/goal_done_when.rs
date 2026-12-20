@@ -7,20 +7,20 @@ use factory_board_engine::Engine;
 const FILE: &str = r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Drafting"
 step = "agent"
 prompt = "Write the article."
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Polishing"
 step = "agent"
 goal = "Make it read well."
 done_when = "No sentence runs past 25 words."
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 "#;
@@ -30,13 +30,13 @@ fn engine() -> Engine {
 }
 
 fn phase_of(e: &Engine, text: &str, i: usize) -> factory_board_engine::PhaseSummary {
-    e.workflow_outline_of(text).workflows[0].phases[i].clone()
+    e.blueprint_outline_of(text).blueprints[0].phases[i].clone()
 }
 
 #[test]
 fn a_phase_reads_its_goal_and_done_when_and_an_old_prompt_shows_as_the_goal() {
     let e = engine();
-    let out = e.workflow_outline_of(FILE);
+    let out = e.blueprint_outline_of(FILE);
     assert!(out.problems.is_empty(), "{:?}", out.problems);
     let (old, new) = (phase_of(&e, FILE, 0), phase_of(&e, FILE, 1));
     assert_eq!((old.goal.as_deref(), old.done_when.as_deref()), (Some("Write the article."), None));
@@ -47,32 +47,32 @@ fn a_phase_reads_its_goal_and_done_when_and_an_old_prompt_shows_as_the_goal() {
 fn an_override_changes_the_goal_and_done_when() {
     let e = engine();
     let text = format!(
-        "{FILE}\n[workflows.short]\nbase = \"software\"\nlabels = [\"short\"]\n[workflows.short.override.Polishing]\ngoal = \"Cut it down.\"\ndone_when = \"Under 300 words.\"\n"
+        "{FILE}\n[blueprints.short]\nbase = \"software\"\nlabels = [\"short\"]\n[blueprints.short.override.Polishing]\ngoal = \"Cut it down.\"\ndone_when = \"Under 300 words.\"\n"
     );
-    let out = e.workflow_outline_of(&text);
+    let out = e.blueprint_outline_of(&text);
     assert!(out.problems.is_empty(), "{:?}", out.problems);
-    let p = out.workflows.iter().find(|w| w.name == "short").unwrap().phases[1].clone();
+    let p = out.blueprints.iter().find(|w| w.name == "short").unwrap().phases[1].clone();
     assert_eq!((p.goal.as_deref(), p.done_when.as_deref()), (Some("Cut it down."), Some("Under 300 words.")));
     assert_eq!(p.changed, vec!["goal", "done_when"]);
 }
 
 mod runs {
     use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-    use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+    use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
     use factory_board_engine::{Card, CardKind, Command, CriterionPlan, Engine, Phase, Plan, PlanDraft, PlanState, ProofKind, Status};
     use serde_json::{json, Value};
 
     const REPO: &str = "/repo";
     const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export writes a file\n";
 
-    fn workflow(goal_lines: &str) -> String {
-        DEFAULT_WORKFLOW.replacen("name = \"Building\"\n", &format!("name = \"Building\"\n{goal_lines}\n"), 1)
+    fn blueprint(goal_lines: &str) -> String {
+        DEFAULT_BLUEPRINT.replacen("name = \"Building\"\n", &format!("name = \"Building\"\n{goal_lines}\n"), 1)
     }
 
-    fn board(workflow: &str) -> (Fakes, Engine) {
+    fn board(blueprint: &str) -> (Fakes, Engine) {
         let fakes = Fakes::new();
         fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n\n[limits]\nconcurrency = 3\ncost_usd_per_card = 5.0\n");
-        fakes.repo.put("workflow.toml", workflow);
+        fakes.repo.put("blueprint.toml", blueprint);
         let mut engine = Engine::new(fakes.ports(100)).unwrap();
         engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
         fakes.github.file_issue("Export", BODY, &["inbox"]);
@@ -100,7 +100,7 @@ mod runs {
 
     #[test]
     fn the_run_is_given_the_goal_and_done_when() {
-        let (fakes, mut engine) = board(&workflow("goal = \"Export the board as JSON.\"\ndone_when = \"The file opens in a browser.\""));
+        let (fakes, mut engine) = board(&blueprint("goal = \"Export the board as JSON.\"\ndone_when = \"The file opens in a browser.\""));
         build(&mut engine, &fakes);
         let prompt = last_prompt(&fakes);
         assert!(prompt.contains("Export the board as JSON."), "{prompt}");
@@ -109,7 +109,7 @@ mod runs {
 
     #[test]
     fn an_old_prompt_reaches_the_run_as_the_goal() {
-        let (fakes, mut engine) = board(&workflow("prompt = \"Keep it small.\""));
+        let (fakes, mut engine) = board(&blueprint("prompt = \"Keep it small.\""));
         build(&mut engine, &fakes);
         assert!(last_prompt(&fakes).contains("Keep it small."));
     }
@@ -144,7 +144,7 @@ mod runs {
             );
         }
         fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
-        fakes.repo.put("workflow.toml", &workflow("goal = \"Export the board as JSON.\"\ndone_when = \"The file opens in a browser.\""));
+        fakes.repo.put("blueprint.toml", &blueprint("goal = \"Export the board as JSON.\"\ndone_when = \"The file opens in a browser.\""));
         let mut engine = Engine::new(fakes.ports(100)).unwrap();
         engine.dispatch(Command::SetOrchestrator { repo: REPO.into(), enabled: true }).unwrap();
         engine
@@ -178,11 +178,11 @@ mod runs {
 
     #[test]
     fn done_when_is_not_a_check_and_changes_no_approval() {
-        let (fakes, mut engine) = board(&workflow("done_when = \"Never true.\""));
+        let (fakes, mut engine) = board(&blueprint("done_when = \"Never true.\""));
         build(&mut engine, &fakes);
         let page = engine.card_page(1).unwrap();
         // The build ended cleanly; the card is where it would be without a done-when.
-        let (fakes2, mut engine2) = board(&workflow(""));
+        let (fakes2, mut engine2) = board(&blueprint(""));
         build(&mut engine2, &fakes2);
         let plain = engine2.card_page(1).unwrap();
         assert_eq!(page.card.phase, plain.card.phase);

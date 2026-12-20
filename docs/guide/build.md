@@ -29,7 +29,7 @@ The Spec's page lists its tickets in the order they run. Each one says where it 
 
 When every ticket has landed, the whole is checked once and comes to you as one review.
 
-Without GitHub the same holds. In a project with Git, your one approval merges the Spec's branch into your main branch on your computer and sends nothing anywhere. In a folder without Git, the tickets share one folder and run one at a time, whatever the limit. Factory keeps a version of the folder after each ticket, named for it, and you can restore any of them. The finished folder is saved once, as the Workflow says, and every ticket is done with it.
+Without GitHub the same holds. In a project with Git, your one approval merges the Spec's branch into your main branch on your computer and sends nothing anywhere. In a folder without Git, the tickets share one folder and run one at a time, whatever the limit. Factory keeps a version of the folder after each ticket, named for it, and you can restore any of them. The finished folder is saved once, as the Blueprint says, and every ticket is done with it.
 
 ## Permission
 

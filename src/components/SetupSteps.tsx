@@ -20,8 +20,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/card-bits";
 import { showGettingStarted } from "@/components/GettingStarted";
 import { DiffLines } from "@/components/DiffLines";
-import { WorkflowDiagram } from "@/components/WorkflowDiagram";
-import { pickWorkflow, Problems, WaySummary, WorkflowPicker } from "@/components/WaySummary";
+import { BlueprintDiagram } from "@/components/BlueprintDiagram";
+import { pickBlueprint, Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
 import { engine, orchestrator, type AgentChoice, type SetupFile, type SetupView, type WayOfWorking } from "@/lib/engine";
 import { lineDiff } from "@/lib/lineDiff";
 import { message } from "@/lib/message";
@@ -173,7 +173,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const shown = pickWorkflow(way, picked);
+  const shown = pickBlueprint(way, picked);
   const commands = way.commands.reduce((n, p) => n + p.commands.filter((c) => !c.approved).length, 0);
   const files = view.files.length;
   // Against what the project does now; a first setup has nothing to differ from.
@@ -231,7 +231,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
           </div>
           {view.failure && <Problems title="The last change did not finish, so this is the draft before it" problems={[view.failure]} />}
           <Problems title="It cannot be used yet. Say what to change, or ask to have this fixed" problems={view.problems} />
-          <WorkflowPicker way={way} value={picked} onChange={setPicked} />
+          <BlueprintPicker way={way} value={picked} onChange={setPicked} />
           {tab === "summary" && (
             <>
               {(view.summary || view.notes.length > 0) && (
@@ -250,7 +250,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
               <WaySummary way={way} picked={picked} changes={changes} />
             </>
           )}
-          {tab === "diagram" && shown && <WorkflowDiagram diagram={shown.diagram} label={`State diagram of the ${shown.name} workflow`} />}
+          {tab === "diagram" && shown && <BlueprintDiagram diagram={shown.diagram} label={`State diagram of the ${shown.name} blueprint`} />}
           {tab === "files" && <Files files={view.files} />}
         </Column>
       </Scroll>
@@ -308,7 +308,7 @@ export interface ChangeHandle {
 
 /**
  * The box at the foot of the page that changes a setup in words. One line until it is used, so the
- * page above keeps its height. `about` is the Workflow being looked at, when there is more than one.
+ * page above keeps its height. `about` is the Blueprint being looked at, when there is more than one.
  */
 export const ChangeBox = forwardRef<
   ChangeHandle,
@@ -359,7 +359,7 @@ export const ChangeBox = forwardRef<
     typed.delete(folder);
     try {
       // The agent is told what was on screen; it decides whether the change is only about that.
-      await setup.draft(about ? `${sent}\n\n(Said while looking at the ${about} Workflow.)` : sent);
+      await setup.draft(about ? `${sent}\n\n(Said while looking at the ${about} Blueprint.)` : sent);
     } catch (e) {
       setWords(sent);
       setRefused(message(e));

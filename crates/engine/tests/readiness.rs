@@ -178,27 +178,27 @@ fn nothing_a_person_has_not_read_is_run_and_no_secret_value_is_kept() {
     let file = format!("{FILE}\n[review]\ne2e = \"run the agentic suite\"\n\n[sandbox]\nagent = \"docker\"\n");
     let (fakes, mut engine) = engine(&file);
     fakes.repo.put(
-        "workflow.toml",
+        "blueprint.toml",
         r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Building"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Proving"
 step = "checks"
 project_checks = true
 commands = ["./unread.sh"]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Ship"
 step = "deliver"
 commands = ["./deploy.sh"]

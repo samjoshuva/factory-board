@@ -1,10 +1,10 @@
-//! Workflow file rules: a prompt on an approval, and no credential-shaped text in a Workflow.
+//! Blueprint file rules: a prompt on an approval, and no credential-shaped text in a Blueprint.
 
-use factory_board_engine::workflow::parse;
+use factory_board_engine::blueprint::parse;
 
 fn file(phase: &str) -> String {
     format!(
-        "version = 1\ndefault = \"w\"\n\n[workflows.w]\n\n[[workflows.w.phases]]\nname = \"Make\"\nstep = \"agent\"\n\n[[workflows.w.phases]]\n{phase}\n"
+        "version = 1\ndefault = \"w\"\n\n[blueprints.w]\n\n[[blueprints.w.phases]]\nname = \"Make\"\nstep = \"agent\"\n\n[[blueprints.w.phases]]\n{phase}\n"
     )
 }
 

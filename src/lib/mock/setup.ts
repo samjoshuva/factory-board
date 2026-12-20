@@ -3,18 +3,18 @@
  * the drafted files, and nothing in the Project before it is accepted. The draft itself is a fixed
  * example, since no agent runs in a browser. `?demo=setuperror` makes the first draft fail.
  */
-import type { PhaseCommands, SetupFile, SetupNews, SetupView, WayOfWorking, WorkflowOutline } from "@/lib/engine";
+import type { PhaseCommands, SetupFile, SetupNews, SetupView, WayOfWorking, BlueprintOutline } from "@/lib/engine";
 import { configOutline } from "./config";
 
 interface Board {
   templates: { id: string; text: string; skills: { name: string; text: string }[] }[];
-  outlineOf: (text: string, drafted?: Record<string, string>) => WorkflowOutline;
+  outlineOf: (text: string, drafted?: Record<string, string>) => BlueprintOutline;
   commandsOf: (text: string) => PhaseCommands[];
   /** A file of the Project, or null when it is not there. */
   read: (path: string) => string | null;
   write: (path: string, text: string) => Promise<void>;
   approve: (commands: PhaseCommands[]) => void;
-  defaultWorkflow: () => string;
+  defaultBlueprint: () => string;
   defaultConfig: string;
   hasGit: () => boolean;
 }
@@ -33,7 +33,7 @@ export function createSetup(board: Board) {
   let failNext = new URLSearchParams(location.search).get("demo") === "setuperror";
 
   const way = (text: string | null, config: string | null, drafted: Record<string, string> = {}): WayOfWorking => {
-    const workflow = text ?? board.defaultWorkflow();
+    const blueprint = text ?? board.defaultBlueprint();
     const c = config === null ? null : configOutline(config).values;
     const alone: string[] = [];
     const reach: string[] = [];
@@ -52,14 +52,14 @@ export function createSetup(board: Board) {
       if (c.gates.outward_allow.length) reach.push(`Agents may reach these sites without asking: ${c.gates.outward_allow.join(", ")}.`);
     }
     return {
-      outline: { ...board.outlineOf(workflow, drafted), on_disk: text !== null },
+      outline: { ...board.outlineOf(blueprint, drafted), on_disk: text !== null },
       set_up: text !== null || config !== null,
       base_branch: c?.repo.base_branch || null,
       prepare: c?.worktree.setup ?? [],
       checks: c?.checks ?? [],
       alone,
       reach,
-      commands: board.commandsOf(workflow),
+      commands: board.commandsOf(blueprint),
     };
   };
 
@@ -71,14 +71,14 @@ export function createSetup(board: Board) {
     const changed: SetupFile[] = Object.entries(files)
       .filter(([path, text]) => board.read(path) !== text)
       .map(([path, text]) => ({ path, text, before: board.read(path) }));
-    const read = Object.keys(files).length ? way(at("workflow.toml"), at("project.toml"), files) : null;
+    const read = Object.keys(files).length ? way(at("blueprint.toml"), at("project.toml"), files) : null;
     return { ...draft, way: read, files: changed, problems: read?.outline.problems ?? [] };
   };
 
   const fromTemplate = (id: string) => {
     const t = board.templates.find((x) => x.id === id);
     if (!t) throw new Error(`there is no template "${id}".`);
-    const out: Record<string, string> = { "workflow.toml": t.text };
+    const out: Record<string, string> = { "blueprint.toml": t.text };
     for (const s of t.skills) {
       const path = `.claude/skills/${s.name}/SKILL.md`;
       if (board.read(path) === null) out[path] = s.text;
@@ -89,13 +89,13 @@ export function createSetup(board: Board) {
 
   /** A change adds what was asked to the first agent phase, so it shows in the summary and the files. */
   const revise = (words: string) => {
-    const now = at("workflow.toml") ?? board.defaultWorkflow();
+    const now = at("blueprint.toml") ?? board.defaultBlueprint();
     const sentence = words.trim().replace(/\s+/g, " ");
     const line = /^done_when = "(.*)"$/m.exec(now);
     const next = line
       ? now.replace(line[0], `done_when = ${JSON.stringify(`${JSON.parse(`"${line[1]}"`)} Also: ${sentence}`)}`)
       : now.replace('step = "agent"\n', `step = "agent"\ndone_when = ${JSON.stringify(sentence)}\n`);
-    return { ...files, "workflow.toml": next };
+    return { ...files, "blueprint.toml": next };
   };
 
   const simulate = async (repo: string, words: string) => {
@@ -111,7 +111,7 @@ export function createSetup(board: Board) {
       draft = { ...draft, state: "failed", failure: "Claude Code stopped before it finished: the connection was lost. Fix: check you are online, then try again." };
       return tell({ type: "changed" });
     }
-    const first = !board.read("workflow.toml") && !files["workflow.toml"];
+    const first = !board.read("blueprint.toml") && !files["blueprint.toml"];
     files = first ? fromTemplate(board.hasGit() ? "software" : "seo-article") : revise(words);
     draft = {
       ...draft,
@@ -132,7 +132,7 @@ export function createSetup(board: Board) {
   const engine = {
     wayOfWorking: async () => {
       await wait(80);
-      return way(board.read("workflow.toml"), board.read("project.toml"));
+      return way(board.read("blueprint.toml"), board.read("project.toml"));
     },
     setupView: async () => {
       await wait(40);

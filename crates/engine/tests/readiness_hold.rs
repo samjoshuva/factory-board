@@ -97,10 +97,10 @@ fn a_missing_screenshot_recipe_holds_a_card_whose_plan_asks_for_ui_proof_and_no_
 fn an_item_that_is_not_ready_but_not_this_cards_to_need_does_not_hold_it() {
     let (fakes, mut engine) = board(&toml(""), &[(7, &[ProofKind::None])]);
     fakes.agent.set_agent_status("claude", true, true);
-    // A Workflow with no checks phase using project_checks is not held by a failing Check.
+    // A Blueprint with no checks phase using project_checks is not held by a failing Check.
     fakes.repo.put(
-        "workflow.toml",
-        "version = 1\ndefault = \"software\"\n\n[workflows.software]\n\n[[workflows.software.phases]]\nname = \"Building\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Review\"\nstep = \"approval\"\n",
+        "blueprint.toml",
+        "version = 1\ndefault = \"software\"\n\n[blueprints.software]\n\n[[blueprints.software.phases]]\nname = \"Building\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\nname = \"Review\"\nstep = \"approval\"\n",
     );
     fakes.worktrees.script_check("cargo build", false, "boom");
     try_it(&mut engine);

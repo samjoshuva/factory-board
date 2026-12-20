@@ -108,7 +108,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       const key = e.key === "/" && e.shiftKey ? "?" : e.key;
       if (chord && Date.now() - chord < 1200) {
         chord = 0;
-        const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", a: "activity", t: "retro", w: "workflows" };
+        const target: Record<string, View> = { r: "review", k: "kanban", s: "specs", a: "activity", t: "retro", w: "blueprints" };
         const section: Record<string, SettingsSection> = { ",": "project", p: "file", l: "skills", o: "orchestrator" };
         if (target[key]) {
           e.preventDefault();

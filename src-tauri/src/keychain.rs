@@ -124,7 +124,7 @@ impl TokenStore for KeychainTokenStore {
     }
 }
 
-/// The secrets a Workflow's delivery commands need, one Keychain entry each. The engine reads a
+/// The secrets a Blueprint's delivery commands need, one Keychain entry each. The engine reads a
 /// value only to hand it to the approved delivery command.
 pub struct KeychainSecretStore;
 

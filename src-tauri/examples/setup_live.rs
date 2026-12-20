@@ -49,6 +49,6 @@ fn main() {
     println!("Problems: {:#?}", view.problems);
     if args.iter().any(|a| a == "--accept") {
         engine.dispatch(Command::AcceptSetup { repo: folder.clone(), number: view.number }).unwrap();
-        println!("Accepted. The board can run it: {:?}", engine.workflow_problem(folder));
+        println!("Accepted. The board can run it: {:?}", engine.blueprint_problem(folder));
     }
 }

@@ -27,11 +27,11 @@ pub struct Skill {
     pub files: Vec<String>,
     /// What is wrong with it, in words that never repeat the content.
     pub problems: Vec<String>,
-    /// The phases that name this skill, as `workflow / phase`.
+    /// The phases that name this skill, as `blueprint / phase`.
     pub used_by: Vec<String>,
 }
 
-/// A skill as a Workflow version holds it: the text and the supporting files, as they were when
+/// A skill as a Blueprint version holds it: the text and the supporting files, as they were when
 /// a Card started. This is what a Card's run is given, so editing the skill later changes
 /// nothing for it. Orchestrator instructions will be kept the same way, beside these.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +40,7 @@ pub struct PinnedSkill {
     pub files: Vec<String>,
 }
 
-/// The skills a Workflow version holds, by skill name.
+/// The skills a Blueprint version holds, by skill name.
 pub type SkillTexts = std::collections::BTreeMap<String, PinnedSkill>;
 
 pub(crate) fn path_of(name: &str) -> String {
@@ -204,7 +204,7 @@ pub(crate) fn blockers(files: &dyn crate::ports::RepoFiles, repo: &str, names: &
 
 impl Engine {
     /// The Project's skills, sorted by name, each with what is wrong with it. Empty when it has
-    /// none. Reads only; the Project's workflow file is read to say which phases use each.
+    /// none. Reads only; the Project's blueprint file is read to say which phases use each.
     pub fn skills(&self, repo: &str) -> Result<Vec<Skill>, EngineError> {
         let usage = self.skill_usage(repo);
         let mut names = self.ports.repo.list_dirs(repo, SKILLS_DIR)?;
@@ -233,11 +233,11 @@ impl Engine {
         Ok(out)
     }
 
-    /// `(skill, "workflow / phase")` for every agent phase that names a skill.
+    /// `(skill, "blueprint / phase")` for every agent phase that names a skill.
     fn skill_usage(&self, repo: &str) -> Vec<(String, String)> {
-        let Ok(file) = self.project_workflows(repo) else { return vec![] };
+        let Ok(file) = self.project_blueprints(repo) else { return vec![] };
         let mut out = vec![];
-        for (wname, w) in &file.workflows {
+        for (wname, w) in &file.blueprints {
             for p in &w.phases {
                 let at = format!("{wname} / {}", p.name);
                 for s in &p.skills {
@@ -265,11 +265,11 @@ impl Engine {
         Some(PinnedSkill { content, files })
     }
 
-    /// The text of every usable skill the phases of a Workflow name, as the Project has it now.
-    /// This is the skills half of a Workflow version; a skill that cannot be used is left out.
-    pub(crate) fn current_skill_texts(&self, repo: &str, workflow: &crate::workflow::Workflow) -> SkillTexts {
+    /// The text of every usable skill the phases of a Blueprint name, as the Project has it now.
+    /// This is the skills half of a Blueprint version; a skill that cannot be used is left out.
+    pub(crate) fn current_skill_texts(&self, repo: &str, blueprint: &crate::blueprint::Blueprint) -> SkillTexts {
         let mut out = SkillTexts::new();
-        for name in workflow.phases.iter().flat_map(|p| p.skills.iter()) {
+        for name in blueprint.phases.iter().flat_map(|p| p.skills.iter()) {
             if !out.contains_key(name) {
                 if let Some(s) = valid_name(name).then(|| self.read_skill(repo, name)).flatten() {
                     out.insert(name.clone(), s);
@@ -279,7 +279,7 @@ impl Engine {
         out
     }
 
-    /// The same, for a Card: its Workflow version's skill names and text when it has started, so
+    /// The same, for a Card: its Blueprint version's skill names and text when it has started, so
     /// an edit made since changes nothing for it; the Project's current skills in the Inbox. A
     /// skill the version never held (it was missing or invalid then) refuses the run, and the
     /// Card offers the newer version; it is never read from the Project afterwards.
@@ -318,7 +318,7 @@ impl Engine {
                 why.push("it was not usable when this card started.".into());
             }
             return Err(EngineError::Invalid(format!(
-                "the phase \"{phase}\" cannot run: the skill(s) {list} were missing or invalid when this card started, so it does not take later edits. Fix: move the card to the newer version of its workflow, which holds the current text. {}",
+                "the phase \"{phase}\" cannot run: the skill(s) {list} were missing or invalid when this card started, so it does not take later edits. Fix: move the card to the newer version of its blueprint, which holds the current text. {}",
                 why.join(" ")
             )));
         }

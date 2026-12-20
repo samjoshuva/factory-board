@@ -1,18 +1,18 @@
 import type { PhaseSummary, WayOfWorking } from "@/lib/engine";
 
-/** What one version of "How you work" does differently from another, by Workflow and phase name. */
+/** What one version of "How you work" does differently from another, by Blueprint and phase name. */
 export interface WayChanges {
-  /** `workflow / phase` to what happened to it. */
+  /** `blueprint / phase` to what happened to it. */
   phases: Record<string, "New" | "Changed">;
-  /** `workflow / phase` to the settings that differ, in words. */
+  /** `blueprint / phase` to the settings that differ, in words. */
   what: Record<string, string[]>;
   removed: string[];
   /** When it was accepted, in seconds; 0 for a draft not yet accepted. */
   at: number;
 }
 
-const key = (workflow: string, phase: string) => `${workflow} / ${phase}`;
-/** `changed` compares a phase with its base Workflow, not with the version before. */
+const key = (blueprint: string, phase: string) => `${blueprint} / ${phase}`;
+/** `changed` compares a phase with its base Blueprint, not with the version before. */
 const shape = (p: PhaseSummary) => JSON.stringify({ ...p, changed: undefined });
 
 const LABELS: [keyof PhaseSummary, string][] = [
@@ -38,10 +38,10 @@ const LABELS: [keyof PhaseSummary, string][] = [
 const differs = (a: PhaseSummary, b: PhaseSummary) => LABELS.filter(([k]) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)).map(([, label]) => label);
 
 export function wayChanges(before: WayOfWorking, after: WayOfWorking): WayChanges {
-  const was = new Map(before.outline.workflows.flatMap((w) => w.phases.map((p) => [key(w.name, p.name), p] as const)));
+  const was = new Map(before.outline.blueprints.flatMap((w) => w.phases.map((p) => [key(w.name, p.name), p] as const)));
   const phases: WayChanges["phases"] = {};
   const what: WayChanges["what"] = {};
-  for (const w of after.outline.workflows) {
+  for (const w of after.outline.blueprints) {
     for (const p of w.phases) {
       const before = was.get(key(w.name, p.name));
       if (before === undefined) phases[key(w.name, p.name)] = "New";

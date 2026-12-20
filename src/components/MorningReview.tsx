@@ -154,7 +154,7 @@ export function MorningReview() {
           <div className="mx-auto flex max-w-[1100px] flex-col gap-4">
             {starting && <GettingStarted folder={folder} hasWork />}
             <div className="flex min-w-0 flex-col gap-4">
-            <ProjectNotReadyRow onOpen={() => navigate("workflows")} />
+            <ProjectNotReadyRow onOpen={() => navigate("blueprints")} />
             <QuestionsBand questions={review.questions ?? []} title={(id) => cardById(id)?.title ?? `Card ${cardRef(id)}`} />
             {BANDS.map((band) => {
               const cards = review[band.key];

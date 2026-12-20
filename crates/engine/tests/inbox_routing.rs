@@ -1,16 +1,16 @@
-//! Inbox destinations: where a Card enters its Workflow, through the engine interface.
+//! Inbox destinations: where a Card enters its Blueprint, through the engine interface.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::workflow::{parse, read, DEFAULT_WORKFLOW};
+use factory_board_engine::blueprint::{parse, read, DEFAULT_BLUEPRINT};
 use factory_board_engine::{CardKind, Command, Engine, Mover, Phase, ProofKind, Status, TimelineKind};
 use serde_json::json;
 
 const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n";
 const CHOICE: &str = "inbox = [{ to = \"Planning\", when = \"a plan is asked for\" }, { to = \"Building\", when = \"the change is defined\" }]";
 
-/// The software Workflow with `line` among its own settings.
+/// The software Blueprint with `line` among its own settings.
 fn with_inbox(line: &str) -> String {
-    DEFAULT_WORKFLOW.replace("agent = \"claude\"\n", &format!("agent = \"claude\"\n{line}\n"))
+    DEFAULT_BLUEPRINT.replace("agent = \"claude\"\n", &format!("agent = \"claude\"\n{line}\n"))
 }
 
 fn refused(text: &str) -> String {
@@ -20,11 +20,11 @@ fn refused(text: &str) -> String {
     }
 }
 
-/// A board with one Idea under `workflow`; returns its number.
-fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
+/// A board with one Idea under `blueprint`; returns its number.
+fn board(blueprint: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY);
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: orchestrator }).unwrap();
     // Before a repo is connected a card has no issue to write criteria to.
@@ -35,8 +35,8 @@ fn board(workflow: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
 }
 
 /// The same, with the Idea promoted to a Ticket by the founder.
-fn ticket(workflow: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
-    let (fakes, mut engine, id) = board(workflow, orchestrator);
+fn ticket(blueprint: &str, orchestrator: bool) -> (Fakes, Engine, u64) {
+    let (fakes, mut engine, id) = board(blueprint, orchestrator);
     promote(&mut engine, id);
     (fakes, engine, id)
 }
@@ -103,8 +103,8 @@ fn with_one_unconditional_inbox_destination_a_promoted_ticket_goes_there() {
 }
 
 #[test]
-fn a_workflow_without_inbox_destinations_still_starts_at_the_first_phase() {
-    let (_, engine, _) = ticket(DEFAULT_WORKFLOW, false);
+fn a_blueprint_without_inbox_destinations_still_starts_at_the_first_phase() {
+    let (_, engine, _) = ticket(DEFAULT_BLUEPRINT, false);
     assert_eq!(phase(&engine), "Planning");
 }
 
@@ -186,18 +186,18 @@ fn an_inbox_destination_must_exist_and_only_the_last_may_have_no_condition() {
 }
 
 #[test]
-fn a_workflow_with_a_base_takes_the_bases_inbox() {
-    let text = format!("{}\n[workflows.bugs]\nbase = \"software\"\nlabels = [\"bug\"]\n", with_inbox(CHOICE));
+fn a_blueprint_with_a_base_takes_the_bases_inbox() {
+    let text = format!("{}\n[blueprints.bugs]\nbase = \"software\"\nlabels = [\"bug\"]\n", with_inbox(CHOICE));
     let file = parse(&text).unwrap();
-    assert_eq!(file.workflows["bugs"].inbox, file.workflows["software"].inbox);
+    assert_eq!(file.blueprints["bugs"].inbox, file.blueprints["software"].inbox);
 }
 
 #[test]
 fn the_diagram_draws_every_inbox_destination_with_its_condition() {
     let (_, engine, _) = board(&with_inbox(CHOICE), false);
-    let outline = engine.workflow_outline("/repo");
+    let outline = engine.blueprint_outline("/repo");
     let from_inbox: Vec<(String, Option<String>)> = outline
-        .workflows
+        .blueprints
         .iter()
         .find(|w| w.name == "software")
         .unwrap()
@@ -235,8 +235,8 @@ fn checks_are_not_entered_with_nothing_built_and_the_founder_is_asked() {
 }
 
 #[test]
-fn a_ticket_is_not_routed_from_the_inbox_of_a_workflow_that_does_not_declare_one() {
-    let (fakes, mut engine, id) = ticket(DEFAULT_WORKFLOW, true);
+fn a_ticket_is_not_routed_from_the_inbox_of_a_blueprint_that_does_not_declare_one() {
+    let (fakes, mut engine, id) = ticket(DEFAULT_BLUEPRINT, true);
     engine
         .dispatch(Command::MoveCard { card: id, to: Phase::new("Inbox"), by: Mover::Founder })
         .unwrap();
@@ -256,8 +256,8 @@ fn an_agent_entered_from_the_inbox_still_has_to_pass_the_checks() {
             "name = \"Proving\"\nstep = \"checks\"\npaths = [{ to = \"Review\" }]",
         )
         .replace(
-            "[[workflows.software.phases]]\nname = \"Review\"",
-            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\nname = \"Review\"",
         );
     let why = refused(&text);
     // Reached only through the Inbox's Docs entry: the review is met with the checks not run.
@@ -265,11 +265,11 @@ fn an_agent_entered_from_the_inbox_still_has_to_pass_the_checks() {
 }
 
 #[test]
-fn an_exported_workflow_keeps_its_inbox() {
+fn an_exported_blueprint_keeps_its_inbox() {
     let (_, engine, _) = board(&with_inbox(CHOICE), false);
-    let shared = engine.export_workflow("/repo", "software").unwrap();
+    let shared = engine.export_blueprint("/repo", "software").unwrap();
 
-    let preview = engine.preview_workflow_import("/repo", &shared);
+    let preview = engine.preview_blueprint_import("/repo", &shared);
 
     assert!(preview.problems.is_empty(), "{:?}\n{shared}", preview.problems);
     assert!(shared.contains("the change is defined"), "{shared}");

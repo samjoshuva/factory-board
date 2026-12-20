@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 use crate::engine::Engine;
 use crate::placement::{Dest, Stage};
 use crate::types::SaveDelivery;
-use crate::workflow::StepType;
+use crate::blueprint::StepType;
 use crate::{BoardState, Card, CardId, EngineError, Event, Mover, Phase, Status, TimelineKind};
 
 impl BoardState {
@@ -38,7 +38,7 @@ impl Engine {
     }
 
     pub(crate) fn choose_destination(&self, next: &mut BoardState, phase: &str, folder: &str) -> Result<Vec<Event>, EngineError> {
-        let saves = next.workflows.values().flat_map(|w| w.phases.iter()).any(|p| p.name == phase && p.step == StepType::Deliver && p.save_to_folder);
+        let saves = next.blueprints.values().flat_map(|w| w.phases.iter()).any(|p| p.name == phase && p.step == StepType::Deliver && p.save_to_folder);
         if !saves {
             return Err(EngineError::Invalid(format!("phase \"{phase}\" does not save to a folder, so it has no destination to choose.")));
         }
@@ -61,7 +61,7 @@ impl Engine {
         };
         let Some(phase) = next.save_phase_after(&c).filter(|_| next.stage_of(&c) == Stage::Review) else {
             return Err(EngineError::Invalid(format!(
-                "card #{card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Workflow that saves to a folder."
+                "card #{card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Blueprint that saves to a folder."
             )));
         };
         // A child of a running Spec is delivered with the whole, once.

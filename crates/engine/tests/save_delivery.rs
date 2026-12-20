@@ -6,21 +6,21 @@ use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status, T
 
 const NOTES: &str = "/notes";
 const CARD_DIR: &str = "/notes-cards/card-7";
-const WORKFLOW: &str = r#"version = 1
+const BLUEPRINT: &str = r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 agent = "claude"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Writing"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Save"
 step = "deliver"
 save_to_folder = true
@@ -29,7 +29,7 @@ save_to_folder = true
 fn board() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.folders.set_folder(NOTES, false);
-    fakes.repo.put("workflow.toml", WORKFLOW);
+    fakes.repo.put("blueprint.toml", BLUEPRINT);
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 7,
         title: "Launch post".into(),
@@ -42,7 +42,7 @@ fn board() -> (Fakes, Engine) {
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Drafting"], 0.1, 2));
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
-    assert_eq!(engine.workflow_problem(NOTES), None);
+    assert_eq!(engine.blueprint_problem(NOTES), None);
     engine.dispatch(Command::Tick { repo: NOTES.into() }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Writing"), by: Mover::Founder }).unwrap();
     engine.dispatch(Command::StartRun { card: 7, repo: NOTES.into(), prompt: None }).unwrap();
@@ -128,26 +128,26 @@ fn a_destination_inside_the_cards_folders_is_refused() {
 
 #[test]
 fn a_delivery_names_one_way_only() {
-    let both = WORKFLOW.replace("save_to_folder = true", "save_to_folder = true\npull_request = true");
-    assert!(factory_board_engine::workflow::parse(&both).is_err());
-    let on_agent = WORKFLOW.replace("name = \"Writing\"\nstep = \"agent\"", "name = \"Writing\"\nstep = \"agent\"\nsave_to_folder = true");
-    assert!(factory_board_engine::workflow::parse(&on_agent).is_err());
+    let both = BLUEPRINT.replace("save_to_folder = true", "save_to_folder = true\npull_request = true");
+    assert!(factory_board_engine::blueprint::parse(&both).is_err());
+    let on_agent = BLUEPRINT.replace("name = \"Writing\"\nstep = \"agent\"", "name = \"Writing\"\nstep = \"agent\"\nsave_to_folder = true");
+    assert!(factory_board_engine::blueprint::parse(&on_agent).is_err());
 }
 
 const GATED_FLOW: &str = r#"version = 1
 default = "writing"
 
-[workflows.writing]
+[blueprints.writing]
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Draft"
 step = "agent"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Sign off"
 step = "approval"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Save"
 step = "deliver"
 save_to_folder = true
@@ -157,7 +157,7 @@ save_to_folder = true
 fn saving_waits_for_the_founders_approval_of_gated_paths() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
-    fakes.repo.put("workflow.toml", GATED_FLOW);
+    fakes.repo.put("blueprint.toml", GATED_FLOW);
     fakes.worktrees.set_changed_files(&["factory.toml"]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
@@ -187,7 +187,7 @@ fn saving_waits_for_the_founders_approval_of_a_changed_skill_or_orchestrator_ins
     for path in [".claude/skills/write/SKILL.md", ".claude/orchestrator/writing.md"] {
         let fakes = Fakes::new();
         fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n");
-        fakes.repo.put("workflow.toml", GATED_FLOW);
+        fakes.repo.put("blueprint.toml", GATED_FLOW);
         fakes.worktrees.set_changed_files(&[path]);
         let mut engine = Engine::new(fakes.ports(100)).unwrap();
         engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();

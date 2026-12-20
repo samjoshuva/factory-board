@@ -367,7 +367,7 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
                     let left_review = state
                         .flow_of(card)
                         .and_then(|f| f.phase(from.as_str()))
-                        .is_some_and(|p| p.step == crate::workflow::StepType::Approval);
+                        .is_some_and(|p| p.step == crate::blueprint::StepType::Approval);
                     if left_review && !to.is_done() {
                         reworks += 1;
                         lines.push(format!("sent back from {from} to {to} after review"));

@@ -1,7 +1,7 @@
 //! A phase names the files that are its evidence; the person approving sees them, read from the
 //! Card's own folder.
 
-use factory_board_engine::workflow::{parse, DEFAULT_WORKFLOW};
+use factory_board_engine::blueprint::{parse, DEFAULT_BLUEPRINT};
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{Card, Command, Engine, Mover, Phase, Status};
 
@@ -12,18 +12,18 @@ const FLOW: &str = r#"
 version = 1
 default = "post"
 
-[workflows.post]
+[blueprints.post]
 
-[[workflows.post.phases]]
+[[blueprints.post.phases]]
 name = "Write"
 step = "agent"
 proof = ["draft.md", "sources/links.md", "missing.md"]
 
-[[workflows.post.phases]]
+[[blueprints.post.phases]]
 name = "Look"
 step = "approval"
 
-[[workflows.post.phases]]
+[[blueprints.post.phases]]
 name = "Publish"
 step = "deliver"
 commands = ["./publish.sh"]
@@ -33,7 +33,7 @@ commands = ["./publish.sh"]
 fn at_the_approval() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.folders.set_folder(NOTES, false);
-    fakes.repo.put("workflow.toml", FLOW);
+    fakes.repo.put("blueprint.toml", FLOW);
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 7,
         title: "Launch post".into(),
@@ -91,5 +91,5 @@ fn a_file_outside_the_cards_folder_cannot_be_named() {
         let why = parse(&text).unwrap_err().join("\n");
         assert!(why.contains("Card's own folder"), "{bad}: {why}");
     }
-    assert!(parse(DEFAULT_WORKFLOW).is_ok());
+    assert!(parse(DEFAULT_BLUEPRINT).is_ok());
 }

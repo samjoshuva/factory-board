@@ -1,17 +1,18 @@
-//! One step of a Workflow as a form: add it, or change it. Only the settings that differ are
-//! rewritten: comments and everything the form does not hold stay as written. A step of a Workflow
+//! One step of a Blueprint as a form: add it, or change it. Only the settings that differ are
+//! rewritten: comments and everything the form does not hold stay as written. A step of a Blueprint
 //! with a base is changed through its `override`; steps are added and renamed only where the
-//! Workflow lists its own.
+//! Blueprint lists its own.
 
 use serde::{Deserialize, Serialize};
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
-use crate::workflow::{self, PhasePath, PhaseQuestion, StepType, WorkflowPhase};
+use crate::blueprint::{self, PhasePath, PhaseQuestion, StepType, BlueprintPhase};
 
 /// What the form holds for one step. Empty text and an empty list mean the setting is not written.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StepEdit {
-    pub workflow: String,
+    #[serde(alias = "workflow")]
+    pub blueprint: String,
     /// The step being changed, by its name now; `None` adds one.
     #[serde(default)]
     pub original: Option<String>,
@@ -78,8 +79,8 @@ pub struct StepChange {
 const UNREADABLE: &str = "the file cannot be read, so the form cannot change it. Fix: correct it in the File view first.";
 
 pub(crate) fn apply(text: &str, edit: &StepEdit) -> Result<String, String> {
-    let (file, _) = workflow::read(text).map_err(|_| UNREADABLE.to_string())?;
-    let flow = file.workflows.get(&edit.workflow).ok_or_else(|| format!("there is no workflow \"{}\".", edit.workflow))?;
+    let (file, _) = blueprint::read(text).map_err(|_| UNREADABLE.to_string())?;
+    let flow = file.blueprints.get(&edit.blueprint).ok_or_else(|| format!("there is no blueprint \"{}\".", edit.blueprint))?;
     let mut doc = text.parse::<DocumentMut>().map_err(|_| UNREADABLE.to_string())?;
     let name = edit.name.trim();
     if name.is_empty() {
@@ -90,9 +91,9 @@ pub(crate) fn apply(text: &str, edit: &StepEdit) -> Result<String, String> {
         return Err(format!("there is already a step called \"{name}\". Fix: pick another name."));
     }
     let table = doc
-        .get_mut("workflows")
+        .get_mut("blueprints")
         .and_then(Item::as_table_like_mut)
-        .and_then(|w| w.get_mut(&edit.workflow))
+        .and_then(|w| w.get_mut(&edit.blueprint))
         .and_then(Item::as_table_like_mut)
         .ok_or(UNREADABLE)?;
     match &edit.original {
@@ -100,7 +101,7 @@ pub(crate) fn apply(text: &str, edit: &StepEdit) -> Result<String, String> {
             let was = flow.phase(original).ok_or_else(|| format!("there is no step \"{original}\". Fix: reload, then edit again."))?;
             if flow.base.is_some() {
                 if original != name {
-                    return Err("this Workflow takes its steps from another, so a step cannot be renamed here. Fix: rename it there.".into());
+                    return Err("this Blueprint takes its steps from another, so a step cannot be renamed here. Fix: rename it there.".into());
                 }
                 let over = child(child(table, "override", true)?, original, false)?;
                 write(over, was, edit, true);
@@ -116,7 +117,7 @@ pub(crate) fn apply(text: &str, edit: &StepEdit) -> Result<String, String> {
         }
         None => {
             if flow.base.is_some() {
-                return Err("this Workflow takes its steps from another, so steps are added there.".into());
+                return Err("this Blueprint takes its steps from another, so steps are added there.".into());
             }
             let at = match &edit.after {
                 None => 0,
@@ -143,12 +144,12 @@ pub enum StepMove {
 }
 
 /// Move a step one place, or take it out. A step something else points at cannot be taken out,
-/// and a Workflow that takes its steps from another cannot be reshaped here.
-pub(crate) fn reshape(text: &str, workflow: &str, step: &str, how: StepMove) -> Result<String, String> {
-    let (file, _) = workflow::read(text).map_err(|_| UNREADABLE.to_string())?;
-    let flow = file.workflows.get(workflow).ok_or_else(|| format!("there is no workflow \"{workflow}\"."))?;
+/// and a Blueprint that takes its steps from another cannot be reshaped here.
+pub(crate) fn reshape(text: &str, blueprint: &str, step: &str, how: StepMove) -> Result<String, String> {
+    let (file, _) = blueprint::read(text).map_err(|_| UNREADABLE.to_string())?;
+    let flow = file.blueprints.get(blueprint).ok_or_else(|| format!("there is no blueprint \"{blueprint}\"."))?;
     if flow.base.is_some() {
-        return Err("this Workflow takes its steps from another, so steps are moved and removed there.".into());
+        return Err("this Blueprint takes its steps from another, so steps are moved and removed there.".into());
     }
     let at = flow.phases.iter().position(|p| p.name == step).ok_or_else(|| format!("there is no step \"{step}\". Fix: reload, then try again."))?;
     let last = flow.phases.len() - 1;
@@ -166,7 +167,7 @@ pub(crate) fn reshape(text: &str, workflow: &str, step: &str, how: StepMove) -> 
         }
         StepMove::Remove => {
             if flow.phases.len() < 2 {
-                return Err("a Workflow needs at least one step.".into());
+                return Err("a Blueprint needs at least one step.".into());
             }
             let pointed: Vec<&str> = flow
                 .phases
@@ -181,19 +182,19 @@ pub(crate) fn reshape(text: &str, workflow: &str, step: &str, how: StepMove) -> 
                 .map(|p| p.name.as_str())
                 .collect();
             if !pointed.is_empty() || flow.inbox.iter().any(|x| x.to == step) {
-                let who = if pointed.is_empty() { "the start of the Workflow".to_string() } else { pointed.join(", ") };
+                let who = if pointed.is_empty() { "the start of the Blueprint".to_string() } else { pointed.join(", ") };
                 return Err(format!("{who} sends cards to \"{step}\", so it cannot be removed. Fix: change where they go first."));
             }
-            if file.workflows.values().any(|w| w.base.as_deref() == Some(workflow)) {
-                return Err("another Workflow takes its steps from this one, so a step cannot be removed here. Fix: change that Workflow first.".into());
+            if file.blueprints.values().any(|w| w.base.as_deref() == Some(blueprint)) {
+                return Err("another Blueprint takes its steps from this one, so a step cannot be removed here. Fix: change that Blueprint first.".into());
             }
         }
     }
     let mut doc = text.parse::<DocumentMut>().map_err(|_| UNREADABLE.to_string())?;
     let table = doc
-        .get_mut("workflows")
+        .get_mut("blueprints")
         .and_then(Item::as_table_like_mut)
-        .and_then(|w| w.get_mut(workflow))
+        .and_then(|w| w.get_mut(blueprint))
         .and_then(Item::as_table_like_mut)
         .ok_or(UNREADABLE)?;
     let phases = table.get_mut("phases").and_then(Item::as_array_of_tables_mut).ok_or(UNREADABLE)?;
@@ -217,7 +218,7 @@ pub(crate) fn reshape(text: &str, workflow: &str, step: &str, how: StepMove) -> 
 }
 
 /// A step with nothing but its name and type, to compare a new one against.
-fn blank(name: &str, step: StepType) -> WorkflowPhase {
+fn blank(name: &str, step: StepType) -> BlueprintPhase {
     toml::from_str(&format!("name = {}\nstep = \"{}\"", Value::from(name), kind(step))).expect("a name and a step are a whole phase")
 }
 
@@ -259,7 +260,7 @@ fn clean(values: &[String]) -> Vec<String> {
 
 /// Write what differs from `was`. In an override a setting cannot be taken out (leaving it out
 /// means the base's), so it is written empty or false instead.
-fn write(table: &mut dyn TableLike, was: &WorkflowPhase, edit: &StepEdit, over: bool) {
+fn write(table: &mut dyn TableLike, was: &BlueprintPhase, edit: &StepEdit, over: bool) {
     let text = |table: &mut dyn TableLike, key: &str, old: Option<&str>, new: &str| {
         let new = new.trim();
         if old.unwrap_or_default().trim() == new {
@@ -382,8 +383,8 @@ fn write(table: &mut dyn TableLike, was: &WorkflowPhase, edit: &StepEdit, over: 
     }
 }
 
-/// Point everything in the Workflow that names a step at its new name.
-fn rename(workflow: &mut dyn TableLike, from: &str, to: &str) {
+/// Point everything in the Blueprint that names a step at its new name.
+fn rename(blueprint: &mut dyn TableLike, from: &str, to: &str) {
     fn value_of(v: &mut Value, from: &str, to: &str) {
         if v.as_str() == Some(from) {
             let decor = v.decor().clone();
@@ -410,8 +411,8 @@ fn rename(workflow: &mut dyn TableLike, from: &str, to: &str) {
             _ => {}
         }
     }
-    destinations(workflow.get_mut("inbox"), from, to);
-    let Some(phases) = workflow.get_mut("phases").and_then(Item::as_array_of_tables_mut) else { return };
+    destinations(blueprint.get_mut("inbox"), from, to);
+    let Some(phases) = blueprint.get_mut("phases").and_then(Item::as_array_of_tables_mut) else { return };
     for phase in phases.iter_mut() {
         destinations(phase.get_mut("paths"), from, to);
         for key in ["approved", "changes"] {

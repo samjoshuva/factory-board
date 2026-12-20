@@ -212,9 +212,9 @@ fn a_version_that_does_not_exist_or_a_running_card_is_refused() {
 #[test]
 fn a_restored_version_has_to_pass_the_checks_again() {
     let fakes = no_git_project();
-    let checked = factory_board_engine::workflow::DEFAULT_WORKFLOW
+    let checked = factory_board_engine::blueprint::DEFAULT_BLUEPRINT
         .replace("project_checks = true\njudge_criteria = true", "checklist = \"- The post is finished\"");
-    fakes.repo.put("workflow.toml", &checked);
+    fakes.repo.put("blueprint.toml", &checked);
     waiting_card(&fakes, 7);
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     run_that_writes(&fakes, "draft one");
@@ -241,9 +241,9 @@ fn a_restored_version_has_to_pass_the_checks_again() {
 #[test]
 fn a_pass_over_work_that_changed_while_it_was_proved_does_not_count() {
     let fakes = no_git_project();
-    let checked = factory_board_engine::workflow::DEFAULT_WORKFLOW
+    let checked = factory_board_engine::blueprint::DEFAULT_BLUEPRINT
         .replace("project_checks = true\njudge_criteria = true", "checklist = \"- The post is finished\"");
-    fakes.repo.put("workflow.toml", &checked);
+    fakes.repo.put("blueprint.toml", &checked);
     waiting_card(&fakes, 7);
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     run_that_writes(&fakes, "draft one");
@@ -294,7 +294,7 @@ fn a_typed_card_takes_a_text_and_keeps_it_when_promoted() {
 #[test]
 fn a_finished_phase_hands_the_card_to_the_person_without_a_declared_path() {
     let fakes = no_git_project();
-    fakes.repo.put("workflow.toml", "version = 1\ndefault = \"letter\"\n\n[workflows.letter]\n\n[[workflows.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[workflows.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[workflows.letter.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n");
+    fakes.repo.put("blueprint.toml", "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[blueprints.letter.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n");
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Writing"], 0.1, 2));
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
@@ -308,7 +308,7 @@ fn a_finished_phase_hands_the_card_to_the_person_without_a_declared_path() {
 #[test]
 fn taking_on_a_typed_card_needs_no_criteria_and_it_can_start_at_once() {
     let fakes = no_git_project();
-    fakes.repo.put("workflow.toml", "version = 1\ndefault = \"letter\"\n\n[workflows.letter]\n\n[[workflows.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[workflows.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[workflows.letter.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n");
+    fakes.repo.put("blueprint.toml", "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[blueprints.letter.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n");
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Writing"], 0.1, 2));
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
@@ -353,9 +353,9 @@ fn planning_and_the_orchestrator_read_a_plain_folder_itself() {
 }
 
 #[test]
-fn a_restart_still_reads_the_folders_own_workflow() {
+fn a_restart_still_reads_the_folders_own_blueprint() {
     let fakes = no_git_project();
-    fakes.repo.put("workflow.toml", "version = 1\ndefault = \"letter\"\n\n[workflows.letter]\n\n[[workflows.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[workflows.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n");
+    fakes.repo.put("blueprint.toml", "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\n");
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
     drop(engine);
@@ -367,7 +367,7 @@ fn a_restart_still_reads_the_folders_own_workflow() {
 #[test]
 fn work_at_an_approval_can_be_sent_back_and_run_again_without_a_pull_request() {
     let fakes = no_git_project();
-    fakes.repo.put("workflow.toml", "version = 1\ndefault = \"letter\"\n\n[workflows.letter]\n\n[[workflows.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[workflows.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\nchanges = \"Reply\"\n");
+    fakes.repo.put("blueprint.toml", "version = 1\ndefault = \"letter\"\n\n[blueprints.letter]\n\n[[blueprints.letter.phases]]\nname = \"Reply\"\nstep = \"agent\"\n\n[[blueprints.letter.phases]]\nname = \"Read\"\nstep = \"approval\"\nchanges = \"Reply\"\n");
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Writing"], 0.1, 2));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s1", &["Rewriting"], 0.1, 2));
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
