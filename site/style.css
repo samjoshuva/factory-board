@@ -259,7 +259,7 @@ footer { margin-top: clamp(6rem, 10vw, 8.5rem); border-top: 1px solid var(--bord
 .wrap { max-width: 94rem; }
 .top { border-bottom: 1px solid var(--border); background: var(--background); }
 .bar { grid-template-columns: auto 1fr auto; gap: 2.5rem; }
-.bar nav a, .button, .tabs button, .asks button, .switch, .ev-head, .line-track li:not(.token), .three h3, .steps em, .cols h3, .end { font: var(--label); text-transform: uppercase; letter-spacing: 0; }
+.bar nav a, .button, .tabs button, .asks button, .switch, .ev-head, .line-track li:not(.token), .steps em, .cols h3, .end { font: var(--label); text-transform: uppercase; letter-spacing: 0; }
 .bar nav a:hover, .cols nav a:hover { text-decoration: underline; text-underline-offset: .3em; }
 .beta, .button, .tabs button, .asks button, .pause, .app-frame, .evidence, .frame, .steps, .notes > div, .gate code, pre, .try, .offers div, .offers u, .compare .tag, .way input, .bars i, .token .i, .plan li::before { border-radius: var(--r); }
 .button.quiet { background: none; color: var(--foreground); border: 1px solid var(--input); } .button.quiet:hover { background: var(--muted); opacity: 1; }
@@ -283,19 +283,6 @@ main > section + section { margin-top: clamp(5.5rem, 10vw, 9rem); }
 .line { font: 400 clamp(1rem, 1.35vw, 1.125rem)/1.5 "Geist Mono", ui-monospace, monospace; max-width: 34ch; text-wrap: pretty; min-height: 3em; }
 .job { font: var(--label); font-size: .9375rem; }
 
-.three { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 3rem; border-top: 1px solid var(--foreground); }
-.three > div { padding: 1.25rem 2.5rem .5rem 0; }
-.three > div + div { padding-left: 1.5rem; border-left: 1px solid var(--border); }
-.three p { margin-top: 2.5rem; max-width: 24rem; font-size: 1.1875rem; line-height: 1.45; letter-spacing: -0.01em; text-wrap: pretty; }
-
-.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2rem 1.25rem; margin-top: 3rem; }
-.tiles figure { position: relative; aspect-ratio: 1; overflow: hidden; border-radius: var(--r); background: var(--muted); border: 1px solid var(--border); }
-.tiles img { position: absolute; width: auto; height: auto; max-width: none; border-radius: var(--r) 0 0 0; border: 1px solid var(--input); left: 1.5rem; top: 1.5rem; transition: transform .6s cubic-bezier(.16, 1, .3, 1); }
-.tiles > div:hover img { transform: translate(-.5rem, -.5rem); }
-.t-morning img, .t-board img { height: 148%; } .t-proof img { width: 108%; } .t-steps img { height: 112%; }
-.tiles h3 { margin-top: 1.1rem; font-size: 1.375rem; font-weight: 400; letter-spacing: -0.02em; }
-.tiles p { margin-top: .4rem; max-width: 22rem; color: var(--muted-foreground); line-height: 1.5; text-wrap: pretty; }
-
 .panel { padding: clamp(1.5rem, 4vw, 3.5rem); background: var(--muted); border-radius: .5rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 2rem 4rem; }
 .stops { grid-template-columns: 1fr; margin: 0; }
 .stops li { padding: 1.25rem 0; border-color: var(--input); } .stops li:first-child { border-top: 0; padding-top: .4rem; }
@@ -313,7 +300,6 @@ details:first-child summary { padding-top: .4rem; }
   h1 { font-size: min(8.1vw, 5.4rem); }
   .hero-top, .panel, .faq { grid-template-columns: minmax(0, 1fr); }
   .hero-top .lead { max-width: 34rem; }
-  .tiles { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 640px) {
   .bar { grid-template-columns: 1fr auto; gap: .5rem; }
@@ -321,10 +307,6 @@ details:first-child summary { padding-top: .4rem; }
   .tabs button { font-size: .75rem; padding: 0 .55rem; }
   .line-track li:not(.token) { font-size: .6875rem; }
   .word { font-size: clamp(2.75rem, 14.5vw, 3.5rem); }
-  .three { grid-template-columns: 1fr; }
-  .three > div, .three > div + div { padding: 1.1rem 0 1.5rem; border-left: 0; } .three > div + div { border-top: 1px solid var(--border); }
-  .three p { margin-top: .75rem; }
-  .tiles { grid-template-columns: 1fr; } .tiles figure { aspect-ratio: 4 / 3; }
   .close { min-height: 22rem; }
 }
 @media (max-width: 350px) { .beta { display: none; } .tabs button { padding: 0 .35rem; font-size: .6875rem; } }
