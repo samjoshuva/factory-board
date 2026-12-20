@@ -540,6 +540,7 @@ impl Engine {
             save_delivery: self.save_delivery_of(c),
             local_merge: self.state.merges_locally(c),
             conflicted: self.conflicted(card),
+            auto_merge: self.state.auto_merge_of(card).cloned(),
             merging: self.state.pull_requests.values().any(|p| (p.number == card || p.tickets.contains(&card)) && self.merging.contains(&p.number)),
             proof_files: self.phase_proof_files(c),
             versions: match (&self.state.project, self.state.runs.get(&card).and_then(|r| r.worktree.as_deref())) {
@@ -576,6 +577,7 @@ impl Engine {
         }
         next.drop_stale_holds();
         self.stamp_since(&mut next);
+        self.open_auto_merges(&mut next);
         next.record_stops(self.ports.clock.now_unix());
         self.push_issue_states(&mut next);
         self.write_results(&mut next);

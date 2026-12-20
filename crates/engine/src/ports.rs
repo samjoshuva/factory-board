@@ -260,6 +260,8 @@ pub trait Worktrees: Send + Sync {
     ) -> Result<SeriesOutput, EngineError>;
     /// What the card's branch holds: files not committed, and commits since the base branch.
     fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError>;
+    /// The full id of the commit the worktree is at.
+    fn head(&self, worktree: &str) -> Result<String, EngineError>;
     /// Merge another card's branch into this worktree's branch (a grouped pull request). On a
     /// conflict nothing changes and the error says so.
     fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError>;
@@ -575,6 +577,19 @@ pub trait GitHub: Send + Sync {
     /// `Err` carries GitHub's own words, such as a branch protection message; the engine shows
     /// it on the card and changes nothing.
     fn merge_pr(&self, number: u64, method: MergeMethod) -> Result<(), EngineError>;
+    /// The same, refused by GitHub unless the branch is still at commit `head`. Never marks a
+    /// draft ready: the board asks for that first ([`GitHub::mark_ready`]).
+    fn merge_pr_at(&self, _number: u64, _method: MergeMethod, _head: &str) -> Result<(), EngineError> {
+        Err(EngineError::GitHub("this code host cannot merge one exact commit.".into()))
+    }
+    /// How a pull request stands now, for a merge nobody clicked.
+    fn pr_look(&self, _number: u64) -> Result<PrLook, EngineError> {
+        Err(EngineError::GitHub("this code host cannot say how a pull request stands.".into()))
+    }
+    /// Take a draft pull request out of draft.
+    fn mark_ready(&self, _number: u64) -> Result<(), EngineError> {
+        Err(EngineError::GitHub("this code host has no drafts.".into()))
+    }
     /// Review comments on a pull request: review bodies, inline comments and conversation.
     fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError>;
     /// Close an issue (a Ticket that shipped).
@@ -606,6 +621,36 @@ pub trait GitHub: Send + Sync {
     fn for_repo(&self, repo: &str) -> Result<std::sync::Arc<dyn GitHub>, EngineError> {
         Err(EngineError::GitHub(format!("this code host cannot read issues of {repo} beside another repo")))
     }
+}
+
+/// What [`GitHub::pr_look`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrLook {
+    pub state: PullState,
+    /// The full id of the commit its branch is at.
+    pub head: String,
+    pub draft: bool,
+    pub ci: CiState,
+    pub review: ReviewState,
+}
+
+/// The checks GitHub runs on a pull request, taken together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CiState {
+    /// None, or every one passed, was skipped or is neutral.
+    Clear,
+    Running,
+    /// The names of those that failed.
+    Failed(Vec<String>),
+}
+
+/// What people's reviews on GitHub say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewState {
+    Clear,
+    /// The repo wants an approval it does not have.
+    Required,
+    ChangesRequested,
 }
 
 /// One image to attach to a pull request. The body references it as `./<name>`.

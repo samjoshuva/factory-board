@@ -66,10 +66,11 @@
 <li><strong>Wake</strong> makes it look at the board now.</li>
 </ul>
 <h2 id="let-it-go-further">Let it go further</h2>
-<p>Two options in <a href="/docs/project-settings#the-orchestrator">Project settings</a> are off by default:</p>
+<p>Three options in <a href="/docs/project-settings#the-orchestrator">Project settings</a> are off by default:</p>
 <ul>
 <li><strong>Build ready issues as written.</strong> An issue or dpaperwork Task with the ready label and acceptance criteria is built without a plan for you to approve. The label is <code>ready-for-agent</code> unless you set <strong>Ready label</strong> to another one.</li>
-<li><strong>Open pull requests.</strong> It opens the draft pull request when the proof passes. Merging is still yours.</li>
+<li><strong>Open pull requests.</strong> It opens the draft pull request when the proof passes.</li>
+<li><strong>Merge when proved.</strong> Factory itself, not an agent, merges what is fully proved. See <a href="/docs/review#let-factory-merge">Let Factory merge</a>.</li>
 </ul>
 <h2 id="what-it-costs">What it costs</h2>
 <p>Each time the Orchestrator looks at the board is a paid run on your Claude account, on top of the work itself. It looks when something changes, not all the time.</p>

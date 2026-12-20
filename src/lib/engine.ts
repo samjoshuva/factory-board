@@ -125,7 +125,7 @@ export interface Question {
   withdrawn?: boolean;
 }
 
-export type Mover = "founder" | "agent";
+export type Mover = "founder" | "agent" | "board";
 
 type EngineEvent = { type: string; reason?: string; card?: { id: number }; git?: boolean; key?: string; label?: string };
 
@@ -466,7 +466,7 @@ export interface ConfigValues {
   gates: { migration_paths: string[]; migration_commands: string[]; auth_paths: string[]; outward_allow: string[] };
   limits: { concurrency: number; retries: number; command_minutes: number; cost_usd_per_card: number | null; max_turns_per_card: number | null };
   instructions: { files: string[] };
-  autopilot: { build_ready_issues: boolean; ready_label?: string | null; open_pull_request: boolean };
+  autopilot: { build_ready_issues: boolean; ready_label?: string | null; open_pull_request: boolean; merge_when_proved: boolean };
   review: { e2e: string | null };
 }
 export interface ConfigOutline {
@@ -590,6 +590,7 @@ export type TimelineKind =
   | { type: "saved_to_folder" }
   | { type: "save_held" }
   | { type: "merge_refused" }
+  | { type: "auto_merge_changed" }
   | { type: "changes_requested" }
   | { type: "landed" }
   | { type: "caps_changed" }
@@ -955,6 +956,8 @@ export interface CardPage {
   merging?: boolean;
   /** GitHub last refused the merge over conflicts. */
   conflicted?: boolean;
+  /** The project lets the board merge this by itself: where that stands. */
+  auto_merge?: { reason: string; needs_person: boolean } | null;
 }
 
 /** One kept version of a Card's folder (a project without Git). */

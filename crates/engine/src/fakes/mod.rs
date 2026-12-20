@@ -746,6 +746,9 @@ impl Worktrees for FakeWorktrees {
         let s = self.inner.lock().unwrap();
         Ok(s.branch_state.clone().unwrap_or(BranchState { uncommitted: vec![], commits_ahead: 1 }))
     }
+    fn head(&self, _worktree: &str) -> Result<String, EngineError> {
+        Ok(FAKE_HEAD.into())
+    }
     fn merge_branch(&self, worktree: &str, branch: &str) -> Result<(), EngineError> {
         let mut s = self.inner.lock().unwrap();
         if s.merge_conflict.as_deref() == Some(branch) {
@@ -947,6 +950,9 @@ struct FakeRepo {
     first_commits: Vec<(String, String, Vec<String>)>,
 }
 
+/// The commit every fake worktree is at, and every fake pull request until a test says otherwise.
+pub const FAKE_HEAD: &str = "1111111111111111111111111111111111111111";
+
 /// A pull request as the fake GitHub holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakePr {
@@ -966,6 +972,9 @@ pub struct FakePr {
     pub closed: bool,
     /// `squash`, `merge` or `rebase`, as the board asked for it.
     pub merge_method: Option<String>,
+    pub head_commit: String,
+    pub ci: crate::ports::CiState,
+    pub review: crate::ports::ReviewState,
 }
 
 impl Default for FakeGitHub {
@@ -1266,6 +1275,9 @@ impl GitHub for FakeGitHub {
             merged: false,
             closed: false,
             merge_method: None,
+            head_commit: FAKE_HEAD.into(),
+            ci: crate::ports::CiState::Clear,
+            review: crate::ports::ReviewState::Clear,
         });
         Ok(PrOutcome { number, url, rejected: vec![] })
     }
@@ -1391,6 +1403,9 @@ impl GitHub for FakeGitHub {
             merged: false,
             closed: false,
             merge_method: None,
+            head_commit: FAKE_HEAD.into(),
+            ci: crate::ports::CiState::Clear,
+            review: crate::ports::ReviewState::Clear,
         });
         let url = r.pull_requests.last().unwrap().url.clone();
         let rejected = Self::apply_body(&mut r, number, spec);
@@ -1423,6 +1438,29 @@ impl GitHub for FakeGitHub {
         pr.merged = true;
         pr.draft = false;
         pr.merge_method = Some(method.as_str().to_string());
+        Ok(())
+    }
+    fn merge_pr_at(&self, number: u64, method: MergeMethod, head: &str) -> Result<(), EngineError> {
+        let pr = self.pull_request(number);
+        if pr.draft {
+            return Err(EngineError::GitHub("Pull Request is still a draft".into()));
+        }
+        if pr.head_commit != head {
+            return Err(EngineError::GitHub("Head branch was modified. Review and try the merge again.".into()));
+        }
+        self.merge_pr(number, method)
+    }
+    fn pr_look(&self, number: u64) -> Result<crate::ports::PrLook, EngineError> {
+        let pr = self.pull_request(number);
+        let state = match (pr.merged, pr.closed) {
+            (true, _) => crate::ports::PullState::Merged,
+            (_, true) => crate::ports::PullState::Closed,
+            _ => crate::ports::PullState::Open,
+        };
+        Ok(crate::ports::PrLook { state, head: pr.head_commit, draft: pr.draft, ci: pr.ci, review: pr.review })
+    }
+    fn mark_ready(&self, number: u64) -> Result<(), EngineError> {
+        self.edit_pull(number, |p| p.draft = false);
         Ok(())
     }
     fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError> {

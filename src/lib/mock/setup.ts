@@ -40,6 +40,7 @@ export function createSetup(board: Board) {
     if (c) {
       if (c.autopilot.build_ready_issues) alone.push(`Builds an issue or Task labelled ${c.autopilot.ready_label?.trim() || "ready-for-agent"} that has acceptance criteria, with no plan for you to approve.`);
       if (c.autopilot.open_pull_request) alone.push("Opens the draft pull request once the checks pass.");
+      if (c.autopilot.merge_when_proved) alone.push("Merges what is fully proved, reviewed and clear, without waiting for you.");
       if (c.limits.concurrency > 1) alone.push(`Works on up to ${c.limits.concurrency} cards at the same time.`);
       alone.push(
         c.limits.retries === 0

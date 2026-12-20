@@ -75,6 +75,9 @@ fn alone(c: &ProjectConfig) -> Vec<String> {
     if c.autopilot.open_pull_request {
         out.push("Opens the draft pull request once the checks pass.".into());
     }
+    if c.autopilot.merge_when_proved {
+        out.push("Merges what is fully proved, reviewed and clear, without waiting for you.".into());
+    }
     if c.limits.concurrency > 1 {
         out.push(format!("Works on up to {} cards at the same time.", c.limits.concurrency));
     }

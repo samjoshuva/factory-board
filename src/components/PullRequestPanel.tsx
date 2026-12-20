@@ -7,6 +7,7 @@ import { LocalMergeConfirm, MergeConfirm, NoteDecision, SaveToFolderConfirm } fr
 import { useActions } from "@/lib/actions";
 import { useBoard } from "@/lib/board";
 import type { CardPage } from "@/lib/engine";
+import { cn } from "@/lib/utils";
 
 /**
  * The pull request on a Review card (and on each Ticket it carries): link and state. A Ticket
@@ -147,7 +148,12 @@ export function PullRequestPanel({ page }: { page: CardPage }) {
             GitHub found conflicts with {pr.base}. The agent merges it in, the work is proved again, then you update the pull request and merge.
           </p>
         )}
-        {canMerge && !changing && !page.merging && !page.conflicted && (
+        {canMerge && !changing && !page.merging && !page.conflicted && page.auto_merge && (
+          <p className={cn("text-xs", page.auto_merge.needs_person ? "text-status-warning-fg" : "text-muted-foreground")}>
+            {page.auto_merge.needs_person ? `Waiting for you: ${page.auto_merge.reason}` : page.auto_merge.reason}
+          </p>
+        )}
+        {canMerge && !changing && !page.merging && !page.conflicted && !page.auto_merge && (
           <p className="text-xs text-muted-foreground">
             Merging uses the method set for {pr.base} in the project file. GitHub branch protection still applies.
           </p>
@@ -172,6 +178,11 @@ function LocalMergePanel({ page }: { page: CardPage }) {
       <p className="text-sm text-muted-foreground">
         No GitHub repo is connected, so approving merges this card's branch into the base branch in your project folder.
       </p>
+      {page.auto_merge && (
+        <p className={cn("text-sm", page.auto_merge.needs_person ? "text-status-warning-fg" : "text-muted-foreground")}>
+          {page.auto_merge.needs_person ? `Waiting for you: ${page.auto_merge.reason}` : page.auto_merge.reason}
+        </p>
+      )}
       {gated && (
         <div className="flex flex-col gap-1 text-sm">
           <p className="flex items-center gap-2 text-status-warning-fg">

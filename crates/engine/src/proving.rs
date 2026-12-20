@@ -233,6 +233,7 @@ impl PreparedProving {
             failure: None,
             superseded: false,
             held_for_review: false,
+            commit: self.worktrees.head(&self.worktree).ok(),
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];

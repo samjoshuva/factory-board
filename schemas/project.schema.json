@@ -58,7 +58,7 @@
     },
     "AutopilotSection": {
       "additionalProperties": false,
-      "description": "How far the Orchestrator goes on its own in this project. Everything is off unless the file\nsays so, and merging always stays the founder's.",
+      "description": "How far the Orchestrator goes on its own in this project. Everything is off unless the file\nsays so. Merging is never the Orchestrator's: `merge_when_proved` lets the board do it.",
       "patternProperties": {
         "^x-": {}
       },
@@ -66,6 +66,11 @@
         "build_ready_issues": {
           "default": false,
           "description": "An issue or Task carrying the ready label (`ready_label`) with acceptance criteria is built\nas written, with no plan to approve. Labelling it is the founder's planning.",
+          "type": "boolean"
+        },
+        "merge_when_proved": {
+          "default": false,
+          "description": "The board itself merges what is fully proved, with no click: every check, proof and\ncriterion passed, a reviewer cleared it, no gated path or rule file changed, and on GitHub\nnothing has failed, is running, or was asked for. Anything else waits for a person. Needs\nthe Orchestrator on. Absent: off, and merging is always the founder's.",
           "type": "boolean"
         },
         "open_pull_request": {
@@ -739,6 +744,7 @@
       "$ref": "#/$defs/AutopilotSection",
       "default": {
         "build_ready_issues": false,
+        "merge_when_proved": false,
         "open_pull_request": false,
         "routine_by_rules": false
       }

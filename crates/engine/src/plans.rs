@@ -609,7 +609,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
         }
         let approved = match by {
             Mover::Founder => "You approved the ticket as written, with no plan".to_string(),
-            Mover::Agent => format!("Taken as written, with no plan: it is labelled {}", self.ready_label(next)),
+            Mover::Agent | Mover::Board => format!("Taken as written, with no plan: it is labelled {}", self.ready_label(next)),
         };
         self.record(next, card, TimelineKind::PlanApproved, &approved);
         let mut events = vec![Event::PlanApproved { card }];

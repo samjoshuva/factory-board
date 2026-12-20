@@ -16,13 +16,13 @@ Each piece of work is a **card**. A card moves through the steps you chose. For 
 2. **Building.** An agent makes the change in a separate copy of your project.
 3. **Proving.** Factory runs your tests, takes before and after screenshots or measurements, and has a second agent read the change.
 4. **Review.** You look at the evidence and decide.
-5. **Merge.** The change goes in. Only you can do this.
+5. **Merge.** The change goes in. You do this, unless you let Factory merge what is fully proved.
 
 You can rename, add or remove steps. Writing an article, for example, can be Drafting, Checking, Approval and Save.
 
 ## What it does not do
 
-- It never approves a plan, merges a change or delivers work without you.
+- It never approves a plan for you. It merges by itself only if you turn that on, and no agent can.
 - It does not need GitHub, or Git. Any folder works.
 - It has no server of its own. It runs on your computer, with your own accounts.
 

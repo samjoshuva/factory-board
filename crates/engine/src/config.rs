@@ -129,7 +129,7 @@ impl ReviewSection {
 }
 
 /// How far the Orchestrator goes on its own in this project. Everything is off unless the file
-/// says so, and merging always stays the founder's.
+/// says so. Merging is never the Orchestrator's: `merge_when_proved` lets the board do it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutopilotSection {
@@ -144,6 +144,12 @@ pub struct AutopilotSection {
     /// When Proving passes, the Orchestrator may send the card to review and open the draft pull request.
     #[serde(default)]
     pub open_pull_request: bool,
+    /// The board itself merges what is fully proved, with no click: every check, proof and
+    /// criterion passed, a reviewer cleared it, no gated path or rule file changed, and on GitHub
+    /// nothing has failed, is running, or was asked for. Anything else waits for a person. Needs
+    /// the Orchestrator on. Absent: off, and merging is always the founder's.
+    #[serde(default)]
+    pub merge_when_proved: bool,
     /// The routine moves are made by the board's own rules, not by an Orchestrator turn: a Worker
     /// that finished is proved, a failed Proving sends the Worker back with the failure, a Card
     /// that may start as written starts when a slot is free. The Orchestrator is woken only for

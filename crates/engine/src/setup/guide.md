@@ -81,9 +81,10 @@ concurrency = 1             # Cards worked on at the same time
 retries = 2                 # failed tries before a Card stops and asks
 # cost_usd_per_card = 5.0
 
-[autopilot]                 # how far it goes without the person; merging always stays theirs
+[autopilot]                 # how far it goes without the person
 build_ready_issues = false  # build an issue labelled ready-for-agent with no plan to approve
 open_pull_request = false   # open the draft pull request once the checks pass
+merge_when_proved = false   # merge with no click; true only when the person asks for exactly that
 
 [instructions]
 files = ["CLAUDE.md"]       # rules files every agent reads

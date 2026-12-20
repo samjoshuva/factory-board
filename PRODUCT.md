@@ -24,7 +24,7 @@ A local-first factory that gets work done the way you do it. You say how you wor
 
 - It follows your process: you describe how you work, and nothing is written until you accept.
 - It shows proof: what is not proved says so.
-- It stops where you decide: only a person approves a gate, and merging is always yours.
+- It stops where you decide: only a person approves a gate. Merging is yours unless you let Factory merge what is fully proved.
 - It is not only for code: a plain folder works.
 
 Design lineage: the phase and gate model is borrowed from Mastra Factory (resting / working / terminal phases, human gates, one skill per column). No Mastra code is used.

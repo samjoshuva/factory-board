@@ -24,7 +24,7 @@ export function configOutline(text: string): ConfigOutline {
     gates: { migration_paths: [], migration_commands: [], auth_paths: [], outward_allow: [] },
     limits: { concurrency: 1, retries: 2, command_minutes: 30, cost_usd_per_card: null, max_turns_per_card: 200 },
     instructions: { files: [] },
-    autopilot: { build_ready_issues: false, open_pull_request: false },
+    autopilot: { build_ready_issues: false, open_pull_request: false, merge_when_proved: false },
     review: { e2e: null },
   };
   const set: string[] = [];

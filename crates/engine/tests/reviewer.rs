@@ -345,6 +345,70 @@ fn a_missing_broken_or_unfinished_answer_is_never_a_pass() {
     }
 }
 
+fn unreadable(session: &str, cost_usd: f64) -> ScriptedRun {
+    let messages = vec![
+        AgentMessage::Session { id: session.into() },
+        AgentMessage::Usage { cost_usd, turns: 4 },
+        AgentMessage::Review(Err("invalid type: sequence, expected u32".into())),
+    ];
+    ScriptedRun { messages, outcome: RunOutcome::Completed, attempts: vec![] }
+}
+
+#[test]
+fn an_answer_that_cannot_be_read_is_asked_for_once_more_in_the_same_session() {
+    for (again, passed) in [
+        (ScriptedRun::reviewing(ReviewResult::Pass, &[], 0.1), true),
+        (ScriptedRun::reviewing(ReviewResult::Fail, &[FINDING], 0.1), false),
+    ] {
+        let fakes = Fakes::new();
+        let mut engine = built(&fakes);
+        fakes.repo.put("factory.toml", &format!("{TOML}cost_usd_per_card = 1.0\n"));
+        shows(&fakes);
+        script(&fakes, unreadable("review-session", 0.3));
+        script(&fakes, again);
+
+        prove(&mut engine);
+
+        assert_eq!(last_run(&engine).passed, passed);
+        assert_ne!(last_run(&engine).review.unwrap().status, ReviewStatus::NoVerdict);
+        assert!(said(&engine, "so it was asked once more"), "{:?}", timeline(&engine));
+        let request = fakes.agent.requests.lock().unwrap().last().unwrap().clone();
+        assert_eq!(request.resume_session.as_deref(), Some("review-session"));
+        assert!(request.gate.read_only && request.prompt.contains("expected u32"), "{}", request.prompt);
+        let left = request.max_budget_usd.unwrap();
+        assert!((left - 0.4).abs() < 1e-9, "1.0 less build 0.1, judge 0.2 and the first answer 0.3: {left}");
+        let spent: f64 = engine.state().ledger.iter().filter(|e| e.kind == LedgerKind::Review).map(|e| e.cost_usd).sum();
+        assert!((spent - 0.4).abs() < 1e-9, "both answers are paid for: {spent}");
+    }
+}
+
+#[test]
+fn a_second_answer_that_cannot_be_read_stops_the_card() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    script(&fakes, unreadable("review-session", 0.3));
+    script(&fakes, unreadable("review-session", 0.1));
+    nothing_found(&fakes);
+
+    prove(&mut engine);
+
+    assert_stopped(&engine, &last_run(&engine), "unreadable twice");
+    assert_eq!(requests(&fakes), 4, "build, judge and two answers");
+}
+
+#[test]
+fn a_reviewer_that_did_not_finish_is_not_asked_again() {
+    let fakes = Fakes::new();
+    let mut engine = built(&fakes);
+    shows(&fakes);
+    script(&fakes, ScriptedRun { messages: vec![], outcome: RunOutcome::HitTurnCap, attempts: vec![] });
+
+    prove(&mut engine);
+
+    assert_eq!(requests(&fakes), 3, "build, judge and one review");
+}
+
 /// The reviewer's answer as the real runner would read it from this block.
 fn parsed(json: &str) -> Result<ReviewAnswer, String> {
     parse_review(&format!("```factory-review\n{json}\n```")).unwrap()

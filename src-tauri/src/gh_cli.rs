@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use factory_board_engine::config::MergeMethod;
 use factory_board_engine::ports::{
-    filter_repos, GitHub, IssueList, PrComment, PrOutcome, PrSpec, PullState, RemoteIssue, RemotePull, RepoPermission, RepoSummary, TokenStore, NOT_SIGNED_IN,
+    filter_repos, CiState, GitHub, IssueList, PrComment, PrLook, ReviewState, PrOutcome, PrSpec, PullState, RemoteIssue, RemotePull, RepoPermission, RepoSummary, TokenStore, NOT_SIGNED_IN,
 };
 use factory_board_engine::{CardId, EngineError, IssueState};
 use serde_json::Value;
@@ -297,6 +297,22 @@ impl GitHub for GhCli {
         self.ok(&["pr", "merge", &n, "--repo", &repo, &merge_flag(method)]).map(|_| ())
     }
 
+    fn merge_pr_at(&self, number: u64, method: MergeMethod, head: &str) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        self.ok(&["pr", "merge", &number.to_string(), "--repo", &repo, &merge_flag(method), "--match-head-commit", head]).map(|_| ())
+    }
+
+    fn pr_look(&self, number: u64) -> Result<PrLook, EngineError> {
+        let repo = self.repo()?;
+        let fields = "state,headRefOid,isDraft,reviewDecision,statusCheckRollup";
+        parse_look(&self.ok(&["pr", "view", &number.to_string(), "--repo", &repo, "--json", fields])?)
+    }
+
+    fn mark_ready(&self, number: u64) -> Result<(), EngineError> {
+        let repo = self.repo()?;
+        self.ok(&["pr", "ready", &number.to_string(), "--repo", &repo]).map(|_| ())
+    }
+
     fn pr_comments(&self, number: u64) -> Result<Vec<PrComment>, EngineError> {
         let repo = self.repo()?;
         // Conversation, review summaries and inline comments live at three endpoints.
@@ -453,6 +469,71 @@ fn parse_repos(json: &str) -> Result<Vec<RepoSummary>, EngineError> {
 /// The `gh pr merge` flag for a method: `--squash`, `--merge` or `--rebase`.
 /// Comments from one of GitHub's comment endpoints. Only owners, members and collaborators are
 /// trusted: anyone may comment on a public repo.
+/// Read `gh pr view --json`. What it does not know is never taken as clear.
+fn parse_look(json: &str) -> Result<PrLook, EngineError> {
+    let v: Value = serde_json::from_str(json).map_err(|e| gh_err(&format!("GitHub's answer about the pull request could not be read: {e}")))?;
+    let unreadable = |what: &str| gh_err(&format!("GitHub's answer about the pull request has no usable {what}."));
+    let state = match v["state"].as_str() {
+        Some("OPEN") => PullState::Open,
+        Some("MERGED") => PullState::Merged,
+        Some("CLOSED") => PullState::Closed,
+        _ => return Err(unreadable("state")),
+    };
+    let review = match v["reviewDecision"].as_str() {
+        None | Some("" | "APPROVED") => ReviewState::Clear,
+        Some("CHANGES_REQUESTED") => ReviewState::ChangesRequested,
+        Some(_) => ReviewState::Required,
+    };
+    Ok(PrLook {
+        state,
+        head: v["headRefOid"].as_str().filter(|h| !h.is_empty()).ok_or_else(|| unreadable("commit"))?.to_string(),
+        draft: v["isDraft"].as_bool().ok_or_else(|| unreadable("draft state"))?,
+        ci: match &v["statusCheckRollup"] {
+            Value::Null => CiState::Clear,
+            Value::Array(checks) => ci_of(checks),
+            _ => return Err(unreadable("checks")),
+        },
+        review,
+    })
+}
+
+/// The checks taken together: Actions jobs (`status`, `conclusion`) and older commit statuses
+/// (`state`). A job that was run again counts by its latest run.
+fn ci_of(checks: &[Value]) -> CiState {
+    let mut latest: std::collections::BTreeMap<(String, String), &Value> = Default::default();
+    for c in checks {
+        let text = |k: &str| c[k].as_str().unwrap_or_default().to_string();
+        let name = if text("name").is_empty() { text("context") } else { text("name") };
+        let started = |c: &Value| c["startedAt"].as_str().unwrap_or_default().to_string();
+        let slot = latest.entry((text("workflowName"), name)).or_insert(c);
+        if started(c) >= started(slot) {
+            *slot = c;
+        }
+    }
+    let (mut failed, mut running) = (vec![], false);
+    for ((_, name), c) in latest {
+        let outcome = if c["state"].is_string() {
+            c["state"].as_str()
+        } else if c["status"].as_str() == Some("COMPLETED") {
+            c["conclusion"].as_str()
+        } else {
+            Some("PENDING")
+        };
+        match outcome {
+            Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => {}
+            Some("PENDING" | "EXPECTED") => running = true,
+            _ => failed.push(name),
+        }
+    }
+    if !failed.is_empty() {
+        CiState::Failed(failed)
+    } else if running {
+        CiState::Running
+    } else {
+        CiState::Clear
+    }
+}
+
 fn parse_comments(kind: &str, json: &str) -> Result<Vec<PrComment>, EngineError> {
     let list: Vec<Value> =
         serde_json::from_str(json).map_err(|e| gh_err(&format!("GitHub's comments could not be read: {e}")))?;
@@ -656,6 +737,38 @@ mod tests {
         assert_eq!(next_page("HTTP/2.0 200 OK\r\n\r\nLink: <https://api.github.com/x>; rel=\"next\""), None);
     }
     use factory_board_engine::ports::PrAttachment;
+
+    fn check(name: &str, status: &str, conclusion: &str, started: &str) -> Value {
+        serde_json::json!({ "name": name, "status": status, "conclusion": conclusion, "startedAt": started })
+    }
+
+    #[test]
+    fn checks_count_by_their_latest_run_and_an_unknown_outcome_is_a_failure() {
+        assert_eq!(ci_of(&[]), CiState::Clear);
+        let passed = [check("a", "COMPLETED", "SUCCESS", "1"), check("b", "COMPLETED", "SKIPPED", "1")];
+        assert_eq!(ci_of(&passed), CiState::Clear);
+        let rerun = [check("a", "COMPLETED", "FAILURE", "1"), check("a", "COMPLETED", "SUCCESS", "2")];
+        assert_eq!(ci_of(&rerun), CiState::Clear);
+        assert_eq!(ci_of(&[check("a", "IN_PROGRESS", "", "1")]), CiState::Running);
+        let status = |state: &str| serde_json::json!({ "context": "deploy", "state": state });
+        assert_eq!(ci_of(&[status("PENDING")]), CiState::Running);
+        for bad in [check("a", "COMPLETED", "CANCELLED", "1"), check("a", "COMPLETED", "SOMETHING_NEW", "1")] {
+            assert_eq!(ci_of(&[bad]), CiState::Failed(vec!["a".into()]));
+        }
+        assert_eq!(ci_of(&[status("ERROR")]), CiState::Failed(vec!["deploy".into()]));
+    }
+
+    #[test]
+    fn a_look_at_a_pull_request_never_takes_what_is_missing_as_clear() {
+        let full = r#"{"state":"OPEN","headRefOid":"abc","isDraft":true,"reviewDecision":"","statusCheckRollup":[]}"#;
+        let look = parse_look(full).unwrap();
+        assert_eq!((look.head.as_str(), look.draft, look.ci, look.review), ("abc", true, CiState::Clear, ReviewState::Clear));
+        for (from, to) in [("\"OPEN\"", "\"WHAT\""), ("\"abc\"", "\"\""), ("true", "null"), ("[]", "{}")] {
+            assert!(parse_look(&full.replace(from, to)).is_err(), "{to}");
+        }
+        let required = full.replace("\"reviewDecision\":\"\"", "\"reviewDecision\":\"REVIEW_REQUIRED\"");
+        assert_eq!(parse_look(&required).unwrap().review, ReviewState::Required);
+    }
 
     #[test]
     fn attachments_are_passed_with_alt_text_and_the_pr_number_is_read_from_its_url() {

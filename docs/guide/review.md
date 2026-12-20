@@ -11,9 +11,23 @@ Nothing is delivered without you. How it is delivered depends on where the work 
 2. Read it in Factory or on GitHub. The pull request gets its own card, and the board draws the tickets it carries inside it.
 3. Press **Merge pull request**. Factory asks GitHub in the background, so you can close the card and keep working. A notice says when it is merged, or why GitHub refused. The issue is then closed and the card moves to Done.
 
-If GitHub finds conflicts with your main branch, press **Fix merge conflicts**, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.
+If GitHub finds conflicts with your main branch, the card goes back to the agent by itself while the Orchestrator is on. With the Orchestrator off, press **Fix merge conflicts**, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.
 
 If you merge or close the pull request on GitHub, the card follows.
+
+## Let Factory merge
+
+Turn on **Merge when proved** in [Project settings](/docs/project-settings#the-orchestrator) and Factory merges by itself, with the Orchestrator on. It does so only when every check, proof and acceptance criterion passed and a reviewer cleared the work. It works without GitHub too.
+
+These still wait for you, and the card says why:
+
+- a change to gated paths, Factory's own rules or CI files;
+- a criterion that is not proved, or a card with no criteria;
+- several tickets grouped into one pull request;
+- a failed check, a requested change or a comment on GitHub;
+- a merge GitHub refuses.
+
+No agent can merge.
 
 ## With Git and no GitHub
 

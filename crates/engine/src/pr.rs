@@ -781,12 +781,7 @@ impl Engine {
         })?;
         let base = self.project_config(repo)?.repo.base_branch;
         let from = self.ports.worktrees.update_base(&worktree, &base)?;
-        let note = format!(
-            "GitHub cannot merge this pull request because it conflicts with {base}. In your worktree run `git merge {from}` \
-(it is already fetched), resolve every conflict so that both what {base} changed and what this card changed still work, \
-run the project's checks, and commit the merge. Do not drop either side to make it pass."
-        );
-        self.request_changes(next, card, &note)
+        self.request_changes(next, card, &conflict_note(&base, &from))
     }
 
     /// Whether the last thing that happened to the card's pull request was a refusal over conflicts.
@@ -796,14 +791,21 @@ run the project's checks, and commit the merge. Do not drop either side to make 
             .iter()
             .rev()
             .find(|e| matches!(e.kind, TimelineKind::MergeRefused | TimelineKind::ChangesRequested | TimelineKind::PullRequestUpdated))
-            .is_some_and(|e| e.kind == TimelineKind::MergeRefused && e.text.to_lowercase().contains("conflict"))
+            .is_some_and(|e| e.kind == TimelineKind::MergeRefused && over_conflicts(&e.text))
     }
 
-    pub(crate) fn request_changes(
+    pub(crate) fn request_changes(&mut self, next: &mut BoardState, card: CardId, note: &str) -> Result<Vec<Event>, EngineError> {
+        self.request_changes_with(next, card, note, None)
+    }
+
+    /// [`Engine::request_changes`] with the pull request's comments already read, so a job can
+    /// read them with no engine held. Refuses before it changes anything.
+    pub(crate) fn request_changes_with(
         &mut self,
         next: &mut BoardState,
         card: CardId,
         note: &str,
+        comments: Option<Vec<PrComment>>,
     ) -> Result<Vec<Event>, EngineError> {
         if next.spec_runs.get(&card).is_some_and(|r| r.ending) && !next.pull_requests.values().any(|p| p.lead == card) {
             return Err(EngineError::Invalid("this is a whole Spec. Fix: choose which of its children the note is for.".into()));
@@ -829,10 +831,11 @@ run the project's checks, and commit the merge. Do not drop either side to make 
                 pr.lead
             )));
         }
-        let (trusted, other): (Vec<PrComment>, Vec<PrComment>) = self
-            .ports
-            .github
-            .pr_comments(pr.number)?
+        let comments = match comments {
+            Some(read) => read,
+            None => self.ports.github.pr_comments(pr.number)?,
+        };
+        let (trusted, other): (Vec<PrComment>, Vec<PrComment>) = comments
             .into_iter()
             .filter(|c| !c.text.trim().is_empty() && !pr.delivered_comments.contains(&c.id))
             .partition(|c| c.trusted);
@@ -888,4 +891,18 @@ run the project's checks, and commit the merge. Do not drop either side to make 
             Event::ChangesRequested { review: pr.number, card: pr.lead },
         ])
     }
+}
+
+/// Whether GitHub's refusal of a merge is over conflicts.
+pub(crate) fn over_conflicts(refusal: &str) -> bool {
+    refusal.to_lowercase().contains("conflict")
+}
+
+/// What the agent is told when GitHub cannot merge its pull request. `from` is the fetched base.
+pub(crate) fn conflict_note(base: &str, from: &str) -> String {
+    format!(
+        "GitHub cannot merge this pull request because it conflicts with {base}. In your worktree run `git merge {from}` \
+(it is already fetched), resolve every conflict so that both what {base} changed and what this card changed still work, \
+run the project's checks, and commit the merge. Do not drop either side to make it pass."
+    )
 }
