@@ -9,6 +9,7 @@ Desktop board (Tauri v2 + React + Tailwind + shadcn, Rust engine). Words are fix
 - `pnpm build`: type-check and build the frontend.
 - Releasing (a tag builds, signs and publishes the update files) and the updater key: `docs/releasing.md`. The app's version is written only in `package.json`. The shell's `updates.rs` checks the public release and installs; the engine has no part in it.
 - `node scripts/build-docs.mjs`: rebuild the website's docs (`docs/guide/*.md` into `site/docs/`) after changing a page, or the header or footer of `site/index.html`. Update the guide when a change alters what people see or press.
+- The website deploys from GitHub through Vercel (`vercel.json` at the root): a push to `main` goes live, a pull request gets a preview. The build makes `site/demo`; `site/docs` is committed, not built there.
 - `cargo test`: engine scenarios (Rust needs `$HOME/.cargo/bin` on PATH).
 
 ## Architecture
