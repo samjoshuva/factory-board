@@ -3,7 +3,7 @@ import { Hammer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Missing } from "@/components/ActivityView";
+import { Missing } from "@/components/activity-bits";
 import { StopRunButton } from "@/components/RunRecovery";
 import { CardNumber } from "@/components/card-bits";
 import { useActions } from "@/lib/actions";

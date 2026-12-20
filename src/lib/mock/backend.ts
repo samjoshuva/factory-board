@@ -7,6 +7,8 @@ import buildTicket from "../../../crates/engine/src/template_skills/software/bui
 import readSeoBrief from "../../../crates/engine/src/template_skills/seo-article/read-seo-brief/SKILL.md?raw";
 import writeSeoArticle from "../../../crates/engine/src/template_skills/seo-article/write-seo-article/SKILL.md?raw";
 import type {
+  DeliveryFigures,
+  StopKind,
   Codebase,
   Activity,
   Question,
@@ -60,7 +62,7 @@ import { readRepoFolder } from "@/lib/repoFolder";
 import { createOrchestrator } from "./orchestrator";
 import { createReadiness } from "./readiness";
 import { createRepos, demoFolderSlug } from "./repos";
-import { issueOrigin, pageOf, seedBoard, sinceOf, type Rec } from "./seed";
+import { issueOrigin, pageOf, seedBoard, sinceOf, stopsOf, type Rec } from "./seed";
 
 /** A stand-in screenshot, drawn from its file name: side and theme change what it shows. */
 async function demoShot(name: string): Promise<number[] | null> {
@@ -971,6 +973,36 @@ export function createMock() {
   };
 
   // --- Activity, derived from the demo board and its ledger ---
+  const deliveryNow = (days: number | null): DeliveryFigures => {
+    const from = days === null ? 0 : (Math.floor(nowSec() / DAY) - (days - 1)) * DAY;
+    const all = [...recs.values()];
+    const done = all.flatMap((r) => {
+      if (r.card.kind !== "idea" && r.card.kind !== "ticket") return [];
+      const move = [...r.timeline].reverse().find((e) => e.kind.type === "moved");
+      const at = move?.at ?? sinceOf(r);
+      return ph(r.card) === "shipped" && at >= from ? [{ r, at }] : [];
+    });
+    const kinds = new Map<StopKind, { kind: StopKind; count: number; waited_secs: number }>();
+    let stops = 0;
+    for (const s of all.flatMap(stopsOf).filter((s) => s.started >= from)) {
+      const k = kinds.get(s.kind) ?? { kind: s.kind, count: 0, waited_secs: 0 };
+      kinds.set(s.kind, { ...k, count: k.count + 1, waited_secs: k.waited_secs + s.waited_secs });
+      stops += 1;
+    }
+    const cost = ledger.filter((e) => e.at >= from).reduce((n, e) => n + e.cost, 0);
+    const per = (n: number) => (done.length === 0 ? null : n / done.length);
+    return {
+      delivered: done.length,
+      cost_usd: cost,
+      cost_per_delivered_usd: per(cost),
+      avg_secs_to_delivered: per(done.reduce((n, d) => n + (d.at - d.r.card.created_at), 0)),
+      stops_since: Math.min(...all.map((r) => r.card.created_at)),
+      stops,
+      stops_per_delivered: per(stops),
+      kinds: [...kinds.values()].sort((a, b) => b.count - a.count || b.waited_secs - a.waited_secs),
+    };
+  };
+
   const activityNow = (): Activity => {
     const now = nowSec();
     const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
@@ -2613,6 +2645,7 @@ export function createMock() {
       },
     },
     activity: async () => (broken ? fail() : delay(activityNow(), 80)),
+    deliveryFigures: async (days: number | null) => (broken ? fail() : delay(deliveryNow(days), 80)),
     onNeedsYou: (cb: (n: NeedsYou) => void) => {
       needsListeners.add(cb);
       return () => void needsListeners.delete(cb);

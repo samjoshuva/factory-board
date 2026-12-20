@@ -85,6 +85,8 @@ pub const GITHUB_SOURCE: &str = "github";
 pub const TASKS_SOURCE: &str = "dpaperwork";
 mod source;
 mod spec_run;
+mod stops;
+pub use stops::{CardStop, DeliveryFigures, Stop, StopKind, StopKindCount};
 pub use source::{
     check_address, Capabilities, ItemMeta, Lapse, LapseChoice, SentResult, SourceChoice, SourceInfo, WorkStatus, KEYED_ID_BASE,
 };

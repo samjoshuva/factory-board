@@ -16,7 +16,20 @@ These use your account:
 
 Running your tests, taking screenshots, merging and using a ready-made way of working do not.
 
-**Activity** shows the cost of each card. To keep it down, set [a limit for each card](/docs/project-settings#limits) and [a daily limit for the Orchestrator](/docs/orchestrator#what-it-costs).
+**Activity** shows the cost of each card. All costs are estimates the agents report, not an invoice, and the Orchestrator's own looks are not counted in them.
+
+Under **Delivered cards**, pick 7, 30 or 90 days, or all:
+
+| Figure | What it means |
+| --- | --- |
+| Delivered | Ideas and tickets that reached Done in the range |
+| Cost per delivered | Everything spent on cards in the range, finished or not, divided by the number delivered |
+| Time to delivered | The average time from a card being captured to Done |
+| Stops per delivered | How many times cards waited on you in the range, divided by the number delivered |
+
+The list below shows what you were asked for most often and how long it waited. A card's own page lists each of its stops. Stops are counted from the version that added these figures, so cards delivered before it are left out of that one.
+
+To keep the cost down, set [a limit for each card](/docs/project-settings#limits) and [a daily limit for the Orchestrator](/docs/orchestrator#what-it-costs).
 
 ## Where your work goes
 

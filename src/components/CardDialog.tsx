@@ -38,6 +38,7 @@ import { ProofReview } from "@/components/ProofReview";
 import { ProvingDecision, ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
+import { StopsPanel } from "@/components/StopsPanel";
 import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
@@ -727,6 +728,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
           )}
         </Tabs>
         <div className={cn("min-w-0 border-t p-5", wide && "overflow-y-auto border-l border-t-0")}>
+          <StopsPanel page={page} />
           <ActivityFeed key={card.id} page={page} spent={activity?.cards.find((c) => c.card === card.id)?.cost_usd} />
         </div>
       </div>

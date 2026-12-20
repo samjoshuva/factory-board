@@ -219,6 +219,12 @@ pub struct BoardState {
     /// Absent for a card unchanged since before this was kept.
     #[serde(default)]
     pub since: std::collections::BTreeMap<CardId, u64>,
+    /// Each time a card waited on the founder, oldest first.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stops: std::collections::BTreeMap<CardId, Vec<crate::Stop>>,
+    /// When stops began to be recorded on this board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops_since: Option<u64>,
     /// Each card's Workflow and its phase in it, by name and step type. Derived from the card
     /// and `workflows` on every save; the Workflow a card follows is kept here once it leaves
     /// the Inbox. Boards saved before version 2 are read through it, see `placement.rs`.
@@ -1112,6 +1118,9 @@ pub struct CardPage {
     /// When the card entered its current phase and status.
     #[serde(default)]
     pub since: u64,
+    /// Each time the card waited on the founder, oldest first.
+    #[serde(default)]
+    pub stops: Vec<crate::CardStop>,
     /// The phases you can move the card to now.
     #[serde(default)]
     pub moves: Vec<MoveOption>,

@@ -5,37 +5,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CardNumber, ErrorState, StatusDot } from "@/components/card-bits";
+import { Missing, Stat } from "@/components/activity-bits";
+import { DeliveryFigures } from "@/components/DeliveryFigures";
 import { agoOf, spanOf, usd } from "@/lib/age";
 import { openCard } from "@/lib/route";
 import { useActivity } from "@/lib/useActivity";
 import { cn } from "@/lib/utils";
 import type { Activity, CardActivity } from "@/lib/engine";
-
-const label = "font-mono text-xs uppercase tracking-widest text-muted-foreground";
-
-/** A figure the engine could not give: an em dash that says why, reachable by keyboard. */
-export function Missing({ why, name }: { why: string; name: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} role="img" aria-label={`${name}: no figure yet. ${why}`} className="cursor-help rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          {"—"}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-64 whitespace-normal">{why}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-function Stat({ name, value, why, note }: { name: string; value: string | null; why: string; note?: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1 p-4">
-      <dt className={label}>{name}</dt>
-      <dd className="text-2xl font-semibold tabular-nums">{value ?? <Missing name={name} why={why} />}</dd>
-      {note && <p className="text-xs text-muted-foreground">{note}</p>}
-    </div>
-  );
-}
 
 function Figures({ data }: { data: Activity }) {
   const pass = data.check_pass_rate;
@@ -286,7 +262,7 @@ function ActivitySkeleton() {
   );
 }
 
-/** Spend, runs and time per card, read from the engine's ledger. Nothing here is estimated. */
+/** Spend, runs, time and stops, read from the engine's ledger. Costs are the agents' estimates. */
 export function ActivityView() {
   const { data, error, reload } = useActivity();
   return (
@@ -305,6 +281,7 @@ export function ActivityView() {
         ) : (
           <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
             <Figures data={data} />
+            <DeliveryFigures />
             <RunningNow data={data} />
             <RunsChart data={data} />
             <SpendTable cards={data.cards} />

@@ -762,10 +762,26 @@ export function issueOrigin(id: number) {
   return { source: "github", key: String(id), label: `#${id}`, url: `https://github.com/acme/factory-demo/issues/${id}` };
 }
 
+/** The waits the demo card's state shows: an approved plan, and what it waits for now. */
+export function stopsOf(r: Rec): CardPage["stops"] {
+  const since = sinceOf(r);
+  const now = Math.floor(Date.now() / 1000);
+  const stops: CardPage["stops"] = [];
+  if (r.plan?.state === "approved") stops.push({ kind: "plan_approval", phase: "Planning", started: r.card.created_at + 3600, waited_secs: 2700, open: false });
+  const kind =
+    r.card.status === "needs_you" ? (r.pending ? "guard" : r.plan?.state === "proposed" ? "plan_approval" : "failure")
+    : r.card.status === "failed" ? "failure"
+    : r.card.status === "idle" && r.card.phase === "Review" ? "merge"
+    : null;
+  if (kind) stops.push({ kind, phase: r.card.phase, started: since, waited_secs: Math.max(0, now - since), open: true });
+  return stops;
+}
+
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
     since: sinceOf(r),
+    stops: stopsOf(r),
     // The demo board fills these in; it knows the phases.
     moves: [],
     body: r.body ?? "",
