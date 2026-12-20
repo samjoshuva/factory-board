@@ -15,6 +15,16 @@ If GitHub finds conflicts with your main branch, the card goes back to the agent
 
 If you merge or close the pull request on GitHub, the card follows.
 
+## Weakened tests
+
+Proving reads the change and flags, on the card:
+
+- deleted test files, or more tests removed than added;
+- tests switched off (`skip`, `ignore`) or narrowed to one (`only`);
+- edits under `.github/`.
+
+It does not fail the run. It tells you to look, and Factory will not merge the change by itself.
+
 ## Let Factory merge
 
 Turn on **Merge when proved** in [Project settings](/docs/project-settings#the-orchestrator) and Factory merges by itself, with the Orchestrator on. It does so only when every check, proof and acceptance criterion passed and a reviewer cleared the work. It works without GitHub too.
@@ -22,6 +32,7 @@ Turn on **Merge when proved** in [Project settings](/docs/project-settings#the-o
 These still wait for you, and the card says why:
 
 - a change to gated paths, Factory's own rules or CI files;
+- a [weakened test](#weakened-tests);
 - a criterion that is not proved, or a card with no criteria;
 - several tickets grouped into one pull request;
 - a failed check, a requested change or a comment on GitHub;

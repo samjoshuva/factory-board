@@ -707,6 +707,8 @@ export interface ProvingRun {
   failure?: FailureClass | null;
   /** An agent has worked on the card since this run, so it says nothing about that work. */
   superseded?: boolean;
+  /** Ways the change weakens what checks it: deleted or switched-off tests, edited CI files. */
+  weakened?: string[];
 }
 
 export interface ProvingRecord {

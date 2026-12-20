@@ -98,11 +98,6 @@ pub enum AutoMergeReport {
     Person(String),
 }
 
-/// Files that decide what GitHub runs. A change to one could switch off the checks this rests on.
-fn decides_ci(path: &str) -> bool {
-    path.starts_with(".github/")
-}
-
 impl PreparedAutoMerge {
     pub(crate) fn execute(&self) -> AutoMergeReport {
         self.look().unwrap_or_else(|e| AutoMergeReport::Wait(format!("It could not be looked at: {e}")))
@@ -111,7 +106,7 @@ impl PreparedAutoMerge {
     fn look(&self) -> Result<AutoMergeReport, EngineError> {
         use AutoMergeReport::*;
         let files = self.worktrees.changed_files(&self.worktree, &self.base)?;
-        let held: Vec<&str> = files.iter().map(String::as_str).filter(|f| decides_ci(f) || crate::gates::is_rule_path(f)).collect();
+        let held: Vec<&str> = files.iter().map(String::as_str).filter(|f| crate::weakened::decides_ci(f) || crate::gates::is_rule_path(f)).collect();
         if !held.is_empty() {
             return Ok(Person(format!("It changes files that decide how work is checked ({}).", held.join(", "))));
         }
@@ -233,6 +228,9 @@ impl Engine {
         let Some(run) = state.proving.get(&found.lead).and_then(|p| p.runs.last()).filter(|r| r.passed && !r.superseded) else {
             return Some("Its last Proving run did not pass.".into());
         };
+        if !run.weakened.is_empty() {
+            return Some(run.weakened.join(" "));
+        }
         if run.review.as_ref().is_none_or(|r| r.status != ReviewStatus::Passed) {
             return Some("No reviewer cleared it in its last Proving run.".into());
         }

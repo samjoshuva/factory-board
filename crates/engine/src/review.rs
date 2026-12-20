@@ -44,7 +44,7 @@ fn last_chars(text: &str, max: usize) -> String {
 }
 
 /// Whether a changed file is a test the reviewer is asked to audit.
-fn is_test_file(path: &str, project: &[String]) -> bool {
+pub(crate) fn is_test_file(path: &str, project: &[String]) -> bool {
     // A leading folder lets `**/x/**` match `x` at the top of the repo too.
     let rooted = format!("./{path}");
     project.iter().any(|p| glob_match(p, path))

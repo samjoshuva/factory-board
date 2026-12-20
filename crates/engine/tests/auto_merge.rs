@@ -65,6 +65,10 @@ fn local(criteria_proved: bool, changed: &str) -> Board {
 }
 
 fn board(extra: &str, changed: &[&str], on_github: bool, criteria_proved: bool) -> Board {
+    board_with(extra, changed, on_github, criteria_proved, None)
+}
+
+fn board_with(extra: &str, changed: &[&str], on_github: bool, criteria_proved: bool, patch: Option<&str>) -> Board {
     let id = if on_github { 1 } else { LOCAL_ID_BASE + 1 };
     let fakes = Fakes::new();
     if on_github {
@@ -104,6 +108,9 @@ fn board(extra: &str, changed: &[&str], on_github: bool, criteria_proved: bool) 
         );
     }
     fakes.worktrees.set_changed_files(changed);
+    if let Some(patch) = patch {
+        fakes.worktrees.set_diff(patch);
+    }
     let clock = Ticking(Arc::new(AtomicU64::new(1_000)));
     let mut ports = fakes.ports(0);
     ports.clock = Arc::new(clock.clone());
@@ -294,5 +301,58 @@ fn a_local_card_is_merged_into_the_base_branch_when_all_of_it_is_proved() {
             assert!(b.fakes.worktrees.base_merges().is_empty(), "{criteria_proved} {files}");
             assert!(b.engine.card_page(id).unwrap().auto_merge.unwrap().needs_person);
         }
+    }
+}
+
+/// A change to one file, as `git diff` writes it.
+fn patch(path: &str, removed: &[&str], added: &[&str]) -> String {
+    let body: String = removed.iter().map(|l| format!("-{l}\n")).chain(added.iter().map(|l| format!("+{l}\n"))).collect();
+    format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n{body}")
+}
+
+fn proved(patch: &str) -> (Board, Vec<String>) {
+    let mut b = board_with(ON, &["src/export.rs"], true, true, Some(patch));
+    let found = b.engine.card_page(1).unwrap().proving.unwrap().runs.last().unwrap().weakened.clone();
+    b.run_on();
+    (b, found)
+}
+
+#[test]
+fn a_change_that_weakens_its_own_tests_is_flagged_and_waits_for_a_person() {
+    let deleted = "diff --git a/tests/export.rs b/tests/export.rs\ndeleted file mode 100644\n--- a/tests/export.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-#[test]\n";
+    let renamed = "diff --git a/src/a.test.ts b/src/a.old.ts\nsimilarity index 100%\nrename from src/a.test.ts\nrename to src/a.old.ts\n";
+    let cases = [
+        (deleted.to_string(), "Test files were deleted: tests/export.rs."),
+        (renamed.to_string(), "Test files were deleted: src/a.test.ts."),
+        (patch("src/export.rs", &["#[test]", "fn writes() {}"], &[]), "removes 1 more test than it adds"),
+        (patch("src/export.rs", &["#[test]"], &["#[test]", "#[ignore]"]), "switched off"),
+        (patch("src/a.test.ts", &["it(\"writes\", run)"], &["it.skip(\"writes\", run)"]), "switched off"),
+        (patch("src/a.test.ts", &[], &["describe.only(\"x\", run)"]), "switched off"),
+        (patch("tests/test_a.py", &[], &["@pytest.mark.skip(reason=\"later\")"]), "switched off"),
+        (patch("pkg/a_test.go", &[], &["t.Skip(\"later\")"]), "switched off"),
+        (patch(".github/workflows/ci.yml", &["run: test"], &["run: true"]), "what GitHub runs"),
+    ];
+    for (diff, why) in cases {
+        let (b, found) = proved(&diff);
+        assert!(found.join(" ").contains(why), "{why}: {found:?}");
+        assert!(!b.merged(), "{why}");
+        assert!(b.waits().contains(why), "{why}: {}", b.waits());
+    }
+}
+
+#[test]
+fn ordinary_changes_to_tests_and_code_are_not_flagged() {
+    let moved = patch("tests/a.rs", &["#[test]"], &[]) + &patch("tests/b.rs", &[], &["#[test]"]);
+    let cases = [
+        patch("src/a.test.ts", &["  it(\"writes\", run)"], &["    it(\"writes a file\", run)", "it(\"more\", run)"]),
+        patch("src/a.test.ts", &[], &["process.exit(1)", "model.fit(data)"]),
+        patch("tests/export.rs", &[], &["let rest = lines.iter().skip(1);"]),
+        patch("src/export.ts", &[], &["queue.it.skip(1)", "it.only(x)"]),
+        moved,
+    ];
+    for diff in cases {
+        let (b, found) = proved(&diff);
+        assert!(found.is_empty(), "{diff}: {found:?}");
+        assert!(b.merged(), "{diff}");
     }
 }

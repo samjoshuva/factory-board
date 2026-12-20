@@ -9,6 +9,7 @@ The board merges, never an agent: there is no tool for it, and agents still cann
 - the last Proving run passed on the commit that would be merged, and a reviewer cleared it in that run;
 - the Card has acceptance criteria and every one is proved, with none let through unproved;
 - no gated path, rule file or `.github/` file changed;
+- no test was deleted, switched off or narrowed to one (read from the patch by the usual test names and skip markers, so it can miss an unusual one);
 - it is one Ticket, or a whole Spec, not a group of Tickets proved apart;
 - on GitHub the branch is at that commit, no check failed or is running, no review asks for changes or an approval, and nobody with write access commented.
 
