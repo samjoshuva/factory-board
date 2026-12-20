@@ -628,6 +628,9 @@ pub struct ProvingRun {
     /// The commit it ran on. `None` without Git, and on runs from before this was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// Ways the change weakens what checks it: deleted or switched-off tests, edited CI files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weakened: Vec<String>,
     /// Everything the board runs passed, and only the used-up reviewer cap holds the run: the
     /// founder, and nobody else, may send the card on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

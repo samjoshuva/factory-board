@@ -234,6 +234,7 @@ impl PreparedProving {
             superseded: false,
             held_for_review: false,
             commit: self.worktrees.head(&self.worktree).ok(),
+            weakened: self.weakened(),
         };
         let mut why: Option<String> = None;
         let mut proved = vec![];
@@ -484,6 +485,16 @@ impl PreparedProving {
 
     /// Why the card's work cannot be proved yet: Checks and Proof read the folder, but only
     /// commits are pushed, so everything must be committed.
+    /// What the committed change did to its own tests. Without Git there is no patch to read.
+    fn weakened(&self) -> Vec<String> {
+        let test_paths = self.config.proof.behaviour.as_ref().map(|b| b.test_paths.clone()).unwrap_or_default();
+        match self.worktrees.diff(&self.worktree, &self.config.repo.base_branch) {
+            Ok(patch) => crate::weakened::weakened(&patch, &test_paths),
+            Err(_) if self.worktrees.head(&self.worktree).is_err() => vec![],
+            Err(e) => vec![format!("The change could not be read for weakened tests: {e}")],
+        }
+    }
+
     fn unfinished_work(&self) -> Option<String> {
         let state = match self.worktrees.branch_state(&self.worktree, &self.config.repo.base_branch) {
             Ok(s) => s,

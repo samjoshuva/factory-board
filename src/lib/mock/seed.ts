@@ -466,6 +466,7 @@ export function seedBoard(now: number): Seed {
             checks: [{ name: "build", command: "pnpm build", status: "passed", log: "", log_tail: "" }],
             proofs: [{ kind: "ui", name: "Board screenshot", status: "passed", summary: "Captured the board with ages.", files: [] }],
             checklist: [],
+            weakened: ["The change removes 1 more test than it adds (src/lib/age.test.ts)."],
             verdicts: [{ number: 1, verdict: "shows", reason: "Each card in the screenshot has an age in its footer.", evidence: "proof/24/run-1/ui/board.png", overridden: null }],
             review: {
               status: "failed",

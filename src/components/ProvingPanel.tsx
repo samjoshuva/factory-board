@@ -377,6 +377,13 @@ export function ProvingPanel({ page }: { page: CardPage }) {
             {r.explanation && (
               <p className={cn("mt-1 whitespace-pre-line text-sm", r.failure === "environment" ? "text-status-warning-fg" : "text-status-danger-fg")}>{r.explanation}</p>
             )}
+            {r.weakened && r.weakened.length > 0 && (
+              <ul aria-label="Weakened checks" className="mt-2 flex flex-col gap-1 rounded-md border border-status-warning-border bg-status-warning-muted p-3 text-sm text-status-warning-fg">
+                {r.weakened.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            )}
             <ul className="divide-y">
               {r.checks.map((c) => (
                 <CheckRow key={c.name} card={card.id} run={r.number} c={c} />

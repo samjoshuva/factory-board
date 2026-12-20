@@ -49,6 +49,7 @@ mod recovery;
 mod repos;
 pub mod retro;
 mod auto_merge;
+mod weakened;
 pub use auto_merge::{AutoMerge, SETTLE_SECS};
 mod runs;
 mod services;
