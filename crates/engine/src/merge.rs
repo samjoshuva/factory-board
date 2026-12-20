@@ -1,4 +1,5 @@
-//! Merging from the board: the founder's one click. Nothing here is reachable by an agent: the
+//! Merging from the board: the founder's one click, or the board's own by the project's rule
+//! (`auto_merge.rs`). Nothing here is reachable by an agent: the
 //! agent's only mover is `MoveCard` with `Mover::Agent`, which refuses Review to Shipped, and
 //! its guard denies `gh pr merge` outright.
 //!
@@ -12,11 +13,20 @@
 use crate::config::MergeMethod;
 use crate::placement::{Dest, Stage};
 use crate::pr::PullRequest;
-use crate::ports::{PullState, RemotePull};
+use crate::ports::{PrComment, PullState, RemotePull};
 use crate::blueprint::StepType;
 use crate::{
     BoardState, Card, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
 };
+
+/// Who merged, for the timeline.
+fn merged_by(rule: bool) -> (&'static str, Mover) {
+    if rule {
+        ("Merged by Factory, as this project allows", Mover::Board)
+    } else {
+        ("Merged by the founder", Mover::Founder)
+    }
+}
 
 /// The gated paths the Tickets of a pull request touch, each once, in ticket order.
 pub(crate) fn gated_paths_of(state: &BoardState, tickets: &[CardId]) -> Vec<GatedPath> {
@@ -70,6 +80,11 @@ impl BoardState {
 
 impl Engine {
     pub(crate) fn merge_locally(&mut self, next: &mut BoardState, card: CardId, repo: &str) -> Result<Vec<Event>, EngineError> {
+        self.merge_locally_as(next, card, repo, false)
+    }
+
+    /// [`Engine::merge_locally`]; `by_rule` when the board does it as the project allows.
+    pub(crate) fn merge_locally_as(&mut self, next: &mut BoardState, card: CardId, repo: &str, by_rule: bool) -> Result<Vec<Event>, EngineError> {
         let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else {
             return Err(Self::no_card(card));
         };
@@ -117,7 +132,7 @@ impl Engine {
         }
 
         // Merged. From here nothing may fail the command, or the board would disagree.
-        let text = format!("Merged by the founder into {base} ({})", method.as_str());
+        let text = format!("{} into {base} ({})", merged_by(by_rule).0, method.as_str());
         let mut events = vec![Event::MergedLocally {
             card,
             base,
@@ -131,8 +146,9 @@ impl Engine {
             c.waiting = false;
             c.status = Status::Idle;
             self.record(next, *t, TimelineKind::MergedLocally, text.clone());
-            self.record(next, *t, TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder }, format!("Moved from {from} to Done"));
-            events.push(Event::CardMoved { card: *t, from, to: Phase::done(), by: Mover::Founder });
+            let by = merged_by(by_rule).1;
+            self.record(next, *t, TimelineKind::Moved { from: from.clone(), to: Phase::done(), by }, format!("Moved from {from} to Done"));
+            events.push(Event::CardMoved { card: *t, from, to: Phase::done(), by });
         }
         for t in &tickets {
             events.extend(self.tear_down_merged(next, *t, repo));
@@ -140,7 +156,7 @@ impl Engine {
         Ok(events)
     }
 
-    fn open_review(state: &BoardState, review: CardId) -> Result<crate::PullRequest, EngineError> {
+    pub(crate) fn open_review(state: &BoardState, review: CardId) -> Result<crate::PullRequest, EngineError> {
         let Some(pr) = state.pull_requests.get(&review) else {
             return Err(EngineError::Invalid(format!(
                 "card #{review} is not a pull request's Review card. Fix: merge from the Review card that holds the pull request."
@@ -193,12 +209,12 @@ impl Engine {
         repo: &str,
     ) -> Result<Vec<Event>, EngineError> {
         let (pr, method) = self.may_merge(next, review, repo)?;
-        let answer = self.ports.github.merge_pr(review, method);
-        self.record_merge(next, review, repo, &pr, method, answer)
+        let report = self.prepared_merge(next, review, repo, &pr, method)?.execute();
+        self.record_merge(next, review, repo, &pr, method, report, false)
     }
 
     /// Whether the founder's merge may be asked of GitHub now, and how.
-    fn may_merge(&self, next: &BoardState, review: CardId, repo: &str) -> Result<(PullRequest, MergeMethod), EngineError> {
+    pub(crate) fn may_merge(&self, next: &BoardState, review: CardId, repo: &str) -> Result<(PullRequest, MergeMethod), EngineError> {
         self.not_merging(review)?;
         let pr = Self::open_review(next, review)?;
         Self::require_in_review(next, &pr.tickets)?;
@@ -238,9 +254,22 @@ impl Engine {
     /// Begin a merge as a job, so GitHub is asked with no engine held. Refused for the same
     /// reasons as the Command, and while that pull request is already being merged.
     pub fn start_merge(&mut self, review: CardId, repo: &str) -> Result<crate::Job, EngineError> {
-        let (_, method) = self.may_merge(&self.state, review, repo)?;
+        let (pr, method) = self.may_merge(&self.state, review, repo)?;
+        let prepared = self.prepared_merge(&self.state, review, repo, &pr, method)?;
         self.merging.insert(review);
-        Ok(crate::Job::new(PreparedMerge { review, repo: repo.to_string(), method, github: self.ports.github.clone() }, repo))
+        Ok(crate::Job::new(prepared, repo))
+    }
+
+    /// With the Orchestrator on, a merge refused over conflicts sends the work back by itself:
+    /// the person has already said to merge it. Off, nobody would pick the card up, so it waits
+    /// for [`crate::Command::FixConflicts`].
+    pub(crate) fn prepared_merge(&self, state: &BoardState, review: CardId, repo: &str, pr: &PullRequest, method: MergeMethod) -> Result<PreparedMerge, EngineError> {
+        let worktree = state.runs.get(&pr.lead).and_then(|r| r.worktree.clone()).filter(|_| state.orchestrator.enabled);
+        let rework = match worktree {
+            Some(worktree) => Some(Rework { worktree, base: self.project_config(repo)?.repo.base_branch, worktrees: self.ports.worktrees.clone() }),
+            None => None,
+        };
+        Ok(PreparedMerge { review, repo: repo.to_string(), method, github: self.ports.github.clone(), rework })
     }
 
     pub(crate) fn finish_merge(&mut self, prepared: &PreparedMerge, report: MergeReport) -> Result<Vec<Event>, EngineError> {
@@ -250,31 +279,40 @@ impl Engine {
         let pr = Self::open_review(&next, *review);
         // A sync may have seen the merge first and moved the cards already.
         let Ok(pr) = pr else { return Ok(vec![Event::PullRequestMerged { review: *review, method: method.as_str().to_string(), tickets: vec![] }]) };
-        let events = self.record_merge(&mut next, *review, repo, &pr, *method, report.0)?;
+        let events = self.record_merge(&mut next, *review, repo, &pr, *method, report, false)?;
         self.commit(next)?;
         Ok(events)
     }
 
-    fn record_merge(
+    /// `by_rule` when the board merged it as the project allows, not the founder.
+    pub(crate) fn record_merge(
         &mut self,
         next: &mut BoardState,
         review: CardId,
         repo: &str,
         pr: &PullRequest,
         method: MergeMethod,
-        answer: Result<(), EngineError>,
+        report: MergeReport,
+        by_rule: bool,
     ) -> Result<Vec<Event>, EngineError> {
+        let MergeReport { answer, conflict } = report;
         if let Err(e) = answer {
             let reason = match e {
                 EngineError::GitHub(m) | EngineError::Invalid(m) => m,
                 other => other.to_string(),
             };
-            let text = format!("GitHub refused the merge: {reason} Nothing was merged and nothing moved.");
+            let moved = if conflict.is_some() { "." } else { " and nothing moved." };
+            let text = format!("GitHub refused the merge: {reason} Nothing was merged{moved}");
             self.record(next, review, TimelineKind::MergeRefused, text.clone());
             for t in &pr.tickets {
                 self.record(next, *t, TimelineKind::MergeRefused, text.clone());
             }
-            return Ok(vec![Event::MergeRefused { review, reason }]);
+            let mut events = vec![Event::MergeRefused { review, reason }];
+            if let Some(Conflict { note, comments }) = conflict {
+                // Refused, it changes nothing: the card keeps its Fix merge conflicts button.
+                events.extend(self.request_changes_with(next, review, &note, Some(comments)).unwrap_or_default());
+            }
+            return Ok(events);
         }
 
         // GitHub merged. From here nothing may fail the command, or the board would disagree.
@@ -283,7 +321,7 @@ impl Engine {
             p.on_github = PullState::Merged;
             p.followed = PullState::Merged;
         }
-        let text = format!("Merged by the founder ({}): {}", method.as_str(), pr.url);
+        let text = format!("{} ({}): {}", merged_by(by_rule).0, method.as_str(), pr.url);
         let mut events = vec![Event::PullRequestMerged { review, method: method.as_str().to_string(), tickets: pr.tickets.clone() }];
         for card in std::iter::once(review).chain(pr.tickets.iter().copied()) {
             let at = self.ports.clock.now_unix();
@@ -296,11 +334,11 @@ impl Engine {
             timeline.push(crate::TimelineEntry { at, kind: TimelineKind::PullRequestMerged, text: text.clone(), delivered: false });
             timeline.push(crate::TimelineEntry {
                 at,
-                kind: TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: Mover::Founder },
+                kind: TimelineKind::Moved { from: from.clone(), to: Phase::done(), by: merged_by(by_rule).1 },
                 text: format!("Moved from {from} to Done"),
                 delivered: false,
             });
-            events.push(Event::CardMoved { card, from, to: Phase::done(), by: Mover::Founder });
+            events.push(Event::CardMoved { card, from, to: Phase::done(), by: merged_by(by_rule).1 });
         }
         // Cards are finished at their Source; a card made on the board, or of a Source the
         // Project has left, has nowhere to finish.
@@ -457,13 +495,60 @@ pub(crate) struct PreparedMerge {
     repo: String,
     method: MergeMethod,
     github: std::sync::Arc<dyn crate::ports::GitHub>,
+    /// Set when a conflict sends the work back by itself.
+    rework: Option<Rework>,
+}
+
+/// Where the conflicts of a refused merge would be settled.
+struct Rework {
+    worktree: String,
+    base: String,
+    worktrees: std::sync::Arc<dyn crate::ports::Worktrees>,
+}
+
+/// What the agent needs to settle the conflicts, read with no engine held.
+struct Conflict {
+    note: String,
+    comments: Vec<PrComment>,
 }
 
 /// What GitHub answered.
-pub struct MergeReport(Result<(), EngineError>);
+pub struct MergeReport {
+    answer: Result<(), EngineError>,
+    conflict: Option<Conflict>,
+}
+
+impl MergeReport {
+    /// A conflict is not sent back again by itself.
+    pub(crate) fn keep_for_a_person(&mut self) {
+        self.conflict = None;
+    }
+}
 
 impl PreparedMerge {
+    pub(crate) fn method(&self) -> MergeMethod {
+        self.method
+    }
+
     pub(crate) fn execute(&self) -> MergeReport {
-        MergeReport(self.github.merge_pr(self.review, self.method))
+        self.answered(self.github.merge_pr(self.review, self.method))
+    }
+
+    /// Merge only if the pull request is still at this commit.
+    pub(crate) fn execute_at(&self, head: &str) -> MergeReport {
+        self.answered(self.github.merge_pr_at(self.review, self.method, head))
+    }
+
+    fn answered(&self, answer: Result<(), EngineError>) -> MergeReport {
+        let conflict = answer.as_ref().err().filter(|e| crate::pr::over_conflicts(&e.to_string())).and_then(|_| self.conflict());
+        MergeReport { answer, conflict }
+    }
+
+    /// `None` when it cannot be read: the card then waits for the person, as any refusal does.
+    fn conflict(&self) -> Option<Conflict> {
+        let rework = self.rework.as_ref()?;
+        let from = rework.worktrees.update_base(&rework.worktree, &rework.base).ok()?;
+        let comments = self.github.pr_comments(self.review).ok()?;
+        Some(Conflict { note: crate::pr::conflict_note(&rework.base, &from), comments })
     }
 }

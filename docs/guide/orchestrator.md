@@ -27,10 +27,11 @@ It cannot approve a plan, merge, deliver work or mark your own tasks as done. No
 
 ## Let it go further
 
-Two options in [Project settings](/docs/project-settings#the-orchestrator) are off by default:
+Three options in [Project settings](/docs/project-settings#the-orchestrator) are off by default:
 
 - **Build ready issues as written.** An issue or dpaperwork Task with the ready label and acceptance criteria is built without a plan for you to approve. The label is `ready-for-agent` unless you set **Ready label** to another one.
-- **Open pull requests.** It opens the draft pull request when the proof passes. Merging is still yours.
+- **Open pull requests.** It opens the draft pull request when the proof passes.
+- **Merge when proved.** Factory itself, not an agent, merges what is fully proved. See [Let Factory merge](/docs/review#let-factory-merge).
 
 ## What it costs
 

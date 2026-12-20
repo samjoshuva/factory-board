@@ -456,6 +456,48 @@ fn a_merge_refused_over_conflicts_can_be_sent_back_to_fix_them() {
     assert!(prompt.contains("git merge origin/"), "{prompt}");
 }
 
+/// With the Orchestrator on, the founder's merge was the go-ahead: nobody has to press again.
+#[test]
+fn with_the_orchestrator_on_a_conflict_goes_back_by_itself() {
+    for background in [false, true] {
+        let fakes = Fakes::new();
+        let mut engine = clean(&fakes);
+        let review = review_of(&engine);
+        engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+        fakes.github.refuse_merge("Pull Request has merge conflicts");
+
+        let events = if background {
+            let job = engine.start_merge(review, "/repo").unwrap();
+            let report = job.execute(&mut |_| {}, &mut |_| vec![]);
+            engine.finish_job(&job, report).unwrap().events
+        } else {
+            merge(&mut engine, review).unwrap()
+        };
+
+        assert!(events.iter().any(|e| matches!(e, Event::MergeRefused { .. })));
+        assert!(events.iter().any(|e| matches!(e, Event::ChangesRequested { review: r, card: 1 } if *r == review)), "{events:?}");
+        assert_eq!(phase(&engine, 1), Phase::new("Building"));
+        assert!(!engine.card_page(review).unwrap().conflicted, "nothing left to press");
+        let feedback = engine.state().proving[&1].feedback.clone().unwrap();
+        assert!(feedback.contains("git merge origin/main"), "{feedback}");
+        assert!(!fakes.github.pull_request(review).merged);
+    }
+}
+
+#[test]
+fn with_the_orchestrator_on_another_refusal_moves_nothing() {
+    let fakes = Fakes::new();
+    let mut engine = clean(&fakes);
+    let review = review_of(&engine);
+    engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
+    let before = engine.state().cards.clone();
+    fakes.github.refuse_merge("Required status check is expected.");
+
+    merge(&mut engine, review).unwrap();
+
+    assert_eq!(engine.state().cards, before);
+}
+
 #[test]
 fn another_refusal_is_not_called_a_conflict() {
     let fakes = Fakes::new();

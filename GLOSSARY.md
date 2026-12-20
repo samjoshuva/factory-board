@@ -81,7 +81,7 @@ A system Cards come from and report back to, such as GitHub issues or dpaperwork
 _Avoid_: Integration, tracker
 
 **Deliver**:
-Work leaving the board after a person approves it: a merged pull request, files saved to a folder, a sent report, a published page. Never done by an agent.
+Work leaving the board after a person approves it: a merged pull request, files saved to a folder, a sent report, a published page. Never done by an agent. A person does it, except where a project turns on merging by rule: then the board itself merges what is fully proved.
 _Avoid_: Ship (a delivered Card ends in Done), deploy
 
 **Later**:

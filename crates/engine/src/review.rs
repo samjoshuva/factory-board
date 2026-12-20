@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use crate::gates::glob_match;
-use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest, UsageLimit, Worktrees};
-use crate::{CardId, CheckResult, Plan, PlanState, ProofKind, ResultStatus, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus};
+use crate::ports::{AgentMessage, AgentRunner, ProofFolder, RunOutcome, RunRequest, RunResult, UsageLimit, Worktrees};
+use crate::{CardId, CheckResult, EngineError, Plan, PlanState, ProofKind, ResultStatus, Review, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus};
 
 const FENCE: &str = "```factory-review";
 /// Longest patch put in the prompt. A longer one is also a file the reviewer reads.
@@ -95,6 +95,32 @@ fn check(answer: ReviewAnswer) -> Result<ReviewAnswer, String> {
         _ if answer.findings.iter().any(blank) => Err("a finding leaves where, tried or happened empty".into()),
         _ => Ok(answer),
     }
+}
+
+/// A session that finished but whose answer cannot be used: its id, dollars and turns, and what
+/// is wrong with the answer. `None` for a usable answer, and for a session that did not finish.
+fn unusable(
+    outcome: &Result<RunResult, EngineError>,
+    answer: &Option<Result<ReviewAnswer, String>>,
+) -> Option<(Option<String>, f64, u32, String)> {
+    let run = outcome.as_ref().ok().filter(|r| r.outcome == RunOutcome::Completed)?;
+    let why = match answer {
+        Some(a) => a.clone().and_then(check).err()?,
+        None => "there was no factory-review block".to_string(),
+    };
+    Some((run.session_id.clone(), run.cost_usd, run.turns, why))
+}
+
+/// Asks the reviewer's own session for its answer again. It never suggests which answer to give.
+fn ask_again(why: &str) -> String {
+    format!(
+        "Your review could not be read: {}. Do not review again. Give the same review once more as one fenced block and \
+nothing after it. `result` is \"fail\" when at least one finding is not a note, else \"pass\". Each finding has `where`, \
+`tried` and `happened` as text, and may have `note` and `test` (true or false) and `earlier` (one number):\n\
+{FENCE}\n{{\"result\": \"fail\", \"findings\": [{{\"where\": \"src/export.rs:12\", \"tried\": \"Exporting an empty board\", \
+\"happened\": \"No file is written\"}}]}}\n```\n",
+        defang(why)
+    )
 }
 
 /// Text that cannot open or close the reviewer's block when it is quoted back.
@@ -349,6 +375,22 @@ saw):\n\
         (text, log)
     }
 
+    /// One session of the reviewer: how it ended and the last answer it gave.
+    fn session(&self, request: &RunRequest, guard_notes: &mut Vec<String>) -> (Result<RunResult, EngineError>, Option<Result<ReviewAnswer, String>>) {
+        let mut answer = None;
+        let outcome = self.agent.run(request, &mut |m| {
+            match m {
+                AgentMessage::Review(r) => answer = Some(r),
+                AgentMessage::GateBlocked { action, reason, .. } => {
+                    guard_notes.push(format!("The reviewer tried to {action}. The guard refused it: {reason}"));
+                }
+                _ => {}
+            }
+            true
+        });
+        (outcome, answer)
+    }
+
     fn ask(&self, already: f64, suite: &Suite, evidence: &[&str]) -> Reviewed {
         let nothing = |reason: String| Reviewed {
             review: not_run(ReviewStatus::NoVerdict, &reason),
@@ -394,24 +436,27 @@ saw):\n\
         request.model = rubric.model.clone().or(request.model);
         request.prompt = self.prompt(rubric, &defang(&shown), &tests, &suite_text, &proof);
 
-        let mut answer: Option<Result<ReviewAnswer, String>> = None;
         let mut guard_notes = vec![];
-        let outcome = self.agent.run(&request, &mut |m| {
-            match m {
-                AgentMessage::Review(r) => answer = Some(r),
-                AgentMessage::GateBlocked { action, reason, .. } => {
-                    guard_notes.push(format!("The reviewer tried to {action}. The guard refused it: {reason}"));
-                }
-                _ => {}
-            }
-            true
-        });
-        let limited = outcome.as_ref().ok().and_then(|r| r.outcome.usage_limit());
+        let (mut outcome, mut answer) = self.session(&request, &mut guard_notes);
         let mut spent = None;
+        if let Some((session, cost, turns, why)) = unusable(&outcome, &answer) {
+            // Only its form was wrong: the same session gives it again, rather than the card
+            // waiting for a person to press Run Proving.
+            spent = Some((cost, turns));
+            guard_notes.push(format!("The reviewer's answer could not be read ({why}), so it was asked once more."));
+            request.max_budget_usd = request.max_budget_usd.map(|b| (b - cost.max(0.0)).max(0.0));
+            if let Some(session) = session {
+                request.resume_session = Some(session);
+                request.prompt = ask_again(&why);
+            }
+            (outcome, answer) = self.session(&request, &mut guard_notes);
+        }
+        let limited = outcome.as_ref().ok().and_then(|r| r.outcome.usage_limit());
         let answer = match outcome {
             Err(e) => Err(format!("The reviewer could not run: {}. Fix: check that the agent is installed and signed in.", e.to_string().trim_end_matches('.'))),
             Ok(r) => {
-                spent = Some((r.cost_usd, r.turns));
+                let (cost, turns) = spent.unwrap_or((0.0, 0));
+                spent = Some((cost + r.cost_usd, turns + r.turns));
                 match r.outcome {
                     RunOutcome::Completed => match answer {
                         Some(a) => a.and_then(check).map_err(|e| format!("The reviewer's factory-review block cannot be used: {e}. {UNUSABLE}")),

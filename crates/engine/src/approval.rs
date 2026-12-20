@@ -48,7 +48,7 @@ impl Engine {
         if card.status == Status::Running {
             return Some(crate::engine::running_refusal(card.id));
         }
-        if by == Mover::Agent {
+        if by != Mover::Founder {
             return self.agent_refusal(state, card, dest);
         }
         let hold = self.hold_between(state, card, dest);

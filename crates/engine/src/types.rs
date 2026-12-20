@@ -299,6 +299,10 @@ pub struct BoardState {
     /// Pull requests by Review card (the Review card's id is the pull request number).
     #[serde(default)]
     pub pull_requests: std::collections::BTreeMap<CardId, crate::pr::PullRequest>,
+    /// What the board is merging by the project's own rule, and where each stands, by pull
+    /// request or by the local card.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub auto_merges: std::collections::BTreeMap<CardId, crate::AutoMerge>,
     /// The gated paths the founder approved for merging, by Review card.
     #[serde(default)]
     pub merge_approvals: std::collections::BTreeMap<CardId, Vec<String>>,
@@ -621,6 +625,9 @@ pub struct ProvingRun {
     /// An agent has worked on the card since this run, so it says nothing about that work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub superseded: bool,
+    /// The commit it ran on. `None` without Git, and on runs from before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// Everything the board runs passed, and only the used-up reviewer cap holds the run: the
     /// founder, and nobody else, may send the card on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -860,6 +867,8 @@ pub enum GateDecision {
 pub enum Mover {
     Founder,
     Agent,
+    /// The board, by a rule the project set. It may make no more moves than an agent.
+    Board,
 }
 
 /// Where an acceptance criterion stands.
@@ -1177,6 +1186,9 @@ pub struct CardPage {
     /// GitHub last refused to merge its pull request over conflicts, and nothing has been done since.
     #[serde(default)]
     pub conflicted: bool,
+    /// The project lets the board merge this by itself: where that stands.
+    #[serde(default)]
+    pub auto_merge: Option<crate::AutoMerge>,
     /// At an approval: the files the phases since the last approval named as their evidence.
     #[serde(default)]
     pub proof_files: Vec<PhaseProofFile>,
@@ -1977,6 +1989,8 @@ pub enum Event {
     MergedLocally { card: CardId, base: String, method: String, tickets: Vec<CardId> },
     /// GitHub refused the merge (branch protection, a failing check). Nothing changed.
     MergeRefused { review: CardId, reason: String },
+    /// How the board's own merge of this delivery stands has changed.
+    AutoMergeChanged { card: CardId },
     /// A pull request was sent back; `card` is the Ticket now in Building.
     ChangesRequested { review: CardId, card: CardId },
     CardCapsSet { card: CardId },

@@ -48,6 +48,8 @@ pub mod review;
 mod recovery;
 mod repos;
 pub mod retro;
+mod auto_merge;
+pub use auto_merge::{AutoMerge, SETTLE_SECS};
 mod runs;
 mod services;
 pub mod sync;

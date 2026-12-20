@@ -111,6 +111,8 @@ fn stop_of(state: &BoardState, card: &Card) -> Option<StopKind> {
             },
         }),
         Status::Idle if state.usage.held.get(&card.id).is_some_and(|h| !h.waits.is_empty()) => Some(StopKind::Readiness),
+        // The board merges it by itself unless something there needs the founder.
+        Status::Idle if state.auto_merge_of(card.id).is_some_and(|a| !a.needs_person) => None,
         Status::Idle => match stage {
             // A Ticket that ships in a pull request waits on that Card's approval, not its own.
             Stage::Review if !carried => Some(StopKind::Merge),

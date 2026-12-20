@@ -58,7 +58,7 @@ const IN_PROVING: Type[] = ["check_finished", "proof_recorded", "proving_passed"
 
 function whoOf(e: TimelineEntry, retro: boolean): Who {
   const t = e.kind.type;
-  if (e.kind.type === "moved" || e.kind.type === "move_refused") return e.kind.by === "founder" ? "you" : "agent";
+  if (e.kind.type === "moved" || e.kind.type === "move_refused") return e.kind.by === "founder" ? "you" : e.kind.by;
   if (e.kind.type === "wait_ended") return e.kind.file ? "board" : "you";
   // A Retro's comments are the board's own notes about its proposals.
   if (t === "comment" && retro) return "board";

@@ -34,7 +34,7 @@ Many boards run coding agents side by side in separate worktrees. We do not lead
 | --- | --- |
 | It follows your process | You describe how you work in words. Factory drafts the steps and checks, and writes nothing until you accept. |
 | It shows proof | Each criterion is judged against a test, a before and after screenshot or a measurement. What is not proved says so. |
-| It stops where you decide | You choose the approvals. Merging is always yours. |
+| It stops where you decide | You choose the approvals. Merging is yours unless you turn on merging what is fully proved. No agent merges. |
 | It is not only for code | A plain folder works, with no Git and no GitHub. |
 
 ## How it connects to dpaperwork

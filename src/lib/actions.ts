@@ -158,7 +158,14 @@ export function useActions() {
           const refused = events.find((e) => e.type === "merge_refused");
           if (refused) {
             toast.dismiss(notice);
-            fail(card, `GitHub refused the merge of #${pr}`, /conflict/i.test(refused.reason ?? "") ? "It conflicts with the base branch. Press Fix merge conflicts on the card." : `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`);
+            const conflicts = /conflict/i.test(refused.reason ?? "");
+            // With the Orchestrator on, the engine has already sent the work back.
+            if (conflicts && !(await engine.cardPage(card)).conflicted) {
+              toast.info(`Pull request #${pr} conflicts with the base branch`, { description: "The agent is settling the conflicts. It comes back to Review for you to merge." });
+              await refresh(true);
+              return false;
+            }
+            fail(card, `GitHub refused the merge of #${pr}`, conflicts ? "It conflicts with the base branch. Press Fix merge conflicts on the card." : `${refused.reason ?? "No reason given."} Nothing changed; fix that on GitHub, then merge again.`);
             await refresh(true);
             return false;
           }

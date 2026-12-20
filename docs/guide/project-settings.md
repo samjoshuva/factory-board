@@ -148,7 +148,10 @@ build_ready_issues = true
 ready_label = "ready-for-agent"
 open_pull_request = true
 routine_by_rules = true
+merge_when_proved = true
 ```
+
+`merge_when_proved` lets Factory merge by itself. See [Let Factory merge](/docs/review#let-factory-merge).
 
 `routine_by_rules` makes the routine moves the board's own rules, so the Orchestrator costs nothing for them: a Worker that finished is proved, a failed Proving sends the Worker back with the failure, and a Card that may start does when a slot is free. The Orchestrator is woken only for what needs judgement: a plan to draft, a path to choose, a question, your words. The Orchestrator must be on.
 

@@ -694,6 +694,10 @@ impl Worktrees for GitWorktrees {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    fn head(&self, worktree: &str) -> Result<String, EngineError> {
+        said(worktree, &["rev-parse", "HEAD"])
+    }
+
     fn branch_state(&self, worktree: &str, base_branch: &str) -> Result<BranchState, EngineError> {
         let status = git(worktree, &["status", "--porcelain"])?;
         if !status.status.success() {

@@ -54,8 +54,19 @@
 <li>Read it in Factory or on GitHub. The pull request gets its own card, and the board draws the tickets it carries inside it.</li>
 <li>Press <strong>Merge pull request</strong>. Factory asks GitHub in the background, so you can close the card and keep working. A notice says when it is merged, or why GitHub refused. The issue is then closed and the card moves to Done.</li>
 </ol>
-<p>If GitHub finds conflicts with your main branch, press <strong>Fix merge conflicts</strong>, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.</p>
+<p>If GitHub finds conflicts with your main branch, the card goes back to the agent by itself while the Orchestrator is on. With the Orchestrator off, press <strong>Fix merge conflicts</strong>, on the card or on its row in Morning review. The agent merges your main branch into its work, the card is proved again and comes back to Review. Then update the pull request and merge.</p>
 <p>If you merge or close the pull request on GitHub, the card follows.</p>
+<h2 id="let-factory-merge">Let Factory merge</h2>
+<p>Turn on <strong>Merge when proved</strong> in <a href="/docs/project-settings#the-orchestrator">Project settings</a> and Factory merges by itself, with the Orchestrator on. It does so only when every check, proof and acceptance criterion passed and a reviewer cleared the work. It works without GitHub too.</p>
+<p>These still wait for you, and the card says why:</p>
+<ul>
+<li>a change to gated paths, Factory&#x27;s own rules or CI files;</li>
+<li>a criterion that is not proved, or a card with no criteria;</li>
+<li>several tickets grouped into one pull request;</li>
+<li>a failed check, a requested change or a comment on GitHub;</li>
+<li>a merge GitHub refuses.</li>
+</ul>
+<p>No agent can merge.</p>
 <h2 id="with-git-and-no-github">With Git and no GitHub</h2>
 <p>Press <strong>Merge</strong>. Factory merges the card&#x27;s branch into your main branch on this Mac. Nothing is uploaded. If the two do not fit together, nothing changes and the card tells you why.</p>
 <h2 id="with-a-plain-folder">With a plain folder</h2>
@@ -74,7 +85,7 @@
 <a class="next" href="/docs/orchestrator"><span>Next</span>Orchestrator</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#with-github">With GitHub</a><a href="#with-git-and-no-github">With Git and no GitHub</a><a href="#with-a-plain-folder">With a plain folder</a><a href="#send-it-back">Send it back</a><a href="#changes-that-need-a-second-look">Changes that need a second look</a><a href="#steps-only-you-can-do">Steps only you can do</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#with-github">With GitHub</a><a href="#let-factory-merge">Let Factory merge</a><a href="#with-git-and-no-github">With Git and no GitHub</a><a href="#with-a-plain-folder">With a plain folder</a><a href="#send-it-back">Send it back</a><a href="#changes-that-need-a-second-look">Changes that need a second look</a><a href="#steps-only-you-can-do">Steps only you can do</a></nav>
 </div>
 <footer>
 <div class="wrap">
