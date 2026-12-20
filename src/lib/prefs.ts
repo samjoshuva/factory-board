@@ -58,10 +58,6 @@ export function useRawPref(key: string): string {
   );
 }
 
-/** True when the user has chosen a value (as opposed to the default applying). */
-export function hasPref(key: string): boolean {
-  return read(key) !== null;
-}
 
 export type Density = "comfortable" | "compact";
 export const DENSITY_KEY = "factory-board.density";

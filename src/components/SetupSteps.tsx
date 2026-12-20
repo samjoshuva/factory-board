@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, Loader2, Square } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, Square } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -17,13 +17,12 @@ import { Kbd } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/card-bits";
 import { showGettingStarted } from "@/components/GettingStarted";
 import { DiffLines } from "@/components/DiffLines";
 import { WorkflowDiagram } from "@/components/WorkflowDiagram";
 import { pickWorkflow, Problems, WaySummary, WorkflowPicker } from "@/components/WaySummary";
-import { engine, orchestrator, type AgentChoice, type SetupFile, type SetupView, type WayOfWorking, type WorkflowTemplate } from "@/lib/engine";
+import { engine, orchestrator, type AgentChoice, type SetupFile, type SetupView, type WayOfWorking } from "@/lib/engine";
 import { lineDiff } from "@/lib/lineDiff";
 import { message } from "@/lib/message";
 import { repoName } from "@/lib/repoFolder";
@@ -31,9 +30,6 @@ import { openSettings } from "@/lib/route";
 import { focusCapture, overlayOpen, typing } from "@/lib/ui";
 import type { Setup } from "@/lib/useSetup";
 import { recordUpdate, wayChanges } from "@/lib/wayChanges";
-
-const EXAMPLE =
-  "For example: I write down what I want in a sentence or two. Plan anything bigger than a small fix and show me the plan first. Build it with tests. It is done when the tests and the build pass. I look at the result before it goes to main.";
 
 /** What was typed and not sent yet, per project, so leaving the page loses nothing. */
 const typed = new Map<string, string>();
@@ -51,17 +47,12 @@ function useWords(folder: string, unanswered: string | null) {
 
 const Column = ({ children }: { children: ReactNode }) => <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-8">{children}</div>;
 
-/** Whether the setup steps still have something to ask before this project can be worked on. */
-export const needsSetup = (folder: string, setup: Setup) => !folder || (setup.loaded && (setup.view !== null || !setup.way?.set_up));
-
 /**
- * Setting a project up: say where the work is, say how you work, read what that becomes, accept it.
- * Nothing is written to the project before the last step.
+ * A setup that is not in use yet: the agent drafting it, or the draft to read and accept. Also
+ * what the page says while there is nothing to read.
  */
-export function SetupSteps({ folder, setup }: { folder: string; setup: Setup }) {
-  const { view, way } = setup;
-  // A new Factory is made in the new-factory flow, which also says where the work is. This page
-  // only sets up a Codebase that has no way of working yet.
+export function SetupDraft({ folder, setup }: { folder: string; setup: Setup }) {
+  const { view } = setup;
   if (!folder) {
     return (
       <Scroll>
@@ -79,29 +70,9 @@ export function SetupSteps({ folder, setup }: { folder: string; setup: Setup }) 
     );
   }
   if (setup.error && !setup.loaded) return <Scroll><ErrorState message={setup.error} onRetry={() => void setup.reload()} /></Scroll>;
-  if (!setup.loaded || !way) return <Scroll><Column><Skeleton role="status" aria-label="Reading the project" className="h-72 w-full" /></Column></Scroll>;
-  // The steps belong to the first setup; a later change to how you work has none.
-  const first = !way.set_up;
-  if (view?.state === "drafting") return <Scroll><Column>{first && <Steps at={0} />}<Drafting folder={folder} view={view} progress={setup.progress} onStopped={setup.reload} /></Column></Scroll>;
+  if (view?.state === "drafting") return <Scroll><Column><Drafting folder={folder} view={view} progress={setup.progress} onStopped={setup.reload} /></Column></Scroll>;
   if (view?.way) return <ReadDraft key={view.number} folder={folder} view={view} way={view.way} setup={setup} />;
-  return <Scroll><Column>{first && <Steps at={0} />}<Describe folder={folder} setup={setup} /></Column></Scroll>;
-}
-
-const STEPS = ["How you work", "Read it and use it"];
-
-function Steps({ at }: { at: number }) {
-  return (
-    <ol aria-label="Setup steps" className="flex flex-wrap gap-x-5 gap-y-2 border-b pb-4">
-      {STEPS.map((label, i) => (
-        <li key={label} aria-current={i === at ? "step" : undefined} className={`flex items-center gap-2 text-sm ${i === at ? "font-medium" : "text-muted-foreground"}`}>
-          <span className={`flex size-5 items-center justify-center rounded-full font-mono text-xs tabular-nums ${i === at ? "bg-primary text-primary-foreground" : "border"}`}>
-            {i < at ? <Check className="size-3" aria-label="Done" /> : i + 1}
-          </span>
-          {label}
-        </li>
-      ))}
-    </ol>
-  );
+  return <Scroll><Column><Skeleton role="status" aria-label="Reading the project" className="h-72 w-full" /></Column></Scroll>;
 }
 
 export const Scroll = ({ children }: { children: ReactNode }) => <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">{children}</div>;
@@ -134,64 +105,6 @@ function useAgentProblem(): string | null {
   return null;
 }
 
-function Describe({ folder, setup }: { folder: string; setup: Setup }) {
-  const { view } = setup;
-  const [words, setWords] = useWords(folder, view?.asked ?? null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const agentProblem = useAgentProblem();
-
-  const draft = async () => {
-    if (!words.trim() || busy || agentProblem) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await setup.draft(words);
-      typed.delete(folder);
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <Heading title="How do you work?">
-        Say it as you would to someone new: the steps, when a piece of work is done, and what you want to see before it goes on. Claude Code reads {repoName(folder)} and
-        turns it into a setup for you to read.
-      </Heading>
-      <DraftFailure setup={setup} />
-      <div className="flex flex-col gap-2">
-        <Composer
-          id="how-you-work"
-          label="How you work"
-          autoFocus
-          rows={8}
-          placeholder={EXAMPLE}
-          value={words}
-          onChange={setWords}
-          onSend={() => void draft()}
-          sendLabel={busy ? "Starting the draft" : "Draft how I work"}
-          busy={busy}
-          disabled={!!agentProblem}
-          hint="Takes about a minute and one agent run. It only reads the project."
-          actions={
-            !setup.way?.set_up ? (
-              <Button type="button" size="sm" variant="ghost" onClick={() => openSettings("project")}>
-                Change project
-              </Button>
-            ) : undefined
-          }
-        />
-        {agentProblem && <p role="status" className="text-sm text-status-warning-fg">{agentProblem}</p>}
-        {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
-      </div>
-      <ReadyMade folder={folder} onError={setError} onPicked={setup.reload} />
-    </>
-  );
-}
-
 /** A draft that did not finish, said the same way wherever it happens, with the words to send again. */
 export function DraftFailure({ setup }: { setup: Setup }) {
   const { view } = setup;
@@ -206,45 +119,6 @@ export function DraftFailure({ setup }: { setup: Setup }) {
         </Button>
       )}
     </Problems>
-  );
-}
-
-/** The templates that come with the app, for when there is nothing special to say. No agent runs. */
-function ReadyMade({ folder, onPicked, onError }: { folder: string; onPicked: () => Promise<void>; onError: (e: string | null) => void }) {
-  const [all, setAll] = useState<WorkflowTemplate[]>([]);
-  useEffect(() => {
-    void engine.workflowTemplates().then(setAll, () => setAll([]));
-  }, []);
-  if (all.length === 0) return null;
-  return (
-    <Tray className="mt-4">
-      <TrayHeader>
-        <h3>Or start from a template</h3>
-      </TrayHeader>
-      <Card>
-        <ul className="divide-y">
-          {all.map((t) => (
-            <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-              <div className="min-w-0 flex-1 basis-72">
-                <p className="text-sm font-medium">{t.name}</p>
-                <p className="text-sm text-muted-foreground">{t.summary}</p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label={`Read ${t.name}`}
-                onClick={() => {
-                  onError(null);
-                  void engine.standardSetup(folder, t.id).then(onPicked, (e) => onError(message(e)));
-                }}
-              >
-                Read it first
-              </Button>
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </Tray>
   );
 }
 
@@ -336,7 +210,6 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
     <>
       <Scroll>
         <Column>
-          {!setup.way?.set_up && <Steps at={1} />}
           <div className="flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1 basis-72">
               {setup.way?.set_up ? (

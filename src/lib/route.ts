@@ -84,9 +84,6 @@ export function closeCard() {
   }
 }
 
-export function cardLink(id: number) {
-  return `${location.origin}${location.pathname}?card=${id}#/${path(snapshot.view, snapshot.section, snapshot.spec)}`;
-}
 
 function subscribe(cb: () => void) {
   listeners.add(cb);

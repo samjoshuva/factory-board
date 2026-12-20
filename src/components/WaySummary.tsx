@@ -283,13 +283,13 @@ function PhaseRow({
           </p>
         )}
         {p.step === "agent" && (
-          <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
             Skills
             {skills.length === 0 && <span>none</span>}
             {skills.map((k) => (
               <Badge key={k} variant="outline" className="font-mono">{k}</Badge>
             ))}
-          </p>
+          </div>
         )}
         <Routes routes={routes} />
         {(p.problems ?? []).map((x) => (

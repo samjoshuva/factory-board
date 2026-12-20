@@ -133,6 +133,7 @@ export function ReadinessPanel() {
   const { data, error, tryNow, stop } = useReadiness(folder);
   const [info, setInfo] = useState<BrowserInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -172,6 +173,8 @@ export function ReadinessPanel() {
   const view = data?.view ?? null;
   const trying = data?.trying ?? null;
   const bad = view?.items.some((i) => i.state === "not_ready") ?? false;
+  // With nothing to fix the list stays shut, so how the Project works is the first thing seen.
+  const open = shown || bad || !!trying;
   const since = trying?.item_since != null && data ? Math.max(0, data.now - trying.item_since) : null;
   const total = trying && data ? Math.max(0, data.now - trying.started_at) : null;
   const StatusIcon = bad ? TriangleAlert : view ? CheckCircle2 : CircleDashed;
@@ -199,6 +202,11 @@ export function ReadinessPanel() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {view && !bad && !trying && (
+            <Button size="sm" variant="ghost" aria-expanded={shown} onClick={() => setShown(!shown)}>
+              {shown ? "Hide details" : "Details"}
+            </Button>
+          )}
           {trying ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(stop, "Could not stop the try")}>
               <OctagonX aria-hidden /> Stop work
@@ -211,7 +219,7 @@ export function ReadinessPanel() {
         </div>
       </div>
       {error && !data && <p className="border-t px-4 py-3 text-sm text-status-danger-fg">{error}</p>}
-      {view && (
+      {view && open && (
         <ul className={cn("divide-y border-t", trying && "opacity-80")} aria-label="What the Project needs">
           {view.items.map((item) => (
             <ItemRow key={item.name} item={item} running={trying?.item === item.name} since={trying?.item === item.name ? since : null} info={info} onInstall={() => void install()}

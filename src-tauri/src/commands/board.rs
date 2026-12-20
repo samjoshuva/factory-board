@@ -1,7 +1,7 @@
 //! `dispatch` and the engine's read accessors.
 
 use factory_board_engine::{
-    Activity, DeliveryFigures, AsWrittenCandidate, BoardState, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
+    Activity, DeliveryFigures, AsWrittenCandidate, CardPage, Command, Event, Kanban, MorningReview, SpecProgress, TimelineEntry,
 };
 use tauri::{AppHandle, State};
 
@@ -52,11 +52,6 @@ pub fn codebases(engine: State<AppEngine>) -> Vec<factory_board_engine::Codebase
 }
 
 #[tauri::command(async)]
-pub fn board_state(engine: State<AppEngine>) -> BoardState {
-    engine.lock().state().clone()
-}
-
-#[tauri::command(async)]
 pub fn morning_review(engine: State<AppEngine>) -> MorningReview {
     engine.lock().morning_review()
 }
@@ -84,11 +79,6 @@ pub fn timeline(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
 #[tauri::command(async)]
 pub fn card_page(engine: State<AppEngine>, card: u64) -> Result<CardPage, String> {
     engine.lock().card_page(card).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn pending_comments(engine: State<AppEngine>, card: u64) -> Vec<TimelineEntry> {
-    engine.lock().pending_comments(card)
 }
 
 /// Spend, runs, time per phase and pass rates.

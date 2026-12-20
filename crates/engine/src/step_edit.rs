@@ -188,7 +188,6 @@ pub(crate) fn reshape(text: &str, workflow: &str, step: &str, how: StepMove) -> 
                 return Err("another Workflow takes its steps from this one, so a step cannot be removed here. Fix: change that Workflow first.".into());
             }
         }
-        _ => {}
     }
     let mut doc = text.parse::<DocumentMut>().map_err(|_| UNREADABLE.to_string())?;
     let table = doc

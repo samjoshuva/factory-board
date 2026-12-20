@@ -152,22 +152,6 @@ export function createSetup(board: Board) {
       tell({ type: "changed" });
       return true;
     },
-    standardSetup: async (repo: string, template: string) => {
-      files = fromTemplate(template);
-      draft = {
-        repo,
-        number: (draft?.number ?? 0) + 1,
-        state: "ready",
-        words: [],
-        asked: null,
-        failure: null,
-        summary: "",
-        notes: files["project.toml"] ? ["Work starts from main. Change it if you start somewhere else."] : [],
-        cost_usd: draft?.cost_usd ?? 0,
-      };
-      tell({ type: "changed" });
-      return undefined;
-    },
     acceptSetup: async (_repo: string, number: number) => {
       const shown = view();
       if (!shown || shown.state === "drafting" || shown.number !== number) throw new Error("the setup changed since it was shown. Fix: read it again, then accept it.");

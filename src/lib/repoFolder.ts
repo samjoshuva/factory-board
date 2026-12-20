@@ -22,10 +22,6 @@ export function adoptRepoFolder(folder: string | null | undefined) {
   if (folder?.trim() && !readRepoFolder()) writePref(REPO_KEY, folder.trim());
 }
 
-/** The last connected repo as `owner/name`; empty when none is saved. */
-export function readRepoSlug(): string {
-  return (readPref(SLUG_KEY) ?? "").trim();
-}
 
 /** The connected repo folder, reactive. */
 export function useRepoFolder() {

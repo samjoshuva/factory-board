@@ -4,11 +4,20 @@ description: Name your Factory, say where it builds and how you like it done.
 group: Getting started
 nav: Make your first Factory
 ---
-The first time you open Factory, it fills the window with the steps for making a Factory. A Factory is one board for one scope of work, named after it, such as "Issue tracker factory". The steps are listed on the left. You can go back to an earlier step without losing what you entered.
+The first time you open Factory, it fills the window with the steps for making a Factory. The quickest way is one folder:
+
+1. Press **Choose folder** and pick your project.
+2. Read what Factory worked out, then press **Create the Factory**.
+
+The Factory is named after the folder, keeps its files in it, and uses the **Software** Template. If the folder is a copy of a GitHub repo and you are signed in, work comes from that repo's issues; otherwise you write work in on the board. To change any of this, pick the step on the left before you press Create. A folder that already holds a Factory is opened instead, as described below.
+
+For several folders, a separate home for the Factory's files, or your own way of working, press **Start** beside **Set up step by step**.
+
+A Factory is one board for one scope of work, named after it, such as "Issue tracker factory". The steps are listed on the left. You can go back to an earlier step without losing what you entered.
 
 Nothing is written to your computer until the last step. If you close the app part way, your draft is kept. **Discard** removes it.
 
-1. **Start.** Press **From scratch**, press **Choose a Bundle** to start from a file someone sent you (see below), or link a home that already holds a Factory (see below). These are three ways to begin, not options to tick: each whole row can be clicked, and the button on it does the same.
+1. **Start.** Press **Start** beside **Set up step by step**, press **Choose a Bundle** to start from a file someone sent you (see below), or link a home that already holds a Factory (see below).
 2. **Home.** Choose where the Factory's own files live. They go in a `.factory` folder. You can pick **This machine** (a folder here; no account needed, and Git is optional), **A repo I already have on GitHub**, or **A new repo on GitHub**. For the two GitHub choices you sign in to GitHub right here, with the same sign-in as everywhere else. Once you are signed in it is one line saying who you are. Repos that are archived, or that you can only read, are marked with the reason and cannot be picked. For an existing repo you pick it from a searchable list of your repos. A copy already on this computer is chosen for you; if there is more than one, pick the one you want, or use another folder. With no copy found, you can clone one or choose its folder. For a new repo you pick a folder for it, name the repo (the folder's name is suggested) and say whether it is private. A name you already use on GitHub is refused at once, with the way out.
 3. **Factory.** Give it a name and a short description. Then add the Codebases it builds in, as many as you need, and remove any you change your mind about. A Codebase is either a **GitHub repo** or a **folder**. For a repo, pick it from the list of your repos. Factory looks for its copy on this computer and uses it, or you can use another folder, or **Clone** it when there is none. Then press **Add** on the repo. A clone that stops part way says why in plain words, and you can retry or clone somewhere else. A folder can use Git or not.
 
@@ -76,22 +85,13 @@ To use a different folder later, open **Settings** and press **Choose a folder**
 
 **Sign in with GitHub** is a second way to sign in, without the GitHub CLI login. It asks for a Client ID from an OAuth App you create on GitHub. In GitHub, go to **Settings**, **Developer settings**, **OAuth Apps**, make one, tick **Enable Device Flow**, and paste its Client ID into Factory. The GitHub CLI must still be installed.
 
-## Say how you work in your own words
+## Change how you work later
 
-If a folder has no way of working yet, the **How you work** page asks for it. Write it the way you would tell a new colleague. For example:
+A new Factory already has a way of working: the Template you chose, or the one drafted from your words. To change it, open **How you work** and write what should be different in the box at the bottom. For example:
 
 > Anything bigger than a typo gets a short plan that I read first. It is done when the tests pass. I look at it before it is merged.
 
-Press **Draft how I work**. An agent reads your project and writes the steps. It takes about a minute, counts as one agent run on your Claude account, and changes nothing.
-
-To skip this, start from a ready-made way of working. **Software** (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and **SEO article** are included, and using one costs nothing.
-
-## Read it back
-
-For a way of working you drafted, Factory shows what it understood in plain sentences. You can also see it as a diagram, or look at the files.
-
-- If something is wrong, write it in **Say what to change**.
-- When it is right, press **Use this**.
+An agent reads your project and drafts the change. It takes about a minute, counts as one agent run on your Claude account, and changes nothing. You read the change as plain sentences, a diagram or the files. If something is wrong, say so in the same box. When it is right, press **Use this**.
 
 Nothing is saved in your project until you press **Use this**. After that you will find:
 

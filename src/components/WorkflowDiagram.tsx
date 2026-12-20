@@ -1,10 +1,7 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronRight, Hand, MapPin } from "lucide-react";
-import { SegmentedControl } from "@/components/ui/segmented";
-import { Skeleton } from "@/components/ui/skeleton";
 import { STEP_LABEL, stopFor } from "@/lib/steps";
-import { engine, type Diagram, type DiagramPath, type WorkflowOutline } from "@/lib/engine";
-import { message } from "@/lib/message";
+import { type Diagram, type DiagramPath } from "@/lib/engine";
 import { cn } from "@/lib/utils";
 
 /** Width of one side lane, where a path that does not go to the next node down is drawn. */

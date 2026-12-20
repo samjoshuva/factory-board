@@ -25,7 +25,6 @@ const KIND_HELP: Record<StepType, string> = {
 };
 const START = "__start__";
 const STOP = "__stop__";
-const lines = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 
 function fromPhase(workflow: string, p: PhaseSummary): StepEdit {
   return {

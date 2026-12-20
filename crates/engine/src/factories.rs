@@ -13,9 +13,8 @@ mod draft_words;
 mod new_factory;
 mod owns;
 pub use bundle::BundleImportView;
-pub use owns::{OwnsJob, OwnsReport};
 pub use draft_words::FactorySetupJob;
-pub use new_factory::{DraftGithub, DraftCodebase, DraftFile, DraftHome, DraftSetupView, DraftStart, DraftStep, DraftView, FactoryDraft};
+pub use new_factory::{DraftCodebase, DraftFile, DraftHome, DraftSetupView, DraftStart, DraftStep, DraftView, FactoryDraft};
 use crate::ports::FactoryStore;
 use crate::{BoardState, Command, Engine, EngineError, Event, Ports};
 

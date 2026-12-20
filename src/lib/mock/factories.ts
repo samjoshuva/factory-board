@@ -1,5 +1,4 @@
 /** The engine's first Factory id (`FIRST_FACTORY_ID` in the engine). */
-const FIRST_FACTORY_ID = "factory-1";
 /**
  * The demo's stand-in for the engine's `Factories`: the new-factory draft, read into files and
  * commands, and nothing "written" before Create. It follows the engine's rules (a step needs the
@@ -10,6 +9,8 @@ import type { SourceChoice, RepoChoice, DraftCodebase, DraftSetup, FactoryEvent,
 import { DRAFT_STEPS } from "@/lib/engine";
 import type { BundleImportView, WorkflowImportPreview } from "@/lib/engine";
 import { parseFactorySection, renderFactorySection } from "@/lib/mock/bundle";
+import { demoFolderSlug } from "@/lib/mock/repos";
+import { repoName } from "@/lib/repoFolder";
 
 type ParsedBundle = { workflow: string; skills: Map<string, { content: string; files: Map<string, string> }>; instructions: string | null; factory: string | null };
 
@@ -344,8 +345,26 @@ export function createFactories(deps: Deps) {
             next.source = view.factory.source ?? null;
           }
         }
+        if (c.start.type === "folder") {
+          const folder = c.start.folder.trim().replace(/\/$/, "");
+          if (!folder || !onThisMachine(folder)) return fail(`${folder} is not a folder on this computer. Fix: choose a folder that exists.`);
+          const leaf = repoName(folder);
+          // As in the engine: a folder that already holds a Factory is linked instead.
+          if (folder === LINKABLE) return dispatch({ type: "start_draft", start: { type: "link", folder } });
+          const repo = demoFolderSlug(folder);
+          Object.assign(next, {
+            step: "review",
+            home: { type: "local", folder },
+            name: `${leaf} factory`,
+            codebases: [{ name: leaf, folder, ...(repo ? { repo } : {}), owns: "" }],
+            template: "software",
+            source: { kind: repo ? "github" : "none" },
+          });
+        }
         draft = next;
-        return [{ type: "draft_changed", step: "home" }];
+        // As in the engine: a draft made from a folder has been read into the review already.
+        if (c.start.type === "folder") draft.reviewed = view()!.files;
+        return [{ type: "draft_changed", step: next.step === "start" ? "home" : next.step }];
       }
       case "discard_draft":
         draft = null;
@@ -490,8 +509,8 @@ export function createFactories(deps: Deps) {
         if (!draft?.reviewed) return fail("the files have not been read in review since the last change. Fix: review them, then create. Nothing was written.");
         const first = draft.codebases[0];
         for (const f of draft.reviewed) {
-          if (f.folder === first.folder) await deps.write(f.path, f.text);
-          else if (f.path === ".factory/workflow.toml") await deps.write("workflow.toml", f.text);
+          if (f.path === ".factory/workflow.toml") await deps.write("workflow.toml", f.text);
+          else if (f.folder === first.folder) await deps.write(f.path, f.text);
         }
         deps.approve(view()?.way?.commands ?? []);
         if (draft.source) deps.useSource(draft.source);

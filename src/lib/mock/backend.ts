@@ -40,7 +40,6 @@ import type {
   CheckResult,
   WorkflowTemplate,
   WorkflowSummary,
-  Phase,
   RepoLabel,
   SpecChild,
   ChildStage,
@@ -636,7 +635,6 @@ export function createMock() {
   };
   /** The Workflow's name for a place. */
   const nm = (p: Place) => columnDefs().find((d) => d.place === (p === "ready" ? "building" : p))?.name ?? p;
-  const phaseLabel = (phase: string) => phase;
 
   // Past runs, so the Activity page has history on a seeded board. Each ties to a seeded card.
   const t0 = nowSec();

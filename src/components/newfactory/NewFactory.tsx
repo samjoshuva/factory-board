@@ -53,7 +53,7 @@ function held(step: DraftStep, view: DraftView | null): string | null {
   const folder = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
   switch (step) {
     case "start":
-      return d.start.type === "link" ? "Linked home" : d.start.type === "bundle" ? "From a Bundle" : "From scratch";
+      return d.start.type === "link" ? "Linked home" : d.start.type === "bundle" ? "From a Bundle" : d.start.type === "folder" ? "From a folder" : "From scratch";
     case "home":
       if (!d.home) return null;
       return d.home.type === "local" ? `On this machine: ${folder(d.home.folder)}` : d.home.type === "existing_repo" ? d.home.repo : view.new_repo_name ? `New repo ${view.new_repo_name}` : "New repo";

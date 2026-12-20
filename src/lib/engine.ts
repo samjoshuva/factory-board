@@ -1154,7 +1154,6 @@ const tauriEngine = {
   /** Stop the agent that is drafting. */
   stopSetup: () => invoke<boolean>("stop_setup"),
   /** Draft from a ready-made way of working, with no agent. */
-  standardSetup: (repo: string, template: string) => invoke("dispatch", { command: { type: "standard_setup", repo, template } }),
   /** Write the draft that was shown and approve the commands in it. Refused when the draft or a file it replaces changed since. */
   acceptSetup: (repo: string, number: number) => invoke("dispatch", { command: { type: "accept_setup", repo, number } }),
   discardSetup: () => invoke("dispatch", { command: { type: "discard_setup" } }),
@@ -1579,7 +1578,7 @@ export interface DraftGithub {
   issues_repo: string | null;
 }
 /** How a draft was started. A link names a home that already holds `.factory/`. */
-export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string };
+export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string } | { type: "folder"; folder: string };
 
 export interface FactoryDraft {
   start: DraftStart;

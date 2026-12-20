@@ -132,7 +132,7 @@ export function reshapeStep(text: string, workflow: string, step: string, how: "
   if (all.length !== flow.phases.length) throw new Error("the file cannot be read, so the form cannot change it. Fix: correct it in the File view first.");
   if (how === "remove") {
     if (flow.phases.length < 2) throw new Error("a Workflow needs at least one step.");
-    const pointing = flow.phases.filter((p, i) => i !== at && new RegExp(`\\b(to|back_to|approved|changes)\\s*=\\s*"${step}"`).test(lines.slice(...all[i]).join("\n"))).map((p) => p.name);
+    const pointing = flow.phases.filter((_p, i) => i !== at && new RegExp(`\\b(to|back_to|approved|changes)\\s*=\\s*"${step}"`).test(lines.slice(...all[i]).join("\n"))).map((p) => p.name);
     if (pointing.length) throw new Error(`${pointing.join(", ")} sends cards to "${step}", so it cannot be removed. Fix: change where they go first.`);
     lines.splice(all[at][0], all[at][1] - all[at][0]);
     return lines.join("\n");

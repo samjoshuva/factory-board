@@ -6,7 +6,7 @@ import { StartButton } from "@/components/StartButton";
 import { SpecTickets } from "@/components/SpecTickets";
 import { LapseNotice, ResultSent } from "@/components/SourceNotices";
 import { useEffect, useState } from "react";
-import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, BookOpenText, Check, ExternalLink, Play, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -44,13 +44,13 @@ import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
 import { clockOf } from "@/lib/age";
-import { phaseLabel, useBoard, type Stage } from "@/lib/board";
+import { useBoard, type Stage } from "@/lib/board";
 import { closeCard, useRoute } from "@/lib/route";
 import { useActivity } from "@/lib/useActivity";
 import { useCardPage } from "@/lib/useCardPage";
 import { useWide } from "@/lib/useWide";
 import { cn } from "@/lib/utils";
-import type { CardPage as Page, Codebase, Criterion, CriterionState, MoveOption, Phase } from "@/lib/engine";
+import type { CardPage as Page, Codebase, Criterion, CriterionState, MoveOption } from "@/lib/engine";
 
 const STATES: { value: CriterionState; label: string; tone: string }[] = [
   { value: "pending", label: "Pending", tone: "bg-muted text-muted-foreground" },

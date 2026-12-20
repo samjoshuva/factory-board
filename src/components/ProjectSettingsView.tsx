@@ -48,7 +48,6 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 /** What a person usually changes. The rest waits behind "More settings". */
-const MAIN: readonly SectionId[] = ["checks", "limits", "agent"];
 
 /** A section another page asked for, shown once the file has loaded. */
 let wanted: SectionId | null = null;

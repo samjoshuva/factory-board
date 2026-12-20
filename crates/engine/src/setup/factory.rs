@@ -49,7 +49,6 @@ pub(crate) struct ReadCodebase {
 /// The Factory as a [`Place`] sees it.
 #[derive(Debug, Clone)]
 pub(super) struct FactoryPlace {
-    home: String,
     /// (name, folder, git)
     codebases: Vec<(String, String, bool)>,
     /// Asked for a change to the draft: only then may a Codebase file that exists be drafted again.
@@ -251,7 +250,7 @@ impl Engine {
             git: codebases.iter().any(|c| c.2),
             disk: Arc::new(disk),
             worktrees: self.ports.worktrees.clone(),
-            factory: Some(FactoryPlace { home: ctx.home.clone(), codebases, may_change_codebase_files: may_change }),
+            factory: Some(FactoryPlace { codebases, may_change_codebase_files: may_change }),
         }
     }
 
@@ -481,10 +480,6 @@ impl FactoryPlace {
 }
 
 impl PreparedSetup {
-    pub(crate) fn number(&self) -> u32 {
-        self.number
-    }
-
     /// Record how the run ended in the draft it was for, as a Project's Setup does on the board.
     /// None when the draft moved on meanwhile (discarded, or another run began).
     pub(crate) fn record(&self, report: super::SetupReport, draft: &mut SetupDraft) -> Option<crate::Event> {
