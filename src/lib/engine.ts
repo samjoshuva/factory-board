@@ -1579,7 +1579,7 @@ export interface DraftGithub {
   issues_repo: string | null;
 }
 /** How a draft was started. A link names a home that already holds `.factory/`. */
-export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string };
+export type DraftStart = { type: "scratch" } | { type: "link"; folder: string } | { type: "bundle"; text: string } | { type: "folder"; folder: string };
 
 export interface FactoryDraft {
   start: DraftStart;

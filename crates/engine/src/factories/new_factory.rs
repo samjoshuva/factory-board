@@ -27,6 +27,9 @@ pub enum DraftStart {
     Link { folder: String },
     /// A Bundle file's text: a whole Factory, or only a Workflow.
     Bundle { text: String },
+    /// One folder to build in, and nothing else asked: the draft fills itself from it and opens
+    /// at the review. A folder that already holds a Factory is linked instead.
+    Folder { folder: String },
 }
 
 /// Where the Factory's own files live. Whatever the home, the Factory runs from a folder on this
@@ -295,6 +298,26 @@ fn valid_repo(repo: &str) -> bool {
     matches!(repo.split_once('/'), Some((o, n)) if ok(o) && ok(n))
 }
 
+/// `owner/name` of the `origin` remote in a git config's text, when it is on github.com.
+fn github_origin(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_origin = line.replace(' ', "") == "[remote\"origin\"]";
+            continue;
+        }
+        let Some((key, url)) = line.split_once('=') else { continue };
+        if in_origin && key.trim() == "url" {
+            let url = url.trim();
+            let path = ["git@github.com:", "https://github.com/", "ssh://git@github.com/"].iter().find_map(|p| url.strip_prefix(p))?;
+            let path = path.trim_end_matches('/');
+            let path = path.strip_suffix(".git").unwrap_or(path);
+            return valid_repo(path).then(|| path.to_string());
+        }
+    }
+    None
+}
+
 fn clean(folder: &str) -> String {
     folder.trim().trim_end_matches('/').to_string()
 }
@@ -348,9 +371,21 @@ impl Factories {
                 if let DraftStart::Bundle { text } = &start {
                     self.fill_from_bundle(&mut draft, text)?;
                 }
+                if let DraftStart::Folder { folder } = &start {
+                    self.fill_from_folder(&mut draft, &clean(folder))?;
+                }
+                let filled = matches!(draft.start, DraftStart::Folder { .. });
+                self.draft_token = None;
                 self.index.draft = Some(draft);
                 self.store.save_index(&self.index)?;
-                Ok(vec![FactoryEvent::DraftChanged { step: DraftStep::Home }])
+                // A draft made from a folder is complete, so it opens at the review. What stops
+                // that is in the view's problems, and the draft stays on the last step before it.
+                if filled {
+                    if let Ok(events) = self.review() {
+                        return Ok(events);
+                    }
+                }
+                Ok(vec![FactoryEvent::DraftChanged { step: self.draft_mut()?.step }])
             }
             C::DiscardDraft => {
                 self.index.draft = None;
@@ -649,6 +684,39 @@ impl Factories {
         draft.workflow_in_home = self.ports.repo.exists(folder, factory_file::FACTORY_WORKFLOW_FILE)?;
         // The folders are the ones on the machine that made the file; each needs one here.
         draft.codebases_confirmed = false;
+        Ok(())
+    }
+
+    /// One folder: it is the home and the only Codebase, the Factory is named after it, work
+    /// goes through the Software Template, and work comes from the folder's GitHub repo when it
+    /// has one and the person is signed in. Every answer can be changed before Create.
+    fn fill_from_folder(&self, draft: &mut FactoryDraft, folder: &str) -> Result<(), EngineError> {
+        if folder.is_empty() {
+            return refuse("no folder was chosen. Fix: choose the folder the Factory builds in.");
+        }
+        if self.ports.repo.exists(folder, factory_file::FACTORY_FILE)? {
+            draft.start = DraftStart::Link { folder: folder.to_string() };
+            return self.fill_from_home(draft, folder);
+        }
+        // Refuses, in words, a folder that is not there.
+        let git = self.ports.folders.is_git_repo(folder)?;
+        let leaf = folder.rsplit('/').find(|p| !p.is_empty()).unwrap_or(folder).to_string();
+        let signed_in = self.engine.github_auth_status().via != crate::auth::AuthVia::SignedOut;
+        // Unreadable is the same as none: a worktree's `.git` is a file, with no config under it.
+        let repo = (git && signed_in)
+            .then(|| self.ports.repo.read(folder, ".git/config").ok().flatten())
+            .flatten()
+            .and_then(|config| github_origin(&config));
+        draft.step = DraftStep::Source;
+        draft.home = Some(DraftHome::Local { folder: folder.to_string() });
+        draft.name = format!("{leaf} factory");
+        draft.source = Some(if repo.is_some() { SourceChoice::Github } else { SourceChoice::None });
+        draft.codebases = vec![DraftCodebase { name: leaf, folder: folder.to_string(), repo, owns: String::new() }];
+        // A Workflow the folder already has is the person's: used, not replaced.
+        draft.workflow_in_home = self.ports.repo.exists(folder, factory_file::FACTORY_WORKFLOW_FILE)?;
+        if !draft.workflow_in_home {
+            draft.template = Some("software".into());
+        }
         Ok(())
     }
 

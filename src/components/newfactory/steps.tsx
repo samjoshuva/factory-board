@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, FolderOpen, GitPullRequest, HardDrive, Inbox, Pencil, Plus, Sparkles } from "lucide-react";
+import { ArrowRight, FolderOpen, Loader2, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -37,60 +37,57 @@ function Heading({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** A choice that is shown but cannot be taken yet, with the reason in a word or two. */
-function Later({ icon, title, children, tag = "Later" }: { icon: ReactNode; title: string; children: ReactNode; tag?: string }) {
-  return (
-    <Card className="flex items-start gap-3 p-4 opacity-70" aria-disabled>
-      <span className="mt-0.5 text-muted-foreground [&_svg]:size-4">{icon}</span>
-      <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 text-sm font-medium">
-          {title}
-          <Badge variant="outline" className="font-normal text-muted-foreground">{tag}</Badge>
-        </p>
-        <p className="text-sm text-muted-foreground">{children}</p>
-      </div>
-    </Card>
-  );
-}
-
 export function StartStep({ act, busy, setPending, started }: StepProps & { started: boolean }) {
   useEffect(() => setPending([]), [setPending]);
+  const { pick, dialog } = usePickFolder();
+  const fromFolder = async () => {
+    const folder = await pick();
+    if (folder) await act({ type: "start_draft", start: { type: "folder", folder } });
+  };
   return (
     <>
       <Heading title="Make a Factory">
-        A Factory is one board for one scope of work, named after it, such as &ldquo;Issue tracker factory&rdquo;. It groups the folders it builds in. Nothing is written
-        until the last step.
+        A Factory is one board for one scope of work. Point it at the folder you want work done in. Nothing is written until you press Create.
       </Heading>
       <div className="flex flex-col gap-2">
-        <Card
-          className={cn("flex flex-wrap items-center gap-4 p-5", !started && "cursor-pointer transition-colors hover:bg-accent/40")}
-          onClick={() => !started && !busy && void act({ type: "start_draft", start: { type: "scratch" } })}
-        >
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-foreground [&_svg]:size-5">
-            <Sparkles aria-hidden />
-          </span>
-          <div className="min-w-[14rem] flex-1">
-            <p className="text-base font-medium">From scratch</p>
-            <p className="text-sm text-muted-foreground">
-              {started ? "You are making a Factory from scratch. What you entered is kept." : "Name it, say which folders it builds in, and start from a Template."}
-            </p>
-          </div>
-          {!started && (
-            <Button size="lg" disabled={busy} onClick={(e) => {
-                e.stopPropagation();
-                void act({ type: "start_draft", start: { type: "scratch" } });
-              }}
-            >
-              Start <ArrowRight aria-hidden />
+        {!started && (
+          <Card className="flex cursor-pointer flex-wrap items-center gap-4 p-5 transition-colors hover:bg-accent/40" onClick={() => !busy && void fromFolder()}>
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-foreground [&_svg]:size-5">
+              <FolderOpen aria-hidden />
+            </span>
+            <div className="min-w-[14rem] flex-1">
+              <p className="text-base font-medium">Choose your project folder</p>
+              <p className="text-sm text-muted-foreground">
+                The Factory is named after it, starts with the Software Template, and takes its GitHub issues if it has a repo. Read it all, change what you like, then create.
+              </p>
+            </div>
+            <Button size="lg" autoFocus disabled={busy} onClick={(e) => (e.stopPropagation(), void fromFolder())}>
+              {busy ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+              Choose folder {busy ? null : <ArrowRight aria-hidden />}
             </Button>
-          )}
-        </Card>
-        {!started && <p className="px-1 pt-3 text-sm font-medium text-muted-foreground">Or start from something that already exists</p>}
+          </Card>
+        )}
+        {!started && <p className="px-1 pt-3 text-sm font-medium text-muted-foreground">Or</p>}
         <div className="divide-y rounded-lg border bg-card">
+          <div className="flex flex-wrap items-center gap-3 p-4">
+            <Sparkles aria-hidden className="size-4 self-start text-muted-foreground" />
+            <div className="min-w-[14rem] flex-1">
+              <p className="text-sm font-medium">Set up step by step</p>
+              <p className="text-sm text-muted-foreground">
+                {started ? "Your draft is kept. Go to any step on the left." : "For several folders, a separate home for the Factory's files, or your own way of working."}
+              </p>
+            </div>
+            {!started && (
+              <Button variant="outline" disabled={busy} onClick={() => void act({ type: "start_draft", start: { type: "scratch" } })}>
+                Start
+              </Button>
+            )}
+          </div>
           {!started && <LinkHomeCard busy={busy} act={act} />}
           <BundleStart busy={busy} act={act} started={started} />
         </div>
       </div>
+      {dialog}
     </>
   );
 }
@@ -262,6 +259,11 @@ export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }
         These are the files the board read from your draft, in full, and the commands it will run. Creating writes {files.length} {files.length === 1 ? "file" : "files"}
         {commands > 0 ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the phases` : ""}. If a file changes on disk before you create, you are asked to read it again.
       </Heading>
+      {view.draft.start.type === "folder" && (
+        <p className="rounded-md border bg-card px-4 py-3 text-sm">
+          Filled in from your folder. Press Create to go, or pick a step on the left to change the name, the Workflow or where work comes from.
+        </p>
+      )}
       <Problems title="It cannot be created yet. Go back and change it" problems={view.problems} />
       {view.notes.length > 0 && (
         <section aria-label="Notes" className="flex flex-col gap-1 rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground">
