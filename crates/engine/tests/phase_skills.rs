@@ -2,7 +2,7 @@
 //! invalid skill is shown on the phase and stops the run.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{
     Command, CriterionPlan, Engine, PlanDraft, ProofKind,
 };
@@ -14,10 +14,10 @@ const BODY: &str = "Export the board.\n\n## Acceptance criteria\n\n1. Export wri
 const REVIEW: &str = "---\nname: review\ndescription: Review a change before it ships\n---\n\n# Review\n\nRead the diff first.\n";
 const WRITE: &str = "---\nname: write\ndescription: Write well\n---\nKeep sentences short.\n";
 
-fn board(workflow: &str) -> (Fakes, Engine) {
+fn board(blueprint: &str) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     fakes.repo.put(".claude/skills/review/SKILL.md", REVIEW);
     fakes.repo.put(".claude/skills/review/checklist.md", "- tests\n");
     fakes.repo.put(".claude/skills/write/SKILL.md", WRITE);
@@ -29,9 +29,9 @@ fn board(workflow: &str) -> (Fakes, Engine) {
     (fakes, engine)
 }
 
-/// The default workflow with a `skills` line on the named phase.
+/// The default blueprint with a `skills` line on the named phase.
 fn with_skills(phase: &str, skills: &str) -> String {
-    DEFAULT_WORKFLOW.replacen(&format!("name = \"{phase}\"\n"), &format!("name = \"{phase}\"\nskills = [{skills}]\n"), 1)
+    DEFAULT_BLUEPRINT.replacen(&format!("name = \"{phase}\"\n"), &format!("name = \"{phase}\"\nskills = [{skills}]\n"), 1)
 }
 
 fn prompts(fakes: &Fakes) -> Vec<String> {
@@ -86,8 +86,8 @@ fn a_card_shows_which_skills_its_run_was_given() {
 fn a_missing_or_invalid_skill_shows_on_the_phase_and_the_run_does_not_start() {
     let (fakes, mut engine) = board(&with_skills("Building", "\"review\", \"ghost\""));
     fakes.repo.put(".claude/skills/empty/SKILL.md", "---\nname: empty\ndescription: d\n---\n\n");
-    let outline = engine.workflow_outline(REPO);
-    let phase = &outline.workflows[0].phases[1];
+    let outline = engine.blueprint_outline(REPO);
+    let phase = &outline.blueprints[0].phases[1];
     assert!(phase.problems.iter().any(|p| p.contains("ghost")), "{:?}", phase.problems);
     assert!(!phase.problems.iter().any(|p| p.contains("review")), "{:?}", phase.problems);
 
@@ -106,11 +106,11 @@ fn a_missing_or_invalid_skill_shows_on_the_phase_and_the_run_does_not_start() {
 #[test]
 fn an_override_can_change_the_skills_of_a_phase() {
     let text = format!(
-        "{}\n[workflows.bugs]\nbase = \"software\"\nlabels = [\"bug\"]\n[workflows.bugs.override.Building]\nskills = [\"write\"]\n",
+        "{}\n[blueprints.bugs]\nbase = \"software\"\nlabels = [\"bug\"]\n[blueprints.bugs.override.Building]\nskills = [\"write\"]\n",
         with_skills("Building", "\"review\"")
     );
     let (_f, engine) = board(&text);
-    let bugs = engine.workflow_outline(REPO).workflows.into_iter().find(|w| w.name == "bugs").unwrap();
+    let bugs = engine.blueprint_outline(REPO).blueprints.into_iter().find(|w| w.name == "bugs").unwrap();
     assert_eq!(bugs.phases[1].skills, vec!["write"]);
     assert_eq!(bugs.phases[1].changed, vec!["skills"]);
 }

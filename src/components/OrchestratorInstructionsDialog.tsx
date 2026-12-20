@@ -6,20 +6,20 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { engine, type WorkflowInstructions } from "@/lib/engine";
+import { engine, type BlueprintInstructions } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { repoForRun } from "@/lib/repoFolder";
 
 
 /**
- * How the Orchestrator should run each kind of work: one file per Workflow, kept in the Project. A card keeps the
+ * How the Orchestrator should run each kind of work: one file per Blueprint, kept in the Project. A card keeps the
  * instructions it started with until it is moved to the newer version. They guide the Orchestrator and never widen
  * what it may do.
  */
 export function OrchestratorInstructionsDialog({ children }: { children: ReactNode }) {
   const folder = repoForRun();
   const [open, setOpen] = useState(false);
-  const [all, setAll] = useState<WorkflowInstructions[] | null>(null);
+  const [all, setAll] = useState<BlueprintInstructions[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -34,9 +34,9 @@ export function OrchestratorInstructionsDialog({ children }: { children: ReactNo
       try {
         const list = await engine.orchestratorInstructions(folder);
         setAll(list);
-        const name = keep ?? list[0]?.workflow ?? null;
+        const name = keep ?? list[0]?.blueprint ?? null;
         setPicked(name);
-        setText(list.find((i) => i.workflow === name)?.content ?? "");
+        setText(list.find((i) => i.blueprint === name)?.content ?? "");
       } catch (e) {
         setAll([]);
         setError(message(e));
@@ -52,7 +52,7 @@ export function OrchestratorInstructionsDialog({ children }: { children: ReactNo
     }
   }, [open, load]);
 
-  const current = all?.find((i) => i.workflow === picked) ?? null;
+  const current = all?.find((i) => i.blueprint === picked) ?? null;
   const saved = current?.content ?? "";
 
   const save = async () => {
@@ -60,9 +60,9 @@ export function OrchestratorInstructionsDialog({ children }: { children: ReactNo
     setBusy(true);
     setError(null);
     try {
-      await engine.saveOrchestratorInstructions(folder, current.workflow, text, current.content);
-      toast.success(`Saved the instructions for ${current.workflow}`);
-      await load(current.workflow);
+      await engine.saveOrchestratorInstructions(folder, current.blueprint, text, current.content);
+      toast.success(`Saved the instructions for ${current.blueprint}`);
+      await load(current.blueprint);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -85,22 +85,22 @@ export function OrchestratorInstructionsDialog({ children }: { children: ReactNo
         ) : (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="instructions-workflow">Workflow</Label>
+              <Label htmlFor="instructions-blueprint">Blueprint</Label>
               <Select
                 value={picked ?? ""}
                 onValueChange={(name) => {
                   setPicked(name);
-                  setText(all?.find((i) => i.workflow === name)?.content ?? "");
+                  setText(all?.find((i) => i.blueprint === name)?.content ?? "");
                   setError(null);
                 }}
               >
-                <SelectTrigger id="instructions-workflow">
-                  <SelectValue placeholder="Choose a workflow" />
+                <SelectTrigger id="instructions-blueprint">
+                  <SelectValue placeholder="Choose a blueprint" />
                 </SelectTrigger>
                 <SelectContent>
                   {all?.map((i) => (
-                    <SelectItem key={i.workflow} value={i.workflow}>
-                      {i.workflow}
+                    <SelectItem key={i.blueprint} value={i.blueprint}>
+                      {i.blueprint}
                     </SelectItem>
                   ))}
                 </SelectContent>

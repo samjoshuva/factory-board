@@ -6,13 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{self, AgentSandbox, Check, ProjectConfig};
 use crate::ports::RepoFiles;
-use crate::workflow;
-use crate::{skills, Engine, PhaseCommands, WorkflowOutline};
+use crate::blueprint;
+use crate::{skills, Engine, PhaseCommands, BlueprintOutline};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WayOfWorking {
-    pub outline: WorkflowOutline,
-    /// Whether the Project has a `workflow.toml` or `factory.toml` of its own.
+    pub outline: BlueprintOutline,
+    /// Whether the Project has a `blueprint.toml` or `factory.toml` of its own.
     pub set_up: bool,
     /// The branch work starts from; none for a folder without Git.
     pub base_branch: Option<String>,
@@ -29,19 +29,19 @@ pub struct WayOfWorking {
 }
 
 pub(super) fn read(engine: &Engine, files: &dyn RepoFiles, repo: &str) -> WayOfWorking {
-    let own = files.read(repo, workflow::WORKFLOW_FILE).ok().flatten();
+    let own = files.read(repo, blueprint::BLUEPRINT_FILE).ok().flatten();
     let found = config::find(files, repo).ok().flatten();
     let settings = found.as_ref().map(|f| f.text.clone());
-    let text = own.as_deref().unwrap_or(workflow::DEFAULT_WORKFLOW);
-    let mut outline = engine.workflow_outline_of(text);
+    let text = own.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT);
+    let mut outline = engine.blueprint_outline_of(text);
     outline.on_disk = own.is_some();
-    for p in outline.workflows.iter_mut().flat_map(|w| &mut w.phases) {
+    for p in outline.blueprints.iter_mut().flat_map(|w| &mut w.phases) {
         p.problems.extend(skills::blockers(files, repo, &p.skills));
     }
     let mut out = WayOfWorking { set_up: own.is_some() || settings.is_some(), outline, ..Default::default() };
-    if let Ok((file, _)) = workflow::read(text) {
+    if let Ok((file, _)) = blueprint::read(text) {
         out.commands = engine.phase_commands_of(&file);
-        for phase in file.workflows.values().flat_map(|w| &w.phases) {
+        for phase in file.blueprints.values().flat_map(|w| &w.phases) {
             if !phase.tools.is_empty() {
                 out.reach.push(format!("{} may use these connected tools: {}.", phase.name, phase.tools.join(", ")));
             }

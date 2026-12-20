@@ -24,7 +24,7 @@ fn board() -> (Fakes, Engine) {
     engine.dispatch(Command::ConnectFolder { folder: NOTES.into() }).unwrap();
     engine.dispatch(Command::StandardSetup { repo: NOTES.into(), template: "seo-article".into() }).unwrap();
     engine.dispatch(Command::AcceptSetup { repo: NOTES.into(), number: 1 }).unwrap();
-    assert_eq!(engine.workflow_problem(NOTES), None);
+    assert_eq!(engine.blueprint_problem(NOTES), None);
     engine.dispatch(Command::Tick { repo: NOTES.into() }).unwrap();
     (fakes, engine)
 }
@@ -38,9 +38,9 @@ fn phase_of(engine: &Engine) -> Phase {
     engine.state().cards.iter().find(|c| c.id == 7).unwrap().phase.clone()
 }
 
-/// The Workflow's phases in order, read from its outline rather than named here.
+/// The Blueprint's phases in order, read from its outline rather than named here.
 fn phases(engine: &Engine) -> Vec<Phase> {
-    engine.workflow_outline(NOTES).workflows[0].phases.iter().map(|p| Phase::new(&p.name)).collect()
+    engine.blueprint_outline(NOTES).blueprints[0].phases.iter().map(|p| Phase::new(&p.name)).collect()
 }
 
 fn draft(fakes: &Fakes, engine: &mut Engine) {

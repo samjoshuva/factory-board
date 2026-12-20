@@ -1,7 +1,7 @@
 //! Setup: a person says in their own words how they work, an agent reads the Project and drafts
 //! the files the board runs on, and the person accepts them. See ADR 0013.
 //!
-//! - The draft is a map of file to text ([`SetupDraft::files`]): `workflow.toml`, `factory.toml`,
+//! - The draft is a map of file to text ([`SetupDraft::files`]): `blueprint.toml`, `factory.toml`,
 //!   the Project's skills and the Orchestrator's instructions, nothing else. It lives on the board
 //!   and not one byte of it is written to the Project before [`Command::AcceptSetup`].
 //! - The agent only reads: a throwaway checkout of the base branch (so no git-ignored file), or
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::phase_commands::CommandApproval;
 use crate::ports::{AgentMessage, AgentRunner, RepoFiles, RunOutcome, RunRequest, UsageLimit, Worktrees};
 use crate::runs::gate_policy;
-use crate::workflow::{self, WorkflowFile};
+use crate::blueprint::{self, BlueprintFile};
 use crate::{config, connect, skills, BoardState, CardGates, CardId, Engine, EngineError, Event};
 
 mod factory;
@@ -234,16 +234,16 @@ impl Place {
         Overlay { disk: self.disk.as_ref(), files }
     }
 
-    fn workflows(&self, files: &SetupFiles) -> Option<WorkflowFile> {
-        let text = self.over(files).read(&self.repo, workflow::WORKFLOW_FILE).ok().flatten()?;
-        workflow::read(&text).ok().map(|(file, _)| file)
+    fn blueprints(&self, files: &SetupFiles) -> Option<BlueprintFile> {
+        let text = self.over(files).read(&self.repo, blueprint::BLUEPRINT_FILE).ok().flatten()?;
+        blueprint::read(&text).ok().map(|(file, _)| file)
     }
 
     /// The answer as the draft keeps it: the skills a phase names that ship with the board are
     /// added, skills no phase names are left out, as is every file that changes nothing.
     fn settle(&self, mut files: SetupFiles) -> SetupFiles {
-        if let Some(file) = self.workflows(&files) {
-            let named: Vec<String> = file.workflows.values().flat_map(|w| &w.phases).flat_map(|p| p.skills.clone()).collect();
+        if let Some(file) = self.blueprints(&files) {
+            let named: Vec<String> = file.blueprints.values().flat_map(|w| &w.phases).flat_map(|p| p.skills.clone()).collect();
             files.retain(|path, _| skill_of(path).is_none_or(|s| named.iter().any(|n| n == s)));
             for skill in crate::templates::ALL.iter().flat_map(|t| t.skills).filter(|s| named.iter().any(|n| n == s.name)) {
                 let dir = format!("{}/{}", skills::SKILLS_DIR, skill.name);
@@ -262,15 +262,15 @@ impl Place {
     /// Everything that stops the draft being accepted.
     fn problems(&self, files: &SetupFiles) -> Vec<String> {
         if let Some(f) = &self.factory {
-            return self.workflow_problems(files, f.problems(self, files));
+            return self.blueprint_problems(files, f.problems(self, files));
         }
         let mut out = vec![];
         for (path, text) in files {
             let instructions = path.strip_prefix(crate::orchestrator::instructions::INSTRUCTIONS_DIR).is_some();
             if crate::rubrics::RubricKind::of_path(path).is_some() {
                 out.extend(crate::rubrics::problems_of(path, text));
-            } else if path != workflow::WORKFLOW_FILE && !config::is_file(path) && !instructions && skill_of(path).is_none() {
-                out.push(format!("a setup may not write \"{path}\". Fix: it holds workflow.toml, project.toml, .claude/skills/<name>/<file>, .claude/rubrics/<judge|reviewer|retro>.md and .claude/orchestrator/<workflow>.md."));
+            } else if path != blueprint::BLUEPRINT_FILE && !config::is_file(path) && !instructions && skill_of(path).is_none() {
+                out.push(format!("a setup may not write \"{path}\". Fix: it holds blueprint.toml, project.toml, .claude/skills/<name>/<file>, .claude/rubrics/<judge|reviewer|retro>.md and .claude/orchestrator/<blueprint>.md."));
             }
             out.extend(skills::credential_problems(text).into_iter().map(|p| format!("{path}: {p}")));
         }
@@ -293,31 +293,31 @@ impl Place {
             None if self.git => out.push("a Git project needs a project.toml. Fix: write one.".into()),
             None => {}
         }
-        self.workflow_problems(files, out)
+        self.blueprint_problems(files, out)
     }
 
-    /// What is wrong with the Workflow, its instructions and the skills its phases name.
-    fn workflow_problems(&self, files: &SetupFiles, mut out: Vec<String>) -> Vec<String> {
+    /// What is wrong with the Blueprint, its instructions and the skills its phases name.
+    fn blueprint_problems(&self, files: &SetupFiles, mut out: Vec<String>) -> Vec<String> {
         let over = self.over(files);
         let read = |path: &str| over.read(&self.repo, path).ok().flatten();
-        let text = read(workflow::WORKFLOW_FILE).unwrap_or_else(|| workflow::DEFAULT_WORKFLOW.into());
-        let file = match workflow::read(&text) {
+        let text = read(blueprint::BLUEPRINT_FILE).unwrap_or_else(|| blueprint::DEFAULT_BLUEPRINT.into());
+        let file = match blueprint::read(&text) {
             Ok((file, problems)) => {
                 out.extend(problems);
                 file
             }
             Err(problems) => {
-                out.extend(problems.into_iter().map(|p| format!("workflow.toml, {p}")));
+                out.extend(problems.into_iter().map(|p| format!("blueprint.toml, {p}")));
                 return out;
             }
         };
-        let known: Vec<String> = file.workflows.keys().map(|n| crate::orchestrator::instructions::path_for(n)).collect();
+        let known: Vec<String> = file.blueprints.keys().map(|n| crate::orchestrator::instructions::path_for(n)).collect();
         for path in files.keys().filter(|p| p.starts_with(crate::orchestrator::instructions::INSTRUCTIONS_DIR) && !known.contains(p)) {
-            out.push(format!("\"{path}\" belongs to no Workflow. Fix: name it after one: {}.", known.join(", ")));
+            out.push(format!("\"{path}\" belongs to no Blueprint. Fix: name it after one: {}.", known.join(", ")));
         }
-        for (name, w) in &file.workflows {
+        for (name, w) in &file.blueprints {
             for phase in &w.phases {
-                let at = |what: &str| format!("workflow \"{name}\", phase \"{}\": {what}", phase.name);
+                let at = |what: &str| format!("blueprint \"{name}\", phase \"{}\": {what}", phase.name);
                 out.extend(skills::blockers(&over, &self.repo, &phase.skills).iter().map(|p| at(p)));
                 if !self.git && phase.pull_request {
                     out.push(at("this folder has no Git, so there is no pull request. Fix: deliver with save_to_folder = true."));
@@ -727,9 +727,9 @@ Turn that into the files the board runs on, so that work goes the way they descr
             }
         }
         out.push_str("\n# The files now\n\n");
-        match read(workflow::WORKFLOW_FILE)? {
-            Some(t) => section(&mut out, workflow::WORKFLOW_FILE, &t),
-            None => out.push_str("There is no workflow.toml yet: write one.\n"),
+        match read(blueprint::BLUEPRINT_FILE)? {
+            Some(t) => section(&mut out, blueprint::BLUEPRINT_FILE, &t),
+            None => out.push_str("There is no blueprint.toml yet: write one.\n"),
         }
         let cfg_path = config::path_of(&over, &place.repo)?;
         match read(cfg_path)? {
@@ -741,8 +741,8 @@ Turn that into the files the board runs on, so that work goes the way they descr
             }
             None => out.push_str("There is no project.toml, and a folder without Git needs none. Leave it out unless the person set a limit that only it can hold.\n"),
         }
-        if let Some(file) = place.workflows(&draft.files) {
-            let mut used: Vec<&String> = file.workflows.values().flat_map(|w| &w.phases).flat_map(|p| &p.skills).collect();
+        if let Some(file) = place.blueprints(&draft.files) {
+            let mut used: Vec<&String> = file.blueprints.values().flat_map(|w| &w.phases).flat_map(|p| &p.skills).collect();
             used.sort();
             used.dedup();
             let mut room = MAX_SKILL_TEXT;
@@ -752,7 +752,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
                     section(&mut out, &skills::path_of(name), &t);
                 }
             }
-            for name in file.workflows.keys() {
+            for name in file.blueprints.keys() {
                 let path = crate::orchestrator::instructions::path_for(name);
                 if let Some(t) = read(&path)? {
                     section(&mut out, &path, &t);
@@ -762,7 +762,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
         out.push_str(&format!(
             "\n# Your answer\n\nEnd with one block in exactly this shape, as plain text, not in a code fence. Write each file you add or change in full; a file you leave out stays as it is.\n\n\
 {START}\n{FILE}{SUMMARY}{FILE_END}\nTwo to four short sentences to the person, as \"you\": how their work will go, and anything you assumed. No file names, no settings.\n\
-{FILE}workflow.toml{FILE_END}\n...\n{FILE}project.toml{FILE_END}\n...\n{FILE}.claude/skills/<name>/SKILL.md{FILE_END}\n...\n{END}\n"
+{FILE}blueprint.toml{FILE_END}\n...\n{FILE}project.toml{FILE_END}\n...\n{FILE}.claude/skills/<name>/SKILL.md{FILE_END}\n...\n{END}\n"
         ));
         Ok(out)
     }
@@ -812,7 +812,7 @@ Turn that into the files the board runs on, so that work goes the way they descr
             .ok_or_else(|| EngineError::Invalid(format!("there is no template \"{template}\".")))?;
         let old = self.open_draft(repo)?;
         let place = self.place(repo);
-        let mut files = SetupFiles::from([(workflow::WORKFLOW_FILE.to_string(), t.text.to_string())]);
+        let mut files = SetupFiles::from([(blueprint::BLUEPRINT_FILE.to_string(), t.text.to_string())]);
         // The rubrics the Template's agents read, written into the Project so a person can read and change them.
         for kind in t.rubrics {
             files.insert(kind.path(), kind.default_text().to_string());
@@ -849,21 +849,21 @@ Turn that into the files the board runs on, so that work goes the way they descr
                 return refuse(&format!("{path} changed on disk since this was drafted. Fix: ask for the setup again, so your change is kept."));
             }
         }
-        // The Workflow goes last: until it is there, nothing names the files before it.
-        let (last, first): (Vec<_>, Vec<_>) = draft.files.iter().partition(|(p, _)| *p == workflow::WORKFLOW_FILE);
+        // The Blueprint goes last: until it is there, nothing names the files before it.
+        let (last, first): (Vec<_>, Vec<_>) = draft.files.iter().partition(|(p, _)| *p == blueprint::BLUEPRINT_FILE);
         for (path, text) in first.into_iter().chain(last) {
             self.ports.repo.write(repo, path, text)?;
         }
-        let file = self.project_workflows(repo)?;
+        let file = self.project_blueprints(repo)?;
         let at = self.ports.clock.now_unix();
-        for (name, w) in &file.workflows {
+        for (name, w) in &file.blueprints {
             for phase in &w.phases {
                 for command in next.unapproved_commands(name, phase) {
-                    next.command_approvals.push(CommandApproval { workflow: name.clone(), phase: phase.name.clone(), command, at });
+                    next.command_approvals.push(CommandApproval { blueprint: name.clone(), phase: phase.name.clone(), command, at });
                 }
             }
         }
-        next.workflows = file.workflows;
+        next.blueprints = file.blueprints;
         if !draft.words.is_empty() {
             next.described.entry(repo.to_string()).or_default().extend(draft.words);
         }

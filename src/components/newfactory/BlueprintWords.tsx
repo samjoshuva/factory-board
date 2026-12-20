@@ -17,10 +17,10 @@ let typed = "";
 
 /**
  * Say how you work in your own words. An agent reads every Codebase, read-only, and drafts the
- * Workflow, the Orchestrator's instructions and a Codebase file for each Codebase that has none.
+ * Blueprint, the Orchestrator's instructions and a Codebase file for each Codebase that has none.
  * The drafted files and commands are read in full on the last step; nothing is written before Create.
  */
-export function WorkflowWords({ view, busy, act }: { view: DraftView; busy: boolean; act: (...commands: FactoryCommand[]) => Promise<boolean> }) {
+export function BlueprintWords({ view, busy, act }: { view: DraftView; busy: boolean; act: (...commands: FactoryCommand[]) => Promise<boolean> }) {
   const setup = view.setup;
   const drafting = setup?.state === "drafting";
   const [words, setWords] = useState(typed || setup?.asked || "");
@@ -56,7 +56,7 @@ export function WorkflowWords({ view, busy, act }: { view: DraftView; busy: bool
     }
   };
 
-  const phases = view.way?.outline.workflows[0]?.phases ?? [];
+  const phases = view.way?.outline.blueprints[0]?.phases ?? [];
   const ready = !!setup && setup.state !== "drafting" && view.files.length > 0;
 
   return (

@@ -64,7 +64,7 @@ export function useActions() {
   const goOn = useCallback(
     async (card: number) => {
       const page = await engine.cardPage(card);
-      const columns = (await engine.kanban(page.diagram?.workflow)).columns;
+      const columns = (await engine.kanban(page.diagram?.blueprint)).columns;
       const landed = stageIn(columns, page.card);
       // With more than one way on, the card waits in the Inbox for one to be picked.
       if (landed === "inbox") {
@@ -105,8 +105,8 @@ export function useActions() {
         attempt(card, () => engine.completeTask(card), { title: `Task done for ${cardRef(card)}`, description: "The card moved on." }, `Could not mark the task done for ${cardRef(card)}`, "Nothing changed; try again."),
       completeWait: (card: number) =>
         attempt(card, () => engine.completeWait(card), { title: `Wait ended for ${cardRef(card)}`, description: "The card moved on." }, `Could not end the wait for ${cardRef(card)}`, "Nothing changed; try again."),
-      useCurrentWorkflow: (card: number) =>
-        attempt(card, () => engine.useCurrentWorkflow(card), { title: `Moved ${cardRef(card)} to the newer version`, description: "It follows the current workflow from here." }, `Could not move ${cardRef(card)} to the newer version`, "Nothing changed; try again."),
+      useCurrentBlueprint: (card: number) =>
+        attempt(card, () => engine.useCurrentBlueprint(card), { title: `Moved ${cardRef(card)} to the newer version`, description: "It follows the current blueprint from here." }, `Could not move ${cardRef(card)} to the newer version`, "Nothing changed; try again."),
       denyPlan: (card: number, note: string) =>
         attempt(card, () => engine.denyPlan(card, note), { title: `Plan denied for ${cardRef(card)}`, description: "It stays in Planning; the next plan uses your note." }, `Could not deny the plan for ${cardRef(card)}`, "Your note is still in the box; try again."),
       decideGate: async (card: number, decision: GateDecision) => {

@@ -1,4 +1,4 @@
-//! The workflow file (`workflow.toml`): the phases a team's cards pass through, built from four
+//! The blueprint file (`blueprint.toml`): the phases a team's cards pass through, built from four
 //! step types. See `docs/adr/0002-workflow-is-a-data-file.md`.
 //!
 //! A card waits in Inbox before the first phase and is Done after the last, so neither is declared
@@ -14,12 +14,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::Phase;
 
-pub const WORKFLOW_FILE: &str = "workflow.toml";
+pub const BLUEPRINT_FILE: &str = "blueprint.toml";
 
-/// The software workflow the board ships with.
-pub const DEFAULT_WORKFLOW: &str = include_str!("default_workflow.toml");
-/// The name of the built-in Workflow in [`DEFAULT_WORKFLOW`].
-pub const DEFAULT_WORKFLOW_NAME: &str = "software";
+/// The software blueprint the board ships with.
+pub const DEFAULT_BLUEPRINT: &str = include_str!("default_blueprint.toml");
+/// The name of the built-in Blueprint in [`DEFAULT_BLUEPRINT`].
+pub const DEFAULT_BLUEPRINT_NAME: &str = "software";
 
 const VERSION: u32 = 1;
 const MAX_RETRIES: u32 = 10;
@@ -37,39 +37,40 @@ impl<'de> Deserialize<'de> for Retired {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct WorkflowFile {
+pub struct BlueprintFile {
     pub version: u32,
-    /// The workflow for a card no label picks another for.
+    /// The blueprint for a card no label picks another for.
     pub default: String,
-    pub workflows: BTreeMap<String, Workflow>,
+    #[serde(alias = "workflows")]
+    pub blueprints: BTreeMap<String, Blueprint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Workflow {
+pub struct Blueprint {
     /// The status a Source's item is given while its card is here (`backlog`, `todo`,
     /// `in_progress`, `review`, `done`), or `off` to write none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_status: Option<String>,
-    /// A Spec under this Workflow has each child reviewed and delivered on its own, not one
+    /// A Spec under this Blueprint has each child reviewed and delivered on its own, not one
     /// review for the whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub review_children: bool,
     #[serde(default)]
-    pub agent: WorkflowAgent,
-    /// A card carrying one of these labels takes this workflow.
+    pub agent: BlueprintAgent,
+    /// A card carrying one of these labels takes this blueprint.
     #[serde(default)]
     pub labels: Vec<String>,
-    /// Another Workflow this one is like. It takes that Workflow's phases (labels are not
+    /// Another Blueprint this one is like. It takes that Blueprint's phases (labels are not
     /// inherited) and changes only what `override` names. Kept after the file is read, so the app
     /// can say what differs.
     pub base: Option<String>,
     /// Where a Card can enter from the Inbox, in order, each with an optional condition; only the
-    /// last may have none. Absent: the first phase. A Workflow with a base takes the base's
+    /// last may have none. Absent: the first phase. A Blueprint with a base takes the base's
     /// unless it lists its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inbox: Vec<PhasePath>,
-    /// Gone: a Workflow no longer creates Cards on a date.
+    /// Gone: a Blueprint no longer creates Cards on a date.
     #[serde(default, skip_serializing)]
     #[schemars(skip)]
     pub schedule: Option<Retired>,
@@ -79,17 +80,17 @@ pub struct Workflow {
     pub overrides: BTreeMap<String, PhaseOverride>,
     /// Absent when `base` is set; always filled once the file is read.
     #[serde(default)]
-    pub phases: Vec<WorkflowPhase>,
+    pub phases: Vec<BlueprintPhase>,
 }
 
-/// The settings a Workflow with a base may change in one phase. Anything left out is the base's.
+/// The settings a Blueprint with a base may change in one phase. Anything left out is the base's.
 /// The phase's name is the key and cannot change; adding or removing phases means not using a base.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhaseOverride {
     pub task_status: Option<String>,
     pub step: Option<StepType>,
-    /// Gone; see [`WorkflowPhase::skill`].
+    /// Gone; see [`BlueprintPhase::skill`].
     #[serde(default, skip_serializing)]
     #[schemars(skip)]
     pub skill: Option<Retired>,
@@ -118,7 +119,7 @@ pub struct PhaseOverride {
 }
 
 impl PhaseOverride {
-    fn apply(&self, phase: &mut WorkflowPhase) {
+    fn apply(&self, phase: &mut BlueprintPhase) {
         fn set<T: Clone>(to: &mut T, from: &Option<T>) {
             if let Some(v) = from {
                 *to = v.clone();
@@ -168,9 +169,9 @@ impl PhaseOverride {
     }
 }
 
-impl WorkflowPhase {
+impl BlueprintPhase {
     /// The settings in which this phase differs from `base`, by their names in the file.
-    pub fn differences(&self, base: &WorkflowPhase) -> Vec<String> {
+    pub fn differences(&self, base: &BlueprintPhase) -> Vec<String> {
         let mut out = vec![];
         let mut check = |name: &str, differs: bool| {
             if differs {
@@ -207,7 +208,7 @@ impl WorkflowPhase {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum WorkflowAgent {
+pub enum BlueprintAgent {
     #[default]
     Claude,
 }
@@ -232,7 +233,7 @@ pub enum StepType {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct WorkflowPhase {
+pub struct BlueprintPhase {
     /// The status a Source's item is given while its card is here (`backlog`, `todo`,
     /// `in_progress`, `review`, `done`), or `off` to write none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,20 +331,20 @@ pub struct PhaseQuestion {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PhasePath {
-    /// A phase of the Workflow, or `Done`.
+    /// A phase of the Blueprint, or `Done`.
     pub to: String,
     /// When this destination is the one, in plain words. Absent: always (so only the last may).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
 }
 
-impl Workflow {
-    pub fn phase(&self, name: &str) -> Option<&WorkflowPhase> {
+impl Blueprint {
+    pub fn phase(&self, name: &str) -> Option<&BlueprintPhase> {
         self.phases.iter().find(|p| p.name == name)
     }
 }
 
-impl WorkflowPhase {
+impl BlueprintPhase {
     /// Whether a reviewer reads the work in this phase.
     pub(crate) fn reviews(&self) -> bool {
         self.step == StepType::Checks && self.review
@@ -373,26 +374,26 @@ pub struct OnFail {
     pub retries: Option<u32>,
 }
 
-impl WorkflowFile {
-    /// The workflow for a card with these labels: the one that claims a label, else the default.
-    /// Labels claimed by two workflows are an error, so the choice is never made silently.
-    pub fn for_labels(&self, labels: &[String]) -> Result<(&str, &Workflow), String> {
-        let claiming: Vec<(&String, &Workflow)> = self
-            .workflows
+impl BlueprintFile {
+    /// The blueprint for a card with these labels: the one that claims a label, else the default.
+    /// Labels claimed by two blueprints are an error, so the choice is never made silently.
+    pub fn for_labels(&self, labels: &[String]) -> Result<(&str, &Blueprint), String> {
+        let claiming: Vec<(&String, &Blueprint)> = self
+            .blueprints
             .iter()
             .filter(|(_, w)| w.labels.iter().any(|l| labels.iter().any(|x| x.eq_ignore_ascii_case(l))))
             .collect();
         match claiming[..] {
             [] => Ok(self
-                .workflows
+                .blueprints
                 .get_key_value(&self.default)
                 .map(|(name, w)| (name.as_str(), w))
-                .expect("a parsed file has its default workflow")),
+                .expect("a parsed file has its default blueprint")),
             [(name, w)] => Ok((name.as_str(), w)),
             _ => {
                 let names: Vec<String> = claiming.iter().map(|(name, _)| format!("\"{name}\"")).collect();
                 Err(format!(
-                    "this card's labels match more than one workflow ({}). Fix: remove one of those labels from the issue.",
+                    "this card's labels match more than one blueprint ({}). Fix: remove one of those labels from the issue.",
                     names.join(" and ")
                 ))
             }
@@ -401,7 +402,7 @@ impl WorkflowFile {
 }
 
 /// Parse and check the file text. Every problem found is returned, not just the first.
-pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
+pub fn parse(text: &str) -> Result<BlueprintFile, Vec<String>> {
     let mut file = read_toml(text)?;
     resolve_bases(&mut file)?;
     let problems = problems(&file);
@@ -412,19 +413,19 @@ pub fn parse(text: &str) -> Result<WorkflowFile, Vec<String>> {
     }
 }
 
-fn read_toml(text: &str) -> Result<WorkflowFile, Vec<String>> {
+fn read_toml(text: &str) -> Result<BlueprintFile, Vec<String>> {
     let text = &*crate::schema::without_extensions(text);
     toml::from_str(text).map_err(|e| {
         let line = e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
         let at = line.map(|l| format!("line {l}: ")).unwrap_or_default();
-        vec![format!("{at}{}. Fix: compare this entry with the default workflow.", e.message().trim_end_matches('.'))]
+        vec![format!("{at}{}. Fix: compare this entry with the default blueprint.", e.message().trim_end_matches('.'))]
     })
 }
 
 /// The file as far as it reads, with every problem the board has with it (invalid, or valid but
 /// not runnable). Only text that is not TOML of the right shape gives no file. For the editor,
 /// which shows a half-fixed file with its problems beside the phases concerned.
-pub fn read(text: &str) -> Result<(WorkflowFile, Vec<String>), Vec<String>> {
+pub fn read(text: &str) -> Result<(BlueprintFile, Vec<String>), Vec<String>> {
     let mut file = read_toml(text)?;
     resolve_bases(&mut file)?;
     let mut all = problems(&file);
@@ -432,24 +433,24 @@ pub fn read(text: &str) -> Result<(WorkflowFile, Vec<String>), Vec<String>> {
     Ok((file, all))
 }
 
-/// Give every Workflow with a base the phases of that base with its overrides applied. A missing
+/// Give every Blueprint with a base the phases of that base with its overrides applied. A missing
 /// base, a loop of bases and an override for a phase the base lacks are refused with the reason.
-fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
+fn resolve_bases(file: &mut BlueprintFile) -> Result<(), Vec<String>> {
     let mut out = vec![];
     let mut open: BTreeSet<String> = BTreeSet::new();
-    for (name, w) in &file.workflows {
+    for (name, w) in &file.blueprints {
         let Some(base) = &w.base else {
             if !w.overrides.is_empty() {
-                out.push(format!("workflow \"{name}\" has overrides but no base. Fix: add base = \"...\" or list its phases."));
+                out.push(format!("blueprint \"{name}\" has overrides but no base. Fix: add base = \"...\" or list its phases."));
             }
             continue;
         };
         if !w.phases.is_empty() {
             out.push(format!(
-                "workflow \"{name}\" has a base (\"{base}\") and its own phases. Fix: it takes the base's phases; change one with an override, or drop base to list them all."
+                "blueprint \"{name}\" has a base (\"{base}\") and its own phases. Fix: it takes the base's phases; change one with an override, or drop base to list them all."
             ));
-        } else if !file.workflows.contains_key(base) {
-            out.push(format!("workflow \"{name}\" is based on \"{base}\", which is not a workflow in this file."));
+        } else if !file.blueprints.contains_key(base) {
+            out.push(format!("blueprint \"{name}\" is based on \"{base}\", which is not a blueprint in this file."));
         } else {
             open.insert(name.clone());
         }
@@ -458,7 +459,7 @@ fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
     loop {
         let ready: Vec<String> = open
             .iter()
-            .filter(|n| file.workflows[*n].base.as_ref().is_some_and(|b| !open.contains(b)))
+            .filter(|n| file.blueprints[*n].base.as_ref().is_some_and(|b| !open.contains(b)))
             .cloned()
             .collect();
         if ready.is_empty() {
@@ -466,10 +467,10 @@ fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
         }
         for name in ready {
             open.remove(&name);
-            let base_name = file.workflows[&name].base.clone().unwrap_or_default();
-            let mut phases = file.workflows[&base_name].phases.clone();
-            let inbox = file.workflows[&base_name].inbox.clone();
-            let w = file.workflows.get_mut(&name).expect("listed above");
+            let base_name = file.blueprints[&name].base.clone().unwrap_or_default();
+            let mut phases = file.blueprints[&base_name].phases.clone();
+            let inbox = file.blueprints[&base_name].inbox.clone();
+            let w = file.blueprints.get_mut(&name).expect("listed above");
             if w.inbox.is_empty() {
                 w.inbox = inbox;
             }
@@ -477,7 +478,7 @@ fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
                 match phases.iter_mut().find(|p| p.name == phase_name) {
                     Some(phase) => over.apply(phase),
                     None => out.push(format!(
-                        "workflow \"{name}\" overrides phase \"{phase_name}\", which its base \"{base_name}\" does not have."
+                        "blueprint \"{name}\" overrides phase \"{phase_name}\", which its base \"{base_name}\" does not have."
                     )),
                 }
             }
@@ -486,7 +487,7 @@ fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
     }
     if !open.is_empty() {
         let names: Vec<String> = open.iter().map(|n| format!("\"{n}\"")).collect();
-        out.push(format!("these workflows are based on each other in a loop: {}. Fix: give one of them its own phases.", names.join(", ")));
+        out.push(format!("these blueprints are based on each other in a loop: {}. Fix: give one of them its own phases.", names.join(", ")));
     }
     if out.is_empty() {
         Ok(())
@@ -495,41 +496,41 @@ fn resolve_bases(file: &mut WorkflowFile) -> Result<(), Vec<String>> {
     }
 }
 
-fn problems(file: &WorkflowFile) -> Vec<String> {
+fn problems(file: &BlueprintFile) -> Vec<String> {
     let mut out = vec![];
     if file.version != VERSION {
         out.push(format!("version {} is not known. Fix: set version = {VERSION}.", file.version));
     }
-    if !file.workflows.contains_key(&file.default) {
-        out.push(format!("default names \"{}\", which is not a workflow in this file.", file.default));
+    if !file.blueprints.contains_key(&file.default) {
+        out.push(format!("default names \"{}\", which is not a blueprint in this file.", file.default));
     }
     let mut claimed = BTreeMap::<String, &str>::new();
-    for (name, workflow) in &file.workflows {
-        for label in &workflow.labels {
+    for (name, blueprint) in &file.blueprints {
+        for label in &blueprint.labels {
             if let Some(other) = claimed.insert(label.to_ascii_lowercase(), name) {
-                out.push(format!("workflows \"{other}\" and \"{name}\" both claim the label \"{label}\". Fix: give it to one."));
+                out.push(format!("blueprints \"{other}\" and \"{name}\" both claim the label \"{label}\". Fix: give it to one."));
             }
         }
-        if workflow.schedule.is_some() {
-            out.push(format!("workflow \"{name}\" has a schedule, which the board no longer has. Fix: remove the [workflows.{name}.schedule] table."));
+        if blueprint.schedule.is_some() {
+            out.push(format!("blueprint \"{name}\" has a schedule, which the board no longer has. Fix: remove the [blueprints.{name}.schedule] table."));
         }
-        if workflow.phases.is_empty() {
-            out.push(format!("workflow \"{name}\" has no phases."));
+        if blueprint.phases.is_empty() {
+            out.push(format!("blueprint \"{name}\" has no phases."));
         }
         let mut earlier = BTreeSet::new();
-        for phase in &workflow.phases {
+        for phase in &blueprint.phases {
             phase_problems(name, phase, &earlier, &mut out);
             if !earlier.insert(phase.name.as_str()) {
-                out.push(format!("workflow \"{name}\" has two phases called \"{}\".", phase.name));
+                out.push(format!("blueprint \"{name}\" has two phases called \"{}\".", phase.name));
             }
         }
-        path_problems(name, workflow, &mut out);
-        let phases = workflow.phases.iter().map(|p| (format!(", phase \"{}\"", p.name), &p.task_status));
-        for (at, status) in std::iter::once((String::new(), &workflow.task_status)).chain(phases) {
+        path_problems(name, blueprint, &mut out);
+        let phases = blueprint.phases.iter().map(|p| (format!(", phase \"{}\"", p.name), &p.task_status));
+        for (at, status) in std::iter::once((String::new(), &blueprint.task_status)).chain(phases) {
             if let Some(status) = status {
                 if status != "off" && crate::source::WorkStatus::parse(status).is_none() {
                     let known = crate::source::WorkStatus::ALL.map(|s| s.key()).join(", ");
-                    out.push(format!("workflow \"{name}\"{at}: task_status \"{status}\" is not a status. Fix: use one of {known}, or off."));
+                    out.push(format!("blueprint \"{name}\"{at}: task_status \"{status}\" is not a status. Fix: use one of {known}, or off."));
                 }
             }
         }
@@ -537,11 +538,11 @@ fn problems(file: &WorkflowFile) -> Vec<String> {
     out
 }
 
-/// What is wrong with the paths in a Workflow: a destination that does not exist, a condition
+/// What is wrong with the paths in a Blueprint: a destination that does not exist, a condition
 /// out of place, a phase nothing leads to, phases with no way to Done.
-fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
-    for phase in &workflow.phases {
-        let at = format!("workflow \"{name}\", phase \"{}\"", phase.name);
+fn path_problems(name: &str, blueprint: &Blueprint, out: &mut Vec<String>) {
+    for phase in &blueprint.phases {
+        let at = format!("blueprint \"{name}\", phase \"{}\"", phase.name);
         let mut no = |what: String| out.push(format!("{at}: {what}"));
         let approval = phase.step == StepType::Approval;
         if !phase.paths.is_empty() && approval {
@@ -553,11 +554,11 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
         if (phase.approved.is_some() || phase.changes.is_some()) && !approval {
             no("approved and changes belong to an approval step.".into());
         }
-        let exists = |to: &str| to == Phase::DONE || workflow.index_of(to).is_some();
+        let exists = |to: &str| to == Phase::DONE || blueprint.index_of(to).is_some();
         let named = phase.paths.iter().map(|p| p.to.as_str()).chain(phase.approved.as_deref()).chain(phase.changes.as_deref());
         for to in named {
             if !exists(to) {
-                no(format!("the destination \"{to}\" is not a phase of this workflow. Fix: name one of its phases, or Done."));
+                no(format!("the destination \"{to}\" is not a phase of this blueprint. Fix: name one of its phases, or Done."));
             }
             if to == phase.name {
                 no(format!("the path to \"{to}\" leads back to the phase itself. Fix: name another phase."));
@@ -565,21 +566,21 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
         }
         list_problems(&phase.paths, &mut no);
     }
-    let at = format!("workflow \"{name}\", the Inbox");
+    let at = format!("blueprint \"{name}\", the Inbox");
     let mut no = |what: String| out.push(format!("{at}: {what}"));
-    for declared in &workflow.inbox {
-        if declared.to != Phase::DONE && workflow.index_of(&declared.to).is_none() {
-            no(format!("the destination \"{}\" is not a phase of this workflow. Fix: name one of its phases, or Done.", declared.to));
+    for declared in &blueprint.inbox {
+        if declared.to != Phase::DONE && blueprint.index_of(&declared.to).is_none() {
+            no(format!("the destination \"{}\" is not a phase of this blueprint. Fix: name one of its phases, or Done.", declared.to));
         }
     }
-    list_problems(&workflow.inbox, &mut no);
-    if workflow.phases.is_empty() {
+    list_problems(&blueprint.inbox, &mut no);
+    if blueprint.phases.is_empty() {
         return;
     }
-    let count = workflow.phases.len();
-    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| workflow.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
+    let count = blueprint.phases.len();
+    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| blueprint.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
     let mut seen = vec![false; count];
-    let mut todo: Vec<usize> = workflow.inbox_paths().into_iter().filter_map(|p| match p.to {
+    let mut todo: Vec<usize> = blueprint.inbox_paths().into_iter().filter_map(|p| match p.to {
         PathTo::Phase(i) => Some(i),
         PathTo::Done | PathTo::Finished => None,
     }).collect();
@@ -590,19 +591,19 @@ fn path_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
         todo.extend(edges[i].iter().filter_map(|to| if let PathTo::Phase(j) = to { Some(*j) } else { None }));
     }
     // Phases after a delivery are already refused for being there.
-    let line = workflow.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
-    for (i, phase) in workflow.phases.iter().enumerate().take(line) {
+    let line = blueprint.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
+    for (i, phase) in blueprint.phases.iter().enumerate().take(line) {
         if !seen[i] {
             out.push(format!(
-                "workflow \"{name}\", phase \"{}\": nothing leads to it. Fix: add it to another phase's paths, or remove it.",
+                "blueprint \"{name}\", phase \"{}\": nothing leads to it. Fix: add it to another phase's paths, or remove it.",
                 phase.name
             ));
         }
     }
-    let stuck: Vec<String> = stuck_phases(workflow).into_iter().map(|i| format!("\"{}\"", workflow.phases[i].name)).collect();
+    let stuck: Vec<String> = stuck_phases(blueprint).into_iter().map(|i| format!("\"{}\"", blueprint.phases[i].name)).collect();
     if !stuck.is_empty() {
         out.push(format!(
-            "workflow \"{name}\": {} {} no way to Done. Fix: give one of them a path that leads on.",
+            "blueprint \"{name}\": {} {} no way to Done. Fix: give one of them a path that leads on.",
             stuck.join(", "),
             if stuck.len() == 1 { "has" } else { "have" }
         ));
@@ -629,9 +630,9 @@ fn list_problems(list: &[PhasePath], no: &mut impl FnMut(String)) {
 }
 
 /// The positions of the phases with no way to Done: every path from them only leads round.
-pub(crate) fn stuck_phases(workflow: &Workflow) -> Vec<usize> {
-    let count = workflow.phases.len();
-    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| workflow.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
+pub(crate) fn stuck_phases(blueprint: &Blueprint) -> Vec<usize> {
+    let count = blueprint.phases.len();
+    let edges: Vec<Vec<PathTo>> = (0..count).map(|i| blueprint.paths_from(i).into_iter().map(|p| p.to).collect()).collect();
     let mut done = vec![false; count];
     loop {
         let before = done.iter().filter(|d| **d).count();
@@ -646,7 +647,7 @@ pub(crate) fn stuck_phases(workflow: &Workflow) -> Vec<usize> {
         }
     }
     // Phases after a delivery are already refused for being there.
-    let line = workflow.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
+    let line = blueprint.phases.iter().position(|p| p.step == StepType::Deliver).unwrap_or(count);
     (0..line).filter(|i| !done[*i]).collect()
 }
 
@@ -661,14 +662,14 @@ pub fn proof_path_problem(file: &str) -> Option<String> {
     })
 }
 
-fn phase_problems(workflow: &str, phase: &WorkflowPhase, earlier: &BTreeSet<&str>, out: &mut Vec<String>) {
-    let at = format!("workflow \"{workflow}\", phase \"{}\"", phase.name);
+fn phase_problems(blueprint: &str, phase: &BlueprintPhase, earlier: &BTreeSet<&str>, out: &mut Vec<String>) {
+    let at = format!("blueprint \"{blueprint}\", phase \"{}\"", phase.name);
     let mut no = |what: &str| out.push(format!("{at}: {what}"));
     if phase.name.trim().is_empty() {
         no("the name is empty.");
     }
     if phase.name == Phase::INBOX || phase.name == Phase::DONE {
-        no("Inbox and Done are reserved: the board keeps them for every workflow. Fix: pick another name.");
+        no("Inbox and Done are reserved: the board keeps them for every blueprint. Fix: pick another name.");
     }
 
     for file in &phase.proof {
@@ -799,10 +800,10 @@ fn tool_entry_problem(entry: &str) -> Option<String> {
     }
 }
 
-impl Workflow {
+impl Blueprint {
     /// The agent phase that drafts the plan: the first phase, when it is an agent step that waits
-    /// for a person. A workflow without one starts straight into its first phase.
-    pub fn plan_phase(&self) -> Option<&WorkflowPhase> {
+    /// for a person. A blueprint without one starts straight into its first phase.
+    pub fn plan_phase(&self) -> Option<&BlueprintPhase> {
         self.phases.first().filter(|p| p.step == StepType::Agent && p.waits())
     }
 
@@ -812,7 +813,7 @@ impl Workflow {
     }
 
     /// The first agent phase that builds, after the plan phase when there is one.
-    pub fn build_phase(&self) -> Option<&WorkflowPhase> {
+    pub fn build_phase(&self) -> Option<&BlueprintPhase> {
         self.phases.iter().enumerate().find(|(i, p)| p.step == StepType::Agent && !self.is_plan(*i)).map(|(_, p)| p)
     }
 
@@ -828,16 +829,16 @@ impl Workflow {
     }
 
     /// Whether the file says where a card goes (`inbox`, `paths`, `approved` or `changes`), rather than
-    /// leaving the Workflow as one line in file order.
+    /// leaving the Blueprint as one line in file order.
     pub fn declares_paths(&self) -> bool {
         !self.inbox.is_empty() || self.phases.iter().any(|p| !p.paths.is_empty() || p.approved.is_some() || p.changes.is_some())
     }
 
     /// Whether an agent's work in the phase at `at` has to pass the checks before delivery. It
-    /// does in every Workflow that declares a path. In a plain line, an agent phase placed after
+    /// does in every Blueprint that declares a path. In a plain line, an agent phase placed after
     /// the last checks phase keeps its meaning: its work goes to the person who approves.
     pub fn checks_apply_after(&self, at: usize) -> bool {
-        let checks = |p: &WorkflowPhase| p.step == StepType::Checks;
+        let checks = |p: &BlueprintPhase| p.step == StepType::Checks;
         if self.declares_paths() {
             self.phases.iter().any(checks)
         } else {
@@ -851,7 +852,7 @@ impl Workflow {
     /// that moving a card past a review does not excuse it.
     pub(crate) fn reviews_after(&self, from: usize) -> (BTreeSet<String>, bool) {
         let ways = |paths: Vec<Path>| paths.into_iter().filter(|p| p.kind == PathKind::Next).map(|p| p.to).collect::<Vec<_>>();
-        // Whether any of these starts gets to the end of the Workflow without entering a phase
+        // Whether any of these starts gets to the end of the Blueprint without entering a phase
         // that `wall` names.
         let delivers = |start: &[PathTo], wall: &dyn Fn(usize) -> bool| {
             let (mut seen, mut todo) = (BTreeSet::new(), start.to_vec());
@@ -878,7 +879,7 @@ impl Workflow {
     }
 
     /// The first checks phase.
-    pub fn checks_phase(&self) -> Option<&WorkflowPhase> {
+    pub fn checks_phase(&self) -> Option<&BlueprintPhase> {
         self.phases.iter().find(|p| p.step == StepType::Checks)
     }
 
@@ -976,11 +977,11 @@ pub enum PathKind {
 /// Where a path ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathTo {
-    /// The phase at this position in the Workflow.
+    /// The phase at this position in the Blueprint.
     Phase(usize),
-    /// The end of the Workflow, through its delivery when it has one.
+    /// The end of the Blueprint, through its delivery when it has one.
     Done,
-    /// The end of the Workflow with nothing delivered: Done written in `paths` or `inbox`.
+    /// The end of the Blueprint with nothing delivered: Done written in `paths` or `inbox`.
     Finished,
 }
 
@@ -993,14 +994,14 @@ pub struct Path {
     pub when: Option<String>,
 }
 
-/// Whether one Workflow, kept from an earlier read of the file, still holds the safety floor and
+/// Whether one Blueprint, kept from an earlier read of the file, still holds the safety floor and
 /// is something the board can run. A kept version that fails is never followed: the card takes the
 /// current one instead, so an old version cannot loosen the floor.
-pub fn holds_floor(name: &str, workflow: &Workflow) -> bool {
-    let file = WorkflowFile {
+pub fn holds_floor(name: &str, blueprint: &Blueprint) -> bool {
+    let file = BlueprintFile {
         version: VERSION,
         default: name.to_string(),
-        workflows: BTreeMap::from([(name.to_string(), workflow.clone())]),
+        blueprints: BTreeMap::from([(name.to_string(), blueprint.clone())]),
     };
     problems(&file).is_empty() && not_runnable(&file).is_empty()
 }
@@ -1009,13 +1010,13 @@ pub fn holds_floor(name: &str, workflow: &Workflow) -> bool {
 /// phases runs: added, removed, renamed and reordered. What is refused is what the board has no way
 /// to do and a
 /// delivery that would skip a person. Phases are told apart by their step type, never their name.
-pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
+pub fn not_runnable(file: &BlueprintFile) -> Vec<String> {
     let mut out = vec![];
-    for (name, workflow) in &file.workflows {
-        let last = workflow.phases.len().saturating_sub(1);
-        for (i, phase) in workflow.phases.iter().enumerate() {
+    for (name, blueprint) in &file.blueprints {
+        let last = blueprint.phases.len().saturating_sub(1);
+        for (i, phase) in blueprint.phases.iter().enumerate() {
             let mut no = |what: &str| {
-                out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
+                out.push(format!("blueprint \"{name}\", phase \"{}\": the board cannot {what} yet.", phase.name))
             };
             match phase.step {
                 StepType::Checks if !phase.project_checks && phase.checklist.is_none() && phase.commands.is_empty() => no("skip the project's checks"),
@@ -1025,71 +1026,71 @@ pub fn not_runnable(file: &WorkflowFile) -> Vec<String> {
             if phase.on_fail.is_some() && phase.step != StepType::Checks {
                 no("go back from anywhere but a checks phase");
             }
-            if let Some(back) = phase.on_fail.as_ref().and_then(|f| workflow.index_of(&f.back_to)) {
-                if workflow.is_plan(back) {
+            if let Some(back) = phase.on_fail.as_ref().and_then(|f| blueprint.index_of(&f.back_to)) {
+                if blueprint.is_plan(back) {
                     no("go back to the phase that plans");
                 }
             }
             if phase.step == StepType::Deliver {
                 let mut fault = |what: &str| {
-                    out.push(format!("workflow \"{name}\", phase \"{}\": {what}", phase.name))
+                    out.push(format!("blueprint \"{name}\", phase \"{}\": {what}", phase.name))
                 };
                 if i != last {
                     fault("a delivery must be the last phase, because the card is done once it is delivered.");
                 }
-                let approved = i > 0 && workflow.phases[i - 1].step == StepType::Approval;
+                let approved = i > 0 && blueprint.phases[i - 1].step == StepType::Approval;
                 if !approved {
                     fault("a delivery would skip a person. Fix: put an approval phase right before it, so a person says so first.");
                 }
             }
             let to_plan = phase.paths.iter().map(|p| p.to.as_str()).chain(phase.approved.as_deref()).chain(phase.changes.as_deref());
-            if to_plan.into_iter().any(|to| workflow.index_of(to).is_some_and(|at| at != i && workflow.is_plan(at))) {
-                out.push(format!("workflow \"{name}\", phase \"{}\": the board cannot go back to the phase that plans yet.", phase.name));
+            if to_plan.into_iter().any(|to| blueprint.index_of(to).is_some_and(|at| at != i && blueprint.is_plan(at))) {
+                out.push(format!("blueprint \"{name}\", phase \"{}\": the board cannot go back to the phase that plans yet.", phase.name));
             }
         }
-        delivery_problems(name, workflow, &mut out);
+        delivery_problems(name, blueprint, &mut out);
     }
     out
 }
 
-/// The safety floor for paths, when the Workflow delivers: no route reaches delivery without an
-/// approval after the last agent phase on it, nor, when the Workflow has a checks phase and
+/// The safety floor for paths, when the Blueprint delivers: no route reaches delivery without an
+/// approval after the last agent phase on it, nor, when the Blueprint has a checks phase and
 /// declares paths, without the checks passing after it. Every route is followed, loops included, by keeping for each phase
 /// every combination of "approved" and "checked" a card can arrive with.
-fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
-    if !workflow.phases.iter().any(|p| p.step == StepType::Deliver) {
+fn delivery_problems(name: &str, blueprint: &Blueprint, out: &mut Vec<String>) {
+    if !blueprint.phases.iter().any(|p| p.step == StepType::Deliver) {
         return;
     }
-    let has_checks = workflow.declares_paths() && workflow.checks_phase().is_some();
+    let has_checks = blueprint.declares_paths() && blueprint.checks_phase().is_some();
     let mut seen = BTreeSet::new();
     let mut unapproved = BTreeMap::new();
     let mut unchecked = BTreeMap::new();
     let mut todo = vec![];
-    for path in workflow.inbox_paths() {
+    for path in blueprint.inbox_paths() {
         match path.to {
             PathTo::Phase(to) => todo.push((to, false, false)),
             PathTo::Finished => {}
             // Straight from the Inbox into the delivery: nothing has approved or checked it.
             PathTo::Done => {
-                let named = workflow.inbox.iter().find(|p| workflow.destination_of(&p.to) == Some(PathTo::Done)).map_or(Phase::DONE, |p| p.to.as_str());
+                let named = blueprint.inbox.iter().find(|p| blueprint.destination_of(&p.to) == Some(PathTo::Done)).map_or(Phase::DONE, |p| p.to.as_str());
                 out.push(format!(
-                    "workflow \"{name}\", the Inbox: its path to delivery can be taken without an approval after the last agent phase (the path to \"{named}\"). Fix: send it through an approval first."
+                    "blueprint \"{name}\", the Inbox: its path to delivery can be taken without an approval after the last agent phase (the path to \"{named}\"). Fix: send it through an approval first."
                 ));
             }
         }
     }
     while let Some((at, approved, checked)) = todo.pop() {
-        let Some(phase) = workflow.phases.get(at) else { continue };
+        let Some(phase) = blueprint.phases.get(at) else { continue };
         if !seen.insert((at, approved, checked)) {
             continue;
         }
-        for path in workflow.paths_from(at) {
+        for path in blueprint.paths_from(at) {
             let passed = path.kind == PathKind::Next;
             let approved = approved || (passed && phase.step == StepType::Approval);
             let checked = checked || (passed && phase.step == StepType::Checks);
             match path.to {
                 PathTo::Done => {
-                    let named = || workflow.written_to_done(at, path.kind);
+                    let named = || blueprint.written_to_done(at, path.kind);
                     if !approved {
                         unapproved.entry(at).or_insert_with(named);
                     }
@@ -1099,7 +1100,7 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
                 }
                 PathTo::Finished => {}
                 PathTo::Phase(to) => {
-                    let agent = workflow.phases[to].step == StepType::Agent;
+                    let agent = blueprint.phases[to].step == StepType::Agent;
                     todo.push((to, approved && !agent, checked && !agent));
                 }
             }
@@ -1108,8 +1109,8 @@ fn delivery_problems(name: &str, workflow: &Workflow, out: &mut Vec<String>) {
     for (found, missing) in [(unapproved, "an approval"), (unchecked, "the checks")] {
         for (at, to) in found {
             out.push(format!(
-                "workflow \"{name}\", phase \"{}\": its path to delivery can be taken without {missing} after the last agent phase (the path to \"{to}\"). Fix: send it through {missing} first.",
-                workflow.phases[at].name
+                "blueprint \"{name}\", phase \"{}\": its path to delivery can be taken without {missing} after the last agent phase (the path to \"{to}\"). Fix: send it through {missing} first.",
+                blueprint.phases[at].name
             ));
         }
     }

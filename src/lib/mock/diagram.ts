@@ -1,5 +1,5 @@
 /**
- * The demo's stand-in for the engine's `diagram.rs`: a Workflow's paths as the board would follow
+ * The demo's stand-in for the engine's `diagram.rs`: a Blueprint's paths as the board would follow
  * them, and a card's route read from its timeline. Keep in step with the engine.
  */
 import type { Diagram, DiagramPath, PhaseSummary, TimelineEntry } from "@/lib/engine";
@@ -21,8 +21,8 @@ function destinations(line: string): { to: string; when: string | null }[] {
   });
 }
 
-/** The Inbox destinations one Workflow writes: `inbox = [...]`, or `[[workflows.x.inbox]]` tables. */
-export function inboxIn(text: string, workflow: string): { to: string; when: string | null }[] {
+/** The Inbox destinations one Blueprint writes: `inbox = [...]`, or `[[blueprints.x.inbox]]` tables. */
+export function inboxIn(text: string, blueprint: string): { to: string; when: string | null }[] {
   const out: { to: string; when: string | null }[] = [];
   let table = "";
   let inList = false;
@@ -31,15 +31,15 @@ export function inboxIn(text: string, workflow: string): { to: string; when: str
     if (line.startsWith("[")) {
       table = line;
       inList = false;
-      if (line === `[[workflows.${workflow}.inbox]]`) out.push({ to: "", when: null });
+      if (line === `[[blueprints.${blueprint}.inbox]]`) out.push({ to: "", when: null });
       continue;
     }
-    if (table === `[[workflows.${workflow}.inbox]]`) {
+    if (table === `[[blueprints.${blueprint}.inbox]]`) {
       const kv = /^(to|when)\s*=\s*"([^"]*)"/.exec(line);
       if (kv) out[out.length - 1][kv[1] as "to" | "when"] = kv[2];
       continue;
     }
-    if (table !== `[workflows.${workflow}]`) continue;
+    if (table !== `[blueprints.${blueprint}]`) continue;
     if (/^inbox\s*=/.test(line)) inList = true;
     if (inList) {
       out.push(...destinations(line));
@@ -49,19 +49,19 @@ export function inboxIn(text: string, workflow: string): { to: string; when: str
   return out;
 }
 
-/** The `paths`, `approved` and `changes` written for each phase of one Workflow (or its override). */
-function declaredIn(text: string, workflow: string): Map<string, Declared> {
+/** The `paths`, `approved` and `changes` written for each phase of one Blueprint (or its override). */
+function declaredIn(text: string, blueprint: string): Map<string, Declared> {
   const out = new Map<string, Declared>();
   let phase: Declared | null = null;
   let inPaths = false;
   for (const raw of text.split("\n")) {
     const line = raw.trim();
-    const override = /^\[workflows\.([^.\]]+)\.override\.([^\]]+)\]$/.exec(line);
+    const override = /^\[blueprints\.([^.\]]+)\.override\.([^\]]+)\]$/.exec(line);
     if (line.startsWith("[")) {
       inPaths = false;
       phase = null;
-      if (override?.[1] === workflow) out.set(unquote(override[2]), (phase = {}));
-      else if (line === `[[workflows.${workflow}.phases]]`) phase = {};
+      if (override?.[1] === blueprint) out.set(unquote(override[2]), (phase = {}));
+      else if (line === `[[blueprints.${blueprint}.phases]]`) phase = {};
       continue;
     }
     if (!phase) continue;
@@ -81,14 +81,14 @@ function declaredIn(text: string, workflow: string): Map<string, Declared> {
   return out;
 }
 
-export function diagramOf(text: string, workflow: string, base: string | null | undefined, phases: PhaseSummary[]): Diagram {
+export function diagramOf(text: string, blueprint: string, base: string | null | undefined, phases: PhaseSummary[]): Diagram {
   const declared = new Map(base ? declaredIn(text, base) : []);
-  for (const [name, own] of declaredIn(text, workflow)) declared.set(name, { ...declared.get(name), ...own });
+  for (const [name, own] of declaredIn(text, blueprint)) declared.set(name, { ...declared.get(name), ...own });
   const delivery = phases.find((p) => p.step === "deliver")?.name;
   // Done on an approval goes through the delivery; written in `paths` or `inbox` it delivers nothing.
   const listed = (to: string | undefined) => (to === "Done" || phases.some((p) => p.name === to) ? to : undefined);
   const gated = (to: string | undefined) => (to === "Done" ? (delivery ?? "Done") : listed(to));
-  const own = inboxIn(text, workflow);
+  const own = inboxIn(text, blueprint);
   const inbox = (own.length || !base ? own : inboxIn(text, base)).filter((x) => listed(x.to));
   const paths: Omit<DiagramPath, "back">[] = inbox.length
     ? inbox.map((x) => ({ from: "Inbox", to: listed(x.to)!, kind: "next", when: x.when }))

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::RunOutcome;
 use factory_board_engine::{
@@ -85,15 +85,15 @@ fn judging(list: &[(u32, Verdict, &str)]) -> ScriptedRun {
     ScriptedRun::judging(list, 0.2)
 }
 
-/// The shipped software Workflow without its reviewer, which `tests/reviewer.rs` covers: these
+/// The shipped software Blueprint without its reviewer, which `tests/reviewer.rs` covers: these
 /// scenarios are about the judge alone.
 fn judge_only(fakes: &Fakes) {
-    if fakes.repo.get("workflow.toml").is_none() {
-        fakes.repo.put("workflow.toml", &DEFAULT_WORKFLOW.replace("review = true\n", ""));
+    if fakes.repo.get("blueprint.toml").is_none() {
+        fakes.repo.put("blueprint.toml", &DEFAULT_BLUEPRINT.replace("review = true\n", ""));
     }
 }
 
-/// Card 7 built, in Proving, on the shipped software Workflow's judge, judge not yet run.
+/// Card 7 built, in Proving, on the shipped software Blueprint's judge, judge not yet run.
 fn built(fakes: &Fakes, extra: &str) -> Engine {
     judge_only(fakes);
     fakes.repo.put("factory.toml", &toml(extra));
@@ -283,10 +283,10 @@ fn a_run_saved_before_judging_existed_loads_with_no_verdicts() {
 fn a_phase_without_judge_criteria_behaves_as_before() {
     let fakes = Fakes::new();
     fakes.repo.put(
-        "workflow.toml",
-        "version = 1\ndefault = \"w\"\n[workflows.w]\n[[workflows.w.phases]]\nname = \"Building\"\nstep = \"agent\"\n\
-[[workflows.w.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\n\
-[[workflows.w.phases]]\nname = \"Review\"\nstep = \"approval\"\n[[workflows.w.phases]]\nname = \"Merge\"\nstep = \"deliver\"\npull_request = true\n",
+        "blueprint.toml",
+        "version = 1\ndefault = \"w\"\n[blueprints.w]\n[[blueprints.w.phases]]\nname = \"Building\"\nstep = \"agent\"\n\
+[[blueprints.w.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\n\
+[[blueprints.w.phases]]\nname = \"Review\"\nstep = \"approval\"\n[[blueprints.w.phases]]\nname = \"Merge\"\nstep = \"deliver\"\npull_request = true\n",
     );
     let mut engine = built(&fakes, "");
 
@@ -501,8 +501,8 @@ fn the_orchestrator_does_not_open_the_pull_request_while_a_criterion_is_unproved
 }
 
 #[test]
-fn the_shipped_workflow_and_its_template_judge_criteria_and_review() {
-    for text in [include_str!("../src/software.toml"), DEFAULT_WORKFLOW] {
+fn the_shipped_blueprint_and_its_template_judge_criteria_and_review() {
+    for text in [include_str!("../src/software.toml"), DEFAULT_BLUEPRINT] {
         assert!(text.contains("judge_criteria = true\nreview = true"), "Proving turns the judge and the reviewer on");
     }
 }
@@ -514,8 +514,8 @@ fn a_card_pinned_to_an_older_version_keeps_judging_after_the_file_drops_it() {
     // The file is edited so its Proving phase no longer judges; the card keeps the version it started with.
     let shipped = include_str!("../src/software.toml");
     let without = shipped.replace("judge_criteria = true\n", "");
-    let previous = fakes.repo.get("workflow.toml");
-    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: without, previous }).unwrap();
+    let previous = fakes.repo.get("blueprint.toml");
+    engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: without, previous }).unwrap();
     script(&fakes, judging(&[(1, Verdict::Shows, "ok"), (2, Verdict::Shows, "ok")]));
 
     prove(&mut engine);

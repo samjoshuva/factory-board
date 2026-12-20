@@ -1,4 +1,4 @@
-//! The new-factory flow's Workflow step in words (`docs/adr/0016`): the drafting agent reads
+//! The new-factory flow's Blueprint step in words (`docs/adr/0016`): the drafting agent reads
 //! every Codebase and drafts the Factory's files, and what it drafted is turned into the files
 //! Create would write. The agent's run is a job: [`Factories::start_draft_setup`] records it and
 //! hands it out, [`FactorySetupJob::execute`] runs it with nothing held, and
@@ -75,20 +75,20 @@ impl Factories {
         let Ok(ctx) = context(draft) else { return vec![] };
         let mut out = vec![];
         match setup.state {
-            SetupState::Drafting => out.push("The Workflow is still being drafted. Fix: wait for it to finish.".into()),
-            SetupState::Failed if setup.files.is_empty() => out.push("The Workflow could not be drafted. Fix: say how you work again.".into()),
+            SetupState::Drafting => out.push("The Blueprint is still being drafted. Fix: wait for it to finish.".into()),
+            SetupState::Failed if setup.files.is_empty() => out.push("The Blueprint could not be drafted. Fix: say how you work again.".into()),
             _ => {}
         }
         out.extend(self.engine.factory_problems(&ctx, &setup.files));
-        let has_one = setup.files.contains_key(crate::workflow::WORKFLOW_FILE)
-            || self.ports.repo.exists(&ctx.home, crate::factory_file::FACTORY_WORKFLOW_FILE).unwrap_or(false);
+        let has_one = setup.files.contains_key(crate::blueprint::BLUEPRINT_FILE)
+            || self.ports.repo.exists(&ctx.home, crate::factory_file::FACTORY_BLUEPRINT_FILE).unwrap_or(false);
         if !setup.files.is_empty() && !has_one {
-            out.push("The draft has no Workflow. Fix: say how you work again.".into());
+            out.push("The draft has no Blueprint. Fix: say how you work again.".into());
         }
         out
     }
 
-    /// The files a words draft would write besides the Factory file: the Workflow and the
+    /// The files a words draft would write besides the Factory file: the Blueprint and the
     /// Orchestrator's instructions in the home, a Codebase file for each Codebase it drafted one
     /// for, and each skill in every Codebase that has not got it. `put(folder, path, text)`.
     pub(super) fn words_files(

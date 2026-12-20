@@ -3,7 +3,7 @@
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::ports::card_folder;
-use factory_board_engine::workflow::{not_runnable, parse, StepType};
+use factory_board_engine::blueprint::{not_runnable, parse, StepType};
 use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status, TimelineKind};
 
 const NOTES: &str = "/books";
@@ -12,19 +12,19 @@ const WITH_WAIT: &str = r#"
 version = 1
 default = "books"
 
-[workflows.books]
+[blueprints.books]
 
-[[workflows.books.phases]]
+[[blueprints.books.phases]]
 name = "Collect"
 step = "agent"
 
-[[workflows.books.phases]]
+[[blueprints.books.phases]]
 name = "Bank statement"
 step = "wait"
 prompt = "The March bank statement."
 file = "statement.pdf"
 
-[[workflows.books.phases]]
+[[blueprints.books.phases]]
 name = "Sign off"
 step = "approval"
 "#;
@@ -32,7 +32,7 @@ step = "approval"
 fn at_the_wait() -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.folders.set_folder(NOTES, false);
-    fakes.repo.put("workflow.toml", WITH_WAIT);
+    fakes.repo.put("blueprint.toml", WITH_WAIT);
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 1,
         title: "Close March".into(),
@@ -52,8 +52,8 @@ fn phase(engine: &Engine) -> Phase {
 }
 
 #[test]
-fn a_workflow_with_a_wait_phase_is_accepted_and_says_what_it_waits_for() {
-    assert!(parse(WITH_WAIT).unwrap().workflows["books"].phases[1].step == StepType::Wait);
+fn a_blueprint_with_a_wait_phase_is_accepted_and_says_what_it_waits_for() {
+    assert!(parse(WITH_WAIT).unwrap().blueprints["books"].phases[1].step == StepType::Wait);
     assert!(not_runnable(&parse(WITH_WAIT).unwrap()).is_empty());
     let (_fakes, engine) = at_the_wait();
     let waiting = engine.card_page(1).unwrap().waiting_for.unwrap();

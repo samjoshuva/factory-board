@@ -131,7 +131,7 @@ function KanbanCard({ card, since, compact, waitingAt, held, sameTitleAs, carrie
 }
 
 export function Kanban() {
-  const { kanban, error, refresh, moveToColumn, chooseWorkflow } = useBoard();
+  const { kanban, error, refresh, moveToColumn, chooseBlueprint } = useBoard();
   const [density, setDensity] = useDensity();
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<CardKind | "all">("all");
@@ -170,13 +170,13 @@ export function Kanban() {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6">
         <h1 className="text-xl font-semibold">Board</h1>
-        {kanban && kanban.workflows.length > 1 && (
-          <Select value={kanban.workflow} onValueChange={chooseWorkflow}>
-            <SelectTrigger aria-label="Workflow" className="h-8 w-36 lg:w-44">
+        {kanban && kanban.blueprints.length > 1 && (
+          <Select value={kanban.blueprint} onValueChange={chooseBlueprint}>
+            <SelectTrigger aria-label="Blueprint" className="h-8 w-36 lg:w-44">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {kanban.workflows.map((name) => (
+              {kanban.blueprints.map((name) => (
                 <SelectItem key={name} value={name}>
                   {name}
                 </SelectItem>

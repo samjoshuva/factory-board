@@ -39,7 +39,7 @@ import { ProvingDecision, ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
 import { StopsPanel } from "@/components/StopsPanel";
-import { WorkflowDiagram } from "@/components/WorkflowDiagram";
+import { BlueprintDiagram } from "@/components/BlueprintDiagram";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
@@ -324,12 +324,12 @@ function awaitingRework(page: Page, stage: Stage): boolean {
 
 /**
  * What the run was told: the Project skills it was given, and above them the newer version of the
- * Card's Workflow when there is one to move to.
+ * Card's Blueprint when there is one to move to.
  */
 function RunContext({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
-  const update = page.workflow_update;
+  const update = page.blueprint_update;
   const given = page.run?.skills ?? [];
   const chips = given.length > 0 && (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -349,11 +349,11 @@ function RunContext({ page }: { page: Page }) {
     skills.length > 0
       ? `${skills.join(", ")} ${skills.length === 1 ? "has a newer version" : "have newer versions"}${update.instructions_changed ? ", and so do the Orchestrator's instructions" : ""}`
       : update.instructions_changed
-        ? `Newer Orchestrator instructions for ${update.workflow}`
-        : `A newer version of the ${update.workflow} workflow`;
+        ? `Newer Orchestrator instructions for ${update.blueprint}`
+        : `A newer version of the ${update.blueprint} blueprint`;
   const running = page.card.status === "running";
   return (
-    <section aria-label="Newer workflow version" className="shrink-0 overflow-hidden rounded-lg border bg-card shadow-card">
+    <section aria-label="Newer blueprint version" className="shrink-0 overflow-hidden rounded-lg border bg-card shadow-card">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
         <div className="flex min-w-64 flex-1 flex-col gap-1">
           <h3 className="break-words text-sm font-semibold">{title}</h3>
@@ -370,7 +370,7 @@ function RunContext({ page }: { page: Page }) {
             aria-describedby={running ? "version-wait" : undefined}
             onClick={async () => {
               setBusy(true);
-              await actions.useCurrentWorkflow(page.card.id);
+              await actions.useCurrentBlueprint(page.card.id);
               setBusy(false);
             }}
           >
@@ -554,7 +554,7 @@ function PhaseField({ page }: { page: Page }) {
             <AlertDialogDescription>
               {asking && asking.skips.length > 0
                 ? `The card skips ${asking.skips.join(", ")}. Nothing in ${asking.skips.length === 1 ? "that phase" : "those phases"} runs for it.`
-                : "The card is finished and leaves the Workflow."}
+                : "The card is finished and leaves the Blueprint."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -621,7 +621,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
   const tabs: { value: Tab; label: string }[] = [{ value: "brief", label: retro ? "Report" : "Brief" }];
   if (plan) tabs.push({ value: "plan", label: "Plan" });
   if (proof) tabs.push({ value: "proof", label: "Proof" });
-  // A Retro report and a Spec walk no Workflow of their own.
+  // A Retro report and a Spec walk no Blueprint of their own.
   const drawn = retro || card.kind === "spec" ? null : page.diagram;
   if (drawn) tabs.push({ value: "route", label: "Route" });
   const wanted: Tab = picked ?? (stage === "planning" ? "plan" : evidence || stage === "proving" || stage === "review" ? "proof" : "brief");
@@ -723,7 +723,7 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
 
           {drawn && (
             <TabsContent value="route" className={panel}>
-              <WorkflowDiagram diagram={drawn.diagram} route={drawn.route} label={`Route of card ${card.id} through the ${drawn.workflow} workflow`} />
+              <BlueprintDiagram diagram={drawn.diagram} route={drawn.route} label={`Route of card ${card.id} through the ${drawn.blueprint} blueprint`} />
             </TabsContent>
           )}
         </Tabs>

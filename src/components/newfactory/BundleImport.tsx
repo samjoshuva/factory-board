@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { WorkflowDiagram } from "@/components/WorkflowDiagram";
+import { BlueprintDiagram } from "@/components/BlueprintDiagram";
 import { factories, type BundleImportView, type FactoryCommand, type ImportSkill } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { STEP_LABEL } from "@/lib/steps";
@@ -40,7 +40,7 @@ function SkillBlock({ skill }: { skill: ImportSkill }) {
 
 /** Everything a Bundle holds, in full: the Factory it carries, then every phase, command, skill and instruction. */
 export function BundleContents({ view }: { view: BundleImportView }) {
-  const { factory, workflow } = view;
+  const { factory, blueprint } = view;
   return (
     <div className="flex flex-col gap-3">
       {factory && (
@@ -62,12 +62,12 @@ export function BundleContents({ view }: { view: BundleImportView }) {
           </div>
         </section>
       )}
-      {workflow.workflow && (
-        <section className="flex flex-col gap-2" aria-label="The Workflow in this Bundle">
-          <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Workflow: {workflow.workflow}</h3>
-          <WorkflowDiagram diagram={workflow.diagram} label={`State diagram of ${workflow.workflow}`} />
+      {blueprint.blueprint && (
+        <section className="flex flex-col gap-2" aria-label="The Blueprint in this Bundle">
+          <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Blueprint: {blueprint.blueprint}</h3>
+          <BlueprintDiagram diagram={blueprint.diagram} label={`State diagram of ${blueprint.blueprint}`} />
           <ol className="flex flex-col gap-2">
-            {workflow.phases.map((p, i) => (
+            {blueprint.phases.map((p, i) => (
               <li key={`${i}-${p.phase}`} className="rounded-md border bg-card px-3 py-2">
                 <p className="text-sm font-medium">
                   <span className="mr-2 font-mono text-xs text-muted-foreground">{i + 1}</span>
@@ -101,22 +101,22 @@ export function BundleContents({ view }: { view: BundleImportView }) {
           </ol>
         </section>
       )}
-      {workflow.skills.length > 0 && (
+      {blueprint.skills.length > 0 && (
         <section className="flex flex-col gap-2" aria-label="Skills in this Bundle">
-          <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Skills ({workflow.skills.length})</h3>
-          {workflow.skills.map((k) => (
+          <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Skills ({blueprint.skills.length})</h3>
+          {blueprint.skills.map((k) => (
             <SkillBlock key={k.name} skill={k} />
           ))}
         </section>
       )}
-      {workflow.instructions && (
+      {blueprint.instructions && (
         <section className="flex flex-col gap-2" aria-label="Orchestrator instructions in this Bundle">
           <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Orchestrator instructions</h3>
           <div className="rounded-md border bg-card px-3 py-2">
-            {workflow.instructions.taken && (
-              <p role="note" className="mb-1.5 text-sm text-status-warning-fg">Instructions for this Workflow are already here with other text. Yours are kept and these are not written.</p>
+            {blueprint.instructions.taken && (
+              <p role="note" className="mb-1.5 text-sm text-status-warning-fg">Instructions for this Blueprint are already here with other text. Yours are kept and these are not written.</p>
             )}
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{workflow.instructions.content}</pre>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{blueprint.instructions.content}</pre>
           </div>
         </section>
       )}
@@ -140,8 +140,8 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
     if (!t.trim()) return setView(null);
     factories.previewBundle(t).then(setView, (e) => setError(message(e)));
   };
-  const needsReading = !!view && (view.workflow.skills.length > 0 || !!view.workflow.instructions);
-  const ready = !!view && view.workflow.problems.length === 0 && (!needsReading || accepted);
+  const needsReading = !!view && (view.blueprint.skills.length > 0 || !!view.blueprint.instructions);
+  const ready = !!view && view.blueprint.problems.length === 0 && (!needsReading || accepted);
 
   return (
     <div className="flex flex-col gap-3 p-4">
@@ -153,7 +153,7 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
         <div className="min-w-[14rem] flex-1">
           <p className="text-sm font-medium">Import a Bundle file</p>
           <p className="text-sm text-muted-foreground">
-            One file that carries a whole Factory, or only a Workflow. You read every phase, command, skill and instruction before anything is added, and nothing you already have is replaced.
+            One file that carries a whole Factory, or only a Blueprint. You read every phase, command, skill and instruction before anything is added, and nothing you already have is replaced.
           </p>
         </div>
         {!open && !started && (
@@ -172,15 +172,15 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
           </div>
           <Textarea value={text} onChange={(e) => read(e.target.value)} placeholder="Or paste the text here" className="h-28 font-mono text-xs" aria-label="Bundle text" />
           {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}
-          {view && view.workflow.problems.length > 0 && (
+          {view && view.blueprint.problems.length > 0 && (
             <div role="alert" className="rounded-md border border-status-danger-border bg-status-danger-muted px-3 py-2 text-sm">
               <p className="font-medium">This file cannot be imported</p>
-              {view.workflow.problems.map((p) => (
+              {view.blueprint.problems.map((p) => (
                 <p key={p} className="whitespace-pre-line text-muted-foreground">{p}</p>
               ))}
             </div>
           )}
-          {view && view.workflow.problems.length === 0 && <BundleContents view={view} />}
+          {view && view.blueprint.problems.length === 0 && <BundleContents view={view} />}
           {needsReading && (
             <label className="flex items-start gap-2 rounded-md border bg-muted px-3 py-2 text-sm">
               <Checkbox className="mt-1" checked={accepted} onCheckedChange={(v) => setAccepted(v === true)} aria-label="I have read the skills and instructions" />
@@ -189,7 +189,7 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
           )}
           <div className="flex justify-end">
             <Button disabled={busy || !ready} onClick={() => void act({ type: "start_draft", start: { type: "bundle", text } })}>
-              {view?.factory ? "Start from this Factory" : "Start from this Workflow"}
+              {view?.factory ? "Start from this Factory" : "Start from this Blueprint"}
             </Button>
           </div>
         </>

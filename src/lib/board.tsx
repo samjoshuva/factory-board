@@ -6,7 +6,7 @@ import { askForDeliverySecrets, DeliverySecretsDialog } from "@/components/Deliv
 import { cardRef, engine, onRunEvent, source, type Card, type Kanban, type KanbanColumn, type MorningReview, type Phase, type SpecProgress } from "@/lib/engine";
 
 /**
- * What a card is doing, by its phase's step type: the Workflow names the phases, the board decides
+ * What a card is doing, by its phase's step type: the Blueprint names the phases, the board decides
  * what each kind of phase lets a person do. Mirrors the engine's `Stage`.
  */
 export type Stage = "inbox" | "planning" | "waiting" | "building" | "proving" | "review" | "task" | "wait" | "done";
@@ -40,8 +40,8 @@ export function phaseLabel(card: Pick<Card, "phase" | "waiting">): string {
 interface BoardState {
   review: MorningReview | null;
   kanban: Kanban | null;
-  /** Show another Workflow's board. The choice is remembered. */
-  chooseWorkflow: (name: string) => void;
+  /** Show another Blueprint's board. The choice is remembered. */
+  chooseBlueprint: (name: string) => void;
   specs: SpecProgress[] | null;
   /** Set only while nothing has loaded yet. */
   error: string | null;
@@ -62,8 +62,8 @@ interface BoardState {
   reorderReady: (id: number, toIndex: number) => Promise<boolean>;
 }
 
-/** The Workflow the Kanban shows, remembered between visits. */
-const WORKFLOW_PREF = "kanban.workflow";
+/** The Blueprint the Kanban shows, remembered between visits. */
+const BLUEPRINT_PREF = "kanban.blueprint";
 
 /** The most often a stream of engine events reloads the board. */
 const EVENT_REFRESH_MS = 250;
@@ -96,7 +96,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const last = useRef("");
-  const chosen = useRawPref(WORKFLOW_PREF);
+  const chosen = useRawPref(BLUEPRINT_PREF);
   const chosenRef = useRef(chosen);
   chosenRef.current = chosen;
   // While an optimistic change is waiting for the engine, a poll must not overwrite it.
@@ -121,12 +121,12 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Another Workflow's board is another set of cards: look again at once.
+  // Another Blueprint's board is another set of cards: look again at once.
   useEffect(() => {
     void refresh(true);
   }, [chosen, refresh]);
 
-  const chooseWorkflow = useCallback((name: string) => writePref(WORKFLOW_PREF, name), []);
+  const chooseBlueprint = useCallback((name: string) => writePref(BLUEPRINT_PREF, name), []);
 
   useEffect(() => {
     const timer = setInterval(() => void refresh(), 5000);
@@ -149,7 +149,7 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
 
-  // Cards of every Workflow the board has shown or the review lists, not only the open board's.
+  // Cards of every Blueprint the board has shown or the review lists, not only the open board's.
   const cards = useMemo(() => {
     const seen = new Map<number, Card>();
     const lists = review ? [review.needs_you, review.failed, review.running, review.inbox_ideas, review.ready, review.in_review] : [];
@@ -366,8 +366,8 @@ export function BoardProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<BoardState>(
-    () => ({ review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady }),
-    [review, kanban, chooseWorkflow, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady],
+    () => ({ review, kanban, chooseBlueprint, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady }),
+    [review, kanban, chooseBlueprint, specs, error, version, cards, cardById, stage, refresh, capture, move, moveToColumn, reorderReady],
   );
   return (
     <Ctx.Provider value={value}>

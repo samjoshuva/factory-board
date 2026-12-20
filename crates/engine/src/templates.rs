@@ -1,12 +1,12 @@
-//! Templates: ready-made Workflows a person starts from. Each is a complete `workflow.toml`
-//! shipped with the engine, so it must parse and pass `workflow::not_runnable` (a test holds
+//! Templates: ready-made Blueprints a person starts from. Each is a complete `blueprint.toml`
+//! shipped with the engine, so it must parse and pass `blueprint::not_runnable` (a test holds
 //! every one to that). A setup drafts from one with no agent, and gives them to the agent as examples.
 
 use serde::{Deserialize, Serialize};
 
 use crate::PhaseSummary;
 
-/// One built-in Template. `text` is a whole workflow file whose one Workflow is keyed by `id`.
+/// One built-in Template. `text` is a whole blueprint file whose one Blueprint is keyed by `id`.
 pub struct Template {
     pub id: &'static str,
     pub name: &'static str,

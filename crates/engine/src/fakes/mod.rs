@@ -177,7 +177,7 @@ pub struct FakeAgentRunner {
 impl FakeAgentRunner {
     /// Answer every review that has no scripted answer next in line with "nothing found", at no
     /// cost and without using up a scripted run. For scenarios about something else than the
-    /// reviewer, which the shipped Workflow switches on. Without it, silence is no verdict.
+    /// reviewer, which the shipped Blueprint switches on. Without it, silence is no verdict.
     pub fn reviewer_finds_nothing(&self) {
         *self.lenient_reviewer.lock().unwrap() = true;
     }

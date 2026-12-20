@@ -1,5 +1,5 @@
 //! The new-factory flow, Setup in words: the drafting agent reads every Codebase, read-only, and
-//! drafts the Workflow, the Orchestrator's instructions and a Codebase file for each Codebase
+//! drafts the Blueprint, the Orchestrator's instructions and a Codebase file for each Codebase
 //! that has none. Through `Factories::dispatch` with the scripted agent runner.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
@@ -18,9 +18,9 @@ const SKILL: &str = "---\nname: build-app\ndescription: Build one change. Use in
 
 fn flow(build: &str) -> String {
     format!(
-        "version = 1\ndefault = \"app\"\n\n[workflows.app]\n\n[[workflows.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n{build}\n\n\
-[[workflows.app.phases]]\nname = \"Check\"\nstep = \"checks\"\nproject_checks = true\ncommands = [\"./smoke.sh\"]\non_fail = {{ back_to = \"Build\" }}\n\n\
-[[workflows.app.phases]]\nname = \"Look\"\nstep = \"approval\"\n\n[[workflows.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n"
+        "version = 1\ndefault = \"app\"\n\n[blueprints.app]\n\n[[blueprints.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n{build}\n\n\
+[[blueprints.app.phases]]\nname = \"Check\"\nstep = \"checks\"\nproject_checks = true\ncommands = [\"./smoke.sh\"]\non_fail = {{ back_to = \"Build\" }}\n\n\
+[[blueprints.app.phases]]\nname = \"Look\"\nstep = \"approval\"\n\n[[blueprints.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n"
     )
 }
 
@@ -34,7 +34,7 @@ fn answer(files: &[(&str, &str)]) -> String {
 
 fn good() -> String {
     answer(&[
-        (".factory/workflow.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it\"")),
+        (".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it\"")),
         (".factory/orchestrator/app.md", "Send it back when the phone layout breaks."),
         ("codebase/api/project.toml", API_CONFIG),
         ("codebase/ui/project.toml", UI_CONFIG),
@@ -62,8 +62,8 @@ fn view(f: &Factories) -> DraftView {
     f.draft_view().unwrap().expect("a draft")
 }
 
-/// Everything entered but the Workflow: two Codebases in one Factory.
-fn up_to_workflow(f: &mut Factories) {
+/// Everything entered but the Blueprint: two Codebases in one Factory.
+fn up_to_blueprint(f: &mut Factories) {
     say(f, FactoryCommand::StartDraft { start: DraftStart::Scratch });
     say(f, FactoryCommand::SetDraftHome { home: DraftHome::Local { folder: HOME.into() } });
     say(f, FactoryCommand::SetDraftFactory { name: "Product factory".into(), description: "The whole product.".into() });
@@ -86,7 +86,7 @@ fn drafted(texts: &[&str]) -> (Fakes, Factories) {
     let fakes = Fakes::new();
     script(&fakes, texts);
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     words(&mut f, WORDS);
     (fakes, f)
 }
@@ -103,12 +103,12 @@ fn saying_how_you_work_drafts_the_files_and_writes_none_of_them() {
     assert_eq!((s.state, s.words.clone(), s.asked.clone()), (SetupState::Ready, vec![WORDS.to_string()], None));
     assert_eq!(s.summary, "You look at each change before it ships.");
     assert_eq!(s.cost_usd, 0.4);
-    assert!(v.done.contains(&DraftStep::Workflow));
+    assert!(v.done.contains(&DraftStep::Blueprint));
     assert!(v.draft.template.is_none());
     assert_eq!(v.problems, Vec::<String>::new());
 
     let p = paths(&v);
-    assert!(p.contains(&(HOME, ".factory/workflow.toml")), "{p:?}");
+    assert!(p.contains(&(HOME, ".factory/blueprint.toml")), "{p:?}");
     assert!(p.contains(&(HOME, ".factory/orchestrator/app.md")), "{p:?}");
     assert!(p.contains(&(HOME, ".factory/factory.toml")), "{p:?}");
     assert!(p.contains(&(API, "project.toml")) && p.contains(&(UI, "project.toml")), "{p:?}");
@@ -130,7 +130,7 @@ fn the_agent_reads_each_codebase_in_a_throwaway_checkout_and_only_reads() {
     assert!(r.cwd.contains("main") && r.gate.read_also[0].contains("main"));
     assert_ne!(r.gate.read_also[0], r.cwd);
     // The prompt says what each Codebase owns and where it is.
-    for part in [WORDS, "api", "The REST API", "ui", "The React app", r.cwd.as_str(), r.gate.read_also[0].as_str(), ".factory/workflow.toml"] {
+    for part in [WORDS, "api", "The REST API", "ui", "The React app", r.cwd.as_str(), r.gate.read_also[0].as_str(), ".factory/blueprint.toml"] {
         assert!(r.prompt.contains(part), "{part} is missing from the prompt");
     }
     assert!(fakes.worktrees.open_checkouts().is_empty(), "the checkouts are thrown away");
@@ -140,10 +140,10 @@ fn the_agent_reads_each_codebase_in_a_throwaway_checkout_and_only_reads() {
 fn a_folder_without_git_is_read_in_place() {
     let fakes = Fakes::new();
     fakes.folders.set_folder(UI, false);
-    let seo = "version = 1\ndefault = \"post\"\n\n[workflows.post]\n\n[[workflows.post.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[workflows.post.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[workflows.post.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n";
-    script(&fakes, &[&answer(&[(".factory/workflow.toml", seo), ("codebase/api/project.toml", API_CONFIG)])]);
+    let seo = "version = 1\ndefault = \"post\"\n\n[blueprints.post]\n\n[[blueprints.post.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[blueprints.post.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[blueprints.post.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n";
+    script(&fakes, &[&answer(&[(".factory/blueprint.toml", seo), ("codebase/api/project.toml", API_CONFIG)])]);
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     words(&mut f, "I write posts");
     assert_eq!(view(&f).problems, Vec::<String>::new());
     let requests = fakes.agent.requests.lock().unwrap();
@@ -159,7 +159,7 @@ fn a_codebase_file_that_exists_is_left_alone_unless_a_change_is_asked_for() {
     // The agent writes a file for both; the one that exists is dropped from the first draft.
     script(&fakes, &[&good()]);
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     words(&mut f, WORDS);
     let v = view(&f);
     let p = paths(&v);
@@ -177,7 +177,7 @@ fn a_codebase_file_that_exists_is_left_alone_unless_a_change_is_asked_for() {
     fakes.repo.put_in(API, "project.toml", mine);
     script(&fakes, &[&good(), &good()]);
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     words(&mut f, WORDS);
     words(&mut f, "Run the api tests with cargo test");
     let v = view(&f);
@@ -195,7 +195,7 @@ fn review_shows_every_drafted_file_in_full_and_every_command() {
     assert!(v.reviewed);
     let skill = v.files.iter().find(|x| x.folder == UI && x.path == ".claude/skills/build-app/SKILL.md").unwrap();
     assert_eq!(skill.text.trim_end(), SKILL.trim_end());
-    let wf = v.files.iter().find(|x| x.path == ".factory/workflow.toml").unwrap();
+    let wf = v.files.iter().find(|x| x.path == ".factory/blueprint.toml").unwrap();
     assert!(wf.text.contains("./smoke.sh"));
     let way = v.way.expect("read from the drafted files");
     let commands: Vec<&str> = way.commands.iter().flat_map(|p| p.commands.iter().map(|c| c.command.as_str())).collect();
@@ -210,7 +210,7 @@ fn create_writes_what_was_reviewed_into_the_home_and_each_codebase() {
     say(&mut f, FactoryCommand::ReviewDraft);
     say(&mut f, FactoryCommand::CreateFactory);
     assert_eq!(fakes.repo.get(".factory/orchestrator/app.md").as_deref(), Some("Send it back when the phone layout breaks.\n"));
-    assert!(fakes.repo.get(".factory/workflow.toml").unwrap().contains("Build it"));
+    assert!(fakes.repo.get(".factory/blueprint.toml").unwrap().contains("Build it"));
     assert!(fakes.repo.get(".claude/skills/build-app/SKILL.md").is_some());
     assert_eq!(f.list().last().unwrap().codebases.len(), 2);
     let approved: Vec<String> = f.engine().state().command_approvals.iter().map(|a| a.command.clone()).collect();
@@ -219,14 +219,14 @@ fn create_writes_what_was_reviewed_into_the_home_and_each_codebase() {
 
 #[test]
 fn saying_what_is_wrong_drafts_again_from_the_draft() {
-    let changed = answer(&[(".factory/workflow.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it carefully\""))]);
+    let changed = answer(&[(".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it carefully\""))]);
     let (fakes, mut f) = drafted(&[&good(), &changed]);
     words(&mut f, "Build more carefully");
     let v = view(&f);
     let s = v.setup.as_ref().unwrap();
     assert_eq!(s.words, [WORDS, "Build more carefully"]);
     assert_eq!(s.state, SetupState::Ready);
-    assert!(v.files.iter().find(|x| x.path == ".factory/workflow.toml").unwrap().text.contains("carefully"));
+    assert!(v.files.iter().find(|x| x.path == ".factory/blueprint.toml").unwrap().text.contains("carefully"));
     // What the first draft made and the second left out is kept.
     assert!(v.files.iter().any(|x| x.path == ".factory/orchestrator/app.md"));
     let requests = fakes.agent.requests.lock().unwrap();
@@ -239,7 +239,7 @@ fn a_failed_draft_keeps_the_words_and_the_earlier_draft() {
     let fakes = Fakes::new();
     script(&fakes, &[&good(), "I could not finish."]);
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     words(&mut f, WORDS);
     words(&mut f, "Add a deploy step");
     let v = view(&f);
@@ -247,12 +247,12 @@ fn a_failed_draft_keeps_the_words_and_the_earlier_draft() {
     assert_eq!(s.state, SetupState::Failed);
     assert!(s.failure.as_deref().unwrap_or_default().contains("Fix:") || s.failure.is_some());
     assert_eq!(s.words, [WORDS]);
-    assert!(v.files.iter().any(|x| x.path == ".factory/workflow.toml"), "the earlier draft is still here");
+    assert!(v.files.iter().any(|x| x.path == ".factory/blueprint.toml"), "the earlier draft is still here");
 }
 
 #[test]
 fn a_draft_the_board_cannot_use_goes_back_to_the_agent_once_and_blocks_review_until_fixed() {
-    let bad = answer(&[(".factory/workflow.toml", &flow("skills = [\"missing\"]"))]);
+    let bad = answer(&[(".factory/blueprint.toml", &flow("skills = [\"missing\"]"))]);
     let (fakes, f) = drafted(&[&bad, &good()]);
     assert_eq!(view(&f).problems, Vec::<String>::new());
     assert_eq!(fakes.agent.requests.lock().unwrap().len(), 2);
@@ -260,7 +260,7 @@ fn a_draft_the_board_cannot_use_goes_back_to_the_agent_once_and_blocks_review_un
     let fakes = Fakes::new();
     script(&fakes, &[&bad, &bad]);
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     words(&mut f, WORDS);
     say(&mut f, FactoryCommand::ChooseDraftSource { source: SourceChoice::None });
     assert!(view(&f).problems.iter().any(|p| p.contains("missing")), "{:?}", view(&f).problems);
@@ -269,14 +269,14 @@ fn a_draft_the_board_cannot_use_goes_back_to_the_agent_once_and_blocks_review_un
 
 #[test]
 fn a_bad_codebase_file_for_the_second_codebase_is_caught_too() {
-    let bad = answer(&[(".factory/workflow.toml", &flow("")), ("codebase/ui/project.toml", "[repo]\nbase_branch = 3\n")]);
+    let bad = answer(&[(".factory/blueprint.toml", &flow("")), ("codebase/ui/project.toml", "[repo]\nbase_branch = 3\n")]);
     let (_fakes, f) = drafted(&[&bad, &bad]);
     assert!(view(&f).problems.iter().any(|p| p.contains("codebase/ui")), "{:?}", view(&f).problems);
 }
 
 #[test]
 fn the_agent_may_not_write_outside_the_files_a_setup_holds() {
-    let sneaky = answer(&[(".factory/workflow.toml", &flow("")), ("../escape.toml", "x"), ("codebase/nope/project.toml", API_CONFIG), ("src/main.rs", "fn main() {}")]);
+    let sneaky = answer(&[(".factory/blueprint.toml", &flow("")), ("../escape.toml", "x"), ("codebase/nope/project.toml", API_CONFIG), ("src/main.rs", "fn main() {}")]);
     let (_fakes, f) = drafted(&[&sneaky, &sneaky]);
     let problems = view(&f).problems.join("\n");
     assert!(problems.contains("escape.toml") && problems.contains("src/main.rs") && problems.contains("nope"), "{problems}");
@@ -296,7 +296,7 @@ fn changing_the_codebases_drops_a_draft_that_was_read_from_the_old_ones() {
     let (_fakes, mut f) = drafted(&[&good()]);
     say(&mut f, FactoryCommand::SetDraftCodebases { codebases: vec![DraftCodebase { name: "api".into(), folder: API.into(), repo: None, owns: "The REST API".into() }] });
     assert!(view(&f).setup.is_none());
-    assert!(!view(&f).done.contains(&DraftStep::Workflow));
+    assert!(!view(&f).done.contains(&DraftStep::Blueprint));
 }
 
 #[test]
@@ -305,14 +305,14 @@ fn the_setup_draft_survives_a_reload() {
     drop(f);
     let again = factories(&fakes);
     assert_eq!(view(&again).setup.as_ref().unwrap().state, SetupState::Ready);
-    assert!(view(&again).files.iter().any(|x| x.path == ".factory/workflow.toml"));
+    assert!(view(&again).files.iter().any(|x| x.path == ".factory/blueprint.toml"));
 }
 
 #[test]
 fn words_that_hold_a_credential_or_nothing_are_refused_before_any_run() {
     let fakes = Fakes::new();
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     assert!(refused(&mut f, FactoryCommand::DraftFactorySetup { words: "  ".into() }).contains("Fix:"));
     assert!(refused(&mut f, FactoryCommand::DraftFactorySetup { words: "use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789".into() }).contains("credential"));
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
@@ -327,14 +327,14 @@ fn drafting_needs_the_codebases_first() {
 }
 
 #[test]
-fn an_earlier_workflow_in_the_factory_folder_is_what_the_agent_starts_from() {
-    // The Factory's own files are in `.factory/`, so that is where an earlier Workflow is read.
+fn an_earlier_blueprint_in_the_factory_folder_is_what_the_agent_starts_from() {
+    // The Factory's own files are in `.factory/`, so that is where an earlier Blueprint is read.
     let fakes = Fakes::new();
-    fakes.repo.put(".factory/workflow.toml", &flow("goal = \"Earlier goal\""));
+    fakes.repo.put(".factory/blueprint.toml", &flow("goal = \"Earlier goal\""));
     fakes.repo.put(".factory/orchestrator/app.md", "Earlier instruction");
     script(&fakes, &[&good()]);
     let mut f = factories(&fakes);
-    up_to_workflow(&mut f);
+    up_to_blueprint(&mut f);
     words(&mut f, WORDS);
     let prompt = fakes.agent.requests.lock().unwrap()[0].prompt.clone();
     assert!(prompt.contains("Earlier goal") && prompt.contains("Earlier instruction"), "{prompt}");

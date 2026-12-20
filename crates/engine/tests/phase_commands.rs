@@ -8,39 +8,39 @@ use factory_board_engine::{Command, Engine, Event, Mover, Phase, ResultStatus, S
 const REPO: &str = "/repo";
 const FACTORY_TOML: &str = "[repo]\nbase_branch = \"main\"\n";
 
-const WORKFLOW: &str = r#"
+const BLUEPRINT: &str = r#"
 version = 1
 default = "writing"
 
-[workflows.writing]
+[blueprints.writing]
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Draft"
 step = "agent"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Check"
 step = "checks"
 commands = ["wc -w draft.md", "./lint.sh draft.md"]
 on_fail = { back_to = "Draft", retries = 1 }
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Sign off"
 step = "approval"
 
-[[workflows.writing.phases]]
+[[blueprints.writing.phases]]
 name = "Publish"
 step = "deliver"
 commands = ["./publish.sh draft.md"]
 "#;
 
-fn card_in_check(workflow: &str) -> (Fakes, Engine) {
-    card_in_check_with(Fakes::new(), workflow)
+fn card_in_check(blueprint: &str) -> (Fakes, Engine) {
+    card_in_check_with(Fakes::new(), blueprint)
 }
 
-fn card_in_check_with(fakes: Fakes, workflow: &str) -> (Fakes, Engine) {
+fn card_in_check_with(fakes: Fakes, blueprint: &str) -> (Fakes, Engine) {
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Essay", "Write it.\n\n## Acceptance criteria\n\n1. Reads well\n", &["inbox"]);
@@ -56,7 +56,7 @@ fn approve_checks(engine: &mut Engine) {
     engine
         .dispatch(Command::ApproveCommands {
             repo: REPO.into(),
-            workflow: "writing".into(),
+            blueprint: "writing".into(),
             phase: "Check".into(),
             commands: vec!["wc -w draft.md".into(), "./lint.sh draft.md".into()],
         })
@@ -69,7 +69,7 @@ fn prove(engine: &mut Engine) -> Result<Vec<Event>, factory_board_engine::Engine
 
 #[test]
 fn an_unapproved_command_does_not_run_and_the_app_can_show_its_exact_text() {
-    let (fakes, mut engine) = card_in_check(WORKFLOW);
+    let (fakes, mut engine) = card_in_check(BLUEPRINT);
     let err = prove(&mut engine).unwrap_err().to_string();
     assert!(err.contains("./lint.sh draft.md") && err.contains("approve"), "{err}");
     assert!(!fakes.worktrees.commands().iter().any(|c| c.contains("lint.sh")));
@@ -82,7 +82,7 @@ fn an_unapproved_command_does_not_run_and_the_app_can_show_its_exact_text() {
 
 #[test]
 fn approved_commands_run_in_order_in_the_worktree_and_a_failure_stops_the_card() {
-    let (fakes, mut engine) = card_in_check(WORKFLOW);
+    let (fakes, mut engine) = card_in_check(BLUEPRINT);
     approve_checks(&mut engine);
     fakes.worktrees.script_check("lint.sh", false, "draft.md:3 jargon");
     prove(&mut engine).unwrap();
@@ -101,7 +101,7 @@ fn approved_commands_run_in_order_in_the_worktree_and_a_failure_stops_the_card()
 
 #[test]
 fn passing_commands_pass_the_phase() {
-    let (_fakes, mut engine) = card_in_check(WORKFLOW);
+    let (_fakes, mut engine) = card_in_check(BLUEPRINT);
     approve_checks(&mut engine);
     prove(&mut engine).unwrap();
     let run = &engine.card_page(1).unwrap().proving.unwrap().runs[0];
@@ -111,16 +111,16 @@ fn passing_commands_pass_the_phase() {
 
 #[test]
 fn a_changed_command_asks_again() {
-    let (fakes, mut engine) = card_in_check(WORKFLOW);
+    let (fakes, mut engine) = card_in_check(BLUEPRINT);
     approve_checks(&mut engine);
-    fakes.repo.put("workflow.toml", &WORKFLOW.replace("./lint.sh draft.md", "./lint.sh --fix draft.md"));
+    fakes.repo.put("blueprint.toml", &BLUEPRINT.replace("./lint.sh draft.md", "./lint.sh --fix draft.md"));
     let err = prove(&mut engine).unwrap_err().to_string();
     assert!(err.contains("./lint.sh --fix draft.md"), "{err}");
     assert!(!err.contains("wc -w"), "the unchanged command is still approved: {err}");
     // Approving a list the person did not see (the file changed under them) is refused.
     let stale = engine.dispatch(Command::ApproveCommands {
         repo: REPO.into(),
-        workflow: "writing".into(),
+        blueprint: "writing".into(),
         phase: "Check".into(),
         commands: vec!["wc -w draft.md".into(), "./lint.sh draft.md".into()],
     });
@@ -129,7 +129,7 @@ fn a_changed_command_asks_again() {
 
 #[test]
 fn delivery_commands_run_only_after_approval_when_the_person_delivers() {
-    let (fakes, mut engine) = card_in_check(WORKFLOW);
+    let (fakes, mut engine) = card_in_check(BLUEPRINT);
     approve_checks(&mut engine);
     prove(&mut engine).unwrap();
     engine.dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None }).unwrap();
@@ -142,7 +142,7 @@ fn delivery_commands_run_only_after_approval_when_the_person_delivers() {
 
     // An agent never delivers, approved or not.
     engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), blueprint: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
         .unwrap();
     let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Agent }).unwrap();
     assert!(matches!(events[0], Event::MoveRefused { .. }));
@@ -155,13 +155,13 @@ fn delivery_commands_run_only_after_approval_when_the_person_delivers() {
 
 #[test]
 fn a_failed_delivery_command_keeps_the_card_in_review_and_records_why() {
-    let (fakes, mut engine) = card_in_check(WORKFLOW);
+    let (fakes, mut engine) = card_in_check(BLUEPRINT);
     approve_checks(&mut engine);
     prove(&mut engine).unwrap();
     engine.dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Founder }).unwrap();
     engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), blueprint: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
         .unwrap();
     fakes.worktrees.script_check("publish.sh", false, "403 forbidden");
 
@@ -175,18 +175,18 @@ fn a_failed_delivery_command_keeps_the_card_in_review_and_records_why() {
 #[test]
 fn delivery_commands_wait_for_the_founders_approval_of_gated_paths() {
     let fakes = Fakes::new();
-    fakes.worktrees.set_changed_files(&["workflow.toml"]);
-    let (fakes, mut engine) = card_in_check_with(fakes, WORKFLOW);
+    fakes.worktrees.set_changed_files(&["blueprint.toml"]);
+    let (fakes, mut engine) = card_in_check_with(fakes, BLUEPRINT);
     approve_checks(&mut engine);
     prove(&mut engine).unwrap();
     engine.dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Founder }).unwrap();
     engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), blueprint: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
         .unwrap();
 
     let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder }).unwrap();
-    assert!(matches!(&events[0], Event::MoveRefused { reason, .. } if reason.contains("gated paths") && reason.contains("workflow.toml")), "{events:?}");
+    assert!(matches!(&events[0], Event::MoveRefused { reason, .. } if reason.contains("gated paths") && reason.contains("blueprint.toml")), "{events:?}");
     assert!(!fakes.worktrees.commands().iter().any(|c| c.contains("publish.sh")), "nothing ran");
 
     engine.dispatch(Command::ApproveMergeGate { card: 1 }).unwrap();
@@ -200,13 +200,13 @@ fn delivery_commands_wait_for_the_founders_approval_of_a_changed_skill_or_orches
     for path in [".claude/skills/write/SKILL.md", ".claude/orchestrator/writing.md"] {
         let fakes = Fakes::new();
         fakes.worktrees.set_changed_files(&[path]);
-        let (fakes, mut engine) = card_in_check_with(fakes, WORKFLOW);
+        let (fakes, mut engine) = card_in_check_with(fakes, BLUEPRINT);
         approve_checks(&mut engine);
         prove(&mut engine).unwrap();
         engine.dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None }).unwrap();
         engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Sign off"), by: Mover::Founder }).unwrap();
         engine
-            .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
+            .dispatch(Command::ApproveCommands { repo: REPO.into(), blueprint: "writing".into(), phase: "Publish".into(), commands: vec!["./publish.sh draft.md".into()] })
             .unwrap();
 
         let events = engine.dispatch(Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder }).unwrap();
@@ -221,37 +221,37 @@ fn delivery_commands_wait_for_the_founders_approval_of_a_changed_skill_or_orches
 }
 
 #[test]
-fn an_approval_belongs_to_its_workflow() {
+fn an_approval_belongs_to_its_blueprint() {
     let two = format!(
-        "{WORKFLOW}\n[workflows.other]\nlabels = [\"other\"]\n\n[[workflows.other.phases]]\nname = \"Draft\"\nstep = \"agent\"\n\n[[workflows.other.phases]]\nname = \"Check\"\nstep = \"checks\"\ncommands = [\"wc -w draft.md\", \"./lint.sh draft.md\"]\non_fail = {{ back_to = \"Draft\", retries = 1 }}\n\n[[workflows.other.phases]]\nname = \"Sign off\"\nstep = \"approval\"\n\n[[workflows.other.phases]]\nname = \"Publish\"\nstep = \"deliver\"\ncommands = [\"./publish.sh draft.md\"]\n"
+        "{BLUEPRINT}\n[blueprints.other]\nlabels = [\"other\"]\n\n[[blueprints.other.phases]]\nname = \"Draft\"\nstep = \"agent\"\n\n[[blueprints.other.phases]]\nname = \"Check\"\nstep = \"checks\"\ncommands = [\"wc -w draft.md\", \"./lint.sh draft.md\"]\non_fail = {{ back_to = \"Draft\", retries = 1 }}\n\n[[blueprints.other.phases]]\nname = \"Sign off\"\nstep = \"approval\"\n\n[[blueprints.other.phases]]\nname = \"Publish\"\nstep = \"deliver\"\ncommands = [\"./publish.sh draft.md\"]\n"
     );
     let (_fakes, mut engine) = card_in_check(&two);
     approve_checks(&mut engine);
     let approved = |w: &str| shown_of(&engine, w);
     assert!(approved("writing").iter().all(|a| *a));
-    assert!(approved("other").iter().all(|a| !*a), "same phase name and text, other Workflow: not approved");
-    // Approving the other Workflow's commands needs naming it.
+    assert!(approved("other").iter().all(|a| !*a), "same phase name and text, other Blueprint: not approved");
+    // Approving the other Blueprint's commands needs naming it.
     let err = engine
-        .dispatch(Command::ApproveCommands { repo: REPO.into(), workflow: "nope".into(), phase: "Check".into(), commands: vec!["wc -w draft.md".into(), "./lint.sh draft.md".into()] })
+        .dispatch(Command::ApproveCommands { repo: REPO.into(), blueprint: "nope".into(), phase: "Check".into(), commands: vec!["wc -w draft.md".into(), "./lint.sh draft.md".into()] })
         .unwrap_err()
         .to_string();
     assert!(err.contains("nope"), "{err}");
 }
 
-fn shown_of(engine: &Engine, workflow: &str) -> Vec<bool> {
+fn shown_of(engine: &Engine, blueprint: &str) -> Vec<bool> {
     engine
         .command_approvals(REPO)
         .iter()
-        .filter(|p| p.workflow == workflow && p.phase == "Check")
+        .filter(|p| p.blueprint == blueprint && p.phase == "Check")
         .flat_map(|p| p.commands.iter().map(|c| c.approved))
         .collect()
 }
 
 #[test]
-fn an_approval_saved_before_workflows_were_named_applies_to_none() {
+fn an_approval_saved_before_blueprints_were_named_applies_to_none() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", WORKFLOW);
+    fakes.repo.put("blueprint.toml", BLUEPRINT);
     let saved = r#"{"phase":"Check","command":"wc -w draft.md","at":5}"#;
     let old: factory_board_engine::CommandApproval = serde_json::from_str(saved).unwrap();
     fakes.store.saved.lock().unwrap().command_approvals.push(old);

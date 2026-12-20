@@ -2,7 +2,7 @@
 //! Inbox to Done, and the safety floor holds whatever the list.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
-use factory_board_engine::workflow::{not_runnable, parse, StepType};
+use factory_board_engine::blueprint::{not_runnable, parse, StepType};
 use factory_board_engine::{
     Command, CriterionPlan, Engine, Event, Mover, PlanDraft, PlanState, ProofKind,
 };
@@ -23,13 +23,13 @@ concurrency = 2
 const REPO: &str = "/repo";
 
 /// Header, then phases written as `name|step|extras`.
-fn workflow(phases: &[&str]) -> String {
-    let mut out = String::from("version = 1\ndefault = \"software\"\n\n[workflows.software]\n");
+fn blueprint(phases: &[&str]) -> String {
+    let mut out = String::from("version = 1\ndefault = \"software\"\n\n[blueprints.software]\n");
     for p in phases {
         let mut parts = p.splitn(3, '|');
         let (name, step, extras) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap_or(""));
         out.push_str(&format!(
-            "\n[[workflows.software.phases]]\nname = \"{name}\"\nstep = \"{step}\"\n{}\n",
+            "\n[[blueprints.software.phases]]\nname = \"{name}\"\nstep = \"{step}\"\n{}\n",
             extras.replace(';', "\n")
         ));
     }
@@ -45,7 +45,7 @@ const MERGE: &str = "Merge|deliver|pull_request = true";
 fn board(text: &str) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", text);
+    fakes.repo.put("blueprint.toml", text);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes
@@ -74,8 +74,8 @@ fn scripted_plan(fakes: &Fakes) {
 /// Take card #1 from Inbox to Done the way a person and the agent would, one step at a time, and
 /// return the phases it passed through, in order.
 fn run_to_done(fakes: &Fakes, engine: &mut Engine) -> Vec<String> {
-    let file = parse(&fakes.repo.get("workflow.toml").unwrap()).unwrap();
-    let phases = file.workflows["software"].phases.clone();
+    let file = parse(&fakes.repo.get("blueprint.toml").unwrap()).unwrap();
+    let phases = file.blueprints["software"].phases.clone();
     let mut seen = vec![here(engine).0];
     for _ in 0..40 {
         let (name, step, waiting) = here(engine);
@@ -151,7 +151,7 @@ fn names(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn the_built_in_phases_run_a_card_from_inbox_to_done() {
-    let (fakes, mut engine) = board(&workflow(&[PLANNING, BUILDING, PROVING, REVIEW, MERGE]));
+    let (fakes, mut engine) = board(&blueprint(&[PLANNING, BUILDING, PROVING, REVIEW, MERGE]));
     assert_eq!(
         run_to_done(&fakes, &mut engine),
         names(&["Inbox", "Planning", "Building", "Proving", "Review", "Done"])
@@ -160,7 +160,7 @@ fn the_built_in_phases_run_a_card_from_inbox_to_done() {
 
 #[test]
 fn an_added_phase_runs() {
-    let (fakes, mut engine) = board(&workflow(&[
+    let (fakes, mut engine) = board(&blueprint(&[
         PLANNING,
         BUILDING,
         "Security pass|agent|prompt = \"Look for holes.\"",
@@ -178,7 +178,7 @@ fn an_added_phase_runs() {
 
 #[test]
 fn a_removed_phase_runs() {
-    let (fakes, mut engine) = board(&workflow(&[PLANNING, BUILDING, REVIEW, MERGE]));
+    let (fakes, mut engine) = board(&blueprint(&[PLANNING, BUILDING, REVIEW, MERGE]));
     assert_eq!(
         run_to_done(&fakes, &mut engine),
         names(&["Inbox", "Planning", "Building", "Review", "Done"])
@@ -186,14 +186,14 @@ fn a_removed_phase_runs() {
 }
 
 #[test]
-fn a_workflow_with_no_planning_phase_runs() {
-    let (fakes, mut engine) = board(&workflow(&[BUILDING, PROVING, REVIEW, MERGE]));
+fn a_blueprint_with_no_planning_phase_runs() {
+    let (fakes, mut engine) = board(&blueprint(&[BUILDING, PROVING, REVIEW, MERGE]));
     assert_eq!(run_to_done(&fakes, &mut engine), names(&["Inbox", "Building", "Proving", "Review", "Done"]));
 }
 
 #[test]
 fn a_renamed_phase_runs() {
-    let (fakes, mut engine) = board(&workflow(&[
+    let (fakes, mut engine) = board(&blueprint(&[
         "Think|agent|wait = true",
         "Make|agent|",
         "Verify|checks|project_checks = true;on_fail = { back_to = \"Make\" }",
@@ -210,7 +210,7 @@ fn a_renamed_phase_runs() {
 fn a_reordered_phase_runs() {
     // The extra agent step comes after the checks, so passing the checks hands the card to an
     // agent, not to a person.
-    let (fakes, mut engine) = board(&workflow(&[
+    let (fakes, mut engine) = board(&blueprint(&[
         PLANNING,
         BUILDING,
         PROVING,
@@ -225,8 +225,8 @@ fn a_reordered_phase_runs() {
 }
 
 #[test]
-fn a_failed_check_goes_back_to_the_phase_the_workflow_names() {
-    let (fakes, mut engine) = board(&workflow(&[
+fn a_failed_check_goes_back_to_the_phase_the_blueprint_names() {
+    let (fakes, mut engine) = board(&blueprint(&[
         PLANNING,
         "Drafting|agent|",
         "Polish|agent|",
@@ -258,7 +258,7 @@ fn a_failed_check_goes_back_to_the_phase_the_workflow_names() {
 
 #[test]
 fn a_phase_can_hold_the_card_until_a_person_approves() {
-    let (fakes, mut engine) = board(&workflow(&[
+    let (fakes, mut engine) = board(&blueprint(&[
         PLANNING,
         "Building|agent|wait = true",
         PROVING,
@@ -287,7 +287,7 @@ fn a_phase_can_hold_the_card_until_a_person_approves() {
 
 #[test]
 fn an_agent_never_delivers_or_approves_whatever_the_phases() {
-    let (fakes, mut engine) = board(&workflow(&[BUILDING, REVIEW, MERGE]));
+    let (fakes, mut engine) = board(&blueprint(&[BUILDING, REVIEW, MERGE]));
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: 1, repo: REPO.into(), prompt: None }).unwrap();
@@ -302,40 +302,40 @@ fn an_agent_never_delivers_or_approves_whatever_the_phases() {
 
 #[test]
 fn a_delivery_that_skips_a_person_is_refused_with_a_reason() {
-    let file = parse(&workflow(&[PLANNING, BUILDING, PROVING, MERGE])).unwrap();
+    let file = parse(&blueprint(&[PLANNING, BUILDING, PROVING, MERGE])).unwrap();
     let why = not_runnable(&file).join("\n");
     assert!(why.contains("Merge") && why.contains("person") && why.contains("approval"), "{why}");
 
-    let early = parse(&workflow(&[PLANNING, BUILDING, REVIEW, MERGE, "Afterwards|agent|"])).unwrap();
-    assert!(not_runnable(&early).join("\n").contains("last"), "a delivery ends the workflow");
+    let early = parse(&blueprint(&[PLANNING, BUILDING, REVIEW, MERGE, "Afterwards|agent|"])).unwrap();
+    assert!(not_runnable(&early).join("\n").contains("last"), "a delivery ends the blueprint");
 }
 
 #[test]
 fn a_file_asking_for_what_the_board_cannot_do_yet_is_refused_and_named() {
-    let text = workflow(&[PLANNING, BUILDING, "Proving|checks|project_checks = true;wait = true", REVIEW, MERGE]);
+    let text = blueprint(&[PLANNING, BUILDING, "Proving|checks|project_checks = true;wait = true", REVIEW, MERGE]);
     let (fakes, mut engine) = board(&text);
-    let why = engine.workflow_problem(REPO).expect("reported before any run");
+    let why = engine.blueprint_problem(REPO).expect("reported before any run");
     assert!(why.contains("Proving") && why.contains("wait for a person after the checks"), "{why}");
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     assert!(engine.dispatch(Command::PlanCard { card: 1, repo: REPO.into() }).is_err());
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
     // The editor will not save it either.
-    let save = Command::SaveWorkflow { repo: REPO.into(), text, previous: Some(fakes.repo.get("workflow.toml").unwrap()) };
+    let save = Command::SaveBlueprint { repo: REPO.into(), text, previous: Some(fakes.repo.get("blueprint.toml").unwrap()) };
     assert!(engine.dispatch(save).is_err());
 }
 
 #[test]
 fn no_phase_name_can_stand_for_inbox_or_done() {
     for reserved in ["Inbox", "Done"] {
-        let why = parse(&workflow(&[&format!("{reserved}|agent|"), REVIEW, MERGE])).unwrap_err().join("\n");
+        let why = parse(&blueprint(&[&format!("{reserved}|agent|"), REVIEW, MERGE])).unwrap_err().join("\n");
         assert!(why.contains(reserved) && why.contains("reserved"), "{why}");
     }
 }
 
-/// Take card #1 to the checks phase "Verify" of a workflow whose only builder is "Drafting".
+/// Take card #1 to the checks phase "Verify" of a blueprint whose only builder is "Drafting".
 fn at_verify(on_fail: &str, factory: Option<&str>) -> (Fakes, Engine) {
     let verify = format!("Verify|checks|project_checks = true;on_fail = {on_fail}");
-    let (fakes, mut engine) = board(&workflow(&[PLANNING, "Drafting|agent|", &verify, REVIEW, MERGE]));
+    let (fakes, mut engine) = board(&blueprint(&[PLANNING, "Drafting|agent|", &verify, REVIEW, MERGE]));
     if let Some(text) = factory {
         fakes.repo.put("factory.toml", text);
     }
@@ -411,7 +411,7 @@ fn a_limit_left_out_comes_from_the_project_file() {
 fn going_back_to_a_later_or_unknown_phase_is_refused_when_the_file_is_read() {
     for back in ["Review", "Verify", "Nowhere"] {
         let verify = format!("Verify|checks|project_checks = true;on_fail = {{ back_to = \"{back}\" }}");
-        let why = parse(&workflow(&[PLANNING, "Drafting|agent|", &verify, REVIEW, MERGE])).unwrap_err().join("\n");
+        let why = parse(&blueprint(&[PLANNING, "Drafting|agent|", &verify, REVIEW, MERGE])).unwrap_err().join("\n");
         assert!(why.contains("Verify") && why.contains("earlier phase"), "{back}: {why}");
     }
 }

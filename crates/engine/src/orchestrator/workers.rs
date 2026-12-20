@@ -9,7 +9,7 @@
 use serde_json::Value;
 
 use crate::placement::Stage;
-use crate::workflow::StepType;
+use crate::blueprint::StepType;
 use crate::{
     BoardState, Card, CardId, CardKind, Command, Engine, EngineError, Event, Mover, Phase, PlanReport, PlanState,
     PreparedPlan, PreparedPr, PrReport, PreparedProving, PreparedRun, ProvingReport, RunReport, RunState, Status, TimelineKind,
@@ -601,7 +601,7 @@ If one should not start, say which and why in your closing words; the founder re
         if !next.is_building(c) {
             return Some(format!("card #{id} is not in an agent phase, so no Worker works on it."));
         }
-        // Only where the Workflow plans. One with no planning step has nothing to approve first.
+        // Only where the Blueprint plans. One with no planning step has nothing to approve first.
         let plans_first = next.flow_of(c).is_some_and(|f| f.plan_phase().is_some());
         if plans_first && !next.plans.get(&id).is_some_and(|p| p.state == PlanState::Approved) {
             return Some(format!("card #{id} has no approved plan. The founder approves plans."));
@@ -852,7 +852,7 @@ If one should not start, say which and why in your closing words; the founder re
             Stage::Plan => {}
             Stage::Inbox if plans_first && next.next_dest(&c).is_some_and(|to| to == next.first_dest(&c)) => {}
             Stage::Inbox if plans_first => {
-                return Err(format!("the Inbox of card #{id}'s Workflow leads to {}. Call take_path to choose where it enters.", next.choice_words(&c)))
+                return Err(format!("the Inbox of card #{id}'s Blueprint leads to {}. Call take_path to choose where it enters.", next.choice_words(&c)))
             }
             _ => return Err(format!("card #{id} is not waiting for a plan. Call read_card to see where it is.")),
         }
@@ -998,7 +998,7 @@ If one should not start, say which and why in your closing words; the founder re
     fn phase_done(&self, next: &BoardState, c: &Card) -> Result<(), String> {
         let id = c.id;
         match next.stage_of(c) {
-            // Only a Workflow that says where its Inbox leads has its Tickets routed. An Idea
+            // Only a Blueprint that says where its Inbox leads has its Tickets routed. An Idea
             // never is, unless it may be built as written: otherwise the founder promotes it.
             Stage::Inbox if next.flow_of(c).is_some_and(|f| !f.inbox.is_empty()) => {
                 if c.kind != CardKind::Ticket && !self.as_written_allowed(next, c) {

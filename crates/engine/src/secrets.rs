@@ -1,12 +1,12 @@
-//! Secrets a delivery command needs (`secrets = ["NAME"]` on a deliver phase). The Workflow only
+//! Secrets a delivery command needs (`secrets = ["NAME"]` on a deliver phase). The Blueprint only
 //! names them. The value lives in the operating system's keychain behind the `SecretStore` port,
 //! and reaches one place: the environment of the approved delivery command the board runs. It is
-//! never in the Workflow file, the saved board state, an event, the timeline or an agent run, and
+//! never in the Blueprint file, the saved board state, an event, the timeline or an agent run, and
 //! any output of a command that echoes it is redacted before it is recorded.
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflow::StepType;
+use crate::blueprint::StepType;
 use crate::{Engine, EngineError, Event};
 
 /// A secret's value in flight. Its `Debug` hides it, so a logged command or event cannot leak it.
@@ -20,12 +20,12 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// One secret a Workflow names, and whether a person has stored it. Never carries the value.
+/// One secret a Blueprint names, and whether a person has stored it. Never carries the value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretStatus {
     pub name: String,
     pub stored: bool,
-    /// Where it is used: each Workflow and phase that names it.
+    /// Where it is used: each Blueprint and phase that names it.
     pub used_by: Vec<String>,
 }
 
@@ -45,15 +45,15 @@ pub(crate) fn redact(text: &str, secrets: &[(String, String)]) -> String {
 }
 
 impl Engine {
-    /// The secrets the repo's Workflows name and whether each is stored. Empty when the file
+    /// The secrets the repo's Blueprints name and whether each is stored. Empty when the file
     /// cannot be read.
     pub fn secrets(&self, repo: &str) -> Vec<SecretStatus> {
-        let Ok(file) = self.project_workflows(repo) else { return vec![] };
+        let Ok(file) = self.project_blueprints(repo) else { return vec![] };
         let mut out: Vec<SecretStatus> = vec![];
-        for (workflow, flow) in &file.workflows {
+        for (blueprint, flow) in &file.blueprints {
             for phase in flow.phases.iter().filter(|p| p.step == StepType::Deliver) {
                 for name in &phase.secrets {
-                    let used = format!("{workflow} / {}", phase.name);
+                    let used = format!("{blueprint} / {}", phase.name);
                     match out.iter_mut().find(|s| &s.name == name) {
                         Some(s) => s.used_by.push(used),
                         None => {
@@ -67,18 +67,18 @@ impl Engine {
         out
     }
 
-    fn named_by_workflow(&self, repo: &str, name: &str) -> Result<(), EngineError> {
+    fn named_by_blueprint(&self, repo: &str, name: &str) -> Result<(), EngineError> {
         if self.secrets(repo).iter().any(|s| s.name == name) {
             Ok(())
         } else {
             Err(EngineError::Invalid(format!(
-                "no Workflow of this project names a secret \"{name}\". Fix: add secrets = [\"{name}\"] to a deliver phase."
+                "no Blueprint of this project names a secret \"{name}\". Fix: add secrets = [\"{name}\"] to a deliver phase."
             )))
         }
     }
 
     pub(crate) fn set_secret(&self, repo: &str, name: &str, value: &Secret) -> Result<Vec<Event>, EngineError> {
-        self.named_by_workflow(repo, name)?;
+        self.named_by_blueprint(repo, name)?;
         if value.0.trim().is_empty() {
             return Err(EngineError::Invalid(format!("the secret \"{name}\" is empty. Fix: enter its value.")));
         }
@@ -87,7 +87,7 @@ impl Engine {
     }
 
     pub(crate) fn remove_secret(&self, repo: &str, name: &str) -> Result<Vec<Event>, EngineError> {
-        self.named_by_workflow(repo, name)?;
+        self.named_by_blueprint(repo, name)?;
         self.ports.secrets.remove(name)?;
         Ok(vec![Event::SecretRemoved { name: name.to_string() }])
     }

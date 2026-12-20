@@ -244,10 +244,10 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
 fn activity_follows_a_teams_own_phase_names() {
     let fakes = Fakes::new();
     fakes.repo.put(
-        "workflow.toml",
-        "version = 1\ndefault = \"studio\"\n\n[workflows.studio]\n\n\
-         [[workflows.studio.phases]]\nname = \"Sketching\"\nstep = \"agent\"\n\n\
-         [[workflows.studio.phases]]\nname = \"Sign-off\"\nstep = \"approval\"\n",
+        "blueprint.toml",
+        "version = 1\ndefault = \"studio\"\n\n[blueprints.studio]\n\n\
+         [[blueprints.studio.phases]]\nname = \"Sketching\"\nstep = \"agent\"\n\n\
+         [[blueprints.studio.phases]]\nname = \"Sign-off\"\nstep = \"approval\"\n",
     );
     let step = |now: u64, command: Command| {
         let mut engine = Engine::new(fakes.ports(now)).unwrap();

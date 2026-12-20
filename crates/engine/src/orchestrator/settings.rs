@@ -1,5 +1,5 @@
 //! The founder's choice of the Orchestrator's agent and model. App-level: kept with the board's
-//! state, never read from a project or Workflow file, and set only by commands that are not
+//! state, never read from a project or Blueprint file, and set only by commands that are not
 //! board tools, so no agent can change it. Workers keep the project file's `[agent]`.
 
 use std::collections::BTreeMap;

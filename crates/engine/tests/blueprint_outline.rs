@@ -1,43 +1,43 @@
-//! Reading a Project's Workflows as a list of phases, for someone who does not write TOML.
+//! Reading a Project's Blueprints as a list of phases, for someone who does not write TOML.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::workflow::StepType;
+use factory_board_engine::blueprint::StepType;
 use factory_board_engine::{Command, Engine};
 
 const TWO: &str = r#"
 version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Planning"
 step = "agent"
 wait = true
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Building"
 step = "agent"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Proving"
 step = "checks"
 project_checks = true
 on_fail = { back_to = "Building", retries = 2 }
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Merge"
 step = "deliver"
 pull_request = true
 
-[workflows.docs]
+[blueprints.docs]
 labels = ["docs"]
 
-[[workflows.docs.phases]]
+[[blueprints.docs.phases]]
 name = "Draft"
 step = "agent"
 "#;
@@ -49,10 +49,10 @@ fn engine(fakes: &Fakes) -> Engine {
 #[test]
 fn each_phase_shows_its_step_type_wait_and_where_a_failure_goes() {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", TWO);
-    let outline = engine(&fakes).workflow_outline("/repo");
+    fakes.repo.put("blueprint.toml", TWO);
+    let outline = engine(&fakes).blueprint_outline("/repo");
     assert!(outline.problems.is_empty());
-    let software = outline.workflows.iter().find(|w| w.name == "software").unwrap();
+    let software = outline.blueprints.iter().find(|w| w.name == "software").unwrap();
     let shape: Vec<_> = software.phases.iter().map(|p| (p.name.as_str(), p.step, p.waits)).collect();
     assert_eq!(
         shape,
@@ -70,32 +70,32 @@ fn each_phase_shows_its_step_type_wait_and_where_a_failure_goes() {
 }
 
 #[test]
-fn several_workflows_are_listed_with_the_default_marked() {
+fn several_blueprints_are_listed_with_the_default_marked() {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", TWO);
-    let outline = engine(&fakes).workflow_outline("/repo");
-    let names: Vec<_> = outline.workflows.iter().map(|w| (w.name.as_str(), w.is_default)).collect();
+    fakes.repo.put("blueprint.toml", TWO);
+    let outline = engine(&fakes).blueprint_outline("/repo");
+    let names: Vec<_> = outline.blueprints.iter().map(|w| (w.name.as_str(), w.is_default)).collect();
     assert_eq!(names, vec![("docs", false), ("software", true)]);
-    assert_eq!(outline.workflows[0].labels, vec!["docs".to_string()]);
+    assert_eq!(outline.blueprints[0].labels, vec!["docs".to_string()]);
     assert!(outline.on_disk);
 }
 
 #[test]
-fn a_repo_without_a_file_shows_the_built_in_workflow() {
+fn a_repo_without_a_file_shows_the_built_in_blueprint() {
     let fakes = Fakes::new();
-    let outline = engine(&fakes).workflow_outline("/repo");
+    let outline = engine(&fakes).blueprint_outline("/repo");
     assert!(!outline.on_disk);
     assert!(outline.problems.is_empty());
-    assert_eq!(outline.workflows.len(), 1);
-    assert_eq!(outline.workflows[0].phases.len(), 5);
+    assert_eq!(outline.blueprints.len(), 1);
+    assert_eq!(outline.blueprints[0].phases.len(), 5);
 }
 
 #[test]
 fn a_broken_file_shows_its_problems_not_an_empty_list() {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", "version = 1\ndefault = \"nope\"\n");
-    let outline = engine(&fakes).workflow_outline("/repo");
-    assert!(outline.workflows.is_empty());
+    fakes.repo.put("blueprint.toml", "version = 1\ndefault = \"nope\"\n");
+    let outline = engine(&fakes).blueprint_outline("/repo");
+    assert!(outline.blueprints.is_empty());
     assert!(!outline.problems.is_empty());
 }
 
@@ -103,52 +103,52 @@ fn a_broken_file_shows_its_problems_not_an_empty_list() {
 fn a_file_the_board_cannot_run_still_lists_its_phases_with_the_problems() {
     let fakes = Fakes::new();
     let text = TWO.replace("project_checks = true\n", "project_checks = true\nwait = true\n");
-    fakes.repo.put("workflow.toml", &text);
-    let outline = engine(&fakes).workflow_outline("/repo");
-    assert_eq!(outline.workflows.len(), 2);
+    fakes.repo.put("blueprint.toml", &text);
+    let outline = engine(&fakes).blueprint_outline("/repo");
+    assert_eq!(outline.blueprints.len(), 2);
     assert_eq!(outline.problems.len(), 1);
 }
 
 #[test]
 fn opening_it_writes_nothing() {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", TWO);
-    let _ = engine(&fakes).workflow_outline("/repo");
-    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(TWO));
+    fakes.repo.put("blueprint.toml", TWO);
+    let _ = engine(&fakes).blueprint_outline("/repo");
+    assert_eq!(fakes.repo.get("blueprint.toml").as_deref(), Some(TWO));
     let bare = Fakes::new();
-    let _ = engine(&bare).workflow_outline("/repo");
-    assert!(bare.repo.get("workflow.toml").is_none());
+    let _ = engine(&bare).blueprint_outline("/repo");
+    assert!(bare.repo.get("blueprint.toml").is_none());
 }
 
 #[test]
 fn a_problem_is_listed_beside_the_phase_it_is_about() {
-    let out = engine(&Fakes::new()).workflow_outline_of(&TWO.replace("retries = 2", "retries = 99"));
-    let software = out.workflows.iter().find(|w| w.name == "software").unwrap();
+    let out = engine(&Fakes::new()).blueprint_outline_of(&TWO.replace("retries = 2", "retries = 99"));
+    let software = out.blueprints.iter().find(|w| w.name == "software").unwrap();
     assert_eq!(software.phases[2].problems.len(), 1);
     assert!(software.phases[2].problems[0].contains("between 1 and 10"));
     assert!(software.phases[1].problems.is_empty() && out.file_problems.is_empty() && !out.problems.is_empty());
 }
 
 #[test]
-fn a_workflow_with_problems_cannot_be_saved_and_a_good_one_is_written_to_the_same_file() {
+fn a_blueprint_with_problems_cannot_be_saved_and_a_good_one_is_written_to_the_same_file() {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", TWO);
+    fakes.repo.put("blueprint.toml", TWO);
     let mut e = engine(&fakes);
-    let mut save = |text: &str| e.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: text.into(), previous: Some(TWO.into()) });
+    let mut save = |text: &str| e.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: text.into(), previous: Some(TWO.into()) });
     assert!(save(&TWO.replace("retries = 2", "retries = 99")).is_err());
-    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(TWO));
+    assert_eq!(fakes.repo.get("blueprint.toml").as_deref(), Some(TWO));
     let good = TWO.replace("retries = 2", "retries = 3");
     save(&good).unwrap();
-    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(good.as_str()));
+    assert_eq!(fakes.repo.get("blueprint.toml").as_deref(), Some(good.as_str()));
 }
 
 #[test]
 fn a_file_changed_on_disk_since_it_was_opened_is_not_overwritten() {
     let fakes = Fakes::new();
     let theirs = format!("{TWO}\n# someone else\n");
-    fakes.repo.put("workflow.toml", &theirs);
+    fakes.repo.put("blueprint.toml", &theirs);
     let mine = TWO.replace("retries = 2", "retries = 3");
-    let r = engine(&fakes).dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: mine, previous: Some(TWO.into()) });
+    let r = engine(&fakes).dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: mine, previous: Some(TWO.into()) });
     assert!(r.is_err());
-    assert_eq!(fakes.repo.get("workflow.toml").as_deref(), Some(theirs.as_str()));
+    assert_eq!(fakes.repo.get("blueprint.toml").as_deref(), Some(theirs.as_str()));
 }

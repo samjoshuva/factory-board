@@ -1,8 +1,8 @@
-//! The Kanban's columns come from the Workflow: Inbox, its phases, then Done. A card waiting to
+//! The Kanban's columns come from the Blueprint: Inbox, its phases, then Done. A card waiting to
 //! build shows inside the build column, in order.
 
 use factory_board_engine::fakes::Fakes;
-use factory_board_engine::workflow::StepType;
+use factory_board_engine::blueprint::StepType;
 use factory_board_engine::{
     Card, CardId, Command, Direction, Engine, Event, Mover, Phase, Plan, PlanState, Status,
 };
@@ -14,10 +14,10 @@ fn card(id: CardId, phase: Phase, status: Status) -> Card {
     Card { id, title: format!("Card {id}"), phase, waiting, status, kind: Default::default(), created_at: 0, origin: Default::default() }
 }
 
-fn board(workflow: Option<&str>, cards: Vec<Card>) -> Engine {
+fn board(blueprint: Option<&str>, cards: Vec<Card>) -> Engine {
     let fakes = Fakes::new();
-    if let Some(text) = workflow {
-        fakes.repo.put("workflow.toml", text);
+    if let Some(text) = blueprint {
+        fakes.repo.put("blueprint.toml", text);
     }
     fakes.store.saved.lock().unwrap().cards = cards;
     Engine::new(fakes.ports(100)).unwrap()
@@ -31,30 +31,30 @@ const RENAMED: &str = r#"
 version = 1
 default = "software"
 
-[workflows.software]
-[[workflows.software.phases]]
+[blueprints.software]
+[[blueprints.software.phases]]
 name = "Scoping"
 step = "agent"
 wait = true
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Making"
 step = "agent"
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Checking"
 step = "checks"
 project_checks = true
 on_fail = { back_to = "Making" }
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Sign-off"
 step = "approval"
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Release"
 step = "deliver"
 pull_request = true
 "#;
 
 #[test]
-fn the_columns_are_inbox_the_workflows_phases_and_done_with_their_step_types() {
+fn the_columns_are_inbox_the_blueprints_phases_and_done_with_their_step_types() {
     let e = board(None, vec![]);
     let k = e.kanban();
     assert_eq!(names(&e), ["Inbox", "Planning", "Building", "Proving", "Review", "Merge", "Done"]);
@@ -152,7 +152,7 @@ fn an_approved_plan_lets_the_card_wait_in_the_build_column() {
 }
 
 #[test]
-fn an_agent_is_told_in_the_workflows_own_words_which_move_it_may_not_make() {
+fn an_agent_is_told_in_the_blueprints_own_words_which_move_it_may_not_make() {
     let mut e = board(Some(RENAMED), vec![card(1, Phase::new("Sign-off"), Status::Idle)]);
     let events = e.dispatch(Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Agent }).unwrap();
     let Some(Event::MoveRefused { reason, .. }) = events.first() else { panic!("{events:?}") };

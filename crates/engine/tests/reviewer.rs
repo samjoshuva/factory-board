@@ -8,7 +8,7 @@ use factory_board_engine::fakes::{Attempt, FakeAgentRunner, Fakes, ScriptedRun};
 use factory_board_engine::ports::{AgentInfo, AgentMessage, AgentRunner, AgentStatus, RunOutcome, RunRequest, RunResult};
 use factory_board_engine::gates::{guard, Verdict as GateVerdict};
 use factory_board_engine::review::parse_review;
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{
     Actor, Card, CardKind, CardPage, CheckResult, Command, CriterionPlan, Engine, EngineError, Event, FailureClass, LedgerKind, Mover, Phase, Plan, PlanState, ProofContext,
     ProofItem, ProofKind, ProofOutcome, ProofRunner, ProvingRun, ResultStatus, ReviewAnswer, ReviewFinding, ReviewResult, ReviewStatus, Status, Verdict,
@@ -53,8 +53,8 @@ fn plan() -> Plan {
     }
 }
 
-fn reviewing_workflow() -> String {
-    DEFAULT_WORKFLOW.to_string()
+fn reviewing_blueprint() -> String {
+    DEFAULT_BLUEPRINT.to_string()
 }
 
 fn put_card(fakes: &Fakes) {
@@ -84,15 +84,15 @@ fn nothing_found(fakes: &Fakes) {
     script(fakes, ScriptedRun::reviewing(ReviewResult::Pass, &[], 0.3));
 }
 
-/// Card 7 built and in Proving, on the given Workflow.
-/// The shipped Workflow as it was before the reviewer was switched on.
+/// Card 7 built and in Proving, on the given Blueprint.
+/// The shipped Blueprint as it was before the reviewer was switched on.
 fn unreviewed() -> String {
-    DEFAULT_WORKFLOW.replace("review = true\n", "")
+    DEFAULT_BLUEPRINT.replace("review = true\n", "")
 }
 
-fn built_on(fakes: &Fakes, workflow: &str) -> Engine {
+fn built_on(fakes: &Fakes, blueprint: &str) -> Engine {
     fakes.repo.put("factory.toml", TOML);
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     put_card(fakes);
     script(fakes, ScriptedRun::clean("build-session", &["Built it, BUILDER REPORT"], 0.1, 3));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
@@ -103,7 +103,7 @@ fn built_on(fakes: &Fakes, workflow: &str) -> Engine {
 }
 
 fn built(fakes: &Fakes) -> Engine {
-    built_on(fakes, &reviewing_workflow())
+    built_on(fakes, &reviewing_blueprint())
 }
 
 fn prove(engine: &mut Engine) {
@@ -461,9 +461,9 @@ fn overriding_the_judge_does_not_pass_a_run_the_reviewer_never_read() {
 
 #[test]
 fn overriding_a_checklist_item_does_not_pass_a_run_the_reviewer_never_read() {
-    let workflow = reviewing_workflow().replace("review = true", "review = true\nchecklist = \"- Cites a source\"");
+    let blueprint = reviewing_blueprint().replace("review = true", "review = true\nchecklist = \"- Cites a source\"");
     let fakes = Fakes::new();
-    let mut engine = built_on(&fakes, &workflow);
+    let mut engine = built_on(&fakes, &blueprint);
     shows(&fakes);
     script(&fakes, ScriptedRun {
         messages: vec![AgentMessage::Scores(vec![factory_board_engine::ItemScore { number: 1, pass: false, reason: "none".into() }])],
@@ -516,9 +516,9 @@ fn a_review_cut_off_by_a_restart_leaves_the_card_unchecked() {
 #[test]
 fn work_that_changes_during_the_review_does_not_count() {
     let fakes = Fakes::new();
-    let workflow = reviewing_workflow().replace("project_checks = true", "checklist = \"- The post is finished\"");
+    let blueprint = reviewing_blueprint().replace("project_checks = true", "checklist = \"- The post is finished\"");
     fakes.folders.set_content("/notes-cards/card-7", "draft one");
-    let mut engine = written_in_a_folder(&fakes, &workflow);
+    let mut engine = written_in_a_folder(&fakes, &blueprint);
     fakes.folders.set_content("/notes-cards/card-7", "draft two");
     script(&fakes, ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
     engine.dispatch(Command::ResumeRun { card: 7, repo: "/notes".into() }).unwrap();
@@ -543,9 +543,9 @@ fn work_that_changes_during_the_review_does_not_count() {
 }
 
 /// Card 7 written and in Proving in a Project that is a folder without Git.
-fn written_in_a_folder(fakes: &Fakes, workflow: &str) -> Engine {
+fn written_in_a_folder(fakes: &Fakes, blueprint: &str) -> Engine {
     fakes.folders.set_folder("/notes", false);
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     put_card(fakes);
     script(fakes, ScriptedRun::clean("s", &["Drafting"], 0.1, 2));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
@@ -565,8 +565,8 @@ fn scores(fakes: &Fakes, pass: bool) {
 #[test]
 fn a_folder_without_git_has_no_change_to_review_and_is_not_stopped() {
     let fakes = Fakes::new();
-    let workflow = reviewing_workflow().replace("project_checks = true", "checklist = \"- The post is finished\"");
-    let mut engine = written_in_a_folder(&fakes, &workflow);
+    let blueprint = reviewing_blueprint().replace("project_checks = true", "checklist = \"- The post is finished\"");
+    let mut engine = written_in_a_folder(&fakes, &blueprint);
     // There is nothing to diff: a reviewer would have no verdict.
     fakes.worktrees.set_diff("");
     scores(&fakes, true);
@@ -584,8 +584,8 @@ fn a_folder_without_git_has_no_change_to_review_and_is_not_stopped() {
 #[test]
 fn a_folder_without_git_can_still_pass_by_overriding_a_checklist_item() {
     let fakes = Fakes::new();
-    let workflow = reviewing_workflow().replace("project_checks = true", "checklist = \"- The post is finished\"");
-    let mut engine = written_in_a_folder(&fakes, &workflow);
+    let blueprint = reviewing_blueprint().replace("project_checks = true", "checklist = \"- The post is finished\"");
+    let mut engine = written_in_a_folder(&fakes, &blueprint);
     scores(&fakes, false);
     engine.dispatch(Command::RunProving { card: 7, repo: "/notes".into() }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Founder }).unwrap();
@@ -616,20 +616,20 @@ fn a_card_with_no_commits_fails_before_the_reviewer_as_it_did() {
 fn a_card_on_an_older_version_without_review_keeps_it() {
     let fakes = Fakes::new();
     let mut engine = built_on(&fakes, &unreviewed());
-    fakes.repo.put("workflow.toml", &reviewing_workflow());
+    fakes.repo.put("blueprint.toml", &reviewing_blueprint());
     shows(&fakes);
 
     prove(&mut engine);
 
     assert_eq!(last_run(&engine).review.unwrap().status, ReviewStatus::Off);
     assert_eq!(requests(&fakes), 2);
-    assert!(page(&engine).workflow_update.is_some(), "the reviewing version is offered, not forced");
+    assert!(page(&engine).blueprint_update.is_some(), "the reviewing version is offered, not forced");
 }
 
 #[test]
 fn review_belongs_to_a_checks_step() {
-    let workflow = DEFAULT_WORKFLOW.replacen("step = \"agent\"", "step = \"agent\"\nreview = true", 1);
-    let problems = factory_board_engine::workflow::parse(&workflow).unwrap_err();
+    let blueprint = DEFAULT_BLUEPRINT.replacen("step = \"agent\"", "step = \"agent\"\nreview = true", 1);
+    let problems = factory_board_engine::blueprint::parse(&blueprint).unwrap_err();
     assert!(format!("{problems:?}").contains("review belong to a checks step"), "{problems:?}");
 }
 
@@ -657,7 +657,7 @@ fn the_block_is_read_strictly_and_the_last_one_wins() {
 fn after_a_review_is_cut_off_the_orchestrator_proves_again_and_cannot_send_the_old_pass() {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{TOML}\n[autopilot]\nopen_pull_request = true\n"));
-    fakes.repo.put("workflow.toml", &reviewing_workflow());
+    fakes.repo.put("blueprint.toml", &reviewing_blueprint());
     put_card(&fakes);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.register_proof_runner(Arc::new(Shots));
@@ -1072,13 +1072,13 @@ fn the_orchestrator_opens_the_pull_request_only_once_a_failed_review_is_overridd
 
 #[test]
 fn a_passed_or_switched_off_review_does_not_block_the_orchestrators_pull_request() {
-    for workflow in [reviewing_workflow(), unreviewed()] {
+    for blueprint in [reviewing_blueprint(), unreviewed()] {
         let fakes = Fakes::new();
-        let mut engine = built_on(&fakes, &workflow);
+        let mut engine = built_on(&fakes, &blueprint);
         fakes.repo.put("factory.toml", &format!("{TOML}{SENDS}"));
         engine.dispatch(Command::SetOrchestrator { repo: "/repo".into(), enabled: true }).unwrap();
         shows(&fakes);
-        if workflow.contains("review = true") {
+        if blueprint.contains("review = true") {
             nothing_found(&fakes);
         }
         prove(&mut engine);
@@ -1208,12 +1208,12 @@ fn the_next_run_keeps_an_overridden_checklist_item_and_reaches_the_reviewer() {
     };
     // With no project checks the overridden item is all this run rests on besides the reviewer.
     for project_checks in [true, false] {
-        let mut workflow = reviewing_workflow().replace("review = true", "review = true\nchecklist = \"- Cites a source\"");
+        let mut blueprint = reviewing_blueprint().replace("review = true", "review = true\nchecklist = \"- Cites a source\"");
         if !project_checks {
-            workflow = workflow.replace("project_checks = true", "project_checks = false").replace("judge_criteria = true", "judge_criteria = false");
+            blueprint = blueprint.replace("project_checks = true", "project_checks = false").replace("judge_criteria = true", "judge_criteria = false");
         }
         let fakes = Fakes::new();
-        let mut engine = built_on(&fakes, &workflow);
+        let mut engine = built_on(&fakes, &blueprint);
         if project_checks {
             shows(&fakes);
         }
@@ -1239,7 +1239,7 @@ fn the_next_run_keeps_an_overridden_checklist_item_and_reaches_the_reviewer() {
 #[test]
 fn with_no_judge_an_overridden_review_proves_what_the_proof_had() {
     let fakes = Fakes::new();
-    let mut engine = built_on(&fakes, &reviewing_workflow().replace("judge_criteria = true", "judge_criteria = false"));
+    let mut engine = built_on(&fakes, &reviewing_blueprint().replace("judge_criteria = true", "judge_criteria = false"));
     finds_a_problem(&fakes);
     prove(&mut engine);
     assert_eq!(page(&engine).criteria[0].evidence, None);
@@ -1253,8 +1253,8 @@ fn with_no_judge_an_overridden_review_proves_what_the_proof_had() {
 /// Proving does not review; Deep, after it, does.
 fn two_checks() -> String {
     unreviewed().replace(
-        "[[workflows.software.phases]]\nname = \"Review\"",
-        "[[workflows.software.phases]]\nname = \"Deep\"\nstep = \"checks\"\nproject_checks = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n[[workflows.software.phases]]\nname = \"Review\"",
+        "[[blueprints.software.phases]]\nname = \"Review\"",
+        "[[blueprints.software.phases]]\nname = \"Deep\"\nstep = \"checks\"\nproject_checks = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n[[blueprints.software.phases]]\nname = \"Review\"",
     )
 }
 
@@ -1403,9 +1403,9 @@ fn taking_on_a_version_with_a_new_reviewing_phase_holds_the_card_to_it() {
     let mut engine = built_on(&fakes, &unreviewed());
     prove_proving(&fakes, &mut engine);
 
-    let previous = fakes.repo.get("workflow.toml");
-    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: two_checks(), previous }).unwrap();
-    engine.dispatch(Command::UseCurrentWorkflow { card: 7 }).unwrap();
+    let previous = fakes.repo.get("blueprint.toml");
+    engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: two_checks(), previous }).unwrap();
+    engine.dispatch(Command::UseCurrentBlueprint { card: 7 }).unwrap();
     prove_proving(&fakes, &mut engine);
 
     assert_owes_deep(&mut engine);
@@ -1508,12 +1508,12 @@ fn the_card_page_says_when_a_failed_review_can_be_overridden() {
 }
 
 fn phase_toml(name: &str, rest: &str) -> String {
-    format!("[[workflows.software.phases]]\nname = \"{name}\"\n{rest}\n")
+    format!("[[blueprints.software.phases]]\nname = \"{name}\"\n{rest}\n")
 }
 
-/// The shipped Workflow with `phases` between Proving, which does not review, and Review.
+/// The shipped Blueprint with `phases` between Proving, which does not review, and Review.
 fn with_phases(phases: &[String]) -> String {
-    let review = "[[workflows.software.phases]]\nname = \"Review\"";
+    let review = "[[blueprints.software.phases]]\nname = \"Review\"";
     unreviewed().replace(review, &format!("{}{review}", phases.concat()))
 }
 
@@ -1521,21 +1521,21 @@ const CHECKS: &str = "step = \"checks\"\nproject_checks = true\non_fail = { back
 
 /// Building, Deep (reviews), Polish (an agent), Last (no review), Review.
 fn review_then_more_work() -> String {
-    let workflow = with_phases(&[
+    let blueprint = with_phases(&[
         phase_toml("Deep", &format!("{CHECKS}\nreview = true")),
         phase_toml("Polish", "step = \"agent\""),
         phase_toml("Last", CHECKS),
     ]);
     // No Proving phase: the build goes to Deep.
-    let from = workflow.find("[[workflows.software.phases]]\nname = \"Proving\"").unwrap();
-    let to = workflow.find("[[workflows.software.phases]]\nname = \"Deep\"").unwrap();
-    format!("{}{}", &workflow[..from], &workflow[to..])
+    let from = blueprint.find("[[blueprints.software.phases]]\nname = \"Proving\"").unwrap();
+    let to = blueprint.find("[[blueprints.software.phases]]\nname = \"Deep\"").unwrap();
+    format!("{}{}", &blueprint[..from], &blueprint[to..])
 }
 
 /// Card 7 built and in Deep, on [`review_then_more_work`].
 fn built_to_deep(fakes: &Fakes) -> Engine {
     fakes.repo.put("factory.toml", TOML);
-    fakes.repo.put("workflow.toml", &review_then_more_work());
+    fakes.repo.put("blueprint.toml", &review_then_more_work());
     put_card(fakes);
     script(fakes, ScriptedRun::clean("build-session", &["Built it"], 0.1, 3));
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
@@ -1674,12 +1674,12 @@ fn the_orchestrator_runs_the_chosen_reviewing_phase() {
 #[test]
 fn a_review_that_a_route_can_do_without_is_not_demanded() {
     let deep = format!("{CHECKS}\nreview = true");
-    let workflow = with_phases(&[phase_toml("Deep", &deep)]).replace(
+    let blueprint = with_phases(&[phase_toml("Deep", &deep)]).replace(
         "judge_criteria = true\n",
         "judge_criteria = true\npaths = [{ to = \"Deep\", when = \"it is risky\" }, { to = \"Review\" }]\n",
     );
     let fakes = Fakes::new();
-    let mut engine = built_on(&fakes, &workflow);
+    let mut engine = built_on(&fakes, &blueprint);
     prove_proving(&fakes, &mut engine);
 
     assert_eq!(refused_at_review(&mut engine), None);
@@ -1689,8 +1689,8 @@ fn a_review_that_a_route_can_do_without_is_not_demanded() {
 #[test]
 fn an_agent_phase_after_the_reviewing_checks_makes_the_review_stale() {
     let fakes = Fakes::new();
-    let workflow = with_phases(&[phase_toml("Polish", "step = \"agent\"")]).replace("judge_criteria = true\n", "judge_criteria = true\nreview = true\n");
-    let mut engine = built_on(&fakes, &workflow);
+    let blueprint = with_phases(&[phase_toml("Polish", "step = \"agent\"")]).replace("judge_criteria = true\n", "judge_criteria = true\nreview = true\n");
+    let mut engine = built_on(&fakes, &blueprint);
     shows(&fakes);
     prove_reviewed(&fakes, &mut engine);
     move_to(&mut engine, "Polish");

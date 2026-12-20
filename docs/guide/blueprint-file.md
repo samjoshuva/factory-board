@@ -1,10 +1,10 @@
 ---
-title: The workflow file
-description: What goes in workflow.toml, for when you would rather edit the text.
+title: The blueprint file
+description: What goes in blueprint.toml, for when you would rather edit the text.
 group: Make it yours
-nav: Workflow file
+nav: Blueprint file
 ---
-`workflow.toml` sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.
+`blueprint.toml` sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.
 
 ## A small example
 
@@ -12,17 +12,17 @@ nav: Workflow file
 version = 1
 default = "article"
 
-[workflows.article]
+[blueprints.article]
 agent = "claude"
 labels = ["article"]
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = "Drafting"
 step = "agent"
 goal = "Turn the brief on the card into a finished article in article.md."
 done_when = "Every section answers the brief and every claim names a source."
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = "Checking"
 step = "checks"
 project_checks = false
@@ -32,11 +32,11 @@ checklist = """
 """
 on_fail = { back_to = "Drafting", retries = 2 }
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = "Approval"
 step = "approval"
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = "Save"
 step = "deliver"
 save_to_folder = true
@@ -93,7 +93,7 @@ A delivery command may need a password or key. List its name in `secrets`, and F
 `inbox` sends cards to different first steps. Factory reads each `when`, and the last line is used if nothing else fits.
 
 ```toml
-[workflows.software]
+[blueprints.software]
 inbox = [
   { to = "Building", when = "the change is small and fully spelled out" },
   { to = "Planning" },
@@ -105,12 +105,12 @@ inbox = [
 Use `base` to copy another way of working and change a few settings:
 
 ```toml
-[workflows.bugs]
+[blueprints.bugs]
 agent = "claude"
 base = "software"
 labels = ["bug"]
 
-[workflows.bugs.override.Building]
+[blueprints.bugs.override.Building]
 goal = "Write a test that shows the bug, then fix it."
 ```
 
@@ -118,10 +118,10 @@ If the file has a mistake, Factory names the line or step and how to fix it. It 
 
 ## Check the file in your editor
 
-Factory publishes a schema for the file, so an editor can suggest settings and flag a mistake as you type. In an editor that reads TOML schemas (VS Code with Even Better TOML, or any editor using Taplo), put this line at the very top of `workflow.toml`:
+Factory publishes a schema for the file, so an editor can suggest settings and flag a mistake as you type. In an editor that reads TOML schemas (VS Code with Even Better TOML, or any editor using Taplo), put this line at the very top of `blueprint.toml`:
 
 ```toml
-#:schema https://raw.githubusercontent.com/samjoshuva/factory-board/main/schemas/workflow.schema.json
+#:schema https://raw.githubusercontent.com/samjoshuva/factory-board/main/schemas/blueprint.schema.json
 ```
 
 The same folder has `project.schema.json` for `project.toml` and `factory.schema.json` for `.factory/factory.toml`.

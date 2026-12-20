@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createMock } from "./mock/backend";
 
-/** The name of one of a Workflow's phases, or "Inbox" before the first and "Done" after the last. */
+/** The name of one of a Blueprint's phases, or "Inbox" before the first and "Done" after the last. */
 export type Phase = string;
 export type Status = "idle" | "running" | "needs_you" | "failed" | "blocked" | "later";
 
@@ -135,11 +135,11 @@ function refusal(events: EngineEvent[]): void {
   if (refused) throw new Error(refused.reason ?? "The board did not allow that move.");
 }
 
-/** What a Workflow phase does; Inbox and Done have none. */
+/** What a Blueprint phase does; Inbox and Done have none. */
 export type StepType = "agent" | "checks" | "approval" | "task" | "wait" | "deliver";
 
 export interface KanbanColumn {
-  /** The Workflow's name for the phase; "Inbox" first and "Done" last. */
+  /** The Blueprint's name for the phase; "Inbox" first and "Done" last. */
   name: string;
   step: StepType | null;
   /** The phase drafts a plan that a person approves before the card moves on. */
@@ -153,26 +153,26 @@ export interface KanbanColumn {
   waiting: number[];
 }
 
-/** An Inbox card whose labels match more than one Workflow. */
+/** An Inbox card whose labels match more than one Blueprint. */
 export interface LabelConflict {
   card: number;
-  /** Names both Workflows and the fix. */
+  /** Names both Blueprints and the fix. */
   reason: string;
 }
 
 export interface Kanban {
   /** When each card entered its current phase and status. */
   since: Record<number, number>;
-  /** The Workflow these columns belong to. */
-  workflow: string;
-  /** Every Workflow the project has, the default first. */
-  workflows: string[];
+  /** The Blueprint these columns belong to. */
+  blueprint: string;
+  /** Every Blueprint the project has, the default first. */
+  blueprints: string[];
   columns: KanbanColumn[];
   /** The Tickets each Review card carries, by the Review card's id. */
   carries: Record<number, number[]>;
-  /** Cards needing the founder, across every Workflow. */
+  /** Cards needing the founder, across every Blueprint. */
   need_you: number;
-  /** Cards the board cannot place; they show in every Workflow's Inbox. */
+  /** Cards the board cannot place; they show in every Blueprint's Inbox. */
   conflicts: LabelConflict[];
   usage: UsageView;
   /** The name of the Codebase each card is built in, by card; empty unless the Factory has several. */
@@ -187,7 +187,7 @@ export interface UsageView {
   held: number[];
 }
 
-/** A Workflow as a state diagram, as the engine follows it. */
+/** A Blueprint as a state diagram, as the engine follows it. */
 export interface Diagram {
   /** "Inbox", the phases in file order, then "Done". */
   nodes: { name: string; step: StepType | null; waits: boolean }[];
@@ -205,15 +205,15 @@ export interface DiagramPath {
   when: string | null;
 }
 
-/** The Workflow a card follows, with the way it has come. */
+/** The Blueprint a card follows, with the way it has come. */
 export interface CardDiagram {
-  workflow: string;
+  blueprint: string;
   diagram: Diagram;
   /** The phases the card has been in, in order, ending where it is. */
   route: string[];
 }
 
-/** One phase of a Workflow, as the list shows it. */
+/** One phase of a Blueprint, as the list shows it. */
 export interface PhaseSummary {
   name: string;
   step: StepType;
@@ -255,7 +255,7 @@ export interface PhaseSummary {
   save_to_folder?: boolean;
   /** What is wrong with this phase, in plain words. */
   problems?: string[];
-  /** Settings that differ from the Workflow's base (names as in the file); empty without a base. */
+  /** Settings that differ from the Blueprint's base (names as in the file); empty without a base. */
   changed: string[];
 }
 
@@ -271,29 +271,29 @@ export interface PhasePath {
   when?: string | null;
 }
 
-export interface WorkflowSummary {
+export interface BlueprintSummary {
   name: string;
-  /** The Workflow a card takes when no label picks another. */
+  /** The Blueprint a card takes when no label picks another. */
   is_default: boolean;
   labels: string[];
-  /** The Workflow this one is based on; `phases` is the combined result. */
+  /** The Blueprint this one is based on; `phases` is the combined result. */
   base: string | null;
   phases: PhaseSummary[];
   diagram: Diagram;
 }
 
-/** A Project's Workflows as a list of phases. `workflows` is empty when the file cannot be read; `problems` says why. */
-export interface WorkflowOutline {
-  /** False when the repo has no workflow.toml and these are the built-in Workflow. */
+/** A Project's Blueprints as a list of phases. `blueprints` is empty when the file cannot be read; `problems` says why. */
+export interface BlueprintOutline {
+  /** False when the repo has no blueprint.toml and these are the built-in Blueprint. */
   on_disk: boolean;
-  workflows: WorkflowSummary[];
+  blueprints: BlueprintSummary[];
   problems: string[];
   /** The problems not about one phase; the rest are on their phase. */
   file_problems?: string[];
 }
 
-/** A ready-made Workflow someone starts from. Its phases show before anything is written. */
-export interface WorkflowTemplate {
+/** A ready-made Blueprint someone starts from. Its phases show before anything is written. */
+export interface BlueprintTemplate {
   id: string;
   name: string;
   summary: string;
@@ -311,17 +311,17 @@ export interface CommandToApprove {
 
 /** The commands of one checks or deliver phase. The board runs none of them until each is approved. */
 export interface PhaseCommands {
-  workflow: string;
+  blueprint: string;
   phase: string;
   step: StepType;
   commands: CommandToApprove[];
 }
 
-/** A secret a Workflow's delivery names, and whether a person has stored it. The value is never sent back. */
+/** A secret a Blueprint's delivery names, and whether a person has stored it. The value is never sent back. */
 export interface SecretStatus {
   name: string;
   stored: boolean;
-  /** Each Workflow and phase that names it. */
+  /** Each Blueprint and phase that names it. */
   used_by: string[];
 }
 
@@ -341,23 +341,23 @@ export interface ImportSkill {
 
 export interface ImportInstructions {
   content: string;
-  /** The Workflow already has instructions here with other text: not replaced, and the import is refused. */
+  /** The Blueprint already has instructions here with other text: not replaced, and the import is refused. */
   taken: boolean;
   same: boolean;
 }
 
-/** What importing a shared Workflow file would do, read without writing anything. */
-export interface WorkflowImportPreview {
-  /** The Workflow's name in the file, when it has exactly one. */
-  workflow: string | null;
+/** What importing a shared Blueprint file would do, read without writing anything. */
+export interface BlueprintImportPreview {
+  /** The Blueprint's name in the file, when it has exactly one. */
+  blueprint: string | null;
   labels: string[];
   diagram: Diagram;
   /** Every phase with every command it would run once a person approves it. */
   phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null; question: PhaseQuestion | null }[];
-  /** A Workflow of that name already exists in this project. */
+  /** A Blueprint of that name already exists in this project. */
   name_taken: boolean;
-  label_conflicts: { label: string; workflow: string }[];
-  /** The skills a bundle brings, each in full. Empty for a plain Workflow file. */
+  label_conflicts: { label: string; blueprint: string }[];
+  /** The skills a bundle brings, each in full. Empty for a plain Blueprint file. */
   skills: ImportSkill[];
   /** The bundle's Orchestrator instructions, in full. */
   instructions: ImportInstructions | null;
@@ -365,9 +365,9 @@ export interface WorkflowImportPreview {
   problems: string[];
 }
 
-/** The Orchestrator's instructions for one Workflow: a file in the Project, kept with a card's version like its skills. */
-export interface WorkflowInstructions {
-  workflow: string;
+/** The Orchestrator's instructions for one Blueprint: a file in the Project, kept with a card's version like its skills. */
+export interface BlueprintInstructions {
+  blueprint: string;
   /** Where the file is, relative to the Project. */
   path: string;
   /** The text as written; null when there is no file yet. */
@@ -393,7 +393,7 @@ export interface InstalledSkill {
 
 /** What the step form holds. Mirrors the engine's `StepEdit`; empty means the setting is not written. */
 export interface StepEdit {
-  workflow: string;
+  blueprint: string;
   /** The step being changed, by its name now; null adds one. */
   original: string | null;
   /** For a new step, the one it follows; null puts it first. */
@@ -422,7 +422,7 @@ export interface StepEdit {
 
 export type StepMove = "up" | "down" | "remove";
 
-/** The workflow file before and after a step change; `before` is null when the project has none yet. */
+/** The blueprint file before and after a step change; `before` is null when the project has none yet. */
 export interface StepChange {
   before: string | null;
   after: string;
@@ -442,7 +442,7 @@ export interface Skill {
   files: string[];
   /** What is wrong with it, in words that never repeat the content. */
   problems: string[];
-  /** The phases that name it, as `workflow / phase`. */
+  /** The phases that name it, as `blueprint / phase`. */
   used_by: string[];
 }
 
@@ -494,8 +494,8 @@ export interface ConfigFile {
 
 /** How a Project works, read from its files: every sentence comes from a setting, so it holds whoever wrote the file. */
 export interface WayOfWorking {
-  outline: WorkflowOutline;
-  /** The Project has a workflow.toml or factory.toml of its own. */
+  outline: BlueprintOutline;
+  /** The Project has a blueprint.toml or factory.toml of its own. */
   set_up: boolean;
   /** The branch work starts from; null for a folder without Git. */
   base_branch: string | null;
@@ -901,7 +901,7 @@ export interface CardPage {
   plan_codebase?: PlanCodebase | null;
   /** The Codebase the card is built in; null unless the Factory has several. */
   codebase?: Codebase | null;
-  /** Its Workflow as a state diagram, with the route it has taken. */
+  /** Its Blueprint as a state diagram, with the route it has taken. */
   diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
   since: number;
@@ -936,8 +936,8 @@ export interface CardPage {
   merge_gate_approved: boolean;
   /** Retro card: the report, figures, ranked proposals and re-measures. */
   retro: RetroRecord | null;
-  /** A newer version of the card's Workflow exists than the one it started with. */
-  workflow_update: WorkflowUpdate | null;
+  /** A newer version of the card's Blueprint exists than the one it started with. */
+  blueprint_update: BlueprintUpdate | null;
   /** The person's task the card waits on, with the phase's instructions. */
   task: PersonTask | null;
   approval_question: PersonTask | null;
@@ -997,14 +997,14 @@ export interface PersonTask {
   instructions: string;
 }
 
-/** An offer to move a started card to the current version of its Workflow. */
-export interface WorkflowUpdate {
-  workflow: string;
+/** An offer to move a started card to the current version of its Blueprint. */
+export interface BlueprintUpdate {
+  blueprint: string;
   /** The phase the card would land in. */
   lands_in: Phase;
   /** Skills whose text differs between the card's version and the current one. */
   changed_skills: string[];
-  /** The Orchestrator's instructions for the Workflow differ between the card's version and the current one. */
+  /** The Orchestrator's instructions for the Blueprint differ between the card's version and the current one. */
   instructions_changed: boolean;
 }
 
@@ -1049,8 +1049,8 @@ const tauriEngine = {
   completeTask: (card: number) => invoke("dispatch", { command: { type: "complete_task", card } }),
   /** End the wait a card is in; the card moves on. */
   completeWait: (card: number) => invoke("dispatch", { command: { type: "complete_wait", card } }),
-  /** Move a started card to the current version of its Workflow. */
-  useCurrentWorkflow: (card: number) => invoke("dispatch", { command: { type: "use_current_workflow", card } }),
+  /** Move a started card to the current version of its Blueprint. */
+  useCurrentBlueprint: (card: number) => invoke("dispatch", { command: { type: "use_current_blueprint", card } }),
   /** Take a Ticket with acceptance criteria to Ready with no planning run. */
   approveAsWritten: (card: number, proofKinds: ProofKind[]) =>
     invoke("dispatch", { command: { type: "approve_as_written", card, proof_kinds: proofKinds } }),
@@ -1163,33 +1163,33 @@ const tauriEngine = {
   configOutlineOf: (text: string) => invoke<ConfigOutline>("config_outline_of", { text }),
   /** The text with one setting changed; comments and other lines stay. */
   editConfigText: (text: string, change: ConfigChange) => invoke<string>("edit_config_text", { text, change }),
-  /** What is wrong with the repo's workflow.toml, or null. */
-  checkWorkflow: (folder: string) => invoke<string | null>("check_workflow", { folder }),
-  readWorkflow: (folder: string) => invoke<ConfigFile>("read_workflow", { folder }),
-  /** The Workflows as a list of phases, read from the file the board runs. Writes nothing. */
-  workflowOutline: (folder: string) => invoke<WorkflowOutline>("workflow_outline", { folder }),
+  /** What is wrong with the repo's blueprint.toml, or null. */
+  checkBlueprint: (folder: string) => invoke<string | null>("check_blueprint", { folder }),
+  readBlueprint: (folder: string) => invoke<ConfigFile>("read_blueprint", { folder }),
+  /** The Blueprints as a list of phases, read from the file the board runs. Writes nothing. */
+  blueprintOutline: (folder: string) => invoke<BlueprintOutline>("blueprint_outline", { folder }),
   /** The same list for text being edited, saved or not. With `folder`, a phase naming a skill the Project lacks or cannot use shows it as a problem. */
-  workflowOutlineOf: (text: string, folder?: string | null) => invoke<WorkflowOutline>("workflow_outline_of", { text, folder: folder ?? null }),
+  blueprintOutlineOf: (text: string, folder?: string | null) => invoke<BlueprintOutline>("blueprint_outline_of", { text, folder: folder ?? null }),
   /** The built-in Templates, each with its phases. */
-  workflowTemplates: () => invoke<WorkflowTemplate[]>("workflow_templates"),
-  /** The commands the workflow file asks to run, with what is approved. */
+  blueprintTemplates: () => invoke<BlueprintTemplate[]>("blueprint_templates"),
+  /** The commands the blueprint file asks to run, with what is approved. */
   commandApprovals: (folder: string) => invoke<PhaseCommands[]>("command_approvals", { folder }),
   /** Approve the commands of a phase exactly as shown; refused when the file changed since. */
-  approveCommands: (repo: string, workflow: string, phase: string, commands: string[]) =>
-    invoke("dispatch", { command: { type: "approve_commands", repo, workflow, phase, commands } }),
-  /** The secrets the Workflows name, and which are stored in the keychain. */
+  approveCommands: (repo: string, blueprint: string, phase: string, commands: string[]) =>
+    invoke("dispatch", { command: { type: "approve_commands", repo, blueprint, phase, commands } }),
+  /** The secrets the Blueprints name, and which are stored in the keychain. */
   secrets: (folder: string) => invoke<SecretStatus[]>("secrets", { folder }),
   /** Enter or replace a secret. It goes to the keychain and is never shown again. */
   setSecret: (repo: string, name: string, value: string) =>
     invoke("dispatch", { command: { type: "set_secret", repo, name, value } }),
   removeSecret: (repo: string, name: string) => invoke("dispatch", { command: { type: "remove_secret", repo, name } }),
-  /** One Workflow as a file to give to another team. */
-  exportWorkflow: (folder: string, workflow: string) => invoke<string>("export_workflow", { folder, workflow }),
+  /** One Blueprint as a file to give to another team. */
+  exportBlueprint: (folder: string, blueprint: string) => invoke<string>("export_blueprint", { folder, blueprint }),
   /** What importing this file would do. Writes nothing. */
-  previewWorkflowImport: (folder: string, text: string) => invoke<WorkflowImportPreview>("preview_workflow_import", { folder, text }),
-  /** Add a shared Workflow to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
-  importWorkflow: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
-    invoke("dispatch", { command: { type: "import_workflow", repo, text, name, without_labels: withoutLabels } }),
+  previewBlueprintImport: (folder: string, text: string) => invoke<BlueprintImportPreview>("preview_blueprint_import", { folder, text }),
+  /** Add a shared Blueprint to the project. Its commands stay unapproved. Rejects when the name or a label is in use. */
+  importBlueprint: (repo: string, text: string, name: string | null, withoutLabels: boolean) =>
+    invoke("dispatch", { command: { type: "import_blueprint", repo, text, name, without_labels: withoutLabels } }),
   /** The Project's skills, each with its problems and the phases using it. */
   skills: (folder: string) => invoke<Skill[]>("skills", { folder }),
   /** Create a skill (`previous` null) or edit one (`previous` is the text opened). Rejects with a message that never repeats a secret. */
@@ -1198,11 +1198,11 @@ const tauriEngine = {
   /** Delete a skill's folder. Rejects naming the phases that use it unless `evenIfUsed`. */
   deleteSkill: (repo: string, name: string, evenIfUsed: boolean) =>
     invoke("dispatch", { command: { type: "delete_skill", repo, name, even_if_used: evenIfUsed } }),
-  /** The Orchestrator's instructions for each Workflow of the Project. */
-  orchestratorInstructions: (folder: string) => invoke<WorkflowInstructions[]>("orchestrator_instructions", { folder }),
-  /** Create (`previous` null) or edit a Workflow's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
-  saveOrchestratorInstructions: (repo: string, workflow: string, text: string, previous: string | null) =>
-    invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, workflow, text, previous } }),
+  /** The Orchestrator's instructions for each Blueprint of the Project. */
+  orchestratorInstructions: (folder: string) => invoke<BlueprintInstructions[]>("orchestrator_instructions", { folder }),
+  /** Create (`previous` null) or edit a Blueprint's instructions. Rejects with a message that never repeats a secret. They steer the Orchestrator; they cannot widen what it may do. */
+  saveOrchestratorInstructions: (repo: string, blueprint: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_orchestrator_instructions", repo, blueprint, text, previous } }),
   /** The skills installed on this machine (user folder, plugins), each saying whether the Project already has one of that name. */
   installedSkills: (folder: string) => invoke<InstalledSkill[]>("installed_skills", { folder }),
   /** Copy an installed skill into the Project with its supporting files. Rejects, writing nothing, when the Project has one of that name or the skill holds a credential (never repeated). */
@@ -1210,18 +1210,18 @@ const tauriEngine = {
     invoke("dispatch", { command: { type: "copy_skill", repo, name, source } }),
   /** Open a skill's folder in the machine's editor or file manager. */
   openSkillFolder: (folder: string, name: string) => invoke<void>("open_skill_folder", { folder, name }),
-  checkWorkflowText: (text: string) => invoke<string[]>("check_workflow_text", { text }),
-  /** The workflow file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
+  checkBlueprintText: (text: string) => invoke<string[]>("check_blueprint_text", { text }),
+  /** The blueprint file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
   stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
   /** The file as it would be with a step moved a place or taken out; nothing is written. */
-  stepReshape: (folder: string, workflow: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, workflow, step, how }),
-  saveWorkflow: (repo: string, text: string, previous: string | null) =>
-    invoke("dispatch", { command: { type: "save_workflow", repo, text, previous } }),
+  stepReshape: (folder: string, blueprint: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, blueprint, step, how }),
+  saveBlueprint: (repo: string, text: string, previous: string | null) =>
+    invoke("dispatch", { command: { type: "save_blueprint", repo, text, previous } }),
   saveConfig: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_config", repo, text, previous } }),
   morningReview: () => invoke<MorningReview>("morning_review"),
-  /** The board of one Workflow (the default when none is given or the name is unknown). */
-  kanban: (workflow?: string) => invoke<Kanban>("kanban", { workflow: workflow ?? null }),
+  /** The board of one Blueprint (the default when none is given or the name is unknown). */
+  kanban: (blueprint?: string) => invoke<Kanban>("kanban", { blueprint: blueprint ?? null }),
   timeline: (card: number) => invoke<TimelineEntry[]>("timeline", { card }),
   moveCard: (card: number, to: Phase) =>
     invoke<EngineEvent[]>("dispatch", { command: { type: "move_card", card, to, by: "founder" } }).then(refusal),
@@ -1529,8 +1529,8 @@ export const githubAuth = {
 // --- Factories and the new-factory flow ---
 
 /** The steps of the new-factory flow, in order. The rail shows them. */
-export type DraftStep = "start" | "home" | "factory" | "workflow" | "source" | "review";
-export const DRAFT_STEPS: readonly DraftStep[] = ["start", "home", "factory", "workflow", "source", "review"];
+export type DraftStep = "start" | "home" | "factory" | "blueprint" | "source" | "review";
+export const DRAFT_STEPS: readonly DraftStep[] = ["start", "home", "factory", "blueprint", "source", "review"];
 
 export interface DraftCodebase {
   name: string;
@@ -1559,7 +1559,7 @@ export interface DraftFile {
   before: string | null;
 }
 
-/** The Workflow said in words, as the Factory draft holds it: the agent's account, never what the files do. */
+/** The Blueprint said in words, as the Factory draft holds it: the agent's account, never what the files do. */
 export interface DraftSetup {
   number: number;
   state: "drafting" | "ready" | "failed";
@@ -1590,15 +1590,15 @@ export interface FactoryDraft {
   template: string | null;
   source: SourceChoice | null;
   github: DraftGithub;
-  /** The Bundle imported at Start, as text. Its Workflow stands in for a Template. */
+  /** The Bundle imported at Start, as text. Its Blueprint stands in for a Template. */
   bundle?: string | null;
   reviewed: DraftFile[] | null;
   /** The Codebases whose sentence an agent is drafting now. */
   drafting_owns: string[];
   /** A linked home's Codebases are the folders its file lists; false until each has a folder on this machine. */
   codebases_confirmed: boolean;
-  /** A linked home already holds its Workflows file, so no Template is needed. */
-  workflow_in_home: boolean;
+  /** A linked home already holds its Blueprints file, so no Template is needed. */
+  blueprint_in_home: boolean;
 }
 
 /** The Factory section of a Bundle. Folders are not shared: they belong to one machine. */
@@ -1609,16 +1609,16 @@ export interface BundleFactory {
   codebase: { name: string; repo?: string | null; owns: string }[];
 }
 
-/** A Bundle as you read it before it is added: the Factory it carries (none for a Workflow only), and every phase, command, skill and instruction. */
+/** A Bundle as you read it before it is added: the Factory it carries (none for a Blueprint only), and every phase, command, skill and instruction. */
 export interface BundleImportView {
   factory: BundleFactory | null;
-  workflow: WorkflowImportPreview;
+  blueprint: BlueprintImportPreview;
 }
 
 /** The new Factory as you read it: the files and commands are read by the board from the drafted files. */
 export interface DraftView {
   draft: FactoryDraft;
-  /** The Workflow said in words, when it was; the drafted files are in `files`. */
+  /** The Blueprint said in words, when it was; the drafted files are in `files`. */
   setup: DraftSetup | null;
   /** The steps whose answers are in. */
   done: DraftStep[];
@@ -1683,7 +1683,7 @@ export const factories = {
   /** Have an agent read the named Codebases (every one without a sentence when none) and draft what each owns. Runs as a job. */
   draftOwns: (names: string[]): Promise<FactoryEvent[]> =>
     mock ? mock.factories.dispatch({ type: "draft_owns", names }) : invoke<FactoryEvent[]>("factory_draft_owns", { names }),
-  /** Say how you work, or what is wrong with the draft: an agent reads every Codebase and drafts the Workflow. Runs in the background; `onSetup` says how it goes. */
+  /** Say how you work, or what is wrong with the draft: an agent reads every Codebase and drafts the Blueprint. Runs in the background; `onSetup` says how it goes. */
   draftSetup: (words: string): Promise<void> => (mock ? mock.factories.draftSetup(words) : invoke<void>("factory_draft_setup", { words })),
   /** Stop the agent that is drafting. False when none is. */
   stopSetup: (): Promise<boolean> => (mock ? mock.factories.stopSetup() : invoke<boolean>("stop_setup")),

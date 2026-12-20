@@ -1,17 +1,17 @@
 # The two files
 
-## workflow.toml: the phases work passes through
+## blueprint.toml: the phases work passes through
 
 ```toml
 version = 1
-default = "main"            # the Workflow a Card takes when no label picks another
+default = "main"            # the Blueprint a Card takes when no label picks another
 
-[workflows.main]
-labels = ["docs"]           # optional: a Card with one of these labels takes this Workflow
+[blueprints.main]
+labels = ["docs"]           # optional: a Card with one of these labels takes this Blueprint
 # optional: where a Card enters; the first condition that fits is taken, the last has none
 inbox = [ { to = "Build", when = "the change is small and fully spelled out" }, { to = "Plan" } ]
 
-[[workflows.main.phases]]
+[[blueprints.main.phases]]
 name = "Build"
 step = "agent"
 ```
@@ -106,4 +106,4 @@ description: Write the release note for a finished change. Use when a card is in
 1. ...
 ```
 
-`.claude/orchestrator/<workflow>.md` is optional: how the Orchestrator should run that Workflow when the person said something no phase can hold, such as what to do first, when to send work back or when to ask them.
+`.claude/orchestrator/<blueprint>.md` is optional: how the Orchestrator should run that Blueprint when the person said something no phase can hold, such as what to do first, when to send work back or when to ask them.

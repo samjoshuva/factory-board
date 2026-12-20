@@ -15,10 +15,10 @@ const TITLE: Record<StepMove, (step: string) => string> = {
 };
 
 /**
- * Moving a step a place or taking it out, read as a change to workflow.toml before it is written.
+ * Moving a step a place or taking it out, read as a change to blueprint.toml before it is written.
  * The engine refuses what the board could not run, with the reason, and that reason is shown.
  */
-export function StepReshape({ folder, workflow, step, how, onClose, onSaved }: { folder: string; workflow: string; step: string; how: StepMove; onClose: () => void; onSaved: () => void }) {
+export function StepReshape({ folder, blueprint, step, how, onClose, onSaved }: { folder: string; blueprint: string; step: string; how: StepMove; onClose: () => void; onSaved: () => void }) {
   const [change, setChange] = useState<StepChange | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -27,20 +27,20 @@ export function StepReshape({ folder, workflow, step, how, onClose, onSaved }: {
     let live = true;
     setChange(null);
     setError(null);
-    engine.stepReshape(folder, workflow, step, how).then(
+    engine.stepReshape(folder, blueprint, step, how).then(
       (c) => live && setChange(c),
       (e) => live && setError(message(e)),
     );
     return () => {
       live = false;
     };
-  }, [folder, workflow, step, how]);
+  }, [folder, blueprint, step, how]);
 
   const write = async () => {
     if (!change) return;
     setBusy(true);
     try {
-      await engine.saveWorkflow(folder, change.after, change.before);
+      await engine.saveBlueprint(folder, change.after, change.before);
       toast.success(how === "remove" ? `Removed ${step}` : `Moved ${step} ${how}`, { description: "Cards that start from now use it. Cards already under way keep their version." });
       onSaved();
       onClose();
@@ -56,13 +56,13 @@ export function StepReshape({ folder, workflow, step, how, onClose, onSaved }: {
       <DialogContent className="max-h-[88vh] max-w-2xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
         <DialogHeader>
           <DialogTitle>{TITLE[how](step)}</DialogTitle>
-          <DialogDescription>This is what changes in workflow.toml. Nothing is written until you say so.</DialogDescription>
+          <DialogDescription>This is what changes in blueprint.toml. Nothing is written until you say so.</DialogDescription>
         </DialogHeader>
         <div className="-mx-6 flex min-h-0 flex-col gap-3 overflow-y-auto px-6 py-0.5">
           {!change && !error && <Skeleton role="status" aria-label="Reading the change" className="h-32 w-full" />}
           {change && (
             <div className="flex min-w-0 flex-col gap-2">
-              {change.before === null && <p className="text-sm text-muted-foreground">This project has no workflow.toml yet, so this writes the whole file.</p>}
+              {change.before === null && <p className="text-sm text-muted-foreground">This project has no blueprint.toml yet, so this writes the whole file.</p>}
               <DiffLines lines={lineDiff(change.before ?? "", change.after).lines} className="max-h-80" />
             </div>
           )}

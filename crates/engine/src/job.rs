@@ -186,7 +186,7 @@ impl Engine {
     }
 
     /// The jobs that follow a finished one. A card's chain is: the build, its done check where
-    /// the Workflow has no checks phase, its proving where it has, and back to the build while
+    /// the Blueprint has no checks phase, its proving where it has, and back to the build while
     /// either sends it back. A Worker's result is the Orchestrator's to judge, so its chain
     /// stops after the done check. The Orchestrator's turn is followed by the work it asked for.
     fn follow(&mut self, job: &Job, chain: bool, eager: bool) -> Vec<Kind> {

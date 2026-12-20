@@ -97,7 +97,7 @@ fn going_back_keeps_what_was_entered_and_the_view_says_which_steps_are_done() {
     assert_eq!(v.draft.step, DraftStep::Home);
     assert_eq!(v.draft.name, "Issue tracker factory");
     assert_eq!(v.draft.home, Some(DraftHome::Local { folder: HOME.into() }));
-    for step in [DraftStep::Start, DraftStep::Home, DraftStep::Factory, DraftStep::Workflow, DraftStep::Source] {
+    for step in [DraftStep::Start, DraftStep::Home, DraftStep::Factory, DraftStep::Blueprint, DraftStep::Source] {
         assert!(v.done.contains(&step), "{step:?}");
     }
 }
@@ -121,7 +121,7 @@ fn review_shows_every_file_in_full_and_every_command_read_from_the_drafted_files
 
     let paths: Vec<(&str, &str)> = v.files.iter().map(|x| (x.folder.as_str(), x.path.as_str())).collect();
     assert!(paths.contains(&(HOME, ".factory/factory.toml")), "{paths:?}");
-    assert!(paths.contains(&(HOME, ".factory/workflow.toml")), "{paths:?}");
+    assert!(paths.contains(&(HOME, ".factory/blueprint.toml")), "{paths:?}");
     assert!(paths.contains(&(CODE, "project.toml")), "{paths:?}");
     assert!(paths.iter().any(|(d, p)| *d == CODE && p.starts_with(".claude/skills/")), "{paths:?}");
 
@@ -129,14 +129,14 @@ fn review_shows_every_file_in_full_and_every_command_read_from_the_drafted_files
     assert!(factory_file.contains("Issue tracker factory") && factory_file.contains("The React app"), "{factory_file}");
     assert!(v.files.iter().all(|x| x.before.is_none()));
 
-    let template_text = v.files.iter().find(|x| x.path == ".factory/workflow.toml").unwrap().text.clone();
-    let software = f.engine().workflow_templates().into_iter().find(|t| t.id == "software").unwrap();
+    let template_text = v.files.iter().find(|x| x.path == ".factory/blueprint.toml").unwrap().text.clone();
+    let software = f.engine().blueprint_templates().into_iter().find(|t| t.id == "software").unwrap();
 
     let way = v.way.expect("read from the drafted files");
-    let drafted: Vec<&str> = way.outline.workflows[0].phases.iter().map(|p| p.name.as_str()).collect();
+    let drafted: Vec<&str> = way.outline.blueprints[0].phases.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(drafted, software.phases.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
     let shown: usize = way.commands.iter().map(|p| p.commands.len()).sum();
-    let in_file = factory_board_engine::workflow::read(&template_text).unwrap().0.workflows.values().flat_map(|w| &w.phases).map(|p| p.commands.len()).sum::<usize>();
+    let in_file = factory_board_engine::blueprint::read(&template_text).unwrap().0.blueprints.values().flat_map(|w| &w.phases).map(|p| p.commands.len()).sum::<usize>();
     assert_eq!(shown, in_file);
     assert!(way.commands.iter().flat_map(|p| &p.commands).all(|c| !c.approved));
     assert!(v.problems.is_empty(), "{:?}", v.problems);
@@ -212,9 +212,9 @@ fn create_is_refused_if_a_reviewed_file_changed_on_disk_since_review() {
     filled(&mut f);
     say(&mut f, FactoryCommand::ReviewDraft);
 
-    fakes.repo.put(".factory/workflow.toml", "someone edited this\n");
+    fakes.repo.put(".factory/blueprint.toml", "someone edited this\n");
     let why = refused(&mut f, FactoryCommand::CreateFactory);
-    assert!(why.contains(".factory/workflow.toml") && why.contains("changed"), "{why}");
+    assert!(why.contains(".factory/blueprint.toml") && why.contains("changed"), "{why}");
     assert!(why.contains("Fix:"), "{why}");
     // Nothing else was written, and the draft is still there to read again.
     assert!(fakes.repo.get(".factory/factory.toml").is_none());

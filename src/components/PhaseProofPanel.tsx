@@ -23,7 +23,7 @@ export function PhaseProofPanel({ page }: { page: Page }) {
       {missing > 0 && (
         <p className="flex items-center gap-2 rounded-lg border border-status-warning-border bg-status-warning-muted px-3 py-2 text-sm">
           <TriangleAlert className="size-4 shrink-0" />
-          {missing === 1 ? "A file the workflow names is not in this Card's folder." : `${missing} files the workflow names are not in this Card's folder.`}
+          {missing === 1 ? "A file the blueprint names is not in this Card's folder." : `${missing} files the blueprint names are not in this Card's folder.`}
         </p>
       )}
       <ul className="flex flex-col gap-3">

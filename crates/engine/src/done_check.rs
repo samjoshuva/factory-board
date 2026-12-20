@@ -84,7 +84,7 @@ impl PreparedDoneCheck {
 }
 
 impl BoardState {
-    /// The phase's done-when, where nothing else will prove it: an agent phase of a Workflow with
+    /// The phase's done-when, where nothing else will prove it: an agent phase of a Blueprint with
     /// no checks phase.
     pub(crate) fn unproven_done_when(&self, card: &Card) -> Option<String> {
         let flow = self.flow_of(card)?;

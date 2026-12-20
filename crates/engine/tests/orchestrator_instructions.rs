@@ -1,4 +1,4 @@
-//! Orchestrator instructions per Workflow: an editable file in the Project that says how to run
+//! Orchestrator instructions per Blueprint: an editable file in the Project that says how to run
 //! that kind of work. Through the engine interface with the fakes.
 
 use factory_board_engine::fakes::Fakes;
@@ -14,11 +14,11 @@ fn engine() -> (Fakes, Engine) {
     (fakes, engine)
 }
 
-fn save(engine: &mut Engine, workflow: &str, text: &str, previous: Option<&str>) -> Result<Vec<Event>, String> {
+fn save(engine: &mut Engine, blueprint: &str, text: &str, previous: Option<&str>) -> Result<Vec<Event>, String> {
     engine
         .dispatch(Command::SaveOrchestratorInstructions {
             repo: REPO.into(),
-            workflow: workflow.into(),
+            blueprint: blueprint.into(),
             text: text.into(),
             previous: previous.map(Into::into),
         })
@@ -26,21 +26,21 @@ fn save(engine: &mut Engine, workflow: &str, text: &str, previous: Option<&str>)
 }
 
 #[test]
-fn a_workflow_has_no_instructions_until_one_is_written() {
+fn a_blueprint_has_no_instructions_until_one_is_written() {
     let (_f, engine) = engine();
     let all = engine.orchestrator_instructions(REPO).unwrap();
     assert!(all.iter().all(|i| i.content.is_none()), "{all:?}");
-    assert!(!all.is_empty(), "every Workflow is listed so it can be written");
+    assert!(!all.is_empty(), "every Blueprint is listed so it can be written");
 }
 
 #[test]
 fn instructions_are_created_and_edited_in_a_file_of_the_project() {
     let (f, mut engine) = engine();
-    let name = engine.orchestrator_instructions(REPO).unwrap()[0].workflow.clone();
+    let name = engine.orchestrator_instructions(REPO).unwrap()[0].blueprint.clone();
     let events = save(&mut engine, &name, FIRST, None).unwrap();
-    assert!(matches!(events.as_slice(), [Event::OrchestratorInstructionsSaved { workflow, .. }] if *workflow == name), "{events:?}");
+    assert!(matches!(events.as_slice(), [Event::OrchestratorInstructionsSaved { blueprint, .. }] if *blueprint == name), "{events:?}");
 
-    let listed = engine.orchestrator_instructions(REPO).unwrap().into_iter().find(|i| i.workflow == name).unwrap();
+    let listed = engine.orchestrator_instructions(REPO).unwrap().into_iter().find(|i| i.blueprint == name).unwrap();
     assert_eq!(listed.content.as_deref(), Some(FIRST));
     assert_eq!(f.repo.get(&listed.path).as_deref(), Some(FIRST));
     assert!(listed.path.starts_with(".claude/"));
@@ -52,7 +52,7 @@ fn instructions_are_created_and_edited_in_a_file_of_the_project() {
 }
 
 #[test]
-fn a_workflow_that_does_not_exist_is_refused() {
+fn a_blueprint_that_does_not_exist_is_refused() {
     let (_f, mut engine) = engine();
     assert!(save(&mut engine, "nope", FIRST, None).unwrap_err().contains("nope"));
 }
@@ -60,7 +60,7 @@ fn a_workflow_that_does_not_exist_is_refused() {
 #[test]
 fn credential_like_content_is_refused_and_never_repeated() {
     let (f, mut engine) = engine();
-    let name = engine.orchestrator_instructions(REPO).unwrap()[0].workflow.clone();
+    let name = engine.orchestrator_instructions(REPO).unwrap()[0].blueprint.clone();
     let secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
     let err = save(&mut engine, &name, &format!("Use {secret} to push.\n"), None).unwrap_err();
     assert!(err.contains("credential"), "{err}");
@@ -105,14 +105,14 @@ fn ready_card(fakes: &Fakes, id: u64) {
     state.waiting_order.push(id);
 }
 
-/// An engine with Card 1 waiting in Building, the Orchestrator on, and the first Workflow's name.
+/// An engine with Card 1 waiting in Building, the Orchestrator on, and the first Blueprint's name.
 /// The instructions are written before the Card is placed, so it starts with them.
 fn board_with_card(instructions: Option<&str>) -> (Fakes, Engine, String) {
     let fakes = Fakes::new();
     ready_card(&fakes, 1);
     fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n\n[limits]\nconcurrency = 3\n");
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
-    let name = engine.orchestrator_instructions(REPO).unwrap()[0].workflow.clone();
+    let name = engine.orchestrator_instructions(REPO).unwrap()[0].blueprint.clone();
     if let Some(text) = instructions {
         save(&mut engine, &name, text, None).unwrap();
     }
@@ -131,28 +131,28 @@ fn read_board() -> Attempt {
 }
 
 #[test]
-fn the_orchestrator_is_given_the_instructions_of_the_cards_workflow() {
+fn the_orchestrator_is_given_the_instructions_of_the_cards_blueprint() {
     let (fakes, mut engine, name) = board_with_card(Some(FIRST));
     let request = wake(&fakes, &mut engine, vec![read_board()]);
     assert!(request.prompt.contains("Ask me before touching billing."), "{}", request.prompt);
-    assert!(request.prompt.contains(&name), "the Workflow is named: {}", request.prompt);
+    assert!(request.prompt.contains(&name), "the Blueprint is named: {}", request.prompt);
 }
 
 #[test]
 fn a_started_card_keeps_the_instructions_it_started_with_until_it_moves_to_the_newer_version() {
     let (fakes, mut engine, name) = board_with_card(Some(FIRST));
-    assert!(engine.card_page(1).unwrap().workflow_update.is_none());
+    assert!(engine.card_page(1).unwrap().blueprint_update.is_none());
 
     save(&mut engine, &name, "Rework three times.\n", Some(FIRST)).unwrap();
-    let update = engine.card_page(1).unwrap().workflow_update.expect("the Card offers the newer version");
+    let update = engine.card_page(1).unwrap().blueprint_update.expect("the Card offers the newer version");
     assert!(update.instructions_changed);
 
     let request = wake(&fakes, &mut engine, vec![read_board()]);
     assert!(request.prompt.contains("Ask me before touching billing."), "{}", request.prompt);
     assert!(!request.prompt.contains("Rework three times."), "{}", request.prompt);
 
-    engine.dispatch(Command::UseCurrentWorkflow { card: 1 }).unwrap();
-    assert!(engine.card_page(1).unwrap().workflow_update.is_none());
+    engine.dispatch(Command::UseCurrentBlueprint { card: 1 }).unwrap();
+    assert!(engine.card_page(1).unwrap().blueprint_update.is_none());
     let request = wake(&fakes, &mut engine, vec![read_board()]);
     assert!(request.prompt.contains("Rework three times."), "{}", request.prompt);
     assert!(!request.prompt.contains("Ask me before touching billing."), "{}", request.prompt);

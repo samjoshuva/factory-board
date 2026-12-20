@@ -1,7 +1,7 @@
 //! How often a Card may come back to a phase, through the engine interface.
 
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::{Card, CardKind, Command, Engine, Mover, Phase, Plan, PlanState, ProofKind, Status};
 use serde_json::json;
 
@@ -11,20 +11,20 @@ const FACTORY: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"te
 /// Building leads to Docs; Docs may send the Card back to Building, or on to Proving.
 /// `building` is added to the Building phase.
 fn docs_loop(building: &str) -> String {
-    DEFAULT_WORKFLOW
+    DEFAULT_BLUEPRINT
         .replace(
-            "[[workflows.software.phases]]\nname = \"Proving\"",
-            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Building\", when = \"the docs show a gap\" }, { to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Building\", when = \"the docs show a gap\" }, { to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
         )
         .replace("name = \"Building\"\nstep = \"agent\"", &format!("name = \"Building\"\nstep = \"agent\"\npaths = [{{ to = \"Docs\" }}]\n{building}"))
 }
 
-/// A board with card #7 waiting to start the build under `workflow`, with an approved plan and a
+/// A board with card #7 waiting to start the build under `blueprint`, with an approved plan and a
 /// retry limit of 2.
-fn board(workflow: &str) -> (Fakes, Engine) {
+fn board(blueprint: &str) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", &format!("{FACTORY}\n[limits]\nretries = 2\n"));
-    fakes.repo.put("workflow.toml", workflow);
+    fakes.repo.put("blueprint.toml", blueprint);
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards.push(Card {
@@ -169,8 +169,8 @@ fn the_founder_moving_the_card_starts_the_count_over() {
 
 #[test]
 fn a_failed_check_is_a_return_and_stops_the_card_at_the_phase_limit() {
-    let workflow = DEFAULT_WORKFLOW.replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\nmax_returns = 1");
-    let (fakes, mut engine) = board(&workflow);
+    let blueprint = DEFAULT_BLUEPRINT.replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\nmax_returns = 1");
+    let (fakes, mut engine) = board(&blueprint);
     fakes.worktrees.script_check("cargo test", false, "boom");
     start(&fakes, &mut engine);
     ok(&fakes, &mut engine, "run_proving", json!({"card": 7}));
@@ -186,8 +186,8 @@ fn a_failed_check_is_a_return_and_stops_the_card_at_the_phase_limit() {
 
 #[test]
 fn going_forward_again_after_a_return_does_not_count() {
-    let workflow = DEFAULT_WORKFLOW.replace("name = \"Proving\"\nstep = \"checks\"", "name = \"Proving\"\nstep = \"checks\"\nmax_returns = 1");
-    let (fakes, mut engine) = board(&workflow);
+    let blueprint = DEFAULT_BLUEPRINT.replace("name = \"Proving\"\nstep = \"checks\"", "name = \"Proving\"\nstep = \"checks\"\nmax_returns = 1");
+    let (fakes, mut engine) = board(&blueprint);
     fakes.worktrees.script_check("cargo test", false, "boom");
     start(&fakes, &mut engine);
     ok(&fakes, &mut engine, "run_proving", json!({"card": 7}));
@@ -203,14 +203,14 @@ fn going_forward_again_after_a_return_does_not_count() {
 
 /// Proving leads to Polish, or to Review; Polish goes back to Proving.
 fn polish_loop() -> String {
-    DEFAULT_WORKFLOW
+    DEFAULT_BLUEPRINT
         .replace(
             "name = \"Proving\"\nstep = \"checks\"",
             "name = \"Proving\"\nstep = \"checks\"\nmax_returns = 1\npaths = [{ to = \"Polish\", when = \"the change is risky\" }, { to = \"Review\" }]",
         )
         .replace(
-            "[[workflows.software.phases]]\nname = \"Review\"",
-            "[[workflows.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Review\"",
+            "[[blueprints.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Review\"",
         )
 }
 
@@ -249,13 +249,13 @@ fn a_build_the_founder_started_is_not_followed_back_into_checks_at_the_limit() {
 
 #[test]
 fn a_wait_that_ends_by_itself_does_not_start_the_count_over() {
-    let workflow = DEFAULT_WORKFLOW
+    let blueprint = DEFAULT_BLUEPRINT
         .replace(
-            "[[workflows.software.phases]]\nname = \"Proving\"",
-            "[[workflows.software.phases]]\nname = \"Export\"\nstep = \"wait\"\nfile = \"export.txt\"\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Proving\"",
+            "[[blueprints.software.phases]]\nname = \"Export\"\nstep = \"wait\"\nfile = \"export.txt\"\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
         )
         .replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\nmax_returns = 1\npaths = [{ to = \"Export\" }]");
-    let (fakes, mut engine) = board(&workflow);
+    let (fakes, mut engine) = board(&blueprint);
     fakes.folders.set_folder("/repo", true);
     engine.dispatch(Command::ConnectFolder { folder: "/repo".into() }).unwrap();
     fakes.folders.add_file("/repo-cards/card-7", "export.txt");
@@ -273,8 +273,8 @@ fn a_wait_that_ends_by_itself_does_not_start_the_count_over() {
 
 #[test]
 fn a_limit_outside_one_to_ten_is_a_problem_on_the_file() {
-    let (_, engine) = board(DEFAULT_WORKFLOW);
-    let text = DEFAULT_WORKFLOW.replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\nmax_returns = 0");
-    let problems = engine.workflow_text_problems(&text);
+    let (_, engine) = board(DEFAULT_BLUEPRINT);
+    let text = DEFAULT_BLUEPRINT.replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\nmax_returns = 0");
+    let problems = engine.blueprint_text_problems(&text);
     assert!(problems.iter().any(|p| p.contains("max_returns must be between 1 and 10")), "{problems:?}");
 }

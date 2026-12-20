@@ -18,15 +18,15 @@ import { engine } from "@/lib/engine";
 import { lineDiff } from "@/lib/lineDiff";
 import { message } from "@/lib/message";
 
-const FILE = "workflow.toml";
+const FILE = "blueprint.toml";
 
 /** Unsaved text per project, so leaving the page and coming back loses nothing. */
 const drafts = new Map<string, { text: string; saved: string | null }>();
 /** What was last read from disk, so switching views shows the file at once instead of a blank. */
 const seen = new Map<string, { text: string; saved: string | null }>();
 
-/** The project's workflow.toml as text, for an exact edit. The engine checks it; an invalid file is never written. */
-export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () => void }) {
+/** The project's blueprint.toml as text, for an exact edit. The engine checks it; an invalid file is never written. */
+export function BlueprintText({ folder, onSaved }: { folder: string; onSaved: () => void }) {
   const [text, setText] = useState(() => seen.get(folder)?.text ?? "");
   /** What is on disk; `null` when there is no file yet, `undefined` until loaded. The last reading stands in while it is read again. */
   const [saved, setSaved] = useState<string | null | undefined>(() => (seen.has(folder) ? seen.get(folder)!.saved : undefined));
@@ -48,7 +48,7 @@ export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () 
         return;
       }
       try {
-        const file = await engine.readWorkflow(folder);
+        const file = await engine.readBlueprint(folder);
         drafts.delete(folder);
         seen.set(folder, { text: file.text, saved: file.on_disk ? file.text : null });
         setText(file.text);
@@ -78,8 +78,8 @@ export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () 
     let stale = false;
     const timer = setTimeout(() => {
       // The text's own problems, and each step's: a skill the project does not have is only known with the folder.
-      Promise.all([engine.checkWorkflowText(text), engine.workflowOutlineOf(text, folder)]).then(([file, outline]) => {
-        const steps = outline.workflows.flatMap((w) => w.phases.flatMap((p) => (p.problems ?? []).map((x) => `${w.name}, ${p.name}: ${x}`)));
+      Promise.all([engine.checkBlueprintText(text), engine.blueprintOutlineOf(text, folder)]).then(([file, outline]) => {
+        const steps = outline.blueprints.flatMap((w) => w.phases.flatMap((p) => (p.problems ?? []).map((x) => `${w.name}, ${p.name}: ${x}`)));
         if (!stale) setProblems([...new Set([...file, ...steps])]);
       }, () => {});
     }, 300);
@@ -95,7 +95,7 @@ export function WorkflowText({ folder, onSaved }: { folder: string; onSaved: () 
     setBusy(true);
     setError(null);
     try {
-      await engine.saveWorkflow(folder, text, saved ?? null);
+      await engine.saveBlueprint(folder, text, saved ?? null);
       setSaved(text);
       toast.success(`Saved ${FILE}`, { description: "Cards that start from now use it. Cards already under way keep their version." });
       onSaved();

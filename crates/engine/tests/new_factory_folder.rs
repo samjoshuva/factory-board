@@ -72,12 +72,12 @@ fn another_host_or_signed_out_means_no_source() {
 }
 
 #[test]
-fn a_workflow_already_in_the_folder_is_kept() {
+fn a_blueprint_already_in_the_folder_is_kept() {
     let fakes = Fakes::new();
     let mine = factory_board_engine::fakes::Fakes::new();
     let mut other = factories(&mine);
     choose(&mut other, CODE).unwrap();
-    for file in view(&other).files.into_iter().filter(|x| x.path == ".factory/workflow.toml" || x.path.starts_with(".claude/")) {
+    for file in view(&other).files.into_iter().filter(|x| x.path == ".factory/blueprint.toml" || x.path.starts_with(".claude/")) {
         // Unscoped: the fake lists a skill folder only for files put this way.
         fakes.repo.put(&file.path, &file.text);
     }
@@ -86,7 +86,7 @@ fn a_workflow_already_in_the_folder_is_kept() {
     choose(&mut f, CODE).unwrap();
     let v = view(&f);
     assert_eq!(v.draft.step, DraftStep::Review, "{:?}", v.problems);
-    assert!(!v.files.iter().any(|x| x.path == ".factory/workflow.toml"));
+    assert!(!v.files.iter().any(|x| x.path == ".factory/blueprint.toml"));
 }
 
 #[test]

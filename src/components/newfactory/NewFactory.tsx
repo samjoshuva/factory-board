@@ -16,8 +16,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorState } from "@/components/card-bits";
 import { LogoMark } from "@/components/LogoMark";
-import { LinkedCodebasesStep, LinkedSourceStep, LinkedWorkflowStep } from "@/components/newfactory/LinkedSteps";
-import { HomeStep, FactoryStep, ReviewStep, SourceStep, StartStep, WorkflowStep, type StepProps } from "@/components/newfactory/steps";
+import { LinkedCodebasesStep, LinkedSourceStep, LinkedBlueprintStep } from "@/components/newfactory/LinkedSteps";
+import { HomeStep, FactoryStep, ReviewStep, SourceStep, StartStep, BlueprintStep, type StepProps } from "@/components/newfactory/steps";
 import { DRAFT_STEPS, factories, type DraftStep, type DraftView, type FactoryCommand } from "@/lib/engine";
 import { message } from "@/lib/message";
 import { navigate } from "@/lib/route";
@@ -32,7 +32,7 @@ const LABEL: Record<DraftStep, string> = {
   start: "Start",
   home: "Home",
   factory: "Factory",
-  workflow: "Workflow",
+  blueprint: "Blueprint",
   source: "Source",
   review: "Review and create",
 };
@@ -41,7 +41,7 @@ const NEXT: Record<DraftStep, string> = {
   start: "Continue",
   home: "Continue",
   factory: "Continue",
-  workflow: "Continue",
+  blueprint: "Continue",
   source: "Review",
   review: "Create the Factory",
 };
@@ -60,8 +60,8 @@ function held(step: DraftStep, view: DraftView | null): string | null {
     case "factory":
       if (!d.name.trim()) return null;
       return `${d.name.trim()}, ${d.codebases.length} ${d.codebases.length === 1 ? "Codebase" : "Codebases"}`;
-    case "workflow":
-      return view.setup ? "In your own words" : d.workflow_in_home ? "From the home" : d.bundle ? "From the Bundle" : d.template;
+    case "blueprint":
+      return view.setup ? "In your own words" : d.blueprint_in_home ? "From the home" : d.bundle ? "From the Bundle" : d.template;
     case "source":
       return d.source ? (d.source.kind === "github" ? "GitHub issues" : d.source.kind === "dpaperwork" ? "dpaperwork" : "None") : null;
     case "review":
@@ -182,7 +182,7 @@ export function NewFactory({ firstVisit, onCreated }: { firstVisit: boolean; onC
     start: <StartStep {...props} started={!!view} />,
     home: view && <HomeStep key="home" {...props} view={view} />,
     factory: view && (linked ? <LinkedCodebasesStep key="factory" {...props} view={view} /> : <FactoryStep key="factory" {...props} view={view} />),
-    workflow: view && (view.draft.workflow_in_home ? <LinkedWorkflowStep key="workflow" {...props} view={view} /> : <WorkflowStep key="workflow" {...props} view={view} />),
+    blueprint: view && (view.draft.blueprint_in_home ? <LinkedBlueprintStep key="blueprint" {...props} view={view} /> : <BlueprintStep key="blueprint" {...props} view={view} />),
     source: view && (linked ? <LinkedSourceStep key="source" {...props} view={view} /> : <SourceStep key="source" {...props} view={view} />),
     review: view && <ReviewStep key="review" {...props} view={view} />,
   };

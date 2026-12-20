@@ -431,7 +431,7 @@ function Fields({ outline, apply, openText }: { outline: ConfigOutline & { value
         <TextSetting id="review.e2e" label="End-to-end suite" help="The command that runs your end-to-end suite. The board runs it before the reviewer starts; leave empty to skip it." value={v.review.e2e ?? ""} placeholder="pnpm e2e" onCommit={optional("review", "e2e")} />
       </Section>
 
-      <Section {...section("gates", "The board stops and asks you before these go ahead. Changes to the Codebase file and workflow.toml always ask.")}>
+      <Section {...section("gates", "The board stops and asks you before these go ahead. Changes to the Codebase file and blueprint.toml always ask.")}>
         <ListSetting id="gates.migration_paths" label="Migration files" help="Globs of files that change the database shape." value={v.gates.migration_paths} placeholder="For example: db/migrations/**" onCommit={list("gates", "migration_paths")} />
         <ListSetting id="gates.migration_commands" label="Migration commands" help="Commands that run a migration." value={v.gates.migration_commands} placeholder="For example: pnpm db:migrate" onCommit={list("gates", "migration_commands")} />
         <ListSetting id="gates.auth_paths" label="Sign-in and permission files" help="Globs of files that decide who can do what." value={v.gates.auth_paths} placeholder="For example: src/auth/**" onCommit={list("gates", "auth_paths")} />

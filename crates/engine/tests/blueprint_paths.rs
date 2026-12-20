@@ -1,16 +1,16 @@
-//! Paths in the Workflow file: where a phase leads, with conditions in plain words, and the
+//! Paths in the Blueprint file: where a phase leads, with conditions in plain words, and the
 //! rules that keep a path from getting round an approval or the Checks.
 
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
-use factory_board_engine::workflow::{holds_floor, not_runnable, parse, read, Path, PathKind, PathTo, PhasePath, DEFAULT_WORKFLOW};
+use factory_board_engine::blueprint::{holds_floor, not_runnable, parse, read, Path, PathKind, PathTo, PhasePath, DEFAULT_BLUEPRINT};
 use factory_board_engine::ports::{AgentMessage, RunOutcome};
 use factory_board_engine::{Card, Command, Engine, Event, ItemScore, Mover, Phase, Status};
 
-/// The software Workflow with a Docs phase between Building and Proving.
+/// The software Blueprint with a Docs phase between Building and Proving.
 fn with_docs() -> String {
-    DEFAULT_WORKFLOW.replace(
-        "[[workflows.software.phases]]\nname = \"Proving\"",
-        "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+    DEFAULT_BLUEPRINT.replace(
+        "[[blueprints.software.phases]]\nname = \"Proving\"",
+        "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
     )
 }
 
@@ -36,7 +36,7 @@ fn refused(text: &str) -> String {
 
 fn paths(text: &str, phase: &str) -> Vec<Path> {
     let file = parse(text).unwrap_or_else(|p| panic!("{p:?}"));
-    let flow = &file.workflows["software"];
+    let flow = &file.blueprints["software"];
     flow.paths_from(flow.index_of(phase).unwrap())
 }
 
@@ -71,9 +71,9 @@ fn only_the_last_of_several_destinations_may_have_no_condition() {
 
 #[test]
 fn a_task_phase_lists_destinations_too() {
-    let text = DEFAULT_WORKFLOW.replace(
-        "[[workflows.software.phases]]\nname = \"Proving\"",
-        "[[workflows.software.phases]]\nname = \"Sign-off\"\nstep = \"task\"\nprompt = \"Call the client.\"\npaths = [{ to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Proving\"",
+    let text = DEFAULT_BLUEPRINT.replace(
+        "[[blueprints.software.phases]]\nname = \"Proving\"",
+        "[[blueprints.software.phases]]\nname = \"Sign-off\"\nstep = \"task\"\nprompt = \"Call the client.\"\npaths = [{ to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Proving\"",
     );
     assert!(problems_of(&text).is_empty(), "{:?}", problems_of(&text));
 }
@@ -151,9 +151,9 @@ fn a_path_into_delivery_that_gets_round_the_checks_is_refused() {
     let text = edited("Building", "paths = [{ to = \"Review\" }]");
     let out = refused(&text);
     assert!(out.contains("without the checks"), "{out}");
-    // A Workflow with no checks phase has nothing to get round.
-    let no_checks = DEFAULT_WORKFLOW
-        .replace("[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n", "")
+    // A Blueprint with no checks phase has nothing to get round.
+    let no_checks = DEFAULT_BLUEPRINT
+        .replace("[[blueprints.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n", "")
         .replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Review\" }]");
     assert!(not_runnable(&parse(&no_checks).unwrap()).is_empty());
 }
@@ -161,10 +161,10 @@ fn a_path_into_delivery_that_gets_round_the_checks_is_refused() {
 #[test]
 fn loops_cannot_hide_an_unsafe_route_to_delivery() {
     // Changes requested leads to a fix-up phase that goes straight on to delivery.
-    let text = DEFAULT_WORKFLOW
+    let text = DEFAULT_BLUEPRINT
         .replace(
-            "[[workflows.software.phases]]\nname = \"Merge\"",
-            "[[workflows.software.phases]]\nname = \"Fixup\"\nstep = \"agent\"\npaths = [{ to = \"Merge\" }]\n\n[[workflows.software.phases]]\nname = \"Merge\"",
+            "[[blueprints.software.phases]]\nname = \"Merge\"",
+            "[[blueprints.software.phases]]\nname = \"Fixup\"\nstep = \"agent\"\npaths = [{ to = \"Merge\" }]\n\n[[blueprints.software.phases]]\nname = \"Merge\"",
         )
         .replace("name = \"Review\"\nstep = \"approval\"", "name = \"Review\"\nstep = \"approval\"\napproved = \"Merge\"\nchanges = \"Fixup\"");
     let out = refused(&text);
@@ -177,8 +177,8 @@ fn loops_cannot_hide_an_unsafe_route_to_delivery() {
 #[test]
 fn the_rules_hold_for_a_base_override() {
     let text = format!(
-        "{}\n[workflows.hotfix]\nbase = \"software\"\nlabels = [\"hotfix\"]\n\n[workflows.hotfix.override.Building]\npaths = [{{ to = \"Review\" }}]\n",
-        DEFAULT_WORKFLOW
+        "{}\n[blueprints.hotfix]\nbase = \"software\"\nlabels = [\"hotfix\"]\n\n[blueprints.hotfix.override.Building]\npaths = [{{ to = \"Review\" }}]\n",
+        DEFAULT_BLUEPRINT
     );
     let (_, all) = read(&text).unwrap();
     assert!(all.iter().any(|p| p.contains("hotfix") && p.contains("checks")), "{all:?}");
@@ -186,14 +186,14 @@ fn the_rules_hold_for_a_base_override() {
     let safe = text.replace("{ to = \"Review\" }", "{ to = \"Proving\" }");
     let (file, all2) = read(&safe).unwrap();
     assert!(all2.is_empty(), "{all2:?}");
-    let building = file.workflows["hotfix"].index_of("Building").unwrap();
-    assert_eq!(file.workflows["hotfix"].paths_from(building).len(), 1);
+    let building = file.blueprints["hotfix"].index_of("Building").unwrap();
+    assert_eq!(file.blueprints["hotfix"].paths_from(building).len(), 1);
 }
 
 #[test]
 fn a_pinned_version_with_an_unsafe_path_is_never_followed() {
     let file = parse(&with_docs()).unwrap();
-    let mut flow = file.workflows["software"].clone();
+    let mut flow = file.blueprints["software"].clone();
     assert!(holds_floor("software", &flow));
     let building = flow.index_of("Building").unwrap();
     flow.phases[building].paths = vec![PhasePath { to: "Review".into(), when: None }];
@@ -202,7 +202,7 @@ fn a_pinned_version_with_an_unsafe_path_is_never_followed() {
 
 #[test]
 fn existing_files_keep_their_meaning() {
-    for text in [DEFAULT_WORKFLOW, include_str!("../src/seo_article.toml"), include_str!("../src/software.toml")] {
+    for text in [DEFAULT_BLUEPRINT, include_str!("../src/seo_article.toml"), include_str!("../src/software.toml")] {
         let file = parse(text).unwrap();
         assert!(not_runnable(&file).is_empty());
     }
@@ -215,7 +215,7 @@ const FACTORY_TOML: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname =
 fn card_in(phase: &str, waiting: bool, text: &str) -> (Fakes, Engine) {
     let fakes = Fakes::new();
     fakes.repo.put("factory.toml", FACTORY_TOML);
-    fakes.repo.put("workflow.toml", text);
+    fakes.repo.put("blueprint.toml", text);
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 7,
         title: "Export".into(),
@@ -266,7 +266,7 @@ fn a_founder_move_into_the_approval_needs_the_checks_to_have_passed_since_the_la
 
 #[test]
 fn once_the_checks_pass_the_founder_may_send_it_on_until_an_agent_works_on_it_again() {
-    let (_f, mut engine) = card_in("Building", true, DEFAULT_WORKFLOW);
+    let (_f, mut engine) = card_in("Building", true, DEFAULT_BLUEPRINT);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
@@ -286,12 +286,12 @@ fn once_the_checks_pass_the_founder_may_send_it_on_until_an_agent_works_on_it_ag
 
 #[test]
 fn a_line_with_no_declared_path_may_keep_an_agent_phase_after_the_checks() {
-    let text = DEFAULT_WORKFLOW.replace(
-        "[[workflows.software.phases]]\nname = \"Review\"",
-        "[[workflows.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\n\n[[workflows.software.phases]]\nname = \"Review\"",
+    let text = DEFAULT_BLUEPRINT.replace(
+        "[[blueprints.software.phases]]\nname = \"Review\"",
+        "[[blueprints.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\nname = \"Review\"",
     );
     assert!(problems_of(&text).is_empty(), "{:?}", problems_of(&text));
-    // Once any path is declared, the whole Workflow is held to the checks.
+    // Once any path is declared, the whole Blueprint is held to the checks.
     let declared = text.replace("name = \"Building\"\nstep = \"agent\"", "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]");
     assert!(refused(&declared).contains("without the checks"));
 
@@ -303,10 +303,10 @@ fn a_line_with_no_declared_path_may_keep_an_agent_phase_after_the_checks() {
 #[test]
 fn back_means_a_phase_the_card_has_been_in_not_one_earlier_in_the_file() {
     // Docs is written before Building, and Building may lead to it.
-    let text = DEFAULT_WORKFLOW
+    let text = DEFAULT_BLUEPRINT
         .replace(
-            "[[workflows.software.phases]]\nname = \"Building\"\nstep = \"agent\"",
-            "[[workflows.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[workflows.software.phases]]\nname = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Docs\", when = \"docs change\" }, { to = \"Proving\" }]",
+            "[[blueprints.software.phases]]\nname = \"Building\"\nstep = \"agent\"",
+            "[[blueprints.software.phases]]\nname = \"Docs\"\nstep = \"agent\"\npaths = [{ to = \"Proving\" }]\n\n[[blueprints.software.phases]]\nname = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Docs\", when = \"docs change\" }, { to = \"Proving\" }]",
         )
         .replace("name = \"Planning\"\nstep = \"agent\"", "name = \"Planning\"\nstep = \"agent\"\npaths = [{ to = \"Building\" }]");
     assert!(problems_of(&text).is_empty(), "{:?}", problems_of(&text));
@@ -327,7 +327,7 @@ fn back_means_a_phase_the_card_has_been_in_not_one_earlier_in_the_file() {
 const TWO_APPROVALS: &str = r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 phases = [
   { name = "Building", step = "agent" },
   { name = "Proving", step = "checks", project_checks = true },
@@ -376,7 +376,7 @@ fn a_pull_request_is_not_merged_with_work_the_checks_have_not_passed() {
 
 #[test]
 fn a_run_resumed_in_the_approval_has_to_pass_the_checks_before_delivery() {
-    let (fakes, mut engine) = card_in("Building", true, DEFAULT_WORKFLOW);
+    let (fakes, mut engine) = card_in("Building", true, DEFAULT_BLUEPRINT);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
@@ -391,8 +391,8 @@ fn a_run_resumed_in_the_approval_has_to_pass_the_checks_before_delivery() {
 
 #[test]
 fn an_override_of_a_run_older_than_the_agents_work_does_not_count_as_the_checks_passing() {
-    let workflow = DEFAULT_WORKFLOW.replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
-    let (fakes, mut engine) = card_in("Building", true, &workflow);
+    let blueprint = DEFAULT_BLUEPRINT.replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
+    let (fakes, mut engine) = card_in("Building", true, &blueprint);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     moved(&mut engine, "Proving");
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
@@ -421,7 +421,7 @@ fn a_loop_between_agent_phases_with_no_way_out_is_reported() {
     let text = r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 inbox = [{ to = "Docs", when = "only docs" }, { to = "Building" }]
 phases = [
   { name = "Docs", step = "agent", paths = [{ to = "Proving" }] },
@@ -440,7 +440,7 @@ fn an_agent_phase_no_path_names_is_reported() {
     let text = r#"version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 phases = [
   { name = "Building", step = "agent", paths = [{ to = "Proving" }] },
   { name = "Spare", step = "agent" },
@@ -461,9 +461,9 @@ const NO_CHANGE: &str = "paths = [{ to = \"Done\", when = \"nothing needs to cha
 fn a_path_to_done_that_delivers_nothing_needs_no_approval_or_checks() {
     let text = edited("Docs", NO_CHANGE);
     assert!(problems_of(&text).is_empty(), "{:?}", problems_of(&text));
-    let inbox = DEFAULT_WORKFLOW.replacen(
-        "[workflows.software]",
-        "[workflows.software]\ninbox = [{ to = \"Done\", when = \"already done\" }, { to = \"Planning\" }]",
+    let inbox = DEFAULT_BLUEPRINT.replacen(
+        "[blueprints.software]",
+        "[blueprints.software]\ninbox = [{ to = \"Done\", when = \"already done\" }, { to = \"Planning\" }]",
         1,
     );
     assert!(problems_of(&inbox).is_empty(), "{:?}", problems_of(&inbox));
@@ -482,8 +482,8 @@ fn the_founder_finishes_a_card_along_a_path_that_delivers_nothing() {
 
 #[test]
 fn nothing_is_saved_to_a_folder_with_work_the_checks_have_not_passed() {
-    let workflow = DEFAULT_WORKFLOW.replace("pull_request = true", "save_to_folder = true");
-    let (fakes, mut engine) = card_in("Building", true, &workflow);
+    let blueprint = DEFAULT_BLUEPRINT.replace("pull_request = true", "save_to_folder = true");
+    let (fakes, mut engine) = card_in("Building", true, &blueprint);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
@@ -499,11 +499,11 @@ fn nothing_is_saved_to_a_folder_with_work_the_checks_have_not_passed() {
 
 #[test]
 fn an_agent_does_not_finish_a_card_past_a_pull_request_still_open() {
-    let workflow = DEFAULT_WORKFLOW.replace(
+    let blueprint = DEFAULT_BLUEPRINT.replace(
         "name = \"Building\"\nstep = \"agent\"",
         "name = \"Building\"\nstep = \"agent\"\npaths = [{ to = \"Done\", when = \"nothing to change\" }, { to = \"Proving\" }]",
     );
-    let (_f, mut engine) = card_in("Building", true, &workflow);
+    let (_f, mut engine) = card_in("Building", true, &blueprint);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
@@ -529,7 +529,7 @@ fn closed_during_a_resumed_run(fakes: &Fakes, mut engine: Engine) -> Engine {
 
 #[test]
 fn a_run_cut_off_by_a_restart_has_to_pass_the_checks_before_delivery() {
-    let (fakes, mut engine) = card_in("Building", true, DEFAULT_WORKFLOW);
+    let (fakes, mut engine) = card_in("Building", true, DEFAULT_BLUEPRINT);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: 7, repo: "/repo".into() }).unwrap();
@@ -543,8 +543,8 @@ fn a_run_cut_off_by_a_restart_has_to_pass_the_checks_before_delivery() {
 
 #[test]
 fn an_override_after_a_run_cut_off_by_a_restart_does_not_count_as_the_checks_passing() {
-    let workflow = DEFAULT_WORKFLOW.replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
-    let (fakes, mut engine) = card_in("Building", true, &workflow);
+    let blueprint = DEFAULT_BLUEPRINT.replace("project_checks = true", "project_checks = true\nchecklist = \"- The export is documented\"");
+    let (fakes, mut engine) = card_in("Building", true, &blueprint);
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     moved(&mut engine, "Proving");
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun {
@@ -566,10 +566,10 @@ fn an_override_after_a_run_cut_off_by_a_restart_does_not_count_as_the_checks_pas
 
 // The floor of the version a card takes on applies to the work it already has.
 
-/// The built-in Workflow before anyone added checks to it.
+/// The built-in Blueprint before anyone added checks to it.
 fn without_checks() -> String {
-    DEFAULT_WORKFLOW.replace(
-        "[[workflows.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n",
+    DEFAULT_BLUEPRINT.replace(
+        "[[blueprints.software.phases]]\nname = \"Proving\"\nstep = \"checks\"\nproject_checks = true\njudge_criteria = true\nreview = true\non_fail = { back_to = \"Building\" }\n\n",
         "",
     )
 }
@@ -585,9 +585,9 @@ fn built_before_the_checks() -> (Fakes, Engine) {
 fn moving_a_card_to_a_newer_version_with_checks_holds_its_work_to_them() {
     let (fakes, mut engine) = built_before_the_checks();
     assert_eq!(here(&engine), "Review");
-    fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
+    fakes.repo.put("blueprint.toml", DEFAULT_BLUEPRINT);
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
-    engine.dispatch(Command::UseCurrentWorkflow { card: 7 }).unwrap();
+    engine.dispatch(Command::UseCurrentBlueprint { card: 7 }).unwrap();
     assert_eq!(here(&engine), "Review");
 
     let events = moved(&mut engine, "Done");
@@ -599,7 +599,7 @@ fn moving_a_card_to_a_newer_version_with_checks_holds_its_work_to_them() {
 fn a_card_that_takes_the_current_version_again_from_the_inbox_is_held_to_its_checks() {
     let (fakes, mut engine) = built_before_the_checks();
     moved(&mut engine, "Inbox");
-    fakes.repo.put("workflow.toml", DEFAULT_WORKFLOW);
+    fakes.repo.put("blueprint.toml", DEFAULT_BLUEPRINT);
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
 
     let events = moved(&mut engine, "Review");
@@ -609,12 +609,12 @@ fn a_card_that_takes_the_current_version_again_from_the_inbox_is_held_to_its_che
 
 #[test]
 fn moving_to_a_version_that_reorders_the_checks_holds_the_work_to_them() {
-    let polish = "[[workflows.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\n\n";
+    let polish = "[[blueprints.software.phases]]\nname = \"Polish\"\nstep = \"agent\"\n\n";
     // Without a reviewer: this is about the checks alone.
     let before = |phase: &str| {
-        DEFAULT_WORKFLOW.replace("review = true\n", "").replace(
-            &format!("[[workflows.software.phases]]\nname = \"{phase}\""),
-            &format!("{polish}[[workflows.software.phases]]\nname = \"{phase}\""),
+        DEFAULT_BLUEPRINT.replace("review = true\n", "").replace(
+            &format!("[[blueprints.software.phases]]\nname = \"{phase}\""),
+            &format!("{polish}[[blueprints.software.phases]]\nname = \"{phase}\""),
         )
     };
     // Polish comes after the checks, and has worked on the card since they passed.
@@ -627,9 +627,9 @@ fn moving_to_a_version_that_reorders_the_checks_holds_the_work_to_them() {
     engine.dispatch(Command::StartRun { card: 7, repo: "/repo".into(), prompt: None }).unwrap();
     moved(&mut engine, "Review");
 
-    fakes.repo.put("workflow.toml", &before("Proving"));
+    fakes.repo.put("blueprint.toml", &before("Proving"));
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
-    engine.dispatch(Command::UseCurrentWorkflow { card: 7 }).unwrap();
+    engine.dispatch(Command::UseCurrentBlueprint { card: 7 }).unwrap();
 
     let events = moved(&mut engine, "Done");
     assert!(refused_for_checks(&events), "{events:?}");

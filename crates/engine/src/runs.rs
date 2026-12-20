@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use crate::workflow::Workflow;
+use crate::blueprint::Blueprint;
 use crate::config::ProjectConfig;
 use crate::gates::{self, Gate, GatePolicy};
 use crate::ports::{CommandEnv, Sandbox, 
@@ -582,7 +582,7 @@ impl Engine {
             policy.card_folder = card_folder.clone();
             policy.cards_root = Some(crate::ports::cards_root(repo));
         }
-        if let Ok(flow) = self.card_workflow(card, repo) {
+        if let Ok(flow) = self.card_blueprint(card, repo) {
             let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
             policy.tools = here.or(flow.build_phase()).map(|p| p.tools.clone()).unwrap_or_default();
         }
@@ -592,7 +592,7 @@ impl Engine {
             // The version the Card started with, so an edit to the goal or done-when since then
             // changes nothing here (the skills and instructions are kept the same way). A card not
             // yet placed reads the file.
-            let live = self.card_workflow(card, repo)?;
+            let live = self.card_blueprint(card, repo)?;
             let flow = self.state.placements.get(&card).and_then(|p| p.pinned.as_ref()).unwrap_or(&live);
             let here = flow.phase(self.state.cards.iter().find(|c| c.id == card).map(|c| c.phase.as_str()).unwrap_or(""));
             let phase = here.or(flow.build_phase());
@@ -631,7 +631,7 @@ impl Engine {
         }
         let decided = self.founder_answers(card, true);
         if !decided.is_empty() {
-            prompt.push_str("\n\nThe founder answered what this Workflow asks on this card. Act on the answers:\n");
+            prompt.push_str("\n\nThe founder answered what this Blueprint asks on this card. Act on the answers:\n");
             for a in &decided {
                 prompt.push_str(&format!("- {a}\n"));
             }
@@ -915,7 +915,7 @@ impl Engine {
             .find(|c| c.id == card)
             .and_then(|c| self.state.flow_of(c))
             .and_then(|f| f.phase(next.phase.as_str()))
-            .is_some_and(|p| p.step == crate::workflow::StepType::Checks);
+            .is_some_and(|p| p.step == crate::blueprint::StepType::Checks);
         if !leaves_to_checks || self.state.cards.iter().any(|c| c.id == card && self.state.leaves_waiting(c)) {
             return Ok(None);
         }
@@ -1065,31 +1065,31 @@ impl Engine {
             config.limits.cost_usd_per_card = caps.cost_usd.or(config.limits.cost_usd_per_card);
             config.limits.max_turns_per_card = caps.max_turns.or(config.limits.max_turns_per_card);
         }
-        // The card's workflow wins over the project file for what it states.
-        let workflow = self.card_workflow(card, repo)?;
+        // The card's blueprint wins over the project file for what it states.
+        let blueprint = self.card_blueprint(card, repo)?;
         // A child of a running Spec starts from, and is compared with, the Spec's branch.
         if let Some(branch) = self.state.spec_of(card).filter(|(spec, _)| !self.state.reviews_children(*spec)).and_then(|(spec, _)| self.state.runs.get(&spec)?.branch.clone()) {
             config.repo.base_branch = branch;
         }
-        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| workflow.phase(c.phase.as_str()));
-        let checks = here.filter(|p| p.step == crate::workflow::StepType::Checks);
-        if let Some(retries) = checks.or(workflow.checks_phase()).and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
+        let here = self.state.cards.iter().find(|c| c.id == card).and_then(|c| blueprint.phase(c.phase.as_str()));
+        let checks = here.filter(|p| p.step == crate::blueprint::StepType::Checks);
+        if let Some(retries) = checks.or(blueprint.checks_phase()).and_then(|p| p.on_fail.as_ref()).and_then(|f| f.retries) {
             config.limits.retries = retries;
         }
         Ok(config)
     }
 
-    /// The workflow this card's labels pick.
-    pub(crate) fn card_workflow(&self, card: CardId, repo: &str) -> Result<Workflow, EngineError> {
-        self.card_workflow_named(card, repo).map(|(_, w)| w)
+    /// The blueprint this card's labels pick.
+    pub(crate) fn card_blueprint(&self, card: CardId, repo: &str) -> Result<Blueprint, EngineError> {
+        self.card_blueprint_named(card, repo).map(|(_, w)| w)
     }
 
-    /// The card's Workflow with its name in the file.
-    pub(crate) fn card_workflow_named(&self, card: CardId, repo: &str) -> Result<(String, Workflow), EngineError> {
-        let file = self.project_workflows(repo)?;
+    /// The card's Blueprint with its name in the file.
+    pub(crate) fn card_blueprint_named(&self, card: CardId, repo: &str) -> Result<(String, Blueprint), EngineError> {
+        let file = self.project_blueprints(repo)?;
         let labels = self.state.github.issues.get(&card).map(|m| m.labels.as_slice()).unwrap_or_default();
-        let (name, workflow) = file.for_labels(labels).map_err(EngineError::Invalid)?;
-        Ok((name.to_string(), workflow.clone()))
+        let (name, blueprint) = file.for_labels(labels).map_err(EngineError::Invalid)?;
+        Ok((name.to_string(), blueprint.clone()))
     }
 
     /// The Proof a Ticket built as written asks for, while that is still unsettled: the project's

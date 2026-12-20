@@ -669,7 +669,7 @@ impl Engine {
             return Err(EngineError::Invalid(format!("card #{review} already exists, so it cannot be this pull request's card")));
         }
         let at = self.ports.clock.now_unix();
-        // The pull request's card sits in the review phase its lead is in, in the same Workflow.
+        // The pull request's card sits in the review phase its lead is in, in the same Blueprint.
         let lead_at = next.cards.iter().find(|c| c.id == card).map(|c| c.phase.clone()).unwrap_or_else(Phase::inbox);
         if let Some(p) = next.placements.get(&card).cloned() {
             next.placements.insert(review, p);
@@ -752,7 +752,7 @@ impl Engine {
         Self::require_in_review(next, &[card])?;
         let found = next.cards.iter().find(|c| c.id == card).cloned().expect("checked above");
         let Some(rework) = next.rework_dest(&found) else {
-            return Err(EngineError::Invalid("this workflow has no agent phase before the approval to send the card back to.".into()));
+            return Err(EngineError::Invalid("this blueprint has no agent phase before the approval to send the card back to.".into()));
         };
         let record = next.proving.entry(card).or_default();
         record.feedback = Some(format!("The founder asked for changes to your work. Make them:\n- {note}"));
@@ -817,7 +817,7 @@ run the project's checks, and commit the merge. Do not drop either side to make 
         let lead = next.cards.iter().find(|c| c.id == pr.lead).cloned();
         let Some(rework) = lead.as_ref().and_then(|c| next.rework_dest(c)) else {
             return Err(EngineError::Invalid(
-                "this workflow has no agent phase before the review to send the card back to. Fix: make the change on its branch yourself.".into(),
+                "this blueprint has no agent phase before the review to send the card back to. Fix: make the change on its branch yourself.".into(),
             ));
         };
         let from = lead.map(|c| c.phase).unwrap_or_else(Phase::inbox);

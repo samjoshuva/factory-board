@@ -22,7 +22,7 @@ export function LinkHomeCard({ busy, act }: { busy: boolean; act: (...commands: 
         <div className="min-w-[14rem] flex-1">
           <p className="text-sm font-medium">Link a home that already holds a Factory</p>
           <p className="text-sm text-muted-foreground">
-            Pick a repo checkout or a folder with a <span className="font-mono text-xs">.factory</span> folder in it. Its name, Codebases, Workflow and Source fill in, and you
+            Pick a repo checkout or a folder with a <span className="font-mono text-xs">.factory</span> folder in it. Its name, Codebases, Blueprint and Source fill in, and you
             confirm each step. Nothing already there is written again.
           </p>
         </div>

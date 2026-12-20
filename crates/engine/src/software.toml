@@ -10,7 +10,7 @@
 version = 1
 default = "software"
 
-[workflows.software]
+[blueprints.software]
 agent = "claude"
 # Where a Ticket enters. The first condition that fits is taken; the last is the fallback.
 inbox = [
@@ -18,7 +18,7 @@ inbox = [
   { to = "Planning" },
 ]
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Planning"
 step = "agent"
 wait = true
@@ -27,14 +27,14 @@ goal = "For a reported bug, first triage it: reproduce it from the report, find 
 done_when = "A bug has its cause named with file and line, and is reproduced or says why not. The plan names every file to change, gives a proof kind for each acceptance criterion and lists any open question."
 question = { ask = "The request leaves something open. Answer the plan's open questions before it is built.", when = "the request does not say clearly what to change or how to tell it is done, a bug report does not say how to make it happen, or the plan lists an open question" }
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Building"
 step = "agent"
 skills = ["build-ticket"]
 goal = "Build the approved plan, or the acceptance criteria where the ticket came here without one, in small tested steps and commit them on this branch. Fix anything a failed check or the review sent back."
 done_when = "Every acceptance criterion is met in the code, the project checks pass and the diff holds only what the ticket asked for."
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Proving"
 step = "checks"
 project_checks = true
@@ -42,12 +42,12 @@ judge_criteria = true
 review = true
 on_fail = { back_to = "Building" }
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 changes = "Building"
 
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Merge"
 step = "deliver"
 pull_request = true

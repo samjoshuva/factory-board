@@ -11,7 +11,7 @@ export const STEP_LABEL: Record<StepType, string> = {
 
 const list = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
-/** What a phase does, as a sentence. Every clause comes from a setting of the phase. `first`: it is the Workflow's first phase. */
+/** What a phase does, as a sentence. Every clause comes from a setting of the phase. `first`: it is the Blueprint's first phase. */
 export function phaseSentence(p: PhaseSummary, first = false): string {
   switch (p.step) {
     case "agent":

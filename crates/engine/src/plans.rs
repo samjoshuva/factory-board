@@ -389,10 +389,10 @@ impl Engine {
         self.drive(crate::job::Job::new(prepared, repo), false, emit)
     }
 
-    /// The planning prompt with the workflow's skill and instructions for this step.
+    /// The planning prompt with the blueprint's skill and instructions for this step.
     fn with_planning_step(&self, card: CardId, repo: &str, prompt: String) -> Result<String, EngineError> {
-        let workflow = self.card_workflow(card, repo)?;
-        let Some(phase) = workflow.plan_phase() else { return Ok(prompt) };
+        let blueprint = self.card_blueprint(card, repo)?;
+        let Some(phase) = blueprint.plan_phase() else { return Ok(prompt) };
         let mut out = prompt;
         if let Some(goal) = phase.goal_text() {
             out.push_str(&format!("\nThe goal of this phase:\n{goal}\n"));
@@ -661,7 +661,7 @@ its acceptance criteria. Otherwise leave split empty.\n\nEnd with one fenced blo
                 created_at: at,
                 origin,
             };
-            // The Workflow of the card that was split; the first phase is where a ticket starts.
+            // The Blueprint of the card that was split; the first phase is where a ticket starts.
             if let Some(parent) = next.placements.get(&card).cloned() {
                 next.placements.insert(id, parent);
             }

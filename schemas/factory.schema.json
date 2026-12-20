@@ -135,8 +135,8 @@
       },
       "type": "array"
     },
-    "default_workflow": {
-      "description": "The Workflow a new Card starts in. Unset: the first.",
+    "default_blueprint": {
+      "description": "The Blueprint a new Card starts in. Unset: the first.",
       "type": [
         "string",
         "null"

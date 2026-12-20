@@ -1,7 +1,7 @@
 //! The hand-offs between phases: what planning reads, what the build must leave behind, which
 //! criteria a proof settles, splitting, reworking a pull request, and building a ticket as written.
 
-use factory_board_engine::workflow::DEFAULT_WORKFLOW;
+use factory_board_engine::blueprint::DEFAULT_BLUEPRINT;
 use factory_board_engine::fakes::{Attempt, Fakes, ScriptedRun};
 use factory_board_engine::{
     Card, CardId, CardKind, ChildDraft, Command, CriterionPlan, CriterionState, Engine, Event, Phase, Plan,
@@ -168,15 +168,15 @@ fn complete_tickets_are_listed_for_approval_as_written_until_approved() {
 }
 
 #[test]
-fn a_repos_workflow_sets_the_instructions_a_run_is_given() {
+fn a_repos_blueprint_sets_the_instructions_a_run_is_given() {
     let (fakes, mut engine) = ticket_in_planning();
-    let own = DEFAULT_WORKFLOW
+    let own = DEFAULT_BLUEPRINT
         .replacen("name = \"Planning\"\n", "name = \"Planning\"\ngoal = \"Plan small.\"\n", 1)
         .replacen("name = \"Building\"\n", "name = \"Building\"\ngoal = \"Ship small.\"\n", 1);
-    let previous = fakes.repo.get("workflow.toml");
-    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: own, previous }).unwrap();
+    let previous = fakes.repo.get("blueprint.toml");
+    engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: own, previous }).unwrap();
     // The card keeps the version it started with; a person moves it to the edited one.
-    engine.dispatch(Command::UseCurrentWorkflow { card: 1 }).unwrap();
+    engine.dispatch(Command::UseCurrentBlueprint { card: 1 }).unwrap();
 
     built(&mut engine, &fakes);
 
@@ -186,11 +186,11 @@ fn a_repos_workflow_sets_the_instructions_a_run_is_given() {
 }
 
 #[test]
-fn a_workflow_the_board_cannot_run_stops_the_run_and_says_why() {
+fn a_blueprint_the_board_cannot_run_stops_the_run_and_says_why() {
     let (fakes, mut engine) = ticket_in_planning();
     fakes.repo.put(
-        "workflow.toml",
-        &DEFAULT_WORKFLOW.replacen("project_checks = true\n", "project_checks = true\nwait = true\n", 1),
+        "blueprint.toml",
+        &DEFAULT_BLUEPRINT.replacen("project_checks = true\n", "project_checks = true\nwait = true\n", 1),
     );
 
     let refused = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap_err();
@@ -390,10 +390,10 @@ fn one_cards_cap_can_be_raised_without_touching_the_project_file() {
 }
 
 #[test]
-fn a_card_labelled_for_two_workflows_is_refused_not_guessed() {
-    let file = factory_board_engine::workflow::parse(&format!(
+fn a_card_labelled_for_two_blueprints_is_refused_not_guessed() {
+    let file = factory_board_engine::blueprint::parse(&format!(
         "{}\n{}\n{}",
-        DEFAULT_WORKFLOW,
+        DEFAULT_BLUEPRINT,
         labelled("bug"),
         labelled("urgent")
     ))
@@ -404,32 +404,32 @@ fn a_card_labelled_for_two_workflows_is_refused_not_guessed() {
     assert_eq!(file.for_labels(&labels[..1]).unwrap().0, "bug");
 }
 
-/// A copy of the software workflow's phases, claimed by one label.
+/// A copy of the software blueprint's phases, claimed by one label.
 fn labelled(name: &str) -> String {
-    let phases = &DEFAULT_WORKFLOW[DEFAULT_WORKFLOW.find("[[workflows.software.phases]]").unwrap()..];
-    format!("[workflows.{name}]\nlabels = [\"{name}\"]\n{}", phases.replace("workflows.software.", &format!("workflows.{name}.")))
+    let phases = &DEFAULT_BLUEPRINT[DEFAULT_BLUEPRINT.find("[[blueprints.software.phases]]").unwrap()..];
+    format!("[blueprints.{name}]\nlabels = [\"{name}\"]\n{}", phases.replace("blueprints.software.", &format!("blueprints.{name}.")))
 }
 
 #[test]
-fn a_broken_workflow_file_is_reported_before_any_run() {
+fn a_broken_blueprint_file_is_reported_before_any_run() {
     let (fakes, engine) = board();
-    assert_eq!(engine.workflow_problem(REPO), None);
-    fakes.repo.put("workflow.toml", "version = 9");
-    assert!(engine.workflow_problem(REPO).is_some());
+    assert_eq!(engine.blueprint_problem(REPO), None);
+    fakes.repo.put("blueprint.toml", "version = 9");
+    assert!(engine.blueprint_problem(REPO).is_some());
 }
 
 #[test]
-fn only_a_workflow_the_board_can_run_is_saved() {
+fn only_a_blueprint_the_board_can_run_is_saved() {
     let (fakes, mut engine) = board();
-    let shown = engine.workflow_source(REPO).unwrap();
+    let shown = engine.blueprint_source(REPO).unwrap();
     assert!(!shown.on_disk);
-    let save = |text: String, previous| Command::SaveWorkflow { repo: REPO.into(), text, previous };
+    let save = |text: String, previous| Command::SaveBlueprint { repo: REPO.into(), text, previous };
 
     assert!(engine.dispatch(save("version = 9".into(), None)).is_err());
-    assert_eq!(fakes.repo.get("workflow.toml"), None);
+    assert_eq!(fakes.repo.get("blueprint.toml"), None);
 
     engine.dispatch(save(shown.text.clone(), None)).unwrap();
-    assert!(engine.workflow_source(REPO).unwrap().on_disk);
+    assert!(engine.blueprint_source(REPO).unwrap().on_disk);
     // The file changed since the editor opened it, so an older copy cannot overwrite it.
     assert!(engine.dispatch(save(shown.text, None)).is_err());
 }

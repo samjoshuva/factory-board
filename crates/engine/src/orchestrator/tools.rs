@@ -144,7 +144,7 @@ impl Tool {
             Tool::OpenPullRequest => "Open the draft pull request for a Card whose Proving passed. Refused, with the reason, unless the project file lets the Orchestrator do it ([autopilot] open_pull_request); otherwise the Card waits for the founder to send it to review. It never merges.",
             Tool::UpdatePullRequest => "After a rework, bring a Card's open draft pull request up to date: pushes the new commits and rewrites its body, sending the Card back to review. Same guards as open_pull_request: refused, with the reason, unless the project file lets the Orchestrator ([autopilot] open_pull_request) and Proving passed on the Card's current build. It never merges or approves.",
             Tool::TakePath => "Move a Card whose work in its phase is done along one of the paths the phase declares (read_card lists them with their conditions): take the first whose condition fits and give the reason, which is kept on the Card's timeline. When none fits, ask_founder instead. It also says where a Ticket in the Inbox enters, never an Idea; a Ticket that lacks what the phase needs stays and the founder is asked. Refused, with the reason, for a destination the phase does not declare, a phase that is not finished, Proving that has not passed, a Card that is blocked, Later or running, or a move past a gate, which is the founder's.",
-            Tool::QuestionApplies => "Say whether the condition on a phase's question holds for a Card whose work in that phase is done (read_card shows question_to_judge). If it holds the founder is asked, in the Workflow's own words, and the Card waits for the answer; if not, the Card carries on. Give the reason. When in doubt, say it holds.",
+            Tool::QuestionApplies => "Say whether the condition on a phase's question holds for a Card whose work in that phase is done (read_card shows question_to_judge). If it holds the founder is asked, in the Blueprint's own words, and the Card waits for the answer; if not, the Card carries on. Give the reason. When in doubt, say it holds.",
             Tool::RunProving => "Run Proving (the project's Checks) on a Card whose Worker finished its build cleanly. Refused, with the reason, for a Card that is not built, already passed, or that Proving stopped for the founder.",
             Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed or falls short and what to change. Also for a finished build, or after Proving passed, when the work does not meet the request: the Card goes back to its build phase and is proved again. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
@@ -436,9 +436,9 @@ impl Engine {
             let retries = self.state_retries(state, id);
             json!({"runs": p.runs.len(), "last": last, "retries_used": p.retries_used, "retries_allowed": retries, "stopped": p.stopped})
         });
-        let phase = state.orchestrator.repo.clone().and_then(|repo| self.card_workflow(id, &repo).ok()).and_then(|flow| {
+        let phase = state.orchestrator.repo.clone().and_then(|repo| self.card_blueprint(id, &repo).ok()).and_then(|flow| {
             let p = flow.phase(card.phase.as_str())?.clone();
-            (p.step == crate::workflow::StepType::Agent)
+            (p.step == crate::blueprint::StepType::Agent)
                 .then(|| json!({"name": p.name, "goal": p.goal_text(), "done_when": p.done_when_text()}))
         });
         let paths: Vec<Value> = state.next_paths(card).into_iter().map(|(d, when)| json!({"to": d.phase, "when": when})).collect();

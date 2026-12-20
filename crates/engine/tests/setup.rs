@@ -10,9 +10,9 @@ const CONFIG: &str = "[repo]\nbase_branch = \"trunk\"\n\n[[checks]]\nname = \"te
 
 fn flow(build: &str) -> String {
     format!(
-        "version = 1\ndefault = \"app\"\n\n[workflows.app]\n\n[[workflows.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n{build}\n\n\
-[[workflows.app.phases]]\nname = \"Check\"\nstep = \"checks\"\nproject_checks = true\ncommands = [\"./smoke.sh\"]\non_fail = {{ back_to = \"Build\" }}\n\n\
-[[workflows.app.phases]]\nname = \"Look\"\nstep = \"approval\"\n\n[[workflows.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n"
+        "version = 1\ndefault = \"app\"\n\n[blueprints.app]\n\n[[blueprints.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n{build}\n\n\
+[[blueprints.app.phases]]\nname = \"Check\"\nstep = \"checks\"\nproject_checks = true\ncommands = [\"./smoke.sh\"]\non_fail = {{ back_to = \"Build\" }}\n\n\
+[[blueprints.app.phases]]\nname = \"Look\"\nstep = \"approval\"\n\n[[blueprints.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n"
     )
 }
 
@@ -28,7 +28,7 @@ const SKILL: &str = "---\nname: build-app\ndescription: Build one screen. Use in
 
 fn good() -> String {
     answer(&[
-        ("workflow.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it\"")),
+        ("blueprint.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it\"")),
         ("project.toml", CONFIG),
         (".claude/skills/build-app/SKILL.md", SKILL),
         (".claude/orchestrator/app.md", "Send it back when the phone layout breaks."),
@@ -72,7 +72,7 @@ fn saying_how_you_work_drafts_the_files_and_writes_none_of_them() {
     let paths: Vec<_> = v.files.iter().map(|f| (f.path.as_str(), f.before.is_some())).collect();
     assert_eq!(
         paths,
-        [(".claude/orchestrator/app.md", false), (".claude/skills/build-app/SKILL.md", false), ("project.toml", false), ("workflow.toml", false)]
+        [(".claude/orchestrator/app.md", false), (".claude/skills/build-app/SKILL.md", false), ("blueprint.toml", false), ("project.toml", false)]
     );
     assert_eq!(v.files[1].text, SKILL, "a skill with a code block arrives as written");
     assert!(fakes.repo.list_all().is_empty());
@@ -82,10 +82,10 @@ fn saying_how_you_work_drafts_the_files_and_writes_none_of_them() {
 fn what_a_person_reads_comes_from_the_drafted_files() {
     let (_, engine) = drafted(&[&good()]);
     let way = view(&engine).way.unwrap();
-    let phases: Vec<_> = way.outline.workflows[0].phases.iter().map(|p| p.name.as_str()).collect();
+    let phases: Vec<_> = way.outline.blueprints[0].phases.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(phases, ["Build", "Check", "Look", "Ship"]);
-    assert_eq!(way.outline.workflows[0].phases[0].problems, Vec::<String>::new(), "its skill is in the draft");
-    assert!(way.outline.workflows[0].phases[3].pull_request);
+    assert_eq!(way.outline.blueprints[0].phases[0].problems, Vec::<String>::new(), "its skill is in the draft");
+    assert!(way.outline.blueprints[0].phases[3].pull_request);
     assert_eq!(way.checks[0].command, "pnpm run test");
     assert_eq!(way.base_branch.as_deref(), Some("trunk"));
     assert_eq!((way.commands[0].phase.as_str(), way.commands[0].commands[0].command.as_str()), ("Check", "./smoke.sh"));
@@ -118,7 +118,7 @@ fn accepting_writes_the_files_and_approves_the_commands_shown() {
     let way = engine.way_of_working("/repo");
     assert!(way.set_up && way.commands[0].commands[0].approved);
     assert_eq!(engine.state().described["/repo"], [WORDS]);
-    assert!(engine.state().workflows.contains_key("app"), "cards are placed by the new Workflow at once");
+    assert!(engine.state().blueprints.contains_key("app"), "cards are placed by the new Blueprint at once");
 }
 
 #[test]
@@ -141,21 +141,21 @@ fn the_agent_only_reads_a_throwaway_checkout_of_the_repos_own_branch() {
 fn a_folder_without_git_is_read_in_place_and_needs_no_project_file() {
     let fakes = Fakes::new();
     fakes.folders.set_folder("/repo", false);
-    let seo = "version = 1\ndefault = \"post\"\n\n[workflows.post]\n\n[[workflows.post.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[workflows.post.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[workflows.post.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n";
-    script(&fakes, &[&answer(&[("workflow.toml", seo)])]);
+    let seo = "version = 1\ndefault = \"post\"\n\n[blueprints.post]\n\n[[blueprints.post.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[blueprints.post.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[blueprints.post.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n";
+    script(&fakes, &[&answer(&[("blueprint.toml", seo)])]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     draft(&mut engine, "I write blog posts");
     assert_eq!(view(&engine).problems, Vec::<String>::new());
     assert_eq!(fakes.agent.requests.lock().unwrap()[0].cwd, "/repo");
     accept(&mut engine).unwrap();
-    assert_eq!(fakes.repo.list_all(), ["workflow.toml"]);
+    assert_eq!(fakes.repo.list_all(), ["blueprint.toml"]);
 }
 
 #[test]
 fn a_pull_request_in_a_folder_without_git_is_a_problem() {
     let fakes = Fakes::new();
     fakes.folders.set_folder("/repo", false);
-    let text = answer(&[("workflow.toml", &flow(""))]);
+    let text = answer(&[("blueprint.toml", &flow(""))]);
     script(&fakes, &[&text, &text]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     draft(&mut engine, WORDS);
@@ -167,7 +167,7 @@ fn a_pull_request_in_a_folder_without_git_is_a_problem() {
 
 #[test]
 fn a_draft_the_board_cannot_use_goes_back_to_the_agent_once() {
-    let bad = answer(&[("workflow.toml", &flow("skills = [\"missing\"]"))]);
+    let bad = answer(&[("blueprint.toml", &flow("skills = [\"missing\"]"))]);
     let (fakes, engine) = drafted(&[&bad, &good()]);
     assert_eq!(view(&engine).problems, Vec::<String>::new());
     let requests = fakes.agent.requests.lock().unwrap();
@@ -179,8 +179,8 @@ fn a_draft_the_board_cannot_use_goes_back_to_the_agent_once() {
 
 #[test]
 fn a_draft_still_wrong_is_shown_with_its_problems_and_cannot_be_accepted() {
-    let no_approval = "version = 1\ndefault = \"app\"\n\n[workflows.app]\n\n[[workflows.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n\n[[workflows.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n";
-    let bad = answer(&[("workflow.toml", no_approval)]);
+    let no_approval = "version = 1\ndefault = \"app\"\n\n[blueprints.app]\n\n[[blueprints.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n\n[[blueprints.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n";
+    let bad = answer(&[("blueprint.toml", no_approval)]);
     let (fakes, mut engine) = drafted(&[&bad, &bad]);
     let v = view(&engine);
     assert_eq!(v.state, SetupState::Ready);
@@ -205,14 +205,14 @@ fn files_outside_a_setup_are_refused_and_a_credential_is_never_repeated() {
 #[test]
 fn saying_what_to_change_drafts_again_from_the_draft() {
     let two = flow("skills = [\"build-app\"]\ngoal = \"Build it and test it\"");
-    let (fakes, mut engine) = drafted(&[&good(), &answer(&[("workflow.toml", &two)])]);
+    let (fakes, mut engine) = drafted(&[&good(), &answer(&[("blueprint.toml", &two)])]);
     let first = view(&engine).number;
     draft(&mut engine, "Also test it");
     let v = view(&engine);
     assert_eq!(v.words, [WORDS, "Also test it"]);
     assert!(v.number > first);
     assert_eq!(v.files.len(), 4, "files it left out stay as they were");
-    assert!(v.files[3].text.contains("test it"));
+    assert!(v.files[2].text.contains("test it"));
     let prompt = fakes.agent.requests.lock().unwrap()[1].prompt.clone();
     assert!(prompt.contains(&format!("> {WORDS}")) && prompt.contains("./smoke.sh") && prompt.contains("# Build"), "{prompt}");
     assert!(prompt.contains("has not accepted it"), "{prompt}");
@@ -224,16 +224,16 @@ fn saying_what_to_change_drafts_again_from_the_draft() {
 #[test]
 fn a_project_already_set_up_is_changed_in_words_from_its_files() {
     let fakes = Fakes::new();
-    fakes.repo.put("workflow.toml", &flow("goal = \"Build it\""));
+    fakes.repo.put("blueprint.toml", &flow("goal = \"Build it\""));
     fakes.repo.put("factory.toml", CONFIG);
-    script(&fakes, &[&answer(&[("workflow.toml", &flow("goal = \"Build it well\"")), ("factory.toml", CONFIG)])]);
+    script(&fakes, &[&answer(&[("blueprint.toml", &flow("goal = \"Build it well\"")), ("factory.toml", CONFIG)])]);
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     draft(&mut engine, "Build it well");
     let v = view(&engine);
     assert_eq!(v.files.len(), 1, "a file that did not change is not part of the draft");
     assert!(v.files[0].before.as_deref().unwrap().contains("\"Build it\""));
     accept(&mut engine).unwrap();
-    assert!(fakes.repo.get("workflow.toml").unwrap().contains("Build it well"));
+    assert!(fakes.repo.get("blueprint.toml").unwrap().contains("Build it well"));
 }
 
 #[test]
@@ -294,8 +294,8 @@ fn the_standard_setup_needs_no_agent() {
     assert!(v.files.iter().any(|f| f.path == ".claude/skills/plan-ticket/SKILL.md"), "its skills come with it");
     assert!(fakes.agent.requests.lock().unwrap().is_empty() && fakes.repo.list_all().is_empty());
     accept(&mut engine).unwrap();
-    assert!(fakes.repo.get("workflow.toml").is_some() && fakes.repo.get("project.toml").is_some());
-    assert!(engine.project_workflows("/repo").is_ok() && engine.project_config("/repo").is_ok());
+    assert!(fakes.repo.get("blueprint.toml").is_some() && fakes.repo.get("project.toml").is_some());
+    assert!(engine.project_blueprints("/repo").is_ok() && engine.project_config("/repo").is_ok());
 }
 
 #[test]
@@ -336,8 +336,8 @@ fn an_answer_that_was_cut_off_is_no_answer() {
     let whole = good();
     assert!(parse_setup(&whole).is_some());
     assert!(parse_setup(whole.trim_end().trim_end_matches("=== end of setup ===")).is_none());
-    let fenced = answer(&[("workflow.toml", "```toml\nversion = 1\n```")]);
-    assert_eq!(parse_setup(&fenced).unwrap().files["workflow.toml"], "version = 1\n");
+    let fenced = answer(&[("blueprint.toml", "```toml\nversion = 1\n```")]);
+    assert_eq!(parse_setup(&fenced).unwrap().files["blueprint.toml"], "version = 1\n");
 }
 
 #[test]

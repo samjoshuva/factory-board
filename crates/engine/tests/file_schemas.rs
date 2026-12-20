@@ -1,13 +1,13 @@
-//! The JSON Schemas for `workflow.toml`, `project.toml` and `.factory/factory.toml`: the checked-in
+//! The JSON Schemas for `blueprint.toml`, `project.toml` and `.factory/factory.toml`: the checked-in
 //! copies are the engine's own, every shipped file passes them, and `x-` keys are the only
 //! unknown keys let through.
 
-use factory_board_engine::schema::{factory_schema, project_schema, workflow_schema};
-use factory_board_engine::{config, parse_factory_file, workflow};
+use factory_board_engine::schema::{factory_schema, project_schema, blueprint_schema};
+use factory_board_engine::{config, parse_factory_file, blueprint};
 use serde_json::Value;
 
 const SCHEMAS: [(&str, fn() -> Value); 3] = [
-    ("workflow.schema.json", workflow_schema),
+    ("blueprint.schema.json", blueprint_schema),
     ("project.schema.json", project_schema),
     ("factory.schema.json", factory_schema),
 ];
@@ -44,10 +44,10 @@ fn the_checked_in_schemas_are_the_engines_own() {
 #[test]
 fn every_shipped_template_and_this_repos_own_files_pass_their_schema() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let workflow = workflow_schema();
-    for file in ["default_workflow.toml", "software.toml", "seo_article.toml"] {
+    let blueprint = blueprint_schema();
+    for file in ["default_blueprint.toml", "software.toml", "seo_article.toml"] {
         let text = std::fs::read_to_string(root.join("src").join(file)).unwrap();
-        assert_eq!(violations(&workflow, &text), Vec::<String>::new(), "{file}");
+        assert_eq!(violations(&blueprint, &text), Vec::<String>::new(), "{file}");
     }
     let own = std::fs::read_to_string(root.join("../../factory.toml")).unwrap();
     assert_eq!(violations(&project_schema(), &own), Vec::<String>::new(), "factory.toml");
@@ -69,9 +69,9 @@ fn the_engine_keeps_reading_a_file_with_x_keys_and_still_refuses_other_unknown_k
     let refused = config::parse("[repo]\nbase_branch = \"main\"\ncolour = \"red\"\n").unwrap_err();
     assert!(refused[0].to_string().contains("Fix:"), "{refused:?}");
 
-    let flow = "version = 1\ndefault = \"w\"\nx-future = 1\n[workflows.w]\nx-more = \"a\"\nphases = [{ name = \"Building\", step = \"agent\", x-note = 2 }]\n";
-    assert!(workflow::parse(flow).is_ok(), "{:?}", workflow::parse(flow).err());
-    let refused = workflow::parse(&flow.replace("x-future", "future")).unwrap_err();
+    let flow = "version = 1\ndefault = \"w\"\nx-future = 1\n[blueprints.w]\nx-more = \"a\"\nphases = [{ name = \"Building\", step = \"agent\", x-note = 2 }]\n";
+    assert!(blueprint::parse(flow).is_ok(), "{:?}", blueprint::parse(flow).err());
+    let refused = blueprint::parse(&flow.replace("x-future", "future")).unwrap_err();
     assert!(refused[0].contains("Fix:"), "{refused:?}");
 
     let factory = "name = \"F\"\nx-future = 1\n";

@@ -1,11 +1,11 @@
-//! The bundle a Workflow is shared as: one text file a person can read top to bottom before
-//! trusting it. It holds the Workflow file, the skills its phases name (with their supporting
+//! The bundle a Blueprint is shared as: one text file a person can read top to bottom before
+//! trusting it. It holds the Blueprint file, the skills its phases name (with their supporting
 //! files) and its Orchestrator instructions. Layout:
 //!
 //! ```text
-//! # factory-board workflow bundle 1
-//! === file: workflow.toml ===
-//! ...the Workflow file...
+//! # factory-board blueprint bundle 1
+//! === file: blueprint.toml ===
+//! ...the Blueprint file...
 //! === file: skills/<name>/SKILL.md ===
 //! ...
 //! === file: skills/<name>/<other file> ===
@@ -15,17 +15,20 @@
 //!
 //! `factory.toml` is optional: a Bundle that carries a whole Factory holds the Factory's name,
 //! description, Codebases (each with the repo it came from and what it owns) and Source. A
-//! Bundle without it is a Workflow, as before. Folders are not shared: they are this machine's.
+//! Bundle without it is a Blueprint, as before. Folders are not shared: they are this machine's.
 //!
 //! A line starting `=== file: ` begins the next file; everything up to the next such line is
-//! that file's text. A plain Workflow file (no header line) is the older way of sharing and is
+//! that file's text. A plain Blueprint file (no header line) is the older way of sharing and is
 //! still read as a bundle of one file.
 
 use std::collections::BTreeMap;
 
-pub const HEADER: &str = "# factory-board workflow bundle 1";
+pub const HEADER: &str = "# factory-board blueprint bundle 1";
 const MARK: &str = "=== file: ";
 const MARK_END: &str = " ===";
+
+/// The first line of a bundle shared when a Blueprint was called a Workflow.
+const OLD_HEADER: &str = "# factory-board workflow bundle 1";
 
 /// A skill as the bundle holds it: its `SKILL.md` and supporting files by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -36,7 +39,7 @@ pub struct BundleSkill {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bundle {
-    pub workflow: String,
+    pub blueprint: String,
     pub skills: BTreeMap<String, BundleSkill>,
     pub instructions: Option<String>,
     /// The Factory section (`factory.toml`), as text. Read with [`parse_factory`].
@@ -94,15 +97,16 @@ fn simple(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0']) && !name.starts_with('.')
 }
 
-/// Whether the text is a bundle (it starts with the header), as opposed to a plain Workflow file.
+/// Whether the text is a bundle (it starts with the header), as opposed to a plain Blueprint file.
 pub fn is_bundle(text: &str) -> bool {
-    text.trim_start_matches('\u{feff}').trim_start().starts_with(HEADER)
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    text.starts_with(HEADER) || text.starts_with(OLD_HEADER)
 }
 
-/// The files of a bundle, or why it cannot be read. A plain Workflow file is a bundle of itself.
+/// The files of a bundle, or why it cannot be read. A plain Blueprint file is a bundle of itself.
 pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
     if !is_bundle(text) {
-        return Ok(Bundle { workflow: text.to_string(), ..Bundle::default() });
+        return Ok(Bundle { blueprint: crate::old_names::upgrade(text), ..Bundle::default() });
     }
     let mut files: Vec<(String, String)> = vec![];
     for line in text.lines() {
@@ -114,7 +118,7 @@ pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
         }
     }
     let mut out = Bundle::default();
-    let mut have_workflow = false;
+    let mut have_blueprint = false;
     let mut problems = vec![];
     let mut seen = std::collections::BTreeSet::new();
     for (path, body) in files {
@@ -124,9 +128,9 @@ pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
         }
         let parts: Vec<&str> = path.split('/').collect();
         match parts.as_slice() {
-            ["workflow.toml"] => {
-                out.workflow = body;
-                have_workflow = true;
+            ["blueprint.toml" | "workflow.toml"] => {
+                out.blueprint = crate::old_names::upgrade(&body);
+                have_blueprint = true;
             }
             ["instructions.md"] => out.instructions = Some(body),
             ["factory.toml"] => match parse_factory(&body) {
@@ -142,12 +146,12 @@ pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
                 }
             }
             _ => problems.push(format!(
-                "the bundle holds a file \"{path}\" it may not. Fix: a bundle holds workflow.toml, instructions.md, factory.toml and skills/<name>/<file>; ask whoever shared it for a fresh export."
+                "the bundle holds a file \"{path}\" it may not. Fix: a bundle holds blueprint.toml, instructions.md, factory.toml and skills/<name>/<file>; ask whoever shared it for a fresh export."
             )),
         }
     }
-    if !have_workflow {
-        problems.push("the bundle has no workflow.toml. Fix: ask whoever shared it for a fresh export.".to_string());
+    if !have_blueprint {
+        problems.push("the bundle has no blueprint.toml. Fix: ask whoever shared it for a fresh export.".to_string());
     }
     for (name, s) in &out.skills {
         if s.skill_md.is_none() {
@@ -176,7 +180,7 @@ pub fn write(bundle: &Bundle) -> Result<String, String> {
         }
         Ok(())
     };
-    add("workflow.toml".into(), &bundle.workflow)?;
+    add("blueprint.toml".into(), &bundle.blueprint)?;
     for (name, s) in &bundle.skills {
         if let Some(md) = &s.skill_md {
             add(format!("skills/{name}/SKILL.md"), md)?;

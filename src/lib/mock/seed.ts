@@ -13,7 +13,7 @@ import type {
   Status,
   TimelineEntry,
   TimelineKind,
-  WorkflowUpdate,
+  BlueprintUpdate,
   RunSummary,
 } from "../engine";
 
@@ -29,9 +29,9 @@ export interface Rec {
   gated: GatedPath[];
   gateApproved: boolean;
   retro: RetroRecord | null;
-  /** Set when the Workflow file changed under a started card. */
-  workflowUpdate?: WorkflowUpdate | null;
-  /** Set on a test Card: the Workflow it tries. */
+  /** Set when the Blueprint file changed under a started card. */
+  blueprintUpdate?: BlueprintUpdate | null;
+  /** Set on a test Card: the Blueprint it tries. */
   /** Its delivery saves to a folder; `saveFolder` is the one a person chose, if any. */
   savesToFolder?: boolean;
   merging?: boolean;
@@ -63,7 +63,7 @@ const HOUR = 3600;
 export function seedBoard(now: number): Seed {
   const ago = (days: number, hours = 0) => now - days * DAY - hours * HOUR;
 
-  // The seed is written with the built-in Workflow's phases; the demo renames them when its file differs.
+  // The seed is written with the built-in Blueprint's phases; the demo renames them when its file differs.
   const NAME: Record<string, string> = { inbox: "Inbox", planning: "Planning", ready: "Building", building: "Building", proving: "Proving", review: "Review", shipped: "Done" };
   const card = (id: number, kind: CardKind, phase: string, status: Status, title: string, createdAt: number): Card => ({
     id,
@@ -802,7 +802,7 @@ export function pageOf(r: Rec): CardPage {
     conflicted: r.conflicted ?? false,
     merge_gate_approved: r.gated.length === 0 || r.gateApproved,
     retro: r.retro,
-    workflow_update: r.workflowUpdate ?? null,
+    blueprint_update: r.blueprintUpdate ?? null,
     task: null,
     approval_question: null,
     waiting_for: null,

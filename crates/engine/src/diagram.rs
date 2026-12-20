@@ -1,10 +1,10 @@
-//! A Workflow as a state diagram: the Inbox, its phases and Done, with the paths between them as
-//! the board follows them (`Workflow::paths_from`). Read only; a client draws it and decides
+//! A Blueprint as a state diagram: the Inbox, its phases and Done, with the paths between them as
+//! the board follows them (`Blueprint::paths_from`). Read only; a client draws it and decides
 //! nothing. A Card's diagram adds the route it has taken, read from its timeline.
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflow::{PathKind, PathTo, StepType, Workflow};
+use crate::blueprint::{PathKind, PathTo, StepType, Blueprint};
 use crate::{Card, Phase, TimelineEntry, TimelineKind};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,11 +37,12 @@ pub struct DiagramPath {
     pub when: Option<String>,
 }
 
-/// A Card's Workflow (the version it started with) and the way it has come.
+/// A Card's Blueprint (the version it started with) and the way it has come.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardDiagram {
-    /// The Workflow's name.
-    pub workflow: String,
+    /// The Blueprint's name.
+    #[serde(alias = "workflow")]
+    pub blueprint: String,
     pub diagram: Diagram,
     /// The phases the card has been in, in order, ending where it is. A phase shows each time
     /// the card was there.
@@ -51,7 +52,7 @@ pub struct CardDiagram {
 /// The way `card` has come, from its timeline: each move's two ends, and where it is now. A
 /// captured or imported card starts in the Inbox (promoting it records no move). A card that
 /// left an approval for Done went through the delivery, when `flow` has one.
-pub(crate) fn route(flow: &Workflow, card: &Card, timeline: &[TimelineEntry]) -> Vec<String> {
+pub(crate) fn route(flow: &Blueprint, card: &Card, timeline: &[TimelineEntry]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let step_of = |name: &str| flow.phase(name).map(|p| p.step);
     let delivery = flow.phases.iter().find(|p| p.step == StepType::Deliver).map(|p| p.name.as_str());
@@ -78,7 +79,7 @@ pub(crate) fn route(flow: &Workflow, card: &Card, timeline: &[TimelineEntry]) ->
     out
 }
 
-pub(crate) fn of(flow: &Workflow) -> Diagram {
+pub(crate) fn of(flow: &Blueprint) -> Diagram {
     let end = |name: &str| DiagramNode { name: name.into(), step: None, waits: false };
     let path = |from: &str, to: &str, kind, when| DiagramPath { from: from.into(), to: to.into(), kind, back: false, when };
     let nodes = std::iter::once(end(Phase::INBOX))

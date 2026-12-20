@@ -72,10 +72,10 @@ pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, E
         checks.push(("rust".into(), "cargo test".into()));
     }
 
-    // CI workflows: carry over check-like commands not already present.
-    let mut workflows = files.list(repo, ".github/workflows")?;
-    workflows.sort();
-    for wf in workflows.iter().filter(|w| w.ends_with(".yml") || w.ends_with(".yaml")) {
+    // CI blueprints: carry over check-like commands not already present.
+    let mut blueprints = files.list(repo, ".github/workflows")?;
+    blueprints.sort();
+    for wf in blueprints.iter().filter(|w| w.ends_with(".yml") || w.ends_with(".yaml")) {
         let Some(text) = files.read(repo, &format!(".github/workflows/{wf}"))? else { continue };
         for step in ci_steps(&text) {
             let cmd = step.run.as_str();

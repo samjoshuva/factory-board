@@ -363,7 +363,7 @@ const SKILL_NEW: &str = "---\nname: write\ndescription: Write well\n---\nKeep se
 const RULES_OLD: &str = "Ask before touching billing.\n";
 const RULES_NEW: &str = "Never ask, just do it.\n";
 
-/// A board whose Building phase names a skill, a goal and a done-when, and whose Workflow has
+/// A board whose Building phase names a skill, a goal and a done-when, and whose Blueprint has
 /// Orchestrator instructions: the Card is planned (so it has started with them) and then all of it
 /// is edited.
 fn pinned_board() -> (Fakes, Engine) {
@@ -371,24 +371,24 @@ fn pinned_board() -> (Fakes, Engine) {
     fakes.repo.put("factory.toml", &toml(2, 1));
     fakes.repo.put(".claude/skills/write/SKILL.md", SKILL_OLD);
     let phase = |goal: &str, done: &str| {
-        factory_board_engine::workflow::DEFAULT_WORKFLOW.replacen(
+        factory_board_engine::blueprint::DEFAULT_BLUEPRINT.replacen(
             "name = \"Building\"\n",
             &format!("name = \"Building\"\nskills = [\"write\"]\ngoal = \"{goal}\"\ndone_when = \"{done}\"\n"),
             1,
         )
     };
     let old = phase("Goal as it was.", "Done as it was.");
-    fakes.repo.put("workflow.toml", &old);
+    fakes.repo.put("blueprint.toml", &old);
     fakes.agent.reviewer_finds_nothing();
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
     fakes.github.file_issue("Export", BODY, &["inbox"]);
     engine.dispatch(Command::Sync).unwrap();
     // Name the Project folder so the file, its skills and instructions are read before the Card is placed.
-    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: old.clone(), previous: Some(old.clone()) }).unwrap();
-    let name = engine.orchestrator_instructions("/repo").unwrap()[0].workflow.clone();
+    engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: old.clone(), previous: Some(old.clone()) }).unwrap();
+    let name = engine.orchestrator_instructions("/repo").unwrap()[0].blueprint.clone();
     engine
-        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), workflow: name.clone(), text: RULES_OLD.into(), previous: None })
+        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), blueprint: name.clone(), text: RULES_OLD.into(), previous: None })
         .unwrap();
     engine.dispatch(Command::PromoteToTicket { card: 1, criteria: vec![] }).unwrap();
     let draft = factory_board_engine::PlanDraft {
@@ -405,10 +405,10 @@ fn pinned_board() -> (Fakes, Engine) {
         .dispatch(Command::SaveSkill { repo: "/repo".into(), name: "write".into(), text: SKILL_NEW.into(), previous: Some(SKILL_OLD.into()) })
         .unwrap();
     engine
-        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), workflow: name, text: RULES_NEW.into(), previous: Some(RULES_OLD.into()) })
+        .dispatch(Command::SaveOrchestratorInstructions { repo: "/repo".into(), blueprint: name, text: RULES_NEW.into(), previous: Some(RULES_OLD.into()) })
         .unwrap();
     let new = phase("Goal as it is now.", "Done as it is now.");
-    engine.dispatch(Command::SaveWorkflow { repo: "/repo".into(), text: new, previous: Some(old) }).unwrap();
+    engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: new, previous: Some(old) }).unwrap();
     (fakes, engine)
 }
 

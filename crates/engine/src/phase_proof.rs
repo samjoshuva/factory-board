@@ -2,7 +2,7 @@
 //! approves. Phases are told apart by step type, never by name.
 
 use crate::types::{Card, PhaseProofFile};
-use crate::workflow::{proof_path_problem, StepType};
+use crate::blueprint::{proof_path_problem, StepType};
 use crate::Engine;
 
 /// Largest file shown whole; a longer one is cut here and says so.

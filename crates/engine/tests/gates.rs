@@ -394,14 +394,14 @@ fn a_card_whose_diff_touches_gated_paths_gets_a_gate_badge() {
 fn a_change_to_the_boards_rule_files_is_always_gated() {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
-    fakes.worktrees.set_changed_files(&["factory.toml", "workflow.toml", "docs/workflow.toml"]);
+    fakes.worktrees.set_changed_files(&["factory.toml", "blueprint.toml", "docs/blueprint.toml"]);
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
 
     engine.dispatch(start()).unwrap();
 
     let badge = engine.card_page(7).unwrap().gated_paths;
     let paths: Vec<_> = badge.iter().map(|g| (g.gate, g.path.as_str())).collect();
-    assert_eq!(paths, vec![(Gate::RuleChange, "factory.toml"), (Gate::RuleChange, "workflow.toml")]);
+    assert_eq!(paths, vec![(Gate::RuleChange, "factory.toml"), (Gate::RuleChange, "blueprint.toml")]);
 }
 
 #[test]
@@ -683,12 +683,12 @@ fn the_agent_may_push_its_own_branch_without_force_and_nothing_else_unasked() {
 const WITH_TOOLS: &str = r#"
 version = 1
 default = "software"
-[workflows.software]
-[[workflows.software.phases]]
+[blueprints.software]
+[[blueprints.software.phases]]
 name = "Building"
 step = "agent"
 tools = ["analytics", "mcp__tracker__get_issue"]
-[[workflows.software.phases]]
+[[blueprints.software.phases]]
 name = "Review"
 step = "approval"
 "#;
@@ -696,7 +696,7 @@ step = "approval"
 fn run_with_tool(tool: &str) -> Engine {
     let fakes = Fakes::new();
     ready_card(&fakes, 7);
-    fakes.repo.put("workflow.toml", WITH_TOOLS);
+    fakes.repo.put("blueprint.toml", WITH_TOOLS);
     script(&fakes, vec![Attempt::tool(tool, serde_json::json!({}))]);
     let mut engine = Engine::new(fakes.ports(1)).unwrap();
     engine.dispatch(start()).unwrap();
@@ -730,7 +730,7 @@ fn reading_with_a_listed_tool_runs_and_writing_waits_for_approval() {
 fn a_tool_entry_that_holds_a_password_or_key_is_refused_in_the_file() {
     for secret in ["analytics=hunter2", "sk-ant-abcdef1234567890", "https://user:pw@host/x", "ghp_abcdefghijklmnop"] {
         let text = WITH_TOOLS.replace("\"analytics\"", &format!("\"{secret}\""));
-        let problems = factory_board_engine::workflow::parse(&text).unwrap_err().join("\n");
+        let problems = factory_board_engine::blueprint::parse(&text).unwrap_err().join("\n");
         assert!(problems.contains("password or key"), "{secret}: {problems}");
         assert!(!problems.contains(secret), "the message must not repeat the secret: {problems}");
     }
@@ -777,13 +777,13 @@ fn writing_outside_the_worktree_is_refused() {
         "rm -rf ../../repo",
         "cp notes.txt /work/repo/factory.toml",
         "cd /work/repo && echo x >> factory.toml",
-        "sed -i '' 's/a/b/' /work/repo/workflow.toml",
+        "sed -i '' 's/a/b/' /work/repo/blueprint.toml",
         "bash -c 'echo x > /work/repo/factory.toml'",
         "echo x | tee $HOME/.zshrc",
     ] {
         assert!(matches!(in_worktree("Bash", serde_json::json!({"command": command})), Verdict::Deny { .. }), "{command}");
     }
-    for path in ["/work/repo/factory.toml", "/Users/x/.zshrc", "../repo/workflow.toml"] {
+    for path in ["/work/repo/factory.toml", "/Users/x/.zshrc", "../repo/blueprint.toml"] {
         assert!(in_worktree("Write", serde_json::json!({"file_path": path})).is_block(), "{path}");
     }
 }

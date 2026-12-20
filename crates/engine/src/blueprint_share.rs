@@ -1,22 +1,22 @@
-//! Sharing a Workflow as a bundle and importing one (`workflow_bundle.rs` has the layout). A
-//! bundle holds one Workflow that stands alone (a base is folded in), the skills its phases name
+//! Sharing a Blueprint as a bundle and importing one (`blueprint_bundle.rs` has the layout). A
+//! bundle holds one Blueprint that stands alone (a base is folded in), the skills its phases name
 //! with their supporting files, and its Orchestrator instructions. Importing reads it, shows every
-//! phase, command, skill and instruction, and only then writes them: the Workflow into the
-//! Project's `workflow.toml`, the skills into `.claude/skills`, the instructions into
+//! phase, command, skill and instruction, and only then writes them: the Blueprint into the
+//! Project's `blueprint.toml`, the skills into `.claude/skills`, the instructions into
 //! `.claude/orchestrator`. Nothing is overwritten: a name, label, skill or instructions file
 //! already here with other text is reported and the import is refused whole. Skills and
 //! instructions steer an agent, so they are only ever written by this accepted import (ADR 0010);
-//! once there they are rule files like any other (changing one is gated). The Workflow must
+//! once there they are rule files like any other (changing one is gated). The Blueprint must
 //! parse and be something the board can run (the safety floor), its commands arrive unapproved
 //! (see `phase_commands.rs`), and a file holding something that looks like a credential is
-//! refused without repeating it. A plain Workflow file shared the old way is a bundle of one file.
+//! refused without repeating it. A plain Blueprint file shared the old way is a bundle of one file.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflow::{self, StepType, Workflow, WorkflowFile};
-use crate::workflow_bundle::{self as bundle, Bundle, BundleSkill};
+use crate::blueprint::{self, StepType, Blueprint, BlueprintFile};
+use crate::blueprint_bundle::{self as bundle, Bundle, BundleSkill};
 use crate::{Engine, EngineError, Event};
 
 /// One phase of a file about to be imported, with the commands it would run once approved.
@@ -33,7 +33,7 @@ pub struct ImportPhase {
     #[serde(default)]
     pub done_when: Option<String>,
     #[serde(default)]
-    pub question: Option<crate::workflow::PhaseQuestion>,
+    pub question: Option<crate::blueprint::PhaseQuestion>,
 }
 
 /// A supporting file of a skill about to be imported.
@@ -63,7 +63,7 @@ pub struct ImportSkill {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportInstructions {
     pub content: String,
-    /// The Workflow already has instructions here with other text. Not replaced; the import is refused.
+    /// The Blueprint already has instructions here with other text. Not replaced; the import is refused.
     pub taken: bool,
     pub same: bool,
 }
@@ -71,24 +71,26 @@ pub struct ImportInstructions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportLabelConflict {
     pub label: String,
-    /// The Workflow already using it.
-    pub workflow: String,
+    /// The Blueprint already using it.
+    #[serde(alias = "workflow")]
+    pub blueprint: String,
 }
 
 /// What importing a file would do, read without writing anything.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkflowImportPreview {
-    /// The Workflow's name in the file, when it has exactly one.
-    pub workflow: Option<String>,
+pub struct BlueprintImportPreview {
+    /// The Blueprint's name in the file, when it has exactly one.
+    #[serde(alias = "workflow")]
+    pub blueprint: Option<String>,
     pub labels: Vec<String>,
     pub phases: Vec<ImportPhase>,
     /// The phases and the paths between them, to draw.
     #[serde(default)]
     pub diagram: crate::Diagram,
-    /// A Workflow of that name already exists here.
+    /// A Blueprint of that name already exists here.
     pub name_taken: bool,
     pub label_conflicts: Vec<ImportLabelConflict>,
-    /// The skills the bundle brings, each in full. Empty for a plain Workflow file.
+    /// The skills the bundle brings, each in full. Empty for a plain Blueprint file.
     #[serde(default)]
     pub skills: Vec<ImportSkill>,
     #[serde(default)]
@@ -99,23 +101,23 @@ pub struct WorkflowImportPreview {
 
 #[derive(Serialize)]
 struct Fragment<'a> {
-    workflows: BTreeMap<&'a str, &'a Workflow>,
+    blueprints: BTreeMap<&'a str, &'a Blueprint>,
 }
 
-fn standalone(file: &WorkflowFile, name: &str) -> Option<Workflow> {
-    let mut w = file.workflows.get(name)?.clone();
+fn standalone(file: &BlueprintFile, name: &str) -> Option<Blueprint> {
+    let mut w = file.blueprints.get(name)?.clone();
     w.base = None;
     w.overrides.clear();
     Some(w)
 }
 
 impl Engine {
-    /// One Workflow of the Project as a bundle to give to another team: the Workflow file, the
+    /// One Blueprint of the Project as a bundle to give to another team: the Blueprint file, the
     /// Project's skills its phases name (with supporting files) and its Orchestrator instructions.
-    pub fn export_workflow(&self, repo: &str, name: &str) -> Result<String, EngineError> {
-        let file = self.project_workflows(repo)?;
+    pub fn export_blueprint(&self, repo: &str, name: &str) -> Result<String, EngineError> {
+        let file = self.project_blueprints(repo)?;
         let w = standalone(&file, name).ok_or_else(|| {
-            EngineError::Invalid(format!("this Project has no workflow \"{name}\". Fix: pick one from the Workflow view."))
+            EngineError::Invalid(format!("this Project has no blueprint \"{name}\". Fix: pick one from the Blueprint view."))
         })?;
         let mut skills = BTreeMap::new();
         for s in w.phases.iter().flat_map(|p| &p.skills) {
@@ -134,9 +136,9 @@ impl Engine {
             skills.insert(s.to_string(), BundleSkill { skill_md: Some(skill_md), files });
         }
         let instructions = self.read_instructions_text(repo, name)?.filter(|t| !t.trim().is_empty());
-        let out = WorkflowFile { version: file.version, default: name.to_string(), workflows: BTreeMap::from([(name.to_string(), w)]) };
-        let workflow = toml::to_string(&out).map_err(|e| EngineError::Invalid(format!("the workflow could not be written as a file: {e}")))?;
-        let text = bundle::write(&Bundle { workflow, skills, instructions, factory: None }).map_err(EngineError::Invalid)?;
+        let out = BlueprintFile { version: file.version, default: name.to_string(), blueprints: BTreeMap::from([(name.to_string(), w)]) };
+        let blueprint = toml::to_string(&out).map_err(|e| EngineError::Invalid(format!("the blueprint could not be written as a file: {e}")))?;
+        let text = bundle::write(&Bundle { blueprint, skills, instructions, factory: None }).map_err(EngineError::Invalid)?;
         // What leaves this machine is checked like what arrives: never a credential.
         if let Err(p) = self.bundle_credentials(&bundle::parse(&text).expect("just written")) {
             return Err(EngineError::Invalid(format!("the bundle was not made: {}", p.join(" "))));
@@ -152,7 +154,7 @@ impl Engine {
                 out.push(format!("{path}: {p}"));
             }
         };
-        scan("workflow.toml".into(), &b.workflow);
+        scan("blueprint.toml".into(), &b.blueprint);
         for (name, s) in &b.skills {
             scan(format!("skills/{name}/SKILL.md"), s.skill_md.as_deref().unwrap_or(""));
             for (f, body) in &s.files {
@@ -173,8 +175,8 @@ impl Engine {
     }
 
     /// What importing this file would do. Writes nothing.
-    pub fn preview_workflow_import(&self, repo: &str, text: &str) -> WorkflowImportPreview {
-        let mut out = WorkflowImportPreview::default();
+    pub fn preview_blueprint_import(&self, repo: &str, text: &str) -> BlueprintImportPreview {
+        let mut out = BlueprintImportPreview::default();
         let parsed = match bundle::parse(text) {
             Ok(b) => b,
             Err(p) => {
@@ -187,23 +189,23 @@ impl Engine {
             out.problems = p.into_iter().map(|m| format!("{m} The bundle was not read further.")).collect();
             return out;
         }
-        let file = match workflow::parse(&parsed.workflow) {
+        let file = match blueprint::parse(&parsed.blueprint) {
             Ok(f) => f,
             Err(p) => {
                 out.problems = p;
                 return out;
             }
         };
-        out.problems = workflow::not_runnable(&file);
-        if file.workflows.len() != 1 {
+        out.problems = blueprint::not_runnable(&file);
+        if file.blueprints.len() != 1 {
             out.problems.push(format!(
-                "the file holds {} workflows. Fix: a shared file holds one Workflow; share them one at a time.",
-                file.workflows.len()
+                "the file holds {} blueprints. Fix: a shared file holds one Blueprint; share them one at a time.",
+                file.blueprints.len()
             ));
             return out;
         }
-        let (name, w) = file.workflows.iter().next().expect("one workflow");
-        out.workflow = Some(name.clone());
+        let (name, w) = file.blueprints.iter().next().expect("one blueprint");
+        out.blueprint = Some(name.clone());
         out.labels = w.labels.clone();
         out.diagram = crate::diagram::of(w);
         out.phases = w
@@ -244,13 +246,13 @@ impl Engine {
             let same = here.as_deref().is_some_and(|h| h.trim_end() == c.trim_end());
             ImportInstructions { content: c.clone(), taken: here.is_some() && !same, same }
         });
-        if let Ok(mine) = self.project_workflows(repo) {
-            out.name_taken = mine.workflows.contains_key(name);
+        if let Ok(mine) = self.project_blueprints(repo) {
+            out.name_taken = mine.blueprints.contains_key(name);
             for label in &w.labels {
                 if let Some((owner, _)) =
-                    mine.workflows.iter().find(|(_, o)| o.labels.iter().any(|l| l.eq_ignore_ascii_case(label)))
+                    mine.blueprints.iter().find(|(_, o)| o.labels.iter().any(|l| l.eq_ignore_ascii_case(label)))
                 {
-                    out.label_conflicts.push(ImportLabelConflict { label: label.clone(), workflow: owner.clone() });
+                    out.label_conflicts.push(ImportLabelConflict { label: label.clone(), blueprint: owner.clone() });
                 }
             }
         }
@@ -263,7 +265,7 @@ impl Engine {
         same(format!("{dir}/SKILL.md"), s.skill_md.as_deref().unwrap_or("")) && s.files.iter().all(|(f, body)| same(format!("{dir}/{f}"), body))
     }
 
-    pub(crate) fn import_workflow(
+    pub(crate) fn import_blueprint(
         &self,
         next: &mut crate::BoardState,
         repo: &str,
@@ -271,18 +273,18 @@ impl Engine {
         name: Option<String>,
         without_labels: bool,
     ) -> Result<Vec<Event>, EngineError> {
-        let preview = self.preview_workflow_import(repo, text);
+        let preview = self.preview_blueprint_import(repo, text);
         if !preview.problems.is_empty() {
             return Err(EngineError::Invalid(preview.problems.join("\n")));
         }
         let parsed = bundle::parse(text).expect("previewed");
-        let file = workflow::parse(&parsed.workflow).expect("previewed");
-        let original = file.workflows.keys().next().expect("one workflow").clone();
+        let file = blueprint::parse(&parsed.blueprint).expect("previewed");
+        let original = file.blueprints.keys().next().expect("one blueprint").clone();
         let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| original.clone());
-        let mine = self.project_workflows(repo)?;
-        if mine.workflows.contains_key(&name) {
+        let mine = self.project_blueprints(repo)?;
+        if mine.blueprints.contains_key(&name) {
             return Err(EngineError::Invalid(format!(
-                "a workflow named \"{name}\" already exists in this Project. Fix: import it under another name; nothing was changed."
+                "a blueprint named \"{name}\" already exists in this Project. Fix: import it under another name; nothing was changed."
             )));
         }
         let mut w = standalone(&file, &original).expect("present");
@@ -293,10 +295,10 @@ impl Engine {
             .labels
             .iter()
             .filter_map(|l| {
-                mine.workflows
+                mine.blueprints
                     .iter()
                     .find(|(_, o)| o.labels.iter().any(|x| x.eq_ignore_ascii_case(l)))
-                    .map(|(owner, _)| format!("label \"{l}\" is already used by workflow \"{owner}\""))
+                    .map(|(owner, _)| format!("label \"{l}\" is already used by blueprint \"{owner}\""))
             })
             .collect();
         if !conflicts.is_empty() {
@@ -312,7 +314,7 @@ impl Engine {
         if let Some(i) = &parsed.instructions {
             let here = self.read_instructions_text(repo, &name)?;
             if here.as_deref().is_some_and(|h| h.trim_end() != i.trim_end()) {
-                clashes.push(format!("the workflow \"{name}\" already has instructions in this Project with other text"));
+                clashes.push(format!("the blueprint \"{name}\" already has instructions in this Project with other text"));
             }
         }
         if !clashes.is_empty() {
@@ -321,15 +323,15 @@ impl Engine {
                 clashes.join("; ")
             )));
         }
-        let fragment = toml::to_string(&Fragment { workflows: BTreeMap::from([(name.as_str(), &w)]) })
-            .map_err(|e| EngineError::Invalid(format!("the workflow could not be written: {e}")))?;
-        let workflow_path = self.workflow_path(repo);
-        let current = match self.read_workflow_text(repo)? {
+        let fragment = toml::to_string(&Fragment { blueprints: BTreeMap::from([(name.as_str(), &w)]) })
+            .map_err(|e| EngineError::Invalid(format!("the blueprint could not be written: {e}")))?;
+        let blueprint_path = self.blueprint_path(repo);
+        let current = match self.read_blueprint_text(repo)? {
             Some(t) => t,
-            None => workflow::DEFAULT_WORKFLOW.to_string(),
+            None => blueprint::DEFAULT_BLUEPRINT.to_string(),
         };
         let merged = format!("{}\n\n{}", current.trim_end(), fragment);
-        let problems = self.workflow_text_problems(&merged);
+        let problems = self.blueprint_text_problems(&merged);
         if !problems.is_empty() {
             return Err(EngineError::Invalid(problems.join("\n")));
         }
@@ -349,9 +351,9 @@ impl Engine {
                 instructions_added = true;
             }
         }
-        self.ports.repo.write(repo, workflow_path, &merged)?;
-        // An import never inherits approvals, not even those left by a Workflow once called this.
-        next.command_approvals.retain(|a| a.workflow != name);
-        Ok(vec![Event::WorkflowImported { repo: repo.to_string(), workflow: name, skills: skills_added, instructions: instructions_added }])
+        self.ports.repo.write(repo, blueprint_path, &merged)?;
+        // An import never inherits approvals, not even those left by a Blueprint once called this.
+        next.command_approvals.retain(|a| a.blueprint != name);
+        Ok(vec![Event::BlueprintImported { repo: repo.to_string(), blueprint: name, skills: skills_added, instructions: instructions_added }])
     }
 }

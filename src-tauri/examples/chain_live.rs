@@ -3,7 +3,7 @@
 //! the same loop as the shell's `jobs.rs`, on real adapters, and prints each job and its follow-ups.
 //! It uses your Claude login and costs a few agent runs.
 //!
-//!     cargo run -p factory-board --example chain_live -- <folder with workflow.toml> "<card title>"
+//!     cargo run -p factory-board --example chain_live -- <folder with blueprint.toml> "<card title>"
 
 use std::sync::Arc;
 

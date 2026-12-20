@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The workflow file | dpaperwork Factory docs</title>
-<meta name="description" content="What goes in workflow.toml, for when you would rather edit the text.">
-<link rel="canonical" href="https://factory.dpaperwork.in/docs/workflow-file">
+<title>The blueprint file | dpaperwork Factory docs</title>
+<meta name="description" content="What goes in blueprint.toml, for when you would rather edit the text.">
+<link rel="canonical" href="https://factory.dpaperwork.in/docs/blueprint-file">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="dpaperwork Factory">
-<meta property="og:title" content="The workflow file | dpaperwork Factory docs">
-<meta property="og:description" content="What goes in workflow.toml, for when you would rather edit the text.">
-<meta property="og:url" content="https://factory.dpaperwork.in/docs/workflow-file">
+<meta property="og:title" content="The blueprint file | dpaperwork Factory docs">
+<meta property="og:description" content="What goes in blueprint.toml, for when you would rather edit the text.">
+<meta property="og:url" content="https://factory.dpaperwork.in/docs/blueprint-file">
 <meta property="og:image" content="https://factory.dpaperwork.in/img/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light">
@@ -34,35 +34,35 @@
 <nav class="side" aria-label="Docs">
 <section><p class="cat">Getting started</p><a href="/docs">Overview</a><a href="/docs/install">Install</a><a href="/docs/set-up">Make your first Factory</a><a href="/docs/first-task">Your first task</a><a href="/docs/dpaperwork">Use dpaperwork Tasks</a></section>
 <section><p class="cat">Daily work</p><a href="/docs/add-work">Add work</a><a href="/docs/plan">Plan</a><a href="/docs/build">Build</a><a href="/docs/prove">Prove</a><a href="/docs/review">Review and deliver</a><a href="/docs/orchestrator">Orchestrator</a></section>
-<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/workflow-file" aria-current="page">Workflow file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
+<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/blueprint-file" aria-current="page">Blueprint file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
 <section><p class="cat">Reference</p><a href="/docs/costs-and-privacy">Costs and privacy</a><a href="/docs/shortcuts">Shortcuts</a><a href="/docs/troubleshooting">Troubleshooting</a></section>
 </nav>
 <main id="main" class="doc">
 <details class="all"><summary>All docs<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="All docs">
 <section><p class="cat">Getting started</p><a href="/docs">Overview</a><a href="/docs/install">Install</a><a href="/docs/set-up">Make your first Factory</a><a href="/docs/first-task">Your first task</a><a href="/docs/dpaperwork">Use dpaperwork Tasks</a></section>
 <section><p class="cat">Daily work</p><a href="/docs/add-work">Add work</a><a href="/docs/plan">Plan</a><a href="/docs/build">Build</a><a href="/docs/prove">Prove</a><a href="/docs/review">Review and deliver</a><a href="/docs/orchestrator">Orchestrator</a></section>
-<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/workflow-file" aria-current="page">Workflow file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
+<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/blueprint-file" aria-current="page">Blueprint file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
 <section><p class="cat">Reference</p><a href="/docs/costs-and-privacy">Costs and privacy</a><a href="/docs/shortcuts">Shortcuts</a><a href="/docs/troubleshooting">Troubleshooting</a></section>
 </nav></details>
-<h1>The workflow file</h1>
-<p class="intro">What goes in workflow.toml, for when you would rather edit the text.</p>
+<h1>The blueprint file</h1>
+<p class="intro">What goes in blueprint.toml, for when you would rather edit the text.</p>
 <div class="body">
-<p><code>workflow.toml</code> sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.</p>
+<p><code>blueprint.toml</code> sits in your project folder. It lists your steps in order. If it is missing, Factory uses built-in steps for software.</p>
 <h2 id="a-small-example">A small example</h2>
 <pre><code class="language-toml">version = 1
 default = &quot;article&quot;
 
-[workflows.article]
+[blueprints.article]
 agent = &quot;claude&quot;
 labels = [&quot;article&quot;]
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = &quot;Drafting&quot;
 step = &quot;agent&quot;
 goal = &quot;Turn the brief on the card into a finished article in article.md.&quot;
 done_when = &quot;Every section answers the brief and every claim names a source.&quot;
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = &quot;Checking&quot;
 step = &quot;checks&quot;
 project_checks = false
@@ -72,11 +72,11 @@ checklist = &quot;&quot;&quot;
 &quot;&quot;&quot;
 on_fail = { back_to = &quot;Drafting&quot;, retries = 2 }
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = &quot;Approval&quot;
 step = &quot;approval&quot;
 
-[[workflows.article.phases]]
+[[blueprints.article.phases]]
 name = &quot;Save&quot;
 step = &quot;deliver&quot;
 save_to_folder = true
@@ -94,7 +94,7 @@ save_to_folder = true
 <p>A delivery command may need a password or key. List its name in <code>secrets</code>, and Factory asks for the value and keeps it in your Mac&#x27;s keychain. Never write the value in the file.</p>
 <h2 id="where-cards-start">Where cards start</h2>
 <p><code>inbox</code> sends cards to different first steps. Factory reads each <code>when</code>, and the last line is used if nothing else fits.</p>
-<pre><code class="language-toml">[workflows.software]
+<pre><code class="language-toml">[blueprints.software]
 inbox = [
   { to = &quot;Building&quot;, when = &quot;the change is small and fully spelled out&quot; },
   { to = &quot;Planning&quot; },
@@ -102,18 +102,18 @@ inbox = [
 </code></pre>
 <h2 id="a-variation-on-another">A variation on another</h2>
 <p>Use <code>base</code> to copy another way of working and change a few settings:</p>
-<pre><code class="language-toml">[workflows.bugs]
+<pre><code class="language-toml">[blueprints.bugs]
 agent = &quot;claude&quot;
 base = &quot;software&quot;
 labels = [&quot;bug&quot;]
 
-[workflows.bugs.override.Building]
+[blueprints.bugs.override.Building]
 goal = &quot;Write a test that shows the bug, then fix it.&quot;
 </code></pre>
 <p>If the file has a mistake, Factory names the line or step and how to fix it. It will not save a file it cannot run.</p>
 <h2 id="check-the-file-in-your-editor">Check the file in your editor</h2>
-<p>Factory publishes a schema for the file, so an editor can suggest settings and flag a mistake as you type. In an editor that reads TOML schemas (VS Code with Even Better TOML, or any editor using Taplo), put this line at the very top of <code>workflow.toml</code>:</p>
-<pre><code class="language-toml">#:schema https://raw.githubusercontent.com/samjoshuva/factory-board/main/schemas/workflow.schema.json
+<p>Factory publishes a schema for the file, so an editor can suggest settings and flag a mistake as you type. In an editor that reads TOML schemas (VS Code with Even Better TOML, or any editor using Taplo), put this line at the very top of <code>blueprint.toml</code>:</p>
+<pre><code class="language-toml">#:schema https://raw.githubusercontent.com/samjoshuva/factory-board/main/schemas/blueprint.schema.json
 </code></pre>
 <p>The same folder has <code>project.schema.json</code> for <code>project.toml</code> and <code>factory.schema.json</code> for <code>.factory/factory.toml</code>.</p>
 <p>A setting whose name starts with <code>x-</code> is left alone: Factory keeps it and does not read it, so a later version or another tool can use it. Any other setting Factory does not know is refused, with how to fix it.</p>

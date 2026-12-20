@@ -6,13 +6,13 @@ import { Kbd } from "@/components/ui/kbd";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ChangeBox, DraftFailure, Drafting, Scroll, SetupDraft, type ChangeHandle } from "@/components/SetupSteps";
-import { pickWorkflow, Problems, WaySummary, WorkflowPicker } from "@/components/WaySummary";
+import { pickBlueprint, Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
 import { StepForm } from "@/components/StepForm";
 import { StepReshape } from "@/components/StepReshape";
-import { WorkflowDiagram } from "@/components/WorkflowDiagram";
-import { ImportWorkflowDialog, ShareWorkflowDialog } from "@/components/WorkflowShare";
+import { BlueprintDiagram } from "@/components/BlueprintDiagram";
+import { ImportBlueprintDialog, ShareBlueprintDialog } from "@/components/BlueprintShare";
 import { ReadinessPanel } from "@/components/ReadinessPanel";
-import { WorkflowText } from "@/components/WorkflowText";
+import { BlueprintText } from "@/components/BlueprintText";
 import { repoForRun, repoName, useRepoFolder } from "@/lib/repoFolder";
 import { useSetup } from "@/lib/useSetup";
 import { agoOf } from "@/lib/age";
@@ -41,8 +41,8 @@ export function HowYouWorkView() {
   // So does a first try that gave nothing. Only a draft there is to read takes the page over.
   const failed = setup.view?.state === "failed" && !setup.view.way;
   const reading = !!folder && setup.loaded && !!way && (!setup.view || changing || failed);
-  const shown = way && pickWorkflow(way, picked);
-  const several = (way?.outline.workflows.length ?? 0) > 1;
+  const shown = way && pickBlueprint(way, picked);
+  const several = (way?.outline.blueprints.length ?? 0) > 1;
   const update = lastUpdate(folder);
 
   return (
@@ -93,13 +93,13 @@ export function HowYouWorkView() {
               )}
               {tab === "summary" && <ReadinessPanel />}
               {tab === "text" ? (
-                <WorkflowText folder={folder} onSaved={() => void setup.reload()} />
+                <BlueprintText folder={folder} onSaved={() => void setup.reload()} />
               ) : (
                 <>
                   {several && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                      <span className="text-sm font-medium" aria-hidden>Workflow</span>
-                      <WorkflowPicker way={way} value={picked} onChange={setPicked} />
+                      <span className="text-sm font-medium" aria-hidden>Blueprint</span>
+                      <BlueprintPicker way={way} value={picked} onChange={setPicked} />
                       <p className="text-sm text-muted-foreground">One for each kind of work.</p>
                     </div>
                   )}
@@ -122,9 +122,9 @@ export function HowYouWorkView() {
                     />
                   ) : (
                     shown && (
-                      <WorkflowDiagram
+                      <BlueprintDiagram
                         diagram={shown.diagram}
-                        label={`State diagram of the ${shown.name} workflow`}
+                        label={`State diagram of the ${shown.name} blueprint`}
                         onOpen={(step) => {
                           setTab("summary");
                           requestAnimationFrame(() => {
@@ -144,7 +144,7 @@ export function HowYouWorkView() {
           {shown && form && (
             <StepForm
               folder={folder}
-              workflow={shown}
+              blueprint={shown}
               step={form.step}
               after={form.after}
               copyOf={form.copyOf}
@@ -153,9 +153,9 @@ export function HowYouWorkView() {
               onSaved={() => void setup.reload()}
             />
           )}
-          {shown && reshape && <StepReshape folder={folder} workflow={shown.name} step={reshape.step} how={reshape.how} onClose={() => setReshape(null)} onSaved={() => void setup.reload()} />}
-          {shown && <ShareWorkflowDialog folder={folder} workflow={shown.name} open={sharing} onClose={() => setSharing(false)} />}
-          <ImportWorkflowDialog folder={folder} open={importing} onOpenChange={setImporting} onImported={() => void setup.reload()} />
+          {shown && reshape && <StepReshape folder={folder} blueprint={shown.name} step={reshape.step} how={reshape.how} onClose={() => setReshape(null)} onSaved={() => void setup.reload()} />}
+          {shown && <ShareBlueprintDialog folder={folder} blueprint={shown.name} open={sharing} onClose={() => setSharing(false)} />}
+          <ImportBlueprintDialog folder={folder} open={importing} onOpenChange={setImporting} onImported={() => void setup.reload()} />
         </>
       )}
     </div>

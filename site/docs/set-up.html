@@ -34,14 +34,14 @@
 <nav class="side" aria-label="Docs">
 <section><p class="cat">Getting started</p><a href="/docs">Overview</a><a href="/docs/install">Install</a><a href="/docs/set-up" aria-current="page">Make your first Factory</a><a href="/docs/first-task">Your first task</a><a href="/docs/dpaperwork">Use dpaperwork Tasks</a></section>
 <section><p class="cat">Daily work</p><a href="/docs/add-work">Add work</a><a href="/docs/plan">Plan</a><a href="/docs/build">Build</a><a href="/docs/prove">Prove</a><a href="/docs/review">Review and deliver</a><a href="/docs/orchestrator">Orchestrator</a></section>
-<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/workflow-file">Workflow file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
+<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/blueprint-file">Blueprint file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
 <section><p class="cat">Reference</p><a href="/docs/costs-and-privacy">Costs and privacy</a><a href="/docs/shortcuts">Shortcuts</a><a href="/docs/troubleshooting">Troubleshooting</a></section>
 </nav>
 <main id="main" class="doc">
 <details class="all"><summary>All docs<svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="All docs">
 <section><p class="cat">Getting started</p><a href="/docs">Overview</a><a href="/docs/install">Install</a><a href="/docs/set-up" aria-current="page">Make your first Factory</a><a href="/docs/first-task">Your first task</a><a href="/docs/dpaperwork">Use dpaperwork Tasks</a></section>
 <section><p class="cat">Daily work</p><a href="/docs/add-work">Add work</a><a href="/docs/plan">Plan</a><a href="/docs/build">Build</a><a href="/docs/prove">Prove</a><a href="/docs/review">Review and deliver</a><a href="/docs/orchestrator">Orchestrator</a></section>
-<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/workflow-file">Workflow file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
+<section><p class="cat">Make it yours</p><a href="/docs/how-you-work">How you work</a><a href="/docs/blueprint-file">Blueprint file</a><a href="/docs/project-settings">Project settings</a><a href="/docs/skills">Skills and retro</a><a href="/docs/rubrics">Rubrics</a></section>
 <section><p class="cat">Reference</p><a href="/docs/costs-and-privacy">Costs and privacy</a><a href="/docs/shortcuts">Shortcuts</a><a href="/docs/troubleshooting">Troubleshooting</a></section>
 </nav></details>
 <h1>Make your first Factory</h1>
@@ -68,8 +68,8 @@
 <p>Each Codebase has a sentence on what it owns, such as &quot;The React app: screens and styles.&quot; Press <strong>Draft what each owns</strong> and an agent reads the folder, read-only, and writes the sentence for you. Edit it as you like: a sentence you wrote is never replaced. With two or more Codebases, Factory cannot be created while one has no sentence, because work is sent to the Codebase whose sentence fits.</p>
 </li>
 <li>
-<p><strong>Workflow.</strong> Pick a ready-made way of working. <strong>Software</strong> (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and <strong>SEO article</strong> are included. Using one costs nothing and runs no agent.</p>
-<p>Or say how you work in your own words, under <strong>Or say how you work in your own words</strong>, and press <strong>Draft it</strong>. Claude Code reads every folder the Factory builds in (read-only, from a throwaway copy of each Git folder&#x27;s base branch, or the folder itself without Git). It drafts the Workflow, the instructions for the Orchestrator, and a Codebase file (<code>project.toml</code>) for each folder that has none. A Codebase file you already have is left alone. To change one, say so: &quot;also run the e2e tests in the API&quot;. Skills it writes are copied into every folder. It takes about a minute, counts as one agent run, and writes nothing. If something is wrong, write it under <strong>What is wrong with it?</strong> and press <strong>Draft again</strong>; the draft is changed, not started over. Picking a Template instead drops the drafted one. You read every drafted file and command in full on the last step.</p>
+<p><strong>Blueprint.</strong> Pick a ready-made way of working. <strong>Software</strong> (a reported bug is triaged, planned, fixed, proved, reviewed and merged) and <strong>SEO article</strong> are included. Using one costs nothing and runs no agent.</p>
+<p>Or say how you work in your own words, under <strong>Or say how you work in your own words</strong>, and press <strong>Draft it</strong>. Claude Code reads every folder the Factory builds in (read-only, from a throwaway copy of each Git folder&#x27;s base branch, or the folder itself without Git). It drafts the Blueprint, the instructions for the Orchestrator, and a Codebase file (<code>project.toml</code>) for each folder that has none. A Codebase file you already have is left alone. To change one, say so: &quot;also run the e2e tests in the API&quot;. Skills it writes are copied into every folder. It takes about a minute, counts as one agent run, and writes nothing. If something is wrong, write it under <strong>What is wrong with it?</strong> and press <strong>Draft again</strong>; the draft is changed, not started over. Picking a Template instead drops the drafted one. You read every drafted file and command in full on the last step.</p>
 </li>
 <li>
 <p><strong>Source.</strong> Choose where work comes from.</p>
@@ -88,21 +88,21 @@
 <p>When it is done, you land on the new Factory&#x27;s board.</p>
 <h2 id="open-a-factory-someone-already-made">Open a Factory someone already made</h2>
 <p>On <strong>Start</strong>, pick <strong>Link a home that already holds a Factory</strong>: choose the repo checkout or folder that has a <code>.factory</code> folder in it, then press <strong>Link it</strong>. If it has none, Factory says so and nothing is started.</p>
-<p>The name, description, Codebases, Workflow and Source fill in from the Factory&#x27;s own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.</p>
-<p>The review shows the Workflow&#x27;s commands, as always. <strong>Create the Factory</strong> opens it and writes only what the home does not have yet: the Factory file and Workflow file already there are never replaced.</p>
+<p>The name, description, Codebases, Blueprint and Source fill in from the Factory&#x27;s own file. You still go through each step. The Codebases need a folder each on this computer, because the folders in the file belong to the machine that made it. Choose where each copy is (clone it first if you have none), and check what each one owns.</p>
+<p>The review shows the Blueprint&#x27;s commands, as always. <strong>Create the Factory</strong> opens it and writes only what the home does not have yet: the Factory file and Blueprint file already there are never replaced.</p>
 <h2 id="start-from-a-bundle">Start from a Bundle</h2>
-<p>A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Workflow, skills and instructions) or only a Workflow, as files shared before this did.</p>
+<p>A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Blueprint, skills and instructions) or only a Blueprint, as files shared before this did.</p>
 <ol>
 <li>On <strong>Start</strong>, press <strong>Choose a Bundle</strong>, then choose the file or paste its text.</li>
 <li>Read what is in it. Factory shows the Factory, every phase, every command, every skill and every instruction before anything is added. Commands show as not approved.</li>
 <li>If it has skills or instructions, tick that you have read them, then press <strong>Start from this Factory</strong>.</li>
 </ol>
-<p>Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle&#x27;s Workflow.</p>
+<p>Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle&#x27;s Blueprint.</p>
 <p>A skill or instruction that is already in your Factory or a Codebase is never replaced. Yours is kept, the review says so, and the Bundle&#x27;s copy is left out.</p>
 <h3>Share your own Factory</h3>
-<p>Open <strong>Settings</strong>, find <strong>Share this Factory</strong> and press <strong>Export as a Bundle</strong>. You get one file with the Factory&#x27;s name, Codebases, Source, Workflow, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.</p>
+<p>Open <strong>Settings</strong>, find <strong>Share this Factory</strong> and press <strong>Export as a Bundle</strong>. You get one file with the Factory&#x27;s name, Codebases, Source, Blueprint, skills and instructions. It holds no folders and no passwords. Read it before you send it. Whoever imports it reads everything first, and what they get is the same Factory.</p>
 <h2 id="several-factories">Several Factories</h2>
-<p>You can have as many Factories as you have scopes of work, for example an issue tracker and an SEO pipeline. Each keeps its own cards, Workflows, Source and Orchestrator. Nothing is shared.</p>
+<p>You can have as many Factories as you have scopes of work, for example an issue tracker and an SEO pipeline. Each keeps its own cards, Blueprints, Source and Orchestrator. Nothing is shared.</p>
 <ul>
 <li>The name of the open Factory sits at the top left of the window. Press it to see the others and open one. The board you were looking at is replaced by the other Factory&#x27;s.</li>
 <li>Choose <strong>New factory</strong> in that list, or in the command palette, to open the steps above at any time. Your draft is kept if you leave part way.</li>
@@ -127,7 +127,7 @@
 </blockquote>
 <p>An agent reads your project and drafts the change. It takes about a minute, counts as one agent run on your Claude account, and changes nothing. You read the change as plain sentences, a diagram or the files. If something is wrong, say so in the same box. When it is right, press <strong>Use this</strong>.</p>
 <p>Nothing is saved in your project until you press <strong>Use this</strong>. After that you will find:</p>
-<table><thead><tr><th>File</th><th>What it holds</th></tr></thead><tbody><tr><td><code>.factory/factory.toml</code></td><td>The Factory: its name, description and Codebases</td></tr><tr><td><code>.factory/workflow.toml</code></td><td>The steps your work goes through</td></tr><tr><td><code>project.toml</code></td><td>The Codebase file: your tests, limits and proof. Git projects only</td></tr><tr><td><code>.claude/skills</code></td><td>Written instructions the agents follow</td></tr></tbody></table>
+<table><thead><tr><th>File</th><th>What it holds</th></tr></thead><tbody><tr><td><code>.factory/factory.toml</code></td><td>The Factory: its name, description and Codebases</td></tr><tr><td><code>.factory/blueprint.toml</code></td><td>The steps your work goes through</td></tr><tr><td><code>project.toml</code></td><td>The Codebase file: your tests, limits and proof. Git projects only</td></tr><tr><td><code>.claude/skills</code></td><td>Written instructions the agents follow</td></tr></tbody></table>
 <p>Factory does not commit these files for you. Commit them if you want to share them with your team.</p>
 <p>Next, <a href="/docs/first-task">give it a first task</a>.</p>
 </div>

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::orchestrator::questions::{Addressee, Asker};
 use crate::placement::Stage;
-use crate::workflow::{PhaseQuestion, StepType};
+use crate::blueprint::{PhaseQuestion, StepType};
 use crate::{BoardState, Card, CardId, Engine, Event, Mover, Phase, PlanState, Status, TimelineKind};
 
 /// Where a phase's question stands for the work a card has done in that phase.

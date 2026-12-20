@@ -9,7 +9,7 @@ type Ask = { folder: string; resolve: () => void };
 let open: ((ask: Ask) => void) | null = null;
 
 /**
- * Before a card is delivered, ask for any secret a Workflow names that is not in the keychain yet.
+ * Before a card is delivered, ask for any secret a Blueprint names that is not in the keychain yet.
  * Resolves when the person is done or chooses to go on without: the engine has the last word and
  * refuses the delivery, saying which secret is missing, if one that the card needs is still not stored.
  */
@@ -50,7 +50,7 @@ export function DeliverySecretsDialog() {
         <DialogHeader>
           <DialogTitle>Enter the secrets this delivery uses</DialogTitle>
           <DialogDescription>
-            The Workflow names them. They are kept in your keychain, given only to the approved delivery command, and never shown again.
+            The Blueprint names them. They are kept in your keychain, given only to the approved delivery command, and never shown again.
           </DialogDescription>
         </DialogHeader>
         {ask && <SecretFields folder={ask.folder} secrets={secrets} onChange={() => void read(ask.folder)} />}

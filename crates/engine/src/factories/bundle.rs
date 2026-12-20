@@ -1,37 +1,37 @@
 //! Bundles that carry a whole Factory, in the new-factory flow (`docs/adr/0016`).
 //!
 //! - Start can import one: its name, description, Codebases (with what each owns) and Source
-//!   fill the draft, and its Workflow, skills and instructions are what Create writes.
+//!   fill the draft, and its Blueprint, skills and instructions are what Create writes.
 //! - [`Factories::preview_bundle`] reads a Bundle and shows every phase, command, skill and
 //!   instruction before anything is added. It writes nothing, like every draft command.
 //! - A skill or instruction already in a Codebase or the home is never replaced: it is kept and
 //!   the Bundle's is left out, with a note saying so.
 //! - [`Factories::export_factory`] writes the open Factory as one Bundle file that imports back.
-//! - A Bundle without a Factory section still imports, as a Workflow.
+//! - A Bundle without a Factory section still imports, as a Blueprint.
 
 use serde::Serialize;
 
 use super::new_factory::{DraftCodebase, FactoryDraft};
 use super::Factories;
 use crate::factory_file::{self, FACTORY_FILE};
-use crate::workflow_bundle::{self as bundle, BundleCodebase, BundleFactory};
-use crate::{EngineError, WorkflowImportPreview};
+use crate::blueprint_bundle::{self as bundle, BundleCodebase, BundleFactory};
+use crate::{EngineError, BlueprintImportPreview};
 
 /// A Bundle as a person reads it before it is added.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct BundleImportView {
-    /// The Factory it carries; none for a Bundle of a Workflow only.
+    /// The Factory it carries; none for a Bundle of a Blueprint only.
     pub factory: Option<BundleFactory>,
     /// Every phase, command, skill and instruction in it, in full.
-    pub workflow: WorkflowImportPreview,
+    pub blueprint: BlueprintImportPreview,
 }
 
-/// What Create writes for the Workflow step, from a Template or from a Bundle.
+/// What Create writes for the Blueprint step, from a Template or from a Bundle.
 pub(super) struct Material {
-    pub workflow: String,
+    pub blueprint: String,
     /// Each skill: its name and its files by path in the skill's folder, `SKILL.md` first.
     pub skills: Vec<(String, Vec<(String, String)>)>,
-    /// The Workflow's name and the instructions text.
+    /// The Blueprint's name and the instructions text.
     pub instructions: Option<(String, String)>,
 }
 
@@ -50,14 +50,14 @@ impl Factories {
     }
 
     fn bundle_view(&self, text: &str, codebases: &[String], home: &str) -> BundleImportView {
-        let mut workflow = self.engine.preview_workflow_import(codebases.first().map(String::as_str).unwrap_or_default(), text);
-        // The Workflow is going to a new Factory: names and labels of the open one do not clash.
-        workflow.name_taken = false;
-        workflow.label_conflicts.clear();
+        let mut blueprint = self.engine.preview_blueprint_import(codebases.first().map(String::as_str).unwrap_or_default(), text);
+        // The Blueprint is going to a new Factory: names and labels of the open one do not clash.
+        blueprint.name_taken = false;
+        blueprint.label_conflicts.clear();
         let parsed = bundle::parse(text).ok();
         let factory = parsed.as_ref().and_then(|b| b.factory.as_deref()).and_then(|f| bundle::parse_factory(f).ok());
         if let Some(parsed) = &parsed {
-            for (skill, theirs) in workflow.skills.iter_mut().zip(parsed.skills.values()) {
+            for (skill, theirs) in blueprint.skills.iter_mut().zip(parsed.skills.values()) {
                 let dir = format!("{}/{}", crate::skills::SKILLS_DIR, skill.name);
                 let (mut here, mut same) = (false, true);
                 for c in codebases {
@@ -73,13 +73,13 @@ impl Factories {
                 skill.same = here && same;
                 skill.taken = here && !same;
             }
-            if let (Some(i), Some(name)) = (workflow.instructions.as_mut(), workflow.workflow.as_deref()) {
+            if let (Some(i), Some(name)) = (blueprint.instructions.as_mut(), blueprint.blueprint.as_deref()) {
                 let held = if home.is_empty() { None } else { self.ports.repo.read(home, &instructions_path(name)).ok().flatten() };
                 i.same = held.as_deref().is_some_and(|h| h.trim_end() == i.content.trim_end());
                 i.taken = held.is_some() && !i.same;
             }
         }
-        BundleImportView { factory, workflow }
+        BundleImportView { factory, blueprint }
     }
 
     /// The imported Bundle of a draft, read against the draft's own folders.
@@ -92,8 +92,8 @@ impl Factories {
     /// Fill a draft from a Bundle. Refused, with nothing started, when the Bundle cannot be added.
     pub(super) fn fill_from_bundle(&self, draft: &mut FactoryDraft, text: &str) -> Result<(), EngineError> {
         let view = self.bundle_view(text, &[], "");
-        if !view.workflow.problems.is_empty() {
-            return Err(EngineError::Invalid(format!("the Bundle cannot be added:\n{}", view.workflow.problems.join("\n"))));
+        if !view.blueprint.problems.is_empty() {
+            return Err(EngineError::Invalid(format!("the Bundle cannot be added:\n{}", view.blueprint.problems.join("\n"))));
         }
         if let Some(f) = view.factory {
             draft.name = f.name.trim().to_string();
@@ -110,13 +110,13 @@ impl Factories {
         Ok(())
     }
 
-    /// What Create writes for the Workflow step.
+    /// What Create writes for the Blueprint step.
     pub(super) fn material(&self, draft: &FactoryDraft) -> Result<Material, EngineError> {
         if let Some(text) = &draft.bundle {
             let b = bundle::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
-            let name = crate::workflow::parse(&b.workflow).ok().and_then(|f| f.workflows.keys().next().cloned());
+            let name = crate::blueprint::parse(&b.blueprint).ok().and_then(|f| f.blueprints.keys().next().cloned());
             return Ok(Material {
-                workflow: b.workflow.clone(),
+                blueprint: b.blueprint.clone(),
                 skills: b
                     .skills
                     .iter()
@@ -134,7 +134,7 @@ impl Factories {
             .find(|t| Some(t.id) == draft.template.as_deref())
             .ok_or_else(|| EngineError::Invalid("there is no template chosen. Fix: pick one from the list.".into()))?;
         Ok(Material {
-            workflow: t.text.to_string(),
+            blueprint: t.text.to_string(),
             skills: t.skills.iter().map(|s| (s.name.to_string(), s.files.iter().map(|(f, x)| (f.to_string(), x.to_string())).collect())).collect(),
             instructions: None,
         })
@@ -146,7 +146,7 @@ impl Factories {
     }
 
     /// The open Factory as one Bundle file: its Factory file's name, description, Codebases (what
-    /// each owns) and Source, and its default Workflow with the skills its phases name and its
+    /// each owns) and Source, and its default Blueprint with the skills its phases name and its
     /// Orchestrator instructions. Importing it gives the same Factory, with folders to choose.
     pub fn export_factory(&self) -> Result<String, EngineError> {
         let open = self
@@ -161,11 +161,11 @@ impl Factories {
             Some(t) => Some(factory_file::parse(&t).map_err(EngineError::Invalid)?),
             None => None,
         };
-        let workflow = match file.as_ref().and_then(|f| f.default_workflow.clone()) {
+        let blueprint = match file.as_ref().and_then(|f| f.default_blueprint.clone()) {
             Some(w) => w,
-            None => self.engine.project_workflows(&first.folder)?.default,
+            None => self.engine.project_blueprints(&first.folder)?.default,
         };
-        let text = self.engine.export_workflow(&first.folder, &workflow)?;
+        let text = self.engine.export_blueprint(&first.folder, &blueprint)?;
         let mut b = bundle::parse(&text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
         let repo_of = |folder: &str| file.as_ref().and_then(|f| f.codebases.iter().find(|c| c.folder == folder)).and_then(|c| c.repo.clone());
         let section = BundleFactory {
@@ -183,7 +183,7 @@ impl Factories {
     }
 }
 
-/// Where a Workflow's instructions go in a new Factory's home.
-pub(super) fn instructions_path(workflow: &str) -> String {
-    format!("{}/{}", factory_file::FACTORY_INSTRUCTIONS_DIR, crate::orchestrator::instructions::file_name(workflow))
+/// Where a Blueprint's instructions go in a new Factory's home.
+pub(super) fn instructions_path(blueprint: &str) -> String {
+    format!("{}/{}", factory_file::FACTORY_INSTRUCTIONS_DIR, crate::orchestrator::instructions::file_name(blueprint))
 }

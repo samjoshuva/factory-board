@@ -13,7 +13,7 @@ use crate::config::MergeMethod;
 use crate::placement::{Dest, Stage};
 use crate::pr::PullRequest;
 use crate::ports::{PullState, RemotePull};
-use crate::workflow::StepType;
+use crate::blueprint::StepType;
 use crate::{
     BoardState, Card, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
 };
