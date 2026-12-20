@@ -182,6 +182,9 @@ pub struct CommandEnv {
     pub vars: Vec<(String, String)>,
     /// What the command may touch; `None` runs it unsandboxed. Ask [`CommandEnv::sandbox_for`].
     pub sandbox: Option<Sandbox>,
+    /// How long the command may run before it and everything it started is stopped, answered
+    /// with [`EngineError::TimedOut`]. `None`: no limit.
+    pub time_limit: Option<std::time::Duration>,
 }
 
 impl CommandEnv {

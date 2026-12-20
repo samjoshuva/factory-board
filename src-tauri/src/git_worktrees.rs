@@ -279,10 +279,88 @@ impl Drop for SandboxFiles {
     }
 }
 
-fn shell(dir: &str, command: &str, env: &CommandEnv) -> Result<std::process::Output, EngineError> {
+/// How long the output of an ended command may stay open before what still holds it is stopped.
+const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Run a process to its end and capture what it printed, as `Command::output` does, but in its
+/// own group and for no longer than `env` allows: past that the whole group is stopped.
+fn output_in_time(mut process: Command, command: &str, env: &CommandEnv) -> Result<std::process::Output, EngineError> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
     let failed = |e: std::io::Error| EngineError::Environment(format!("could not run `{command}`: {e}."));
+    process.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    let mut child = process.spawn().map_err(failed)?;
+
+    // Read while it runs: a full pipe would stall it, and a time-out reports what it had said.
+    let (done, ended) = std::sync::mpsc::channel();
+    let collect = |mut pipe: Box<dyn Read + Send>| {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let (into, done) = (text.clone(), done.clone());
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+                into.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..n]);
+            }
+            let _ = done.send(());
+        });
+        text
+    };
+    let stdout = collect(Box::new(child.stdout.take().expect("piped")));
+    let stderr = collect(Box::new(child.stderr.take().expect("piped")));
+
+    let deadline = env.time_limit.map(|limit| Instant::now() + limit);
+    let mut group = ServerGroup(child);
+    let mut exited: Option<(std::process::ExitStatus, Instant)> = None;
+    let mut open = 2;
+    let status = loop {
+        if exited.is_none() {
+            exited = group.0.try_wait().map_err(failed)?.map(|status| (status, Instant::now()));
+        }
+        if ended.recv_timeout(std::time::Duration::from_millis(20)).is_ok() {
+            open -= 1;
+        }
+        match exited {
+            Some((status, _)) if open == 0 => break Some(status),
+            // Something it left running holds the output open.
+            Some((status, at)) if at.elapsed() >= OUTPUT_GRACE => break Some(status),
+            _ if deadline.is_some_and(|d| Instant::now() >= d) => break exited.map(|(status, _)| status),
+            _ => {}
+        }
+    };
+    if open == 0 {
+        // Ended by itself: what it started in the background, with its output elsewhere, stays.
+        // Already waited on, its pipes taken: nothing is left to free.
+        std::mem::forget(group);
+    } else {
+        drop(group);
+    }
+
+    let take = |text: Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *text.lock().unwrap_or_else(|e| e.into_inner()));
+    let (stdout, stderr) = (take(stdout), take(stderr));
+    let Some(status) = status else {
+        let limit = env.time_limit.unwrap_or_default().as_secs();
+        let limit = if limit % 60 == 0 { format!("{} minutes", limit / 60) } else { format!("{limit} seconds") };
+        let mut said = String::from_utf8_lossy(&stdout).into_owned();
+        said.push_str(&String::from_utf8_lossy(&stderr));
+        let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+        let last: String = lines[lines.len().saturating_sub(3)..].iter().map(|l| l.trim().chars().take(240).collect::<String>()).collect::<Vec<_>>().join(" | ");
+        let last = if last.is_empty() { "It printed nothing.".to_string() } else { format!("Last output: {last}.") };
+        return Err(EngineError::TimedOut(format!(
+            "`{command}` ran longer than {limit} and was stopped. {last} Fix: find why it does not end, or raise command_minutes under [limits] in the Codebase file."
+        )));
+    };
+    Ok(std::process::Output { status, stdout, stderr })
+}
+
+fn shell(dir: &str, command: &str, env: &CommandEnv) -> Result<std::process::Output, EngineError> {
     let Some(sandbox) = env.sandbox_for(command) else {
-        return in_env("sh", dir, env).arg("-c").arg(command).output().map_err(failed);
+        let mut process = in_env("sh", dir, env);
+        process.arg("-c").arg(command);
+        return output_in_time(process, command, env);
     };
     let files = SandboxFiles::new(dir, sandbox)?;
     // Told apart from the command's own failure: a sandbox that cannot start runs nothing.
@@ -295,7 +373,7 @@ fn shell(dir: &str, command: &str, env: &CommandEnv) -> Result<std::process::Out
     if !probe.status.success() {
         return Err(cannot(stderr(&probe)));
     }
-    files.command(dir, command, env).output().map_err(failed)
+    output_in_time(files.command(dir, command, env), command, env)
 }
 
 /// Whether anything answers HTTP at `url` (any status counts: the app is up).
@@ -965,6 +1043,40 @@ mod tests {
         env.inherit.push(name.into());
         let with = GitWorktrees.run_check(dir, &ask, &env).unwrap();
         assert_ne!(with.output.trim(), "[]");
+    }
+
+    #[test]
+    fn a_command_past_its_time_limit_is_stopped_with_everything_it_started() {
+        let dir = std::env::temp_dir().join(format!("fb-limit-{}-{}", std::process::id(), nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = CommandEnv { time_limit: Some(std::time::Duration::from_secs(1)), ..test_env() };
+        let began = std::time::Instant::now();
+        let e = GitWorktrees
+            .run_check(dir.to_str().unwrap(), "echo started; (sleep 3; touch survived) & sleep 60", &env)
+            .unwrap_err();
+        assert!(began.elapsed() < std::time::Duration::from_secs(5));
+        assert!(matches!(&e, EngineError::TimedOut(w) if w.contains("1 seconds") && w.contains("started")), "{e:?}");
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        assert!(!dir.join("survived").exists(), "what it started is stopped too");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_leaves_something_running_keeps_its_answer() {
+        let dir = std::env::temp_dir();
+        let dir = dir.to_str().unwrap();
+        // The leftover holds the output open: the answer comes when the limit is reached.
+        let env = CommandEnv { time_limit: Some(std::time::Duration::from_secs(2)), ..test_env() };
+        let out = GitWorktrees.run_check(dir, "echo done; sleep 60 &", &env).unwrap();
+        assert!(out.success && out.output.contains("done"), "{}", out.output);
+    }
+
+    #[test]
+    fn a_command_may_print_more_than_a_pipe_holds() {
+        let dir = std::env::temp_dir();
+        let env = CommandEnv { time_limit: Some(std::time::Duration::from_secs(30)), ..test_env() };
+        let out = GitWorktrees.run_check(dir.to_str().unwrap(), "yes | head -c 1000000", &env).unwrap();
+        assert_eq!(out.output.len(), 1_000_000);
     }
 
     #[test]

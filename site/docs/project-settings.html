@@ -76,10 +76,12 @@ start = &quot;brew services start postgresql&quot;
 <pre><code class="language-toml">[limits]
 concurrency = 2
 retries = 2
+command_minutes = 30
 cost_usd_per_card = 5
 max_turns_per_card = 200
 </code></pre>
-<table><thead><tr><th>Setting</th><th>In the form</th><th>If you leave it out</th></tr></thead><tbody><tr><td><code>concurrency</code></td><td>Cards at once</td><td>1</td></tr><tr><td><code>retries</code></td><td>Retries</td><td>2</td></tr><tr><td><code>cost_usd_per_card</code></td><td>Cost per card</td><td>No limit</td></tr><tr><td><code>max_turns_per_card</code></td><td>Agent turns per card</td><td>200</td></tr></tbody></table>
+<table><thead><tr><th>Setting</th><th>In the form</th><th>If you leave it out</th></tr></thead><tbody><tr><td><code>concurrency</code></td><td>Cards at once</td><td>1</td></tr><tr><td><code>retries</code></td><td>Retries</td><td>2</td></tr><tr><td><code>command_minutes</code></td><td>Command time limit</td><td>30</td></tr><tr><td><code>cost_usd_per_card</code></td><td>Cost per card</td><td>No limit</td></tr><tr><td><code>max_turns_per_card</code></td><td>Agent turns per card</td><td>200</td></tr></tbody></table>
+<p>A command that runs longer than <code>command_minutes</code> is stopped, along with everything it started. This covers setup, checks, proof, delivery and teardown. A check or proof that timed out counts as neither passed nor failed: no retry is used, and the card waits for you.</p>
 <h2 id="branch-and-merging">Branch and merging</h2>
 <pre><code class="language-toml">[repo]
 base_branch = &quot;main&quot;

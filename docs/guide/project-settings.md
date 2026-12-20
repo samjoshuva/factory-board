@@ -47,6 +47,7 @@ start = "brew services start postgresql"
 [limits]
 concurrency = 2
 retries = 2
+command_minutes = 30
 cost_usd_per_card = 5
 max_turns_per_card = 200
 ```
@@ -55,8 +56,11 @@ max_turns_per_card = 200
 | --- | --- | --- |
 | `concurrency` | Cards at once | 1 |
 | `retries` | Retries | 2 |
+| `command_minutes` | Command time limit | 30 |
 | `cost_usd_per_card` | Cost per card | No limit |
 | `max_turns_per_card` | Agent turns per card | 200 |
+
+A command that runs longer than `command_minutes` is stopped, along with everything it started. This covers setup, checks, proof, delivery and teardown. A check or proof that timed out counts as neither passed nor failed: no retry is used, and the card waits for you.
 
 ## Branch and merging
 

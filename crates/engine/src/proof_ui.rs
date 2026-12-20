@@ -106,7 +106,7 @@ struct Taken {
 
 impl Taken {
     fn stop(&mut self, e: &EngineError) {
-        self.environment = matches!(e, EngineError::Environment(_));
+        self.environment = e.gave_no_result();
         self.error = Some(e.to_string());
     }
 

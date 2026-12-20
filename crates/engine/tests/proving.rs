@@ -468,6 +468,47 @@ fn a_check_that_cannot_start_stops_without_spending_a_retry() {
 }
 
 #[test]
+fn a_check_that_times_out_stops_without_spending_a_retry_or_trying_the_base_branch() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[]);
+    fakes.worktrees.script_timeout("cargo test");
+
+    prove(&mut engine);
+
+    assert_eq!(phase(&engine), (Phase::new("Proving"), Status::NeedsYou));
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 0);
+    let stopped = record.stopped.unwrap();
+    assert!(stopped.contains("Timed out") && stopped.contains("engine tests"), "{stopped}");
+    assert!(!fakes.worktrees.commands().iter().any(|c| c.contains(" on main")), "the base branch is not tried");
+}
+
+#[test]
+fn a_proof_command_that_times_out_is_not_the_works_fault() {
+    let fakes = Fakes::new();
+    let mut engine = proving_card(&fakes, &[ProofKind::BehaviourOrData]);
+    fakes.worktrees.set_changed_files(&["tests/export.rs"]);
+    fakes.worktrees.script_timeout("--test export");
+
+    prove(&mut engine);
+
+    let record = page(&engine).proving.unwrap();
+    assert_eq!(record.retries_used, 0);
+    assert_eq!(record.runs.last().unwrap().failure, Some(FailureClass::Environment));
+}
+
+#[test]
+fn project_commands_get_the_time_limit_from_the_codebase_file() {
+    for (toml, minutes) in [(FACTORY_TOML.to_string(), 30), (format!("{FACTORY_TOML}command_minutes = 5\n"), 5)] {
+        let fakes = Fakes::new();
+        let mut engine = proving_card_with(&fakes, &[], &toml);
+        prove(&mut engine);
+        let (_, env) = fakes.worktrees.full_envs().into_iter().find(|(c, _)| c == "cargo test").unwrap();
+        assert_eq!(env.time_limit, Some(std::time::Duration::from_secs(minutes * 60)));
+    }
+}
+
+#[test]
 fn a_check_that_also_fails_on_the_base_branch_stops_without_spending_a_retry() {
     let fakes = Fakes::new();
     let mut engine = proving_card(&fakes, &[]);

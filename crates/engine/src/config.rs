@@ -461,6 +461,10 @@ pub struct LimitsSection {
     /// How often a failing check sends the card back to Building before it stops as needs you.
     #[serde(default = "default_retries")]
     pub retries: u32,
+    /// Minutes one project command (setup, a Check, a Proof command) may run before it is stopped
+    /// and the card waits for the founder.
+    #[serde(default = "default_command_minutes")]
+    pub command_minutes: u32,
     /// Cost cap per card, in US dollars.
     pub cost_usd_per_card: Option<f64>,
     /// Agent turn cap per card. Defaults to `DEFAULT_MAX_TURNS`; raise it in the Codebase file for longer work.
@@ -474,7 +478,7 @@ pub struct LimitsSection {
 
 impl Default for LimitsSection {
     fn default() -> Self {
-        Self { concurrency: 1, retries: 2, cost_usd_per_card: None, max_turns_per_card: default_max_turns(), autopilot: None }
+        Self { concurrency: 1, retries: 2, command_minutes: default_command_minutes(), cost_usd_per_card: None, max_turns_per_card: default_max_turns(), autopilot: None }
     }
 }
 
@@ -483,6 +487,17 @@ pub const DEFAULT_MAX_TURNS: u32 = 200;
 
 fn default_max_turns() -> Option<u32> {
     Some(DEFAULT_MAX_TURNS)
+}
+
+/// Long enough for a slow build and test run; short enough that a hang is seen the same day.
+fn default_command_minutes() -> u32 {
+    30
+}
+
+impl LimitsSection {
+    pub fn command_time(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.command_minutes) * 60)
+    }
 }
 
 fn default_concurrency() -> u32 {
@@ -628,6 +643,12 @@ fn check_values(c: &ProjectConfig, text: &str) -> Vec<ConfigProblem> {
         out.push(problem(
             locate(text, &["build_skill"]),
             "build_skill is no longer a setting. Fix: remove the line, write or copy the skill in on the Skills page, then name it in `skills` on the phase in workflow.toml.",
+        ));
+    }
+    if c.limits.command_minutes == 0 {
+        out.push(problem(
+            locate(text, &["command_minutes"]),
+            "command_minutes must be at least 1. Fix: set it to 1 or more, or remove the line to use 30.",
         ));
     }
     if c.limits.concurrency == 0 {

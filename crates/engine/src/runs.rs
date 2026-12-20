@@ -138,7 +138,7 @@ pub(crate) fn delivery_env(allowed: &[String], card: CardId, database: &str) -> 
             inherit.push(name.into());
         }
     }
-    CommandEnv { inherit, vars: card_env(card, database), sandbox: None }
+    CommandEnv { inherit, vars: card_env(card, database), sandbox: None, time_limit: None }
 }
 
 /// What every other project command sees (setup, Checks, proof, teardown). These run code the
@@ -146,6 +146,7 @@ pub(crate) fn delivery_env(allowed: &[String], card: CardId, database: &str) -> 
 pub(crate) fn command_env(config: &ProjectConfig, card: CardId, database: &str) -> CommandEnv {
     let mut env = delivery_env(&config.agent.allowed_env, card, database);
     env.vars.push(("GH_CONFIG_DIR".into(), crate::pr::AGENT_GH_CONFIG_DIR.into()));
+    env.time_limit = Some(config.limits.command_time());
     let settings = &config.sandbox;
     env.sandbox = Some(Sandbox {
         domains: settings.domains.clone(),
