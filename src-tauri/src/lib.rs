@@ -248,6 +248,8 @@ pub fn run() {
             commands::github::dpaperwork_sign_in_start,
             commands::github::dpaperwork_sign_in_poll,
             commands::github::dpaperwork_sign_in_cancel,
+            commands::github::feedback_preview,
+            commands::github::feedback_send,
             sync::exchange_now,
             sync::refresh_sync_status,
             sync::repo_labels,

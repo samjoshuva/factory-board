@@ -1918,6 +1918,23 @@ export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
   return () => void pending.then((off) => off());
 }
 
+export type FeedbackKind = "bug" | "idea" | "other";
+/** The issue that would be filed on Factory's own repo. */
+export interface FeedbackIssue {
+  repo: string;
+  title: string;
+  body: string;
+}
+
+/** Feedback about Factory, filed as an issue on its public repo as the person's own GitHub sign-in. */
+export const feedback = {
+  /** What would be filed. Sends nothing. Rejects with plain words when the text is too short or long. */
+  preview: (kind: FeedbackKind, message: string): Promise<FeedbackIssue> =>
+    mock ? mock.feedback.preview(kind, message) : invoke<FeedbackIssue>("feedback_preview", { kind, message }),
+  /** File it. Resolves with the issue's address. */
+  send: (kind: FeedbackKind, message: string): Promise<string> => (mock ? mock.feedback.send(kind, message) : invoke<string>("feedback_send", { kind, message })),
+};
+
 /** Where the Project's work comes from. */
 export const source = {
   /** Sign in with dpaperwork: ask the host for a code and open its page, then poll until it is decided. The token is kept in the keychain and never reaches the page. */

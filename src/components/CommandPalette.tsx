@@ -56,7 +56,7 @@ const KEYS: Partial<Record<SettingsSection, string>> = { project: "g ,", file: "
 
 /** Cmd+K: search cards by number or title, jump to views, run quick actions. */
 export function CommandPalette() {
-  const { paletteOpen, setPaletteOpen, setSheetOpen, toggleActivity } = useUi();
+  const { paletteOpen, setPaletteOpen, setSheetOpen, setFeedbackOpen, toggleActivity } = useUi();
   const { cards, capture } = useBoard();
   const actions = useActions();
   const orchestrator = useOrchestrator();
@@ -191,6 +191,9 @@ export function CommandPalette() {
             <Activity aria-hidden />
             Toggle run activity
             <CommandShortcut>a</CommandShortcut>
+          </CommandItem>
+          <CommandItem value="send feedback report a bug suggest an idea" onSelect={done(() => setFeedbackOpen(true))}>
+            Send feedback
           </CommandItem>
           <CommandItem value="keyboard shortcuts help" onSelect={done(() => setSheetOpen(true))}>
             <Keyboard aria-hidden />

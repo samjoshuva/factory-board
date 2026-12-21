@@ -15,6 +15,7 @@ mod connect;
 mod engine;
 pub mod exchange;
 mod factories;
+pub mod feedback;
 mod factory_file;
 mod merge;
 mod old_names;

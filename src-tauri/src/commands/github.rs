@@ -154,3 +154,25 @@ pub fn dpaperwork_sign_in_poll(
 pub fn dpaperwork_sign_in_cancel(sign_in: State<Arc<factory_board_engine::sign_in::SourceSignInService>>) {
     sign_in.cancel();
 }
+
+/// What a piece of feedback would file, so the person reads it first. Sends nothing.
+#[tauri::command(async)]
+pub fn feedback_preview(app: tauri::AppHandle, kind: factory_board_engine::feedback::FeedbackKind, message: String) -> Result<factory_board_engine::feedback::FeedbackIssue, String> {
+    factory_board_engine::feedback::compose(kind, &message, &app.package_info().version.to_string()).map_err(|e| e.to_string())
+}
+
+/// File the feedback as an issue on Factory's repo, as the person's own GitHub sign-in. Runs off
+/// the UI thread and without the engine, so nothing waits on GitHub.
+#[tauri::command]
+pub async fn feedback_send(
+    app: tauri::AppHandle,
+    github: State<'_, Arc<dyn GitHub>>,
+    kind: factory_board_engine::feedback::FeedbackKind,
+    message: String,
+) -> Result<String, String> {
+    let github = github.inner().clone();
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || factory_board_engine::feedback::file(github.as_ref(), kind, &message, &version).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
