@@ -740,6 +740,11 @@ pub trait FactoryStore: Send + Sync {
     fn proof(&self, _id: &str) -> Option<std::sync::Arc<dyn ProofFolder>> {
         None
     }
+    /// Delete what one Factory saved apart from the shared files: its board and its own proof.
+    /// The first Factory's proof is the shared folder and stays.
+    fn remove(&self, _id: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
 }
 
 /// Time source, so tests are deterministic.

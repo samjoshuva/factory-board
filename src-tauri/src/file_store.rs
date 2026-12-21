@@ -85,6 +85,19 @@ impl FactoryStore for FileFactoryStore {
         })
     }
 
+    /// The Factory's folder holds its board and its own proof. The first Factory's proof is
+    /// shared (`proof/`) and stays, as does the board from before Factories.
+    fn remove(&self, id: &str) -> Result<(), EngineError> {
+        if id.is_empty() || id.contains(['/', '\\']) || id == ".." || id == "." {
+            return Err(EngineError::Store("that is not a Factory id.".into()));
+        }
+        match fs::remove_dir_all(self.dir.join("factories").join(id)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(EngineError::Store(e.to_string())),
+        }
+    }
+
     fn load_legacy(&self) -> Result<Option<BoardState>, EngineError> {
         let path = self.dir.join("board.json");
         if !path.exists() {
@@ -174,6 +187,26 @@ mod tests {
         // No repo is connected, so the counter's numbers go in the local id space.
         let base = factory_board_engine::LOCAL_ID_BASE;
         assert_eq!(ids, vec![(base + 1, "one".to_string()), (base + 2, "two".to_string())]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_a_factory_deletes_its_folder_only_and_refuses_a_path() {
+        let dir = std::env::temp_dir().join(format!("fb-store-{}-rm", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = FileFactoryStore::new(dir.clone());
+        for id in ["factory-1", "factory-2"] {
+            fs::create_dir_all(dir.join("factories").join(id).join("proof")).unwrap();
+            fs::write(dir.join("factories").join(id).join("board.json"), "{}").unwrap();
+        }
+        fs::create_dir_all(dir.join("proof")).unwrap();
+        store.remove("factory-2").unwrap();
+        store.remove("factory-2").unwrap();
+        assert!(!dir.join("factories").join("factory-2").exists());
+        assert!(dir.join("factories").join("factory-1").join("board.json").exists());
+        assert!(dir.join("proof").exists());
+        assert!(store.remove("../factories").is_err());
+        assert!(store.remove("").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

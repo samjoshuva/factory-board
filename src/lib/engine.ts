@@ -1738,6 +1738,8 @@ export const factories = {
   exportFactory: (): Promise<string> => (mock ? mock.factories.exportFactory() : invoke<string>("factory_export")),
   /** Open another Factory: its board replaces this one's. Refused while work is running. */
   open: (id: string): Promise<void> => (mock ? mock.factories.open(id) : invoke<void>("factory_open", { id })),
+  /** Take a Factory off the app. Its folders, repos and the work it read are untouched. Rejects while work runs, or for the only Factory. */
+  remove: (id: string): Promise<void> => (mock ? mock.factories.remove(id) : invoke<void>("factory_remove", { id })),
 };
 
 // --- GitHub sync status and import filter (additive) ---

@@ -76,6 +76,26 @@ pub fn factory_export(engine: State<AppEngine>) -> Result<String, String> {
     engine.factories().export_factory().map_err(|e| e.to_string())
 }
 
+/// Take a Factory off the app (its board and proof the app stored; never its folders, repos or
+/// the work it was reading). Refused while work or a pull is running, as a switch is, because
+/// both finish into whichever Factory is open. Removing the open one opens the first left.
+#[tauri::command(async)]
+pub fn factory_remove(app: AppHandle, engine: State<AppEngine>, id: String) -> Result<(), String> {
+    if jobs::working() || sync::pass_running() {
+        return Err("Work is running in this Factory. Fix: wait for it to finish (or stop it), then remove.".into());
+    }
+    let was_open = id == engine.factories().open_id();
+    engine.factories().dispatch(FactoryCommand::RemoveFactory { id }).map_err(|e| e.to_string())?;
+    if was_open {
+        sync::announce_open_factory(&app);
+        std::thread::spawn(move || {
+            sync::run_sync_pass(&app, false);
+            jobs::settle(&app);
+        });
+    }
+    Ok(())
+}
+
 /// Open another Factory. Only the open Factory runs: its sync, Orchestrator and jobs are the
 /// shell's, and they finish into whichever engine is open, so the switch is refused while work
 /// or a pull is running. Once open it pulls from its Source at once, rather than waiting for the

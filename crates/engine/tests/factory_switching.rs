@@ -99,3 +99,48 @@ fn opening_a_factory_that_does_not_exist_is_refused_and_keeps_the_open_one() {
     assert!(f.dispatch(FactoryCommand::OpenFactory { id: "nope".into() }).is_err());
     assert_eq!(f.open_id(), second);
 }
+
+#[test]
+fn removing_the_open_factory_opens_the_other_and_drops_the_removed_ones_board() {
+    let (fakes, mut f, first, second) = two();
+    let events = f.dispatch(FactoryCommand::RemoveFactory { id: second.clone() }).unwrap();
+    assert!(events.iter().any(|e| matches!(e, factory_board_engine::FactoryEvent::FactoryRemoved { id } if *id == second)));
+    assert_eq!(f.list().len(), 1);
+    assert_eq!(f.open_id(), first);
+    assert_eq!(titles(&f), vec!["Fix the login"]);
+    assert_eq!(f.engine().state().project.as_ref().unwrap().folder, "/code/app");
+    // What it saved is gone, and a restart does not bring it back.
+    assert!(fakes.factory_store.board_of(&second).cards.is_empty());
+    drop(f);
+    let again = factories(&fakes);
+    assert_eq!((again.list().len(), again.open_id()), (1, first.as_str()));
+}
+
+#[test]
+fn removing_one_that_is_not_open_leaves_the_open_board_alone() {
+    let (_fakes, mut f, first, second) = two();
+    say(&mut f, FactoryCommand::Board(Command::CaptureIdea { title: "Still here".into() }));
+    say(&mut f, FactoryCommand::RemoveFactory { id: first.clone() });
+    assert_eq!(f.open_id(), second);
+    assert!(titles(&f).contains(&"Still here".to_string()));
+    assert!(f.list().iter().all(|s| s.id != first));
+}
+
+#[test]
+fn the_only_factory_and_an_unknown_one_cannot_be_removed_and_nothing_changes() {
+    let (_fakes, mut f, first, second) = two();
+    assert!(f.dispatch(FactoryCommand::RemoveFactory { id: "nope".into() }).is_err());
+    say(&mut f, FactoryCommand::RemoveFactory { id: first });
+    let e = f.dispatch(FactoryCommand::RemoveFactory { id: second }).unwrap_err().to_string();
+    assert!(e.contains("only Factory"), "{e}");
+    assert_eq!(f.list().len(), 1);
+    assert_eq!(titles(&f), vec!["Write the pricing article"]);
+}
+
+#[test]
+fn removing_a_factory_does_not_touch_its_files() {
+    let (fakes, mut f, _first, second) = two();
+    fakes.repo.write("/home/seo", "keep.txt", "still mine").unwrap();
+    say(&mut f, FactoryCommand::RemoveFactory { id: second });
+    assert_eq!(fakes.repo.read("/home/seo", "keep.txt").unwrap().as_deref(), Some("still mine"));
+}

@@ -167,6 +167,7 @@ pub fn run() {
             commands::factories::factory_preview_bundle,
             commands::factories::factory_export,
             commands::factories::factory_open,
+            commands::factories::factory_remove,
             commands::board::add_codebase,
             commands::board::codebases,
             commands::board::merge_in_background,
