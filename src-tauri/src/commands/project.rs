@@ -84,6 +84,11 @@ pub fn step_reshape(engine: State<AppEngine>, folder: String, blueprint: String,
 }
 
 #[tauri::command(async)]
+pub fn checks_change(engine: State<AppEngine>, folder: String, blueprint: String, pick: factory_board_engine::blueprint::AgentPick) -> Result<factory_board_engine::StepChange, String> {
+    engine.lock().checks_change(folder.trim(), &blueprint, &pick).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
 pub fn step_change(engine: State<AppEngine>, folder: String, edit: factory_board_engine::StepEdit) -> Result<factory_board_engine::StepChange, String> {
     engine.lock().step_change(folder.trim(), &edit).map_err(|e| e.to_string())
 }

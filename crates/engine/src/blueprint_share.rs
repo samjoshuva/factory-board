@@ -68,6 +68,9 @@ pub struct BlueprintImportPreview {
     /// How it delivers, with the commands it would run once approved.
     #[serde(default)]
     pub deliver: Option<Deliver>,
+    /// The agent and model of its checks, when the file names them.
+    #[serde(default)]
+    pub checker: Option<crate::blueprint::AgentPick>,
     /// A Blueprint of that name already exists here.
     pub name_taken: bool,
     pub label_conflicts: Vec<ImportLabelConflict>,
@@ -182,6 +185,7 @@ impl Engine {
         out.labels = w.labels.clone();
         out.steps = w.steps.clone();
         out.deliver = w.deliver.clone();
+        out.checker = w.checker.clone();
         for (sname, s) in &parsed.skills {
             let md = s.skill_md.clone().unwrap_or_default();
             let (_, description, _) = crate::skills::split(&md);

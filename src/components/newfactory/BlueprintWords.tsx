@@ -56,7 +56,7 @@ export function BlueprintWords({ view, busy, act }: { view: DraftView; busy: boo
     }
   };
 
-  const phases = view.way?.outline.blueprints[0]?.phases ?? [];
+  const steps = view.way?.outline.blueprints[0]?.steps ?? [];
   const ready = !!setup && setup.state !== "drafting" && view.files.length > 0;
 
   return (
@@ -112,13 +112,13 @@ export function BlueprintWords({ view, busy, act }: { view: DraftView; busy: boo
                 <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Claude Code says</p>
                 <p className="whitespace-pre-line">{setup.summary}</p>
               </div>
-              {phases.length > 0 && (
+              {steps.length > 0 && (
                 <div className="flex flex-col gap-1.5">
                   <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">Read from the drafted files</p>
                   <span className="flex flex-wrap gap-1.5">
-                    {phases.map((p) => (
-                      <Badge key={p.name} variant="outline" className="font-normal">
-                        {p.name}
+                    {steps.map(({ step }) => (
+                      <Badge key={step.name} variant="outline" className="font-normal">
+                        {step.name}
                       </Badge>
                     ))}
                   </span>

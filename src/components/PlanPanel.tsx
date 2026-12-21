@@ -251,9 +251,9 @@ export function PlanDecision({ page }: { page: Page }) {
           </h3>
           <p className="text-sm">
             {split.length > 0
-              ? "Approving creates these as sub-issues in Planning, and this card becomes their Spec."
-              : "Approving moves the card to Ready with these Proof kinds."}{" "}
-            Denying keeps it in Planning; the next plan is written with your note.
+              ? "Approving creates these as sub-issues waiting for a plan, and this card becomes their Spec."
+              : "Approving sends the card on to be built with these Proof kinds."}{" "}
+            Denying keeps it where it is; the next plan is written with your note.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

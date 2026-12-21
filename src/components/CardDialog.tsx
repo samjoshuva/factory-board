@@ -40,7 +40,6 @@ import { ProvingDecision, ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
 import { VersionsPanel } from "@/components/VersionsPanel";
 import { StopsPanel } from "@/components/StopsPanel";
-import { BlueprintDiagram } from "@/components/BlueprintDiagram";
 import { BuildRecovery, StopRunButton } from "@/components/RunRecovery";
 import { RetroPanel, RunRetroButton } from "@/components/RetroPanel";
 import { useActions } from "@/lib/actions";
@@ -416,38 +415,6 @@ function TaskPanel({ page }: { page: Page }) {
   );
 }
 
-/** A card waiting on something from outside: what, and the button that ends the wait. */
-function WaitPanel({ page }: { page: Page }) {
-  const actions = useActions();
-  const [busy, setBusy] = useState(false);
-  const wait = page.waiting_for;
-  if (!wait) return null;
-  return (
-    <section aria-label="Waiting" className="flex flex-col gap-3 rounded-lg border bg-muted px-4 py-3">
-      <h3 className={heading}>Waiting: {wait.phase}</h3>
-      <Markdown text={wait.description || "Nothing was said about what this waits for."} />
-      {wait.file && (
-        <p className="text-xs text-muted-foreground">
-          It also ends when <span className="font-mono">{wait.file}</span> appears in this card's folder.
-        </p>
-      )}
-      <div>
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await actions.completeWait(page.card.id);
-            setBusy(false);
-          }}
-        >
-          <Check /> Mark done
-        </Button>
-      </div>
-    </section>
-  );
-}
-
 function ReworkBanner({ page }: { page: Page }) {
   const actions = useActions();
   const [busy, setBusy] = useState(false);
@@ -591,7 +558,7 @@ function BodySkeleton() {
   );
 }
 
-type Tab = "brief" | "plan" | "proof" | "route";
+type Tab = "brief" | "plan" | "proof";
 
 /**
  * Under the header: what waits on you, pinned; then the card itself in tabs, opening on the one
@@ -616,15 +583,12 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
   const stage = board.stage(card);
   const retro = card.kind === "retro";
 
-  const evidence = page.proof_files.length > 0 || page.approval_question !== null;
+  const evidence = page.proof_files.length > 0;
   const proof = evidence || card.kind === "review" || page.proving !== null || stage === "proving" || page.versions.length > 0;
   const plan = page.plan !== null || stage === "planning" || (stage === "inbox" && (card.kind === "ticket" || card.kind === "idea") && criteria.length > 0);
   const tabs: { value: Tab; label: string }[] = [{ value: "brief", label: retro ? "Report" : "Brief" }];
   if (plan) tabs.push({ value: "plan", label: "Plan" });
   if (proof) tabs.push({ value: "proof", label: "Proof" });
-  // A Retro report and a Spec walk no Blueprint of their own.
-  const drawn = retro || card.kind === "spec" ? null : page.diagram;
-  if (drawn) tabs.push({ value: "route", label: "Route" });
   const wanted: Tab = picked ?? (stage === "planning" ? "plan" : evidence || stage === "proving" || stage === "review" ? "proof" : "brief");
   const tab = tabs.some((t) => t.value === wanted) ? wanted : "brief";
 
@@ -650,7 +614,6 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
         {page.pending_approval && <ApprovalPanel cardId={card.id} pending={page.pending_approval} />}
         <QuestionsPanel mine={page.questions_for_founder} others={[]} />
         <TaskPanel page={page} />
-        <WaitPanel page={page} />
         <PlanDecision page={page} />
         <ProvingDecision page={page} />
         <PullRequestPanel page={page} />
@@ -724,11 +687,6 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
             </TabsContent>
           )}
 
-          {drawn && (
-            <TabsContent value="route" className={panel}>
-              <BlueprintDiagram diagram={drawn.diagram} route={drawn.route} label={`Route of card ${card.id} through the ${drawn.blueprint} blueprint`} />
-            </TabsContent>
-          )}
         </Tabs>
         <div className={cn("min-w-0 border-t p-5", wide && "overflow-y-auto border-l border-t-0")}>
           <StopsPanel page={page} />

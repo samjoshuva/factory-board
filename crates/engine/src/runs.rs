@@ -1055,6 +1055,16 @@ impl Engine {
             config.limits.cost_usd_per_card = caps.cost_usd.or(config.limits.cost_usd_per_card);
             config.limits.max_turns_per_card = caps.max_turns.or(config.limits.max_turns_per_card);
         }
+        // The step the card is at, or the build it goes to, may name its own model; so may the checks.
+        if let Some(flow) = self.state.cards.iter().find(|c| c.id == card).and_then(|c| Some((c, self.state.flow_of(c)?))).map(|(c, f)| (f, f.step(c.phase.as_str()))) {
+            let (flow, here) = flow;
+            if let Some(model) = here.or(flow.build_step()).and_then(|s| s.model.clone()) {
+                config.agent.model = Some(model);
+            }
+            if let Some(model) = flow.checker.as_ref().and_then(|c| c.model.clone()) {
+                config.review.model = Some(model);
+            }
+        }
         // A child of a running Spec starts from, and is compared with, the Spec's branch.
         if let Some(branch) = self.state.spec_of(card).filter(|(spec, _)| !self.state.reviews_children(*spec)).and_then(|(spec, _)| self.state.runs.get(&spec)?.branch.clone()) {
             config.repo.base_branch = branch;

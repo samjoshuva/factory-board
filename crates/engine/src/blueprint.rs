@@ -55,9 +55,23 @@ pub struct Blueprint {
     /// delivered and the card is Done once you approve it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deliver: Option<Deliver>,
+    /// The agent and model of the judge, the reviewer and whoever reads a `check` line. Absent:
+    /// the project's `[review]` settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker: Option<AgentPick>,
     /// What happens to a card, in order.
     #[serde(default)]
     pub steps: Vec<Step>,
+}
+
+/// Which agent does a piece of work, and on which model. What is left out is the project's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPick {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -92,6 +106,12 @@ pub struct Step {
     /// Connected tools the agent may use. Reading is allowed; a write still asks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// The agent that does the step, by its id (`claude`). Absent: the project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The model it uses for the step. Absent: the project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -294,6 +314,9 @@ fn problems(file: &BlueprintFile) -> Vec<String> {
             }
         }
         deliver_problems(name, blueprint, &mut out);
+        if let Some(pick) = &blueprint.checker {
+            pick_problems(&pick.provider, &pick.model, &mut |what| out.push(format!("blueprint \"{name}\", checker: {what}")));
+        }
     }
     out
 }
@@ -331,9 +354,10 @@ fn step_problems(blueprint: &str, step: &Step, plan: bool, out: &mut Vec<String>
             no(&format!("{key} is empty. Fix: say in words when it applies, or remove it."));
         }
     }
+    pick_problems(&step.provider, &step.model, &mut no);
     if step.who == Who::You {
-        if step.approve || step.end_when.is_some() || !(step.skills.is_empty() && step.tools.is_empty() && step.check.is_empty()) {
-            no("skills, tools, check, approve and end_when are for an agent's step. Fix: remove them; you mark your own step done when you are happy with it.");
+        if step.approve || step.end_when.is_some() || step.provider.is_some() || step.model.is_some() || !(step.skills.is_empty() && step.tools.is_empty() && step.check.is_empty()) {
+            no("provider, model, skills, tools, check, approve and end_when are for an agent's step. Fix: remove them; you mark your own step done when you are happy with it.");
         }
         return;
     }
@@ -342,6 +366,18 @@ fn step_problems(blueprint: &str, step: &Step, plan: bool, out: &mut Vec<String>
     }
     if step.approve && step.end_when.is_some() {
         no("end_when is not needed where you approve: you decide there. Fix: remove end_when or approve.");
+    }
+}
+
+/// A provider or model is a name. Which providers the board can run is checked by the engine.
+fn pick_problems(provider: &Option<String>, model: &Option<String>, no: &mut impl FnMut(&str)) {
+    for (key, value) in [("provider", provider), ("model", model)] {
+        let Some(value) = value else { continue };
+        if value.is_empty() || value.len() > 100 || value.contains(char::is_whitespace) {
+            no(&format!("{key} must be one name without spaces. Fix: pick one, or remove it."));
+        } else if text_holds_secret(value) {
+            no(NO_CREDENTIALS);
+        }
     }
 }
 

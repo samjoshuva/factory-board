@@ -1080,6 +1080,9 @@ pub struct LabelConflict {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardPage {
     pub card: Card,
+    /// The Blueprint the card is placed in; none before the board knows one.
+    #[serde(default)]
+    pub blueprint: Option<String>,
     /// The Codebase the card is built in; `None` unless the Factory has several.
     #[serde(default)]
     pub codebase: Option<crate::Codebase>,
@@ -1461,6 +1464,9 @@ pub struct BlueprintSummary {
     pub labels: Vec<String>,
     /// How approved work leaves the board; none when nothing is delivered.
     pub deliver: Option<crate::blueprint::Deliver>,
+    /// The agent and model of its checks, when the file names them.
+    #[serde(default)]
+    pub checker: Option<crate::blueprint::AgentPick>,
     pub steps: Vec<StepSummary>,
 }
 

@@ -182,6 +182,10 @@ impl Engine {
         let own = self.read_blueprint_text(repo)?;
         let text = own.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT);
         let file = blueprint::parse(text).map_err(|p| EngineError::Invalid(p.join("\n")))?;
+        let unknown = self.unknown_providers(&file);
+        if !unknown.is_empty() {
+            return Err(EngineError::Invalid(unknown.join("\n")));
+        }
         Ok(file)
     }
 
@@ -237,7 +241,8 @@ impl Engine {
                 name: name.clone(),
                 is_default: *name == file.default,
                 labels: w.labels.clone(),
-                deliver: w.deliver.clone(),
+                checker: w.checker.clone(),
+                    deliver: w.deliver.clone(),
                 steps: w
                     .steps
                     .iter()
@@ -307,10 +312,37 @@ impl Engine {
         Ok(crate::StepChange { before, after })
     }
 
+    /// The blueprint file as it would be with another agent or model for one Blueprint's checks.
+    pub fn checks_change(&self, repo: &str, blueprint: &str, pick: &crate::blueprint::AgentPick) -> Result<crate::StepChange, EngineError> {
+        let before = self.read_blueprint_text(repo)?;
+        let after = crate::step_edit::checks(before.as_deref().unwrap_or(blueprint::DEFAULT_BLUEPRINT), blueprint, pick).map_err(EngineError::Invalid)?;
+        let problems = self.blueprint_text_problems(&after);
+        if !problems.is_empty() {
+            return Err(EngineError::Invalid(problems.join("\n")));
+        }
+        Ok(crate::StepChange { before, after })
+    }
+
+    /// The providers a file names that this board cannot run.
+    fn unknown_providers(&self, file: &BlueprintFile) -> Vec<String> {
+        let known: Vec<String> = self.ports.agent.agents().into_iter().map(|a| a.id).collect();
+        let mut out = vec![];
+        for (name, b) in &file.blueprints {
+            let picks = b.steps.iter().map(|s| (format!("step \"{}\"", s.name), s.provider.as_ref()));
+            let checks = b.checker.iter().map(|c| ("checker".to_string(), c.provider.as_ref()));
+            for (at, provider) in picks.chain(checks) {
+                if let Some(p) = provider.filter(|p| !known.contains(p)) {
+                    out.push(format!("blueprint \"{name}\", {at}: the board cannot run an agent called \"{p}\". Fix: use {}, or remove provider.", known.join(" or ")));
+                }
+            }
+        }
+        out
+    }
+
     /// Everything that would stop this text running as a blueprint file; empty when it can be saved.
     pub fn blueprint_text_problems(&self, text: &str) -> Vec<String> {
         match blueprint::parse(text) {
-            Ok(_) => vec![],
+            Ok(file) => self.unknown_providers(&file),
             Err(problems) => problems,
         }
     }
@@ -434,6 +466,7 @@ impl Engine {
             .unwrap_or_default();
         Ok(CardPage {
             card: c.clone(),
+            blueprint: self.state.placements.get(&card).map(|p| p.blueprint.clone()),
             codebase: self.card_codebase(card),
             knowledge: self.card_knowledge(card),
             plan_codebase: self.plan_codebase_view(card),

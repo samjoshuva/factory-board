@@ -182,7 +182,10 @@ check = ["The help is updated"]  # a second agent, which only reads, looks at ea
 end_when = "nothing needs to change"    # the card is Done here, with nothing delivered
 ```
 
-`who = "you"` makes a step a person's own, and `tools` names connected tools. The board adds the rest
+`who = "you"` makes a step a person's own, and `tools` names connected tools. `provider` and `model` on a step say which
+agent does it and on which model (`[agent] model` otherwise); `checker = { provider, model }` on the Blueprint does the same
+for the judge, the reviewer and `check` lines (`[review] model` otherwise, though a rubric's own `model` wins). A provider the
+board has no adapter for is refused wherever the file is read. Tests: `tests/step_models.rs`. The board adds the rest
 (`Blueprint::places`): Inbox before the first step, **Checks** after the last step that builds when a pull request is
 delivered (project checks, Proof, criteria judge, `check` lines, reviewer), **Review** at the end of every Blueprint, then the
 delivery and Done. No step may take those names and no key leaves one out. `default_blueprint.toml` is what a Project without

@@ -76,7 +76,7 @@ export function LinkedBlueprintStep({ setPending }: StepProps & { view: DraftVie
     <>
       <Heading title="The Blueprint comes with the home">
         This home already holds its Blueprints file, <span className="font-mono text-xs">.factory/blueprint.toml</span>. It is used as it is and not written again. The review shows
-        every phase and command it will run.
+        every step and command it will run.
       </Heading>
     </>
   );

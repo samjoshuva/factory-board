@@ -1,58 +1,56 @@
-import type { PhaseSummary, WayOfWorking } from "@/lib/engine";
+import type { Step, WayOfWorking } from "@/lib/engine";
 
-/** What one version of "How you work" does differently from another, by Blueprint and phase name. */
+/** What one version of "How you work" does differently from another, by Blueprint and step name. */
 export interface WayChanges {
-  /** `blueprint / phase` to what happened to it. */
-  phases: Record<string, "New" | "Changed">;
-  /** `blueprint / phase` to the settings that differ, in words. */
+  /** `blueprint / step` to what happened to it. */
+  steps: Record<string, "New" | "Changed">;
+  /** `blueprint / step` to the settings that differ, in words. */
   what: Record<string, string[]>;
   removed: string[];
   /** When it was accepted, in seconds; 0 for a draft not yet accepted. */
   at: number;
 }
 
-const key = (blueprint: string, phase: string) => `${blueprint} / ${phase}`;
-/** `changed` compares a phase with its base Blueprint, not with the version before. */
-const shape = (p: PhaseSummary) => JSON.stringify({ ...p, changed: undefined });
+const key = (blueprint: string, step: string) => `${blueprint} / ${step}`;
 
-const LABELS: [keyof PhaseSummary, string][] = [
-  ["goal", "what it is for"],
-  ["prompt", "instructions"],
-  ["done_when", "finished when"],
+const LABELS: [keyof Step, string][] = [
+  ["do", "what to do"],
+  ["who", "who does it"],
   ["skills", "skills"],
+  ["check", "what is checked"],
+  ["approve", "approval stop"],
+  ["when", "when it happens"],
+  ["end_when", "when the card ends"],
   ["tools", "tools"],
-  ["waits", "approval stop"],
-  ["question", "question"],
-  ["paths", "where it goes next"],
-  ["on_fail", "if it fails"],
-  ["commands", "commands"],
-  ["checklist", "checklist"],
-  ["project_checks", "project checks"],
-  ["judge_criteria", "criteria judge"],
-  ["review", "review"],
-  ["file", "file"],
-  ["pull_request", "pull request"],
-  ["save_to_folder", "save to folder"],
-  ["step", "kind of step"],
+  ["provider", "provider"],
+  ["model", "model"],
 ];
-const differs = (a: PhaseSummary, b: PhaseSummary) => LABELS.filter(([k]) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)).map(([, label]) => label);
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const differs = (a: Step, b: Step) => LABELS.filter(([k]) => !same(a[k], b[k])).map(([, label]) => label);
 
 export function wayChanges(before: WayOfWorking, after: WayOfWorking): WayChanges {
-  const was = new Map(before.outline.blueprints.flatMap((w) => w.phases.map((p) => [key(w.name, p.name), p] as const)));
-  const phases: WayChanges["phases"] = {};
+  const was = new Map(before.outline.blueprints.flatMap((w) => w.steps.map((s) => [key(w.name, s.step.name), s.step] as const)));
+  const steps: WayChanges["steps"] = {};
   const what: WayChanges["what"] = {};
   for (const w of after.outline.blueprints) {
-    for (const p of w.phases) {
-      const before = was.get(key(w.name, p.name));
-      if (before === undefined) phases[key(w.name, p.name)] = "New";
-      else if (shape(before) !== shape(p)) {
-        phases[key(w.name, p.name)] = "Changed";
-        what[key(w.name, p.name)] = differs(before, p);
+    for (const { step } of w.steps) {
+      const k = key(w.name, step.name);
+      const old = was.get(k);
+      if (old === undefined) steps[k] = "New";
+      else {
+        const d = differs(old, step);
+        if (d.length) {
+          steps[k] = "Changed";
+          what[k] = d;
+        }
       }
-      was.delete(key(w.name, p.name));
+      was.delete(k);
     }
+    const old = before.outline.blueprints.find((x) => x.name === w.name);
+    if (old && !same(old.checker, w.checker)) steps[key(w.name, "Checks")] = "Changed";
+    if (old && !same(old.deliver, w.deliver)) steps[key(w.name, "Delivery")] = "Changed";
   }
-  return { phases, what, removed: [...was.keys()], at: 0 };
+  return { steps, what, removed: [...was.keys()], at: 0 };
 }
 
 /** The last accepted change per project, shown until dismissed. Kept for this run of the app. */

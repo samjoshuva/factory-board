@@ -1,3 +1,4 @@
+import { addCheck } from "@/lib/mock/blueprintFile";
 /** The engine's first Factory id (`FIRST_FACTORY_ID` in the engine). */
 /**
  * The demo's stand-in for the engine's `Factories`: the new-factory draft, read into files and
@@ -125,7 +126,7 @@ const LABEL: Record<DraftStep, string> = {
 
 const q = (s: string) => JSON.stringify(s);
 
-const STEPS = ["Reading the first Codebase", "Reading the next Codebase", "Looking at each one's scripts", "Writing the phases", "Writing the instructions"];
+const STEPS = ["Reading the first Codebase", "Reading the next Codebase", "Looking at each one's scripts", "Writing the steps", "Writing the instructions"];
 const STEP_MS = 800;
 
 /** The Blueprint said in words: what the demo's fixed draft holds. No agent runs in a browser. */
@@ -572,7 +573,7 @@ export function createFactories(deps: Deps) {
       }
       const first = before.text === "";
       const sentence = said.trim().replace(/\s+/g, " ");
-      const text = first ? t.text.replace('step = "agent"\n', `step = "agent"\ndone_when = ${JSON.stringify(sentence)}\n`) : before.text.replace(/^done_when = ".*"$/m, (l) => `${l.slice(0, -1)} Also: ${sentence.replace(/"/g, "'")}"`);
+      const text = first ? addCheck(t.text, sentence) : addCheck(before.text, sentence);
       words = {
         ...words,
         state: "ready",
@@ -581,8 +582,8 @@ export function createFactories(deps: Deps) {
         cost_usd: words.cost_usd + 0.42,
         text,
         summary: first
-          ? "This is the demo's fixed example, not a reading of what you wrote. In the app, Claude Code says here how it turned your words into phases, which Codebases it read, and what it was unsure about."
-          : "This is demo data. Your change was added to what the first phase must finish.",
+          ? "This is the demo's fixed example, not a reading of what you wrote. In the app, Claude Code says here how it turned your words into steps, which Codebases it read, and what it was unsure about."
+          : "This is demo data. Your change was added to what the finished work must hold.",
       };
       tell({ type: "changed" });
     })();

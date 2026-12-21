@@ -9,8 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { engine, type ImportSkill, type BlueprintImportPreview } from "@/lib/engine";
 import { message } from "@/lib/message";
-import { BlueprintDiagram } from "@/components/BlueprintDiagram";
-import { STEP_LABEL } from "@/lib/steps";
+import { PlainSteps } from "@/components/PlainSteps";
 
 
 /** Save one Blueprint out as a file to give to another team. */
@@ -38,8 +37,8 @@ export function ShareBlueprintDialog({ folder, blueprint, open, onClose }: { fol
           <DialogHeader>
             <DialogTitle>Share {blueprint}</DialogTitle>
             <DialogDescription>
-              One text file holding this Blueprint, the skills its phases name and its Orchestrator instructions. Read it before you send
-              it. Whoever imports it reads every phase, command, skill and instruction first, nothing is added until they accept, and no
+              One text file holding this Blueprint, the skills its steps name and its Orchestrator instructions. Read it before you send
+              it. Whoever imports it reads every step, command, skill and instruction first, nothing is added until they accept, and no
               command runs until they approve it.
             </DialogDescription>
           </DialogHeader>
@@ -66,7 +65,7 @@ export function ShareBlueprintDialog({ folder, blueprint, open, onClose }: { fol
   );
 }
 
-/** Bring a shared Blueprint file into this Project: read it, show every phase and command, then add it. */
+/** Bring a shared Blueprint file into this Project: read it, show every step and command, then add it. */
 export function ImportBlueprintDialog({ folder, open, onOpenChange, onImported }: { folder: string; open: boolean; onOpenChange: (open: boolean) => void; onImported: () => void }) {
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<BlueprintImportPreview | null>(null);
@@ -103,7 +102,7 @@ export function ImportBlueprintDialog({ folder, open, onOpenChange, onImported }
   const add = () =>
     engine.importBlueprint(folder, text, name.trim() || null, withoutLabels).then(
       () => {
-        toast.success(`Imported ${finalName}`, { description: "Its commands are not approved yet. Approve them on this page, where each phase shows its own." });
+        toast.success(`Imported ${finalName}`, { description: "Its commands are not approved yet. Approve them on this page, where each shows its own." });
         onOpenChange(false);
         reset();
         onImported();
@@ -124,7 +123,7 @@ export function ImportBlueprintDialog({ folder, open, onOpenChange, onImported }
           <DialogHeader>
             <DialogTitle>Import a Blueprint</DialogTitle>
             <DialogDescription>
-              Choose a bundle or Blueprint file someone shared, or paste its text. You see every phase, command, skill and instruction
+              Choose a bundle or Blueprint file someone shared, or paste its text. You see every step, command, skill and instruction
               before anything is added, nothing you already have is replaced, and no command runs until you approve it.
             </DialogDescription>
           </DialogHeader>
@@ -160,41 +159,7 @@ export function ImportBlueprintDialog({ folder, open, onOpenChange, onImported }
           {preview && preview.blueprint && (
             <div className="flex flex-col gap-2">
               <p className="text-sm font-medium">{finalName}</p>
-              <BlueprintDiagram diagram={preview.diagram} label={`State diagram of ${finalName}`} />
-              <ol className="flex flex-col gap-2">
-                {preview.phases.map((p, i) => (
-                  <li key={`${i}-${p.phase}`} className="rounded-md border bg-card px-3 py-2">
-                    <p className="text-sm font-medium">
-                      <span className="mr-2 font-mono text-xs text-muted-foreground">{i + 1}</span>
-                      {p.phase}
-                    </p>
-                    <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</p>
-                    {p.goal && <p className="mt-1 text-sm"><span className="text-muted-foreground">Goal: </span>{p.goal}</p>}
-                    {p.done_when && <p className="text-sm"><span className="text-muted-foreground">Done when: </span>{p.done_when}</p>}
-                    {p.question && (
-                      <p className="text-sm">
-                        <span className="text-muted-foreground">Asks you: </span>
-                        {p.question.ask}
-                        {p.question.when && <span className="text-muted-foreground"> (when {p.question.when})</span>}
-                      </p>
-                    )}
-                    {p.skills.length > 0 && (
-                      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
-                        <span className="text-muted-foreground">Skills:</span>
-                        {p.skills.map((k) => (
-                          <Badge key={k} variant="outline" className="font-mono">{k}</Badge>
-                        ))}
-                      </p>
-                    )}
-                    {p.commands.map((c) => (
-                      <div key={c} className="mt-1.5 flex items-center gap-2">
-                        <code className="min-w-0 flex-1 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{c}</code>
-                        <Badge variant="outline">Not approved</Badge>
-                      </div>
-                    ))}
-                  </li>
-                ))}
-              </ol>
+              <PlainSteps steps={preview.steps} deliver={preview.deliver} checker={preview.checker} />
               {preview.labels.length > 0 && (
                 <p className="text-sm text-muted-foreground">Cards labelled {preview.labels.join(", ")} would take this Blueprint.</p>
               )}

@@ -1,73 +1,43 @@
-import type { Diagram, PhaseSummary, StepType } from "@/lib/engine";
+import type { Deliver, Step } from "@/lib/engine";
 
-export const STEP_LABEL: Record<StepType, string> = {
-  agent: "Claude Code works",
-  checks: "The board checks",
-  approval: "You approve",
-  task: "Your task",
-  wait: "Waits",
-  deliver: "Delivers",
-};
-
-const list = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
-
-/** What a phase does, as a sentence. Every clause comes from a setting of the phase. `first`: it is the Blueprint's first phase. */
-export function phaseSentence(p: PhaseSummary, first = false): string {
-  switch (p.step) {
-    case "agent":
-      // A first agent phase that waits is the one the engine plans in.
-      return p.goal?.trim() || (first && p.waits ? "Claude Code reads the project and plans the work." : "Claude Code does the work.");
-    case "checks": {
-      const does = [
-        p.project_checks && "runs the project's checks",
-        p.commands?.length && "runs its own commands",
-        p.checklist && "scores the work against its checklist",
-        p.judge_criteria && "judges whether the evidence shows each acceptance criterion",
-        p.review && "has a second agent review the change",
-      ].filter((x): x is string => !!x);
-      return does.length ? `The board ${list(does)}.` : "The board looks for proof that the work is right.";
-    }
-    case "approval":
-      return p.prompt?.trim() || "You look at the work, then approve it or ask for changes.";
-    case "task":
-      return p.prompt?.trim() || "Something only you can do.";
-    case "wait":
-      return `The card waits for: ${p.prompt?.trim() || "your go-ahead"}${p.file ? ` It goes on when ${p.file} is in the card's folder.` : ""}`;
-    case "deliver":
-      if (p.pull_request) return "The finished work is delivered as a pull request, or merged on this computer when no GitHub repo is connected.";
-      if (p.save_to_folder) return "The finished files are saved to a folder you choose.";
-      return "Its commands deliver the finished work.";
-  }
+/** What a step does, as a sentence. */
+export function stepSentence(s: Step, plan = false): string {
+  if (s.do?.trim()) return s.do.trim();
+  if (s.who === "you") return "Something only you can do.";
+  return plan ? "Claude Code reads the project and plans the work." : "Claude Code does the work.";
 }
 
-/**
- * Why a step needs you, or null when it goes on by itself. One phrase table for the Summary and
- * the Diagram, always "Stops for ...", so the same stop never has two names.
- */
-export function stopFor(step: StepType | null, waits: boolean, file?: string | null): string | null {
-  switch (step) {
-    case "approval":
-      return "Stops for your approval";
-    case "task":
-      return "Stops until you have done it";
-    case "wait":
-      return file ? "Stops for the file, or for you" : "Stops for you";
-    case "deliver":
-      return "Stops for your go-ahead";
-    case "agent":
-    case "checks":
-      return waits ? "Stops for your approval" : null;
-    default:
-      return null;
-  }
+/** Why a step needs you, or null when it goes on by itself. Always "Stops ...", so a stop never has two names. */
+export function stopFor(s: Step, plan = false): string | null {
+  if (s.who === "you") return "Stops until you have done it";
+  if (!s.approve) return null;
+  return plan ? "Stops for you to approve the plan" : "Stops for your approval";
 }
 
-export const stopsForYou = (p: PhaseSummary): string | null => stopFor(p.step, p.waits, p.file);
+const clause = (text: string) => text.trim().replace(/\.$/, "");
 
-/** Where a card can go from `from` when that is not simply the next phase, as sentences. */
-export function routesFrom(diagram: Diagram, from: string): string[] {
-  const out = diagram.paths.filter((p) => p.from === from && p.kind === "next");
-  const next = diagram.nodes[diagram.nodes.findIndex((n) => n.name === from) + 1]?.name;
-  if (out.length < 2 && out.every((p) => p.to === next && !p.when)) return [];
-  return out.map((p) => (p.when ? `Goes to ${p.to} when ${p.when.replace(/\.$/, "")}.` : `${out.length > 1 ? "Otherwise goes" : "Goes"} to ${p.to}.`));
+/** When a card skips a step, or ends at it. */
+export function conditionsOf(s: Step): string[] {
+  return [
+    s.when?.trim() && `Only when ${clause(s.when)}.`,
+    s.end_when?.trim() && `The card ends here, with nothing delivered, when ${clause(s.end_when)}.`,
+  ].filter((x): x is string => !!x);
 }
+
+/** The two places the board adds by itself, in words. */
+export const CHECKS_SENTENCE =
+  "Runs the project's checks, compares the work with the acceptance criteria and has a second agent review the change. Work that falls short goes back.";
+export const REVIEW_SENTENCE = "You read the result and decide. Nothing is delivered before that.";
+
+export function deliverSentence(deliver: Deliver | null): string {
+  if (deliver === null) return "The card is Done once you approve it. Nothing is delivered.";
+  if (deliver === "pull request") return "The work is delivered as a pull request, or merged on this computer when no GitHub repo is connected.";
+  if (deliver === "folder") return "The finished files are saved to a folder you choose.";
+  return "These commands deliver the work, once you have allowed them.";
+}
+
+export const commandsOf = (deliver: Deliver | null): string[] => (deliver && typeof deliver === "object" ? deliver.commands : []);
+
+/** Which step the board's checks follow: the last one an agent does, when a pull request comes out. */
+export const checksAfter = (steps: Step[], deliver: Deliver | null): number =>
+  deliver === "pull request" ? steps.map((s) => s.who !== "you").lastIndexOf(true) : -1;

@@ -1,11 +1,44 @@
 {
   "$defs": {
+    "AgentPick": {
+      "additionalProperties": false,
+      "description": "Which agent does a piece of work, and on which model. What is left out is the project's.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Blueprint": {
       "additionalProperties": false,
       "patternProperties": {
         "^x-": {}
       },
       "properties": {
+        "checker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentPick"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent and model of the judge, the reviewer and whoever reads a `check` line. Absent:\nthe project's `[review]` settings."
+        },
         "deliver": {
           "anyOf": [
             {
@@ -114,8 +147,22 @@
             "null"
           ]
         },
+        "model": {
+          "description": "The model it uses for the step. Absent: the project's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
+        },
+        "provider": {
+          "description": "The agent that does the step, by its id (`claude`). Absent: the project's.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "skills": {
           "description": "Skills of the Project (`.claude/skills/<name>`) whose full text the agent is given.",

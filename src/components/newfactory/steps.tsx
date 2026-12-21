@@ -207,7 +207,7 @@ export function BlueprintStep({ view, setPending, busy, act }: StepProps & { vie
   return (
     <>
       <Heading title="How does work go through the Factory?">
-        Start from a Template, or say how you work in your own words. A Template runs no agent and costs nothing. Either way you read every phase and command before anything is written.
+        Start from a Template, or say how you work in your own words. A Template runs no agent and costs nothing. Either way you read every step and command before anything is written.
       </Heading>
       {view.draft.bundle && view.import && (
         <section aria-label="The imported Bundle" className="flex flex-col gap-2">
@@ -226,8 +226,8 @@ export function BlueprintStep({ view, setPending, busy, act }: StepProps & { vie
                 <span className="text-sm font-medium">{t.name}</span>
                 <span className="text-sm text-muted-foreground">{t.summary}</span>
                 <span className="flex flex-wrap gap-1.5">
-                  {t.phases.map((p) => (
-                    <Badge key={p.name} variant="outline" className="font-normal">{p.name}</Badge>
+                  {t.steps.map(({ step }) => (
+                    <Badge key={step.name} variant="outline" className="font-normal">{step.name}</Badge>
                   ))}
                 </span>
               </span>
@@ -256,7 +256,7 @@ export function ReviewStep({ view, setPending }: StepProps & { view: DraftView }
     <>
       <Heading title="Read it, then create it">
         These are the files the board read from your draft, in full, and the commands it will run. Creating writes {files.length} {files.length === 1 ? "file" : "files"}
-        {commands > 0 ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the phases` : ""}. If a file changes on disk before you create, you are asked to read it again.
+        {commands > 0 ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the steps` : ""}. If a file changes on disk before you create, you are asked to read it again.
       </Heading>
       {view.draft.start.type === "folder" && (
         <p className="rounded-md border bg-card px-4 py-3 text-sm">

@@ -5,25 +5,18 @@ import type { CardPage as Page } from "@/lib/engine";
 
 const heading = "font-mono text-xs uppercase tracking-widest text-muted-foreground";
 
-/** The files the phases named as their evidence, from the Card's folder, shown where a person approves. */
+/** The text files the work left in the card's folder, shown where a person approves. */
 export function PhaseProofPanel({ page }: { page: Page }) {
   const files = page.proof_files;
-  const question = page.approval_question;
-  if (files.length === 0 && !question) return null;
+  if (files.length === 0) return null;
   const missing = files.filter((f) => f.missing).length;
   return (
-    <section aria-label="Evidence files" className="flex flex-col gap-3">
-      {question && (
-        <div className="flex flex-col gap-1 rounded-lg border bg-muted px-4 py-3">
-          <h3 className={heading}>To check: {question.phase}</h3>
-          <Markdown text={question.instructions} />
-        </div>
-      )}
-      {files.length > 0 && <h3 className={heading}>Evidence files</h3>}
+    <section aria-label="Files to read" className="flex flex-col gap-3">
+      <h3 className={heading}>Files to read</h3>
       {missing > 0 && (
         <p className="flex items-center gap-2 rounded-lg border border-status-warning-border bg-status-warning-muted px-3 py-2 text-sm">
           <TriangleAlert className="size-4 shrink-0" />
-          {missing === 1 ? "A file the blueprint names is not in this Card's folder." : `${missing} files the blueprint names are not in this Card's folder.`}
+          {missing === 1 ? "A file is no longer in this card's folder." : `${missing} files are no longer in this card's folder.`}
         </p>
       )}
       <ul className="flex flex-col gap-3">

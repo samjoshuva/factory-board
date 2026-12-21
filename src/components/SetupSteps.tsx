@@ -20,7 +20,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/card-bits";
 import { showGettingStarted } from "@/components/GettingStarted";
 import { DiffLines } from "@/components/DiffLines";
-import { BlueprintDiagram } from "@/components/BlueprintDiagram";
 import { pickBlueprint, Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
 import { engine, orchestrator, type AgentChoice, type SetupFile, type SetupView, type WayOfWorking } from "@/lib/engine";
 import { lineDiff } from "@/lib/lineDiff";
@@ -168,12 +167,11 @@ export function Drafting({ folder, view, progress, onStopped }: { folder: string
 
 /** A draft to read: what the files in it do, the files themselves, and the box to change it in. */
 function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupView; way: WayOfWorking; setup: Setup }) {
-  const [tab, setTab] = useState<"summary" | "diagram" | "files">("summary");
+  const [tab, setTab] = useState<"summary" | "files">("summary");
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const shown = pickBlueprint(way, picked);
   const commands = way.commands.reduce((n, p) => n + p.commands.filter((c) => !c.approved).length, 0);
   const files = view.files.length;
   // Against what the project does now; a first setup has nothing to differ from.
@@ -201,7 +199,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
     if (!(await run(accepting))) return;
     if (!setup.way?.set_up) showGettingStarted();
     toast.success(`${repoName(folder)} now works this way`, {
-      description: "Write down the first piece of work and it goes through these phases.",
+      description: "Write down the first piece of work and it goes through these steps.",
       action: { label: "Add work", onClick: focusCapture },
     });
   };
@@ -224,7 +222,6 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
               onChange={setTab}
               options={[
                 { value: "summary", label: "Summary" },
-                { value: "diagram", label: "Diagram" },
                 { value: "files", label: `Files to write (${files})` },
               ]}
             />
@@ -250,7 +247,6 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
               <WaySummary way={way} picked={picked} changes={changes} />
             </>
           )}
-          {tab === "diagram" && shown && <BlueprintDiagram diagram={shown.diagram} label={`State diagram of the ${shown.name} blueprint`} />}
           {tab === "files" && <Files files={view.files} />}
         </Column>
       </Scroll>
@@ -260,7 +256,7 @@ function ReadDraft({ folder, view, way, setup }: { folder: string; view: SetupVi
         note={
           files === 0
             ? "The project already works this way."
-            : `Using it writes ${files} ${files === 1 ? "file" : "files"} to ${repoName(folder)}${commands ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the phases` : ""}.${view.way?.base_branch ? " Nothing is committed." : ""}`
+            : `Using it writes ${files} ${files === 1 ? "file" : "files"} to ${repoName(folder)}${commands ? ` and allows the ${commands === 1 ? "command" : `${commands} commands`} shown in the steps` : ""}.${view.way?.base_branch ? " Nothing is committed." : ""}`
         }
         error={error}
         actions={(changing) => (

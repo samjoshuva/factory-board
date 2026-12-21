@@ -64,7 +64,7 @@ export function seedBoard(now: number): Seed {
   const ago = (days: number, hours = 0) => now - days * DAY - hours * HOUR;
 
   // The seed is written with the built-in Blueprint's phases; the demo renames them when its file differs.
-  const NAME: Record<string, string> = { inbox: "Inbox", planning: "Planning", ready: "Building", building: "Building", proving: "Proving", review: "Review", shipped: "Done" };
+  const NAME: Record<string, string> = { inbox: "Inbox", planning: "Plan", ready: "Build", building: "Build", proving: "Checks", review: "Review", shipped: "Done" };
   const card = (id: number, kind: CardKind, phase: string, status: Status, title: string, createdAt: number): Card => ({
     id,
     title,
@@ -126,7 +126,7 @@ export function seedBoard(now: number): Seed {
       criteria: [crit(1, "The welcome screen names the first action", "proved", "https://example.com/proof/4/welcome.png")],
       timeline: [
         entry(ago(8), { type: "captured" }, "Captured: Welcome screen copy and layout"),
-        entry(ago(7), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(7), { type: "moved", from: "Build", to: "Checks", by: "agent" }, "Moved from Build to Checks by the agent."),
         entry(ago(6), { type: "pull_request_merged" }, "Merged with pull request #12."),
       ],
     }),
@@ -294,10 +294,10 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(5, 6), { type: "captured" }, "Captured: Fix the flaky timeline sort test"),
         entry(ago(4, 20), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
-        entry(ago(4, 19), { type: "moved", from: "Planning", to: "Building", by: "founder" }, "Moved from Planning to Building by you."),
-        entry(ago(1, 5), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
-        entry(ago(1, 4) + 1, { type: "moved", from: "Proving", to: "Building", by: "agent" }, "Moved from Proving to Building by the agent."),
-        entry(ago(1, 2) + 900, { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(4, 19), { type: "moved", from: "Plan", to: "Build", by: "founder" }, "Moved from Plan to Build by you."),
+        entry(ago(1, 5), { type: "moved", from: "Build", to: "Checks", by: "agent" }, "Moved from Build to Checks by the agent."),
+        entry(ago(1, 4) + 1, { type: "moved", from: "Checks", to: "Build", by: "agent" }, "Moved from Checks to Build by the agent."),
+        entry(ago(1, 2) + 900, { type: "moved", from: "Build", to: "Checks", by: "agent" }, "Moved from Build to Checks by the agent."),
         entry(ago(1, 4) - 180, { type: "proving_started" }, "Proving run 1 started"),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "cargo test" failed'),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "lint" passed'),
@@ -535,8 +535,8 @@ export function seedBoard(now: number): Seed {
         approved_unproved: [],
       },
       proofFiles: [
-        { phase: "Building", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
-        { phase: "Building", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },
+        { phase: "Build", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
+        { phase: "Build", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },
       ],
       criteria: [crit(1, "An empty Specs page names one next action", "proved", "https://example.com/proof/13/specs.png")],
       timeline: [
@@ -767,7 +767,7 @@ export function stopsOf(r: Rec): CardPage["stops"] {
   const since = sinceOf(r);
   const now = Math.floor(Date.now() / 1000);
   const stops: CardPage["stops"] = [];
-  if (r.plan?.state === "approved") stops.push({ kind: "plan_approval", phase: "Planning", started: r.card.created_at + 3600, waited_secs: 2700, open: false });
+  if (r.plan?.state === "approved") stops.push({ kind: "plan_approval", phase: "Plan", started: r.card.created_at + 3600, waited_secs: 2700, open: false });
   const kind =
     r.card.status === "needs_you" ? (r.pending ? "guard" : r.plan?.state === "proposed" ? "plan_approval" : "failure")
     : r.card.status === "failed" ? "failure"
@@ -780,6 +780,7 @@ export function stopsOf(r: Rec): CardPage["stops"] {
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
+    blueprint: "software",
     since: sinceOf(r),
     stops: stopsOf(r),
     // The demo board fills these in; it knows the phases.
@@ -805,8 +806,6 @@ export function pageOf(r: Rec): CardPage {
     retro: r.retro,
     blueprint_update: r.blueprintUpdate ?? null,
     task: null,
-    approval_question: null,
-    waiting_for: null,
     // `?demo=local`: no GitHub repo, so a Ticket in Review is merged here.
     local_merge:
       new URLSearchParams(globalThis.location?.search).get("demo") === "local" &&

@@ -2,9 +2,9 @@
 //! the settings that differ are rewritten, so comments and everything else stay as written.
 
 use serde::{Deserialize, Serialize};
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::blueprint::{self, Blueprint, Step, Who};
+use crate::blueprint::{self, AgentPick, Blueprint, Step, Who};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StepEdit {
@@ -69,6 +69,8 @@ pub(crate) fn apply(text: &str, edit: &StepEdit) -> Result<String, String> {
         skills: clean(&edit.step.skills),
         check: clean(&edit.step.check),
         tools: clean(&edit.step.tools),
+        provider: some(&edit.step.provider),
+        model: some(&edit.step.model),
         when: some(&edit.step.when),
         end_when: some(&edit.step.end_when),
         ..edit.step.clone()
@@ -92,6 +94,24 @@ pub(crate) fn apply(text: &str, edit: &StepEdit) -> Result<String, String> {
             let rest: Vec<Table> = std::mem::take(steps).into_iter().collect();
             refill(steps, rest, |all| all.insert(i, table));
         }
+    }
+    Ok(doc.to_string())
+}
+
+/// Say which agent and model check a Blueprint's work; an empty pick goes back to the project's.
+pub(crate) fn checks(text: &str, blueprint: &str, pick: &AgentPick) -> Result<String, String> {
+    let (_, mut doc) = open(text, blueprint)?;
+    let table = table_of(&mut doc, blueprint)?;
+    let mut out = InlineTable::new();
+    for (key, value) in [("provider", &pick.provider), ("model", &pick.model)] {
+        if let Some(v) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            out.insert(key, v.into());
+        }
+    }
+    if out.is_empty() {
+        table.remove("checker");
+    } else {
+        table.insert("checker", Item::Value(Value::InlineTable(out)));
     }
     Ok(doc.to_string())
 }
@@ -174,4 +194,6 @@ fn write(table: &mut Table, was: &Step, now: &Step) {
     set("end_when", was.end_when != now.end_when, now.end_when.as_deref().and_then(words));
     set("who", was.who != now.who, (now.who == Who::You).then(|| "you".into()));
     set("tools", was.tools != now.tools, lines(&now.tools));
+    set("provider", was.provider != now.provider, now.provider.as_deref().and_then(words));
+    set("model", was.model != now.model, now.model.as_deref().and_then(words));
 }

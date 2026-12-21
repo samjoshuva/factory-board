@@ -10,7 +10,7 @@ import { openCard } from "@/lib/route";
 import type { Question } from "@/lib/engine";
 
 /** Who asked, in the words the card shows. */
-const askedBy = (q: Question) => (q.from === "phase" ? `${q.phase} asks you` : q.from === "check" ? "Needed to finish this" : "The Orchestrator asks you");
+const askedBy = (q: Question) => (q.from === "check" ? "Needed to finish this" : "The Orchestrator asks you");
 
 /** The answer box for one question waiting for you. */
 function AnswerForm({ question }: { question: Question }) {
@@ -27,7 +27,7 @@ function AnswerForm({ question }: { question: Question }) {
       onChange={setText}
       busy={busy}
       sendLabel="Send answer"
-      hint={question.from === "check" ? "The agent carries on with it at once." : question.from === "phase" ? "The next run gets it, and it decides where the card goes." : "The Orchestrator wakes and carries on from it."}
+      hint={question.from === "check" ? "The agent carries on with it at once." : "The Orchestrator wakes and carries on from it."}
       onSend={async () => {
         if (!text.trim()) return;
         setBusy(true);
@@ -64,7 +64,7 @@ export function QuestionsPanel({ mine: mineIn, others: othersIn }: { mine: Quest
           {others.map((q) => (
             <li key={q.id} className="rounded-md border bg-card p-3">
               <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
-                {q.from === "worker" ? "Worker to Orchestrator" : q.from === "check" ? "The check to you" : q.from === "phase" ? `${q.phase} to you` : "Orchestrator to you"}
+                {q.from === "worker" ? "Worker to Orchestrator" : q.from === "check" ? "The check to you" : "Orchestrator to you"}
                 {q.answered_at ? `, answered ${agoOf(q.answered_at)}` : q.withdrawn ? ", replaced by a newer question" : ", waiting"}
               </p>
               <Markdown text={q.text} className="mt-1" />
@@ -87,7 +87,7 @@ export function FounderQuestion({ question: q, title }: { question: Question; ti
         </Button>
         <span className="font-medium">{title}</span>
         <span className="text-xs text-muted-foreground">
-          {q.from === "phase" ? `${q.phase} asked` : "asked"} {agoOf(q.asked_at)}
+          asked {agoOf(q.asked_at)}
         </span>
       </div>
       <Markdown text={q.text} />

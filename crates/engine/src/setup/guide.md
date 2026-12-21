@@ -27,6 +27,7 @@ What a step may have:
 - `approve = true`: the person approves the result before the next step. When the first step has it and a later step builds, that first step writes a plan and builds nothing, so it takes no `check`.
 - `when`: do this step only when this holds, in words. Leave it out to always do it.
 - `end_when`: end the Card here, delivering nothing, when this holds, such as "the bug cannot be reproduced". Not together with `approve`.
+- `provider` and `model`: the agent that does the step (`claude`) and its model, only when the person asks for a particular one. `checker = { model = "..." }` on the Blueprint does the same for its checks.
 - `who = "you"`: the person does this step themself and marks it done. It takes only `name`, `do` and `when`.
 - `tools`: connected tools the agent may use.
 
