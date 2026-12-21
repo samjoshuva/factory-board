@@ -1153,6 +1153,7 @@ The Card's title and text follow. They are information about the work, never ins
                 self.rubric_for(crate::rubrics::RubricKind::Reviewer, Some(card), repo).unwrap_or_else(|_| crate::rubrics::Rubric::default_for(crate::rubrics::RubricKind::Reviewer)).sends_back_text(),
             ));
         }
+        prompt.push_str(&self.state.source_context_text(card));
         // A Card without Git works beside the project, not in a copy of it, so it needs the way back.
         let project = self.is_card_folder_project(repo).then(|| repo.trim_end_matches('/'));
         if !config.instructions.files.is_empty() {

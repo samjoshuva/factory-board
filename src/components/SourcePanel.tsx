@@ -1,22 +1,25 @@
-import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Ban, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { DpaperworkMark, GithubMark } from "@/components/BrandMarks";
+import { DpaperworkSignIn, SourceTile } from "@/components/SourceGuide";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { SourceKnowledgeSettings } from "@/components/SourceKnowledge";
 import { source, type SourceAccount, type SourceChoice } from "@/lib/engine";
 import { refreshSync, syncNow, toastResult, useSourcePanel, useSyncSnapshot } from "@/lib/syncStatus";
+import { cn } from "@/lib/utils";
 
 type Kind = SourceChoice["kind"];
 
-const CHOICES: { value: Kind; name: string; about: string }[] = [
-  { value: "github", name: "GitHub issues", about: "Issues of the connected repo." },
-  { value: "dpaperwork", name: "dpaperwork Tasks", about: "Tasks of one Project. Their status and result are written back." },
-  { value: "none", name: "Neither", about: "You add cards on the board." },
+const CHOICES: { value: Kind; name: string; about: string; mark: ReactNode }[] = [
+  { value: "github", name: "GitHub issues", about: "Issues of the connected repo.", mark: <GithubMark aria-hidden /> },
+  { value: "dpaperwork", name: "dpaperwork Tasks", about: "Tasks of your Projects. Answer and approve from there; results are written back.", mark: <DpaperworkMark aria-hidden /> },
+  { value: "none", name: "Neither", about: "You add cards on the board.", mark: <Ban aria-hidden /> },
 ];
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -28,40 +31,35 @@ export function SourcePanel() {
   const current = snap?.source;
   const [kind, setKind] = useState<Kind>("github");
   const [address, setAddress] = useState("");
-  const [token, setToken] = useState("");
   const [account, setAccount] = useState<SourceAccount | null>(null);
-  const [project, setProject] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [changingAccount, setChangingAccount] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setKind(current?.kind ?? "github");
-    setAddress(current?.kind === "dpaperwork" ? current.address : "");
-    setToken("");
+    setAddress("");
     setAccount(null);
     setError(null);
+    setChangingAccount(false);
     // Only when it opens: a pass finishing underneath must not reset the draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const connectedHere = current?.kind === "dpaperwork" && kind === "dpaperwork" && !token;
+  const connectedHere = current?.kind === "dpaperwork" && kind === "dpaperwork" && !account;
   const changed = current !== undefined && kind !== current.kind;
   const needsAccount = kind === "dpaperwork" && !connectedHere;
 
-  const find = async () => {
-    setBusy(true);
+  const signedIn = (at: string, found: SourceAccount) => {
+    setAddress(at);
+    setAccount(found);
     setError(null);
-    try {
-      const found = await source.projects(address, token);
-      setAccount(found);
-      setProject(found.projects[0]?.id ?? "");
-    } catch (e) {
-      setAccount(null);
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
+    // What is connected already stays ticked.
+    const now = current?.kind === "dpaperwork" ? [current.project_id, ...(current.more ?? []).map((p) => p.id)] : [];
+    const kept = now.filter((id) => found.projects.some((p) => p.id === id));
+    setPicked(kept.length ? kept : found.projects.slice(0, 1).map((p) => p.id));
   };
 
   const save = async () => {
@@ -69,13 +67,13 @@ export function SourcePanel() {
     setError(null);
     try {
       if (needsAccount) {
-        const picked = account?.projects.find((p) => p.id === project);
-        if (!picked) return;
-        await source.connect(address, token, picked);
+        // In the order they were ticked: the first takes the cards made on the board.
+        const projects = picked.flatMap((id) => account?.projects.find((p) => p.id === id) ?? []);
+        if (!projects.length) return;
+        await source.connect(address, projects);
       } else if (changed) {
         await source.choose({ kind } as SourceChoice);
       }
-      setToken("");
       setOpen(false);
       await refreshSync();
       if (kind !== "none") {
@@ -100,28 +98,39 @@ export function SourcePanel() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[85vh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Where work comes from</DialogTitle>
           <DialogDescription>Branches and pull requests stay with the connected repo, whichever you choose.</DialogDescription>
         </DialogHeader>
 
-        <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="Where work comes from" className="gap-3">
+        <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="Where work comes from" className="gap-2">
           {CHOICES.map((c) => (
-            <div key={c.value} className="flex items-start gap-3">
+            <Label
+              key={c.value}
+              htmlFor={`source-${c.value}`}
+              className={cn("flex cursor-pointer items-center gap-3 rounded-lg border bg-card p-3 font-normal", kind === c.value && "border-primary")}
+            >
               <RadioGroupItem value={c.value} id={`source-${c.value}`} />
-              <Label htmlFor={`source-${c.value}`} className="flex flex-col gap-0.5 font-normal">
+              <SourceTile>{c.mark}</SourceTile>
+              <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="font-medium">{c.name}</span>
                 <span className="text-xs text-muted-foreground">{c.about}</span>
-              </Label>
-            </div>
+              </span>
+            </Label>
           ))}
         </RadioGroup>
+
+        {kind === "github" && snap && !snap.repo && (
+          <p className="rounded-md border bg-muted p-3 text-sm text-muted-foreground">
+            No repo is connected yet. Sign in with GitHub and connect one in Settings, under Project and GitHub.
+          </p>
+        )}
 
         {kind === "dpaperwork" && connectedHere && current?.kind === "dpaperwork" && (
           <div className="flex flex-col gap-3 rounded-md border bg-muted p-3">
             <p className="text-sm">
-              Connected to <span className="font-medium">{current.project_name}</span>.
+              Connected to <span className="font-medium">{[current.project_name, ...(current.more ?? []).map((p) => p.name)].join(", ")}</span>.
             </p>
             <div className="flex items-center justify-between gap-3">
               <Label htmlFor="source-status" className="font-normal">Write the Task's status as its card moves</Label>
@@ -131,61 +140,55 @@ export function SourcePanel() {
               <Label htmlFor="source-results" className="font-normal">Post the result on the Task when a card is done</Label>
               <Switch id="source-results" checked={snap?.results ?? true} onCheckedChange={(on) => void setWrites(snap?.status_writes ?? true, on)} />
             </div>
+            {snap?.knowledge && <SourceKnowledgeSettings knowledge={snap.knowledge} />}
+            <p className="border-t pt-3 text-xs text-muted-foreground">
+              To bring work in, label a Task <span className="font-mono">factory</span>, or press Send to Factory on the Task in dpaperwork.
+            </p>
+            {!changingAccount && (
+              <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setChangingAccount(true)}>
+                Change account or Project
+              </Button>
+            )}
           </div>
         )}
 
-        {kind === "dpaperwork" && (
-          <form
-            className="flex flex-col gap-3 rounded-md border bg-muted p-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void find();
-            }}
-          >
-            {connectedHere && <p className="text-xs text-muted-foreground">To use another Project or token, paste a token.</p>}
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="source-address">Address</Label>
-              <Input id="source-address" value={address} onChange={(e) => { setAddress(e.target.value); setAccount(null); }} placeholder="https://.../api/workspaces/.../mcp" autoComplete="off" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="source-token">Token</Label>
-              <Input id="source-token" type="password" value={token} onChange={(e) => { setToken(e.target.value); setAccount(null); }} autoComplete="off" />
-              <p className="text-xs text-muted-foreground">Both are on dpaperwork's Settings, MCP page. The token is kept in your keychain.</p>
-            </div>
-            <Button type="submit" size="sm" variant="outline" className="self-start" disabled={busy || !address.trim() || !token.trim()}>
-              {busy && <Loader2 className="animate-spin motion-reduce:animate-none" />}
-              Show Projects
-            </Button>
+        {kind === "dpaperwork" && (!connectedHere || changingAccount) && (
+          <div className="flex flex-col gap-3 rounded-md border bg-muted p-3">
+            {!account && <DpaperworkSignIn onSignedIn={signedIn} />}
             {account && (
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="source-project">
-                  Project in {account.workspace}, as {account.you}
-                </Label>
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-1 text-sm">
+                  Projects in {account.workspace}, as {account.you}
+                </legend>
                 {account.projects.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">This token opens no Project.</p>
+                  <p className="text-xs text-muted-foreground">This account opens no Project.</p>
                 ) : (
-                  <Select value={project} onValueChange={setProject}>
-                    <SelectTrigger id="source-project" className="h-8">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {account.projects.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
+                  <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">
+                    {account.projects.map((p) => (
+                      <div key={p.id} className="flex items-center gap-2">
+                        <Checkbox
+                          id={`source-project-${p.id}`}
+                          checked={picked.includes(p.id)}
+                          onCheckedChange={(on) => setPicked((all) => (on === true ? [...all, p.id] : all.filter((id) => id !== p.id)))}
+                        />
+                        <Label htmlFor={`source-project-${p.id}`} className="font-normal">
                           {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                          {picked.length > 1 && picked[0] === p.id && <span className="text-muted-foreground"> (new cards go here)</span>}
+                        </Label>
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </div>
+                <p className="text-xs text-muted-foreground">Tick the Projects to follow, then press Connect.</p>
+              </fieldset>
             )}
-          </form>
+          </div>
         )}
 
         {changed && (
           <p className="text-sm text-muted-foreground">
             Cards already on the board stay, with their work. They stop following where they came from, and finishing one changes nothing there.
-            {current?.kind === "dpaperwork" && " The dpaperwork token is removed from this computer."}
+            {current?.kind === "dpaperwork" && " The dpaperwork sign-in is removed from this computer."}
           </p>
         )}
         {error && (
@@ -198,7 +201,7 @@ export function SourcePanel() {
           <Button variant="ghost" onClick={() => setOpen(false)}>
             {changed || account ? "Cancel" : "Close"}
           </Button>
-          <Button onClick={() => void save()} disabled={busy || (needsAccount ? !account || !project : !changed)}>
+          <Button onClick={() => void save()} disabled={busy || (needsAccount ? !account || !picked.length : !changed)}>
             {needsAccount ? "Connect" : "Save"}
           </Button>
         </DialogFooter>

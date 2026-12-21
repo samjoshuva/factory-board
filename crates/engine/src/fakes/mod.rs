@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crate::ports::{
+use crate::ports::{CardReport, ReplyKind, SourceContext, SourceNote, SourceReply, 
     Created, NewItem, Sent, Source, SourceAccount, SourceConnector, SourceItem, SourceList, SourceProject, SourceWrite,
     UsageLimit,
     CommandEnv,
@@ -2091,6 +2091,16 @@ struct FakeSourceState {
     opened_with: Vec<(String, String, String)>,
     results: std::collections::BTreeMap<String, Vec<(String, String, Option<String>)>>,
     made: std::collections::BTreeMap<String, String>,
+    replies: Vec<SourceReply>,
+    replied: usize,
+    shown: std::collections::BTreeMap<String, CardReport>,
+    published: usize,
+    outcomes: Vec<(String, bool, Option<String>)>,
+    context: Option<SourceContext>,
+    notes: std::collections::BTreeMap<String, Vec<SourceNote>>,
+    images: Vec<(String, String)>,
+    documents: Vec<(String, String, String)>,
+    rules: Vec<(String, String)>,
 }
 
 /// A second Source with keys that are not numbers, as dpaperwork's are.
@@ -2114,6 +2124,7 @@ impl Default for FakeSource {
                 create: true,
                 links: false,
                 nested: false,
+                exchange: false,
             }),
         }
     }
@@ -2172,6 +2183,61 @@ impl FakeSource {
         self.state.lock().unwrap().refuse = why.map(str::to_string);
     }
 
+    /// The person does something in the Source for the board to act on; answers its id.
+    pub fn reply(&self, key: &str, kind: ReplyKind, ask_key: Option<&str>, choice: Option<&str>, note: Option<&str>) -> String {
+        let mut s = self.state.lock().unwrap();
+        s.replied += 1;
+        let id = format!("reply-{}", s.replied);
+        s.replies.push(SourceReply {
+            id: id.clone(),
+            key: key.into(),
+            kind,
+            ask_key: ask_key.map(str::to_string),
+            choice: choice.map(str::to_string),
+            note: note.map(str::to_string),
+        });
+        id
+    }
+
+    /// What the owner sees of the card for this item.
+    pub fn shown(&self, key: &str) -> Option<CardReport> {
+        self.state.lock().unwrap().shown.get(key).cloned()
+    }
+
+    /// How many card reports were ever published.
+    pub fn published(&self) -> usize {
+        self.state.lock().unwrap().published
+    }
+
+    /// What the board said came of each reply: (id, done, note).
+    pub fn outcomes(&self) -> Vec<(String, bool, Option<String>)> {
+        self.state.lock().unwrap().outcomes.clone()
+    }
+
+    pub fn set_context(&self, context: SourceContext) {
+        self.state.lock().unwrap().context = Some(context);
+    }
+
+    pub fn note(&self, key: &str, by: &str, text: &str) {
+        let note = SourceNote { by: by.into(), text: text.into() };
+        self.state.lock().unwrap().notes.entry(key.into()).or_default().push(note);
+    }
+
+    /// Screenshots kept: (item key, file name).
+    pub fn images(&self) -> Vec<(String, String)> {
+        self.state.lock().unwrap().images.clone()
+    }
+
+    /// Documents kept: (item key, title, text).
+    pub fn documents(&self) -> Vec<(String, String, String)> {
+        self.state.lock().unwrap().documents.clone()
+    }
+
+    /// Rules proposed: (item key, rule).
+    pub fn rules(&self) -> Vec<(String, String)> {
+        self.state.lock().unwrap().rules.clone()
+    }
+
     /// The address, token and project it was opened with.
     pub fn opened_with(&self) -> Vec<(String, String, String)> {
         self.state.lock().unwrap().opened_with.clone()
@@ -2184,6 +2250,7 @@ impl FakeSource {
     fn as_item(key: &str, i: &FakeItem) -> SourceItem {
         let n = key.trim_start_matches("task-");
         SourceItem {
+            project: "p1".into(),
             key: key.to_string(),
             label: format!("T-{n}"),
             url: Some(format!("https://tasks.example/t/{n}")),
@@ -2213,6 +2280,58 @@ impl Source for FakeSource {
             noun: "Task",
             capabilities: *self.capabilities.lock().unwrap(),
         }
+    }
+
+    fn projects(&self) -> Vec<String> {
+        vec!["p1".into()]
+    }
+
+    fn exchange(&self, cards: &[CardReport], removed: &[String]) -> Result<Vec<SourceReply>, EngineError> {
+        let mut s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        s.published += cards.len();
+        for c in cards {
+            s.shown.insert(c.key.clone(), c.clone());
+        }
+        for key in removed {
+            s.shown.remove(key);
+        }
+        Ok(s.replies.clone())
+    }
+
+    fn reply_outcome(&self, id: &str, done: bool, note: Option<&str>) -> Result<(), EngineError> {
+        let mut s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        s.replies.retain(|r| r.id != id);
+        s.outcomes.push((id.into(), done, note.map(str::to_string)));
+        Ok(())
+    }
+
+    fn context(&self, _project: &str, known: Option<&str>) -> Result<Option<SourceContext>, EngineError> {
+        let s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        Ok(s.context.clone().filter(|c| known != Some(c.version.as_str())))
+    }
+
+    fn attach_image(&self, key: &str, name: &str, _bytes: &[u8]) -> Result<(), EngineError> {
+        self.state.lock().unwrap().images.push((key.into(), name.into()));
+        Ok(())
+    }
+
+    fn save_document(&self, key: &str, title: &str, markdown: &str, _once: &str) -> Result<(), EngineError> {
+        self.state.lock().unwrap().documents.push((key.into(), title.into(), markdown.into()));
+        Ok(())
+    }
+
+    fn suggest_rule(&self, key: &str, statement: &str) -> Result<(), EngineError> {
+        let mut s = self.state.lock().unwrap();
+        Self::check(&s)?;
+        s.rules.push((key.into(), statement.into()));
+        Ok(())
+    }
+
+    fn notes(&self, key: &str) -> Result<Vec<SourceNote>, EngineError> {
+        Ok(self.state.lock().unwrap().notes.get(key).cloned().unwrap_or_default())
     }
 
     fn list(&self, _cursor: Option<&str>) -> Result<SourceList, EngineError> {
@@ -2289,8 +2408,44 @@ impl SourceConnector for FakeSourceConnector {
         Ok(SourceAccount { workspace: "Studio".into(), you: "Founder".into(), projects })
     }
 
-    fn open(&self, address: &str, token: &str, project_id: &str) -> Arc<dyn Source> {
-        self.0.state.lock().unwrap().opened_with.push((address.into(), token.into(), project_id.into()));
+    fn open(&self, address: &str, token: &str, projects: &[String]) -> Arc<dyn Source> {
+        self.0.state.lock().unwrap().opened_with.push((address.into(), token.into(), projects.join(",")));
         self.0.clone()
+    }
+}
+
+/// A scripted dpaperwork sign-in. Polls answer from the script in order; the last answer repeats.
+/// Records every host it was asked, and never touches a network.
+pub struct FakeSourceSignIn {
+    script: Mutex<(Vec<crate::ports::SignInPoll>, usize)>,
+    pub hosts: Mutex<Vec<String>>,
+    pub devices: Mutex<Vec<String>>,
+}
+
+impl FakeSourceSignIn {
+    pub fn new(script: Vec<crate::ports::SignInPoll>) -> Self {
+        Self { script: Mutex::new((script, 0)), hosts: Default::default(), devices: Default::default() }
+    }
+}
+
+impl crate::ports::SourceSignIn for FakeSourceSignIn {
+    fn start(&self, host: &str, device: &str) -> Result<crate::ports::SignInCode, EngineError> {
+        self.hosts.lock().unwrap().push(host.into());
+        self.devices.lock().unwrap().push(device.into());
+        Ok(crate::ports::SignInCode {
+            device_code: "device-secret".into(),
+            user_code: "ABCD-2345".into(),
+            url: format!("{host}/connect-factory?code=ABCD-2345"),
+            interval: 3,
+            expires_in: 600,
+        })
+    }
+
+    fn poll(&self, _host: &str, device_code: &str) -> Result<crate::ports::SignInPoll, EngineError> {
+        assert_eq!(device_code, "device-secret");
+        let mut s = self.script.lock().unwrap();
+        let at = s.1.min(s.0.len().saturating_sub(1));
+        s.1 += 1;
+        Ok(s.0[at].clone())
     }
 }

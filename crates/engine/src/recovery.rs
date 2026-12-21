@@ -31,6 +31,10 @@ pub(crate) fn attention(state: &BoardState) -> BTreeSet<CardId> {
         .collect()
 }
 
+/// What is said of a card that waits on the founder for no particular reason: nothing has run on it
+/// and nothing is asked. It is one they have yet to start.
+pub(crate) const NOT_STARTED: &str = "This card needs you.";
+
 /// Why a card needs the founder, in plain words.
 pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
     let id = card.id;
@@ -72,7 +76,7 @@ pub(crate) fn needs_you_reason(state: &BoardState, card: &Card) -> String {
             }
         }
         (_, _) if card.kind == CardKind::Retro => "A Retro report is waiting for your decisions.".into(),
-        _ => run_reason.unwrap_or_else(|| "This card needs you.".into()),
+        _ => run_reason.unwrap_or_else(|| NOT_STARTED.into()),
     }
 }
 

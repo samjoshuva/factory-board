@@ -912,6 +912,7 @@ fn a_dpaperwork_task_with_the_ready_label_is_built_as_written() {
             token: factory_board_engine::Secret("a-token".into()),
             project_id: "p1".into(),
             project_name: "Acme".into(),
+            more: vec![],
         })
         .unwrap();
     fakes.tasks.file("Export", BODY, &["factory", "agent"]);

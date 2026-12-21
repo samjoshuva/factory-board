@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use factory_board_engine::ports::{
-    Created, NewItem, Sent, Source, SourceAccount, SourceConnector, SourceItem, SourceList, SourceWrite,
+    CardReport, Created, NewItem, ReplyKind, Sent, Source, SourceAccount, SourceConnector, SourceContext, SourceItem,
+    SourceList, SourceNote, SourceReply, SourceWrite,
 };
 use factory_board_engine::{Capabilities, EngineError, IssueState, SourceInfo, WorkStatus, TASKS_SOURCE};
+use base64::Engine as _;
 use serde_json::{json, Value};
 
 /// How the board names itself on a Task's Timeline.
@@ -43,7 +45,7 @@ impl Endpoint {
             .send_json(request)
             .map_err(failed)?;
         if (300..400).contains(&response.status()) {
-            return Err(err("That address sends requests elsewhere, so the token was not sent on. Fix: copy the address from dpaperwork's Settings, MCP page."));
+            return Err(err("That address sends requests elsewhere, so the token was not sent on. Fix: press Sign in with dpaperwork again."));
         }
         let text = response.into_string().map_err(|_| err("dpaperwork's reply could not be read. Try again."))?;
         reply(&text)
@@ -54,9 +56,9 @@ impl Endpoint {
 fn failed(e: ureq::Error) -> EngineError {
     match e {
         ureq::Error::Status(401 | 403, _) => err(
-            "dpaperwork did not accept the token: it may be wrong, expired or revoked. Fix: make a new one in dpaperwork's Settings, MCP page, and connect again.",
+            "dpaperwork did not accept the token: it may have expired or been revoked in dpaperwork. Fix: press Sign in with dpaperwork again.",
         ),
-        ureq::Error::Status(404, _) => err("Nothing answers at that address. Fix: copy it from dpaperwork's Settings, MCP page."),
+        ureq::Error::Status(404, _) => err("Nothing answers at that address. Fix: press Sign in with dpaperwork again."),
         ureq::Error::Status(429, _) => err("dpaperwork is rate limiting the board. Wait a few minutes, then retry."),
         ureq::Error::Status(code, _) => err(format!("dpaperwork answered with an error (HTTP {code}). Try again in a moment.")),
         ureq::Error::Transport(_) => err("Could not reach dpaperwork. Check your connection, then retry."),
@@ -129,22 +131,102 @@ fn item(t: &Value, present: &BTreeMap<String, Value>) -> SourceItem {
 /// The Tasks already read, by id, kept so a pull only fetches what changed.
 type Held = Arc<Mutex<BTreeMap<String, Value>>>;
 
-struct Project {
+struct Projects {
     endpoint: Endpoint,
-    id: String,
-    held: Held,
+    /// Each Project's id with its Tasks already read. New Tasks are made in the first.
+    projects: Vec<(String, Held)>,
 }
 
-impl Project {
+/// The computer's name, so dpaperwork can say which one to open.
+pub(crate) fn device() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let out = std::process::Command::new("hostname").output();
+        let name = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        name.trim_end_matches(".local").chars().take(80).collect()
+    })
+}
+
+/// Cards sent in one call; dpaperwork takes this many.
+const CARDS_PER_CALL: usize = 200;
+
+/// A card as dpaperwork reads it: the item's key is the Task's id.
+fn card_json(card: &CardReport) -> Result<Value, EngineError> {
+    let mut v = serde_json::to_value(card).map_err(|_| err("A card could not be written."))?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("key");
+        o.insert("taskId".into(), json!(card.key));
+    }
+    Ok(v)
+}
+
+fn reply_of(r: &Value) -> Option<SourceReply> {
+    let kind = match r["kind"].as_str()? {
+        "answer" => ReplyKind::Answer,
+        "send" => ReplyKind::Send,
+        "rework" => ReplyKind::Rework,
+        // A kind a newer dpaperwork has: left for a newer Factory.
+        _ => return None,
+    };
+    Some(SourceReply {
+        id: r["id"].as_str()?.to_string(),
+        key: r["taskId"].as_str()?.to_string(),
+        kind,
+        ask_key: r["askKey"].as_str().map(str::to_string),
+        choice: r["choice"].as_str().map(str::to_string),
+        note: r["note"].as_str().map(str::to_string),
+    })
+}
+
+/// `readProjectContext`'s answer. `None` when it is unchanged.
+fn context_of(out: &Value) -> Result<Option<SourceContext>, EngineError> {
+    if out["unchanged"].as_bool().unwrap_or(false) {
+        return Ok(None);
+    }
+    let unreadable = || err("dpaperwork's reply could not be read.");
+    // Canon that could not be read now is asked for again, not remembered as empty.
+    if out["canonUnavailable"].as_bool().unwrap_or(false) {
+        return Ok(None);
+    }
+    let project = &out["project"];
+    let list = |v: &Value| serde_json::from_value(v.clone()).map_err(|_| unreadable());
+    Ok(Some(SourceContext {
+        version: out["version"].as_str().ok_or_else(unreadable)?.to_string(),
+        project: text_of(&project["name"]),
+        client: project["client"].as_str().map(str::to_string),
+        description: text_of(&project["description"]),
+        facts: serde_json::from_value(out["facts"].clone()).map_err(|_| unreadable())?,
+        pages: serde_json::from_value(out["pages"].clone()).map_err(|_| unreadable())?,
+        skills: list(&out["skills"])?,
+    }))
+}
+
+impl Projects {
     fn read(&self) -> Result<SourceList, EngineError> {
-        let mut held = self.held.lock().unwrap().clone();
+        let mut read = vec![];
+        for (id, held) in &self.projects {
+            read.push((id, self.read_one(id, held)?));
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        let present: BTreeMap<String, Value> = read.iter().flat_map(|(_, held)| held.clone()).collect();
+        let mut items = vec![];
+        for (project, held) in &read {
+            project.hash(&mut hash);
+            held.iter().for_each(|(id, t)| (id, t["version"].as_str()).hash(&mut hash));
+            items.extend(held.values().map(|t| SourceItem { project: (*project).clone(), ..item(t, &present) }));
+        }
+        Ok(SourceList::Modified { cursor: Some(format!("{:x}", hash.finish())), items, pulls: vec![] })
+    }
+
+    fn read_one(&self, project: &str, kept: &Held) -> Result<BTreeMap<String, Value>, EngineError> {
+        let mut held = kept.lock().unwrap().clone();
         let mut after: Option<String> = None;
         for page in 0.. {
             if page == PAGES {
                 return Err(err("This dpaperwork Project has too many Tasks to read."));
             }
             let known: BTreeMap<&String, &Value> = held.iter().map(|(id, t)| (id, &t["version"])).collect();
-            let mut args = json!({"projectId": self.id, "known": known, "limit": 200});
+            let mut args = json!({"projectId": project, "known": known, "limit": 200});
             if let Some(after) = &after {
                 args["after"] = json!(after);
             }
@@ -160,11 +242,8 @@ impl Project {
                 break;
             }
         }
-        *self.held.lock().unwrap() = held.clone();
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        held.iter().for_each(|(id, t)| (id, t["version"].as_str()).hash(&mut hash));
-        let items = held.values().map(|t| item(t, &held)).collect();
-        Ok(SourceList::Modified { cursor: Some(format!("{:x}", hash.finish())), items, pulls: vec![] })
+        *kept.lock().unwrap() = held.clone();
+        Ok(held)
     }
 
     fn set_status(&self, key: &str, status: WorkStatus, expected: Option<WorkStatus>) -> Result<Sent, EngineError> {
@@ -180,7 +259,7 @@ impl Project {
     }
 }
 
-impl Source for Project {
+impl Source for Projects {
     fn info(&self) -> SourceInfo {
         SourceInfo {
             kind: TASKS_SOURCE,
@@ -196,8 +275,70 @@ impl Source for Project {
                 create: true,
                 links: false,
                 nested: false,
+                exchange: true,
             },
         }
+    }
+
+    fn projects(&self) -> Vec<String> {
+        self.projects.iter().map(|(id, _)| id.clone()).collect()
+    }
+
+    fn exchange(&self, cards: &[CardReport], removed: &[String]) -> Result<Vec<SourceReply>, EngineError> {
+        let cards = cards.iter().map(card_json).collect::<Result<Vec<_>, _>>()?;
+        let mut replies = vec![];
+        let calls = cards.len().div_ceil(CARDS_PER_CALL).max(1);
+        for call in 0..calls {
+            let mut args = json!({
+                "device": device(),
+                "projectIds": self.projects(),
+                "cards": cards.iter().skip(call * CARDS_PER_CALL).take(CARDS_PER_CALL).collect::<Vec<_>>(),
+            });
+            if call == 0 {
+                args["removed"] = json!(removed.iter().take(CARDS_PER_CALL).collect::<Vec<_>>());
+            }
+            let out = self.endpoint.call("syncFactory", args)?;
+            replies = out["replies"].as_array().into_iter().flatten().filter_map(reply_of).collect();
+        }
+        Ok(replies)
+    }
+
+    fn reply_outcome(&self, id: &str, done: bool, note: Option<&str>) -> Result<(), EngineError> {
+        let mut args = json!({"replyId": id, "outcome": if done { "done" } else { "refused" }});
+        if let Some(note) = note {
+            args["note"] = json!(note);
+        }
+        self.endpoint.call("replyOutcome", args).map(|_| ())
+    }
+
+    fn context(&self, project: &str, known: Option<&str>) -> Result<Option<SourceContext>, EngineError> {
+        let mut args = json!({"projectId": project});
+        if let Some(known) = known {
+            args["known"] = json!(known);
+        }
+        context_of(&self.endpoint.call("readProjectContext", args)?)
+    }
+
+    fn attach_image(&self, key: &str, name: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        self.endpoint.call("attachProofImage", json!({"taskId": key, "name": name, "base64": data})).map(|_| ())
+    }
+
+    fn save_document(&self, key: &str, title: &str, markdown: &str, once: &str) -> Result<(), EngineError> {
+        self.endpoint.call("saveResultDocument", json!({"taskId": key, "title": title, "markdown": markdown, "key": once})).map(|_| ())
+    }
+
+    fn suggest_rule(&self, key: &str, statement: &str) -> Result<(), EngineError> {
+        let out = self.endpoint.call("suggestRule", json!({"taskId": key, "statement": statement}))?;
+        match out["error"].as_str() {
+            Some(why) => Err(err(format!("dpaperwork: {why}"))),
+            None => Ok(()),
+        }
+    }
+
+    fn notes(&self, key: &str) -> Result<Vec<SourceNote>, EngineError> {
+        let out = self.endpoint.call("readTaskContext", json!({"taskId": key}))?;
+        serde_json::from_value(out["notes"].clone()).map_err(|_| err("dpaperwork's reply could not be read."))
     }
 
     fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError> {
@@ -210,7 +351,7 @@ impl Source for Project {
 
     fn create(&self, new: &NewItem) -> Result<Created, EngineError> {
         let mut args = json!({
-            "projectId": self.id, "title": new.title, "key": new.once, "tool": TOOL,
+            "projectId": self.projects.first().map(|(id, _)| id), "title": new.title, "key": new.once, "tool": TOOL,
             "evenIfSameName": new.even_if_same_name,
         });
         if !new.text.is_empty() {
@@ -223,7 +364,7 @@ impl Source for Project {
             args["parentId"] = json!(parent);
         }
         let out = self.endpoint.call("createTask", args)?;
-        let present = self.held.lock().unwrap().clone();
+        let present = self.projects.first().map(|(_, held)| held.lock().unwrap().clone()).unwrap_or_default();
         match (out.get("task"), out.get("duplicate")) {
             (Some(task), _) => Ok(Created::Made(item(task, &present))),
             (None, Some(same)) => Ok(Created::SameName(item(same, &present))),
@@ -288,9 +429,10 @@ impl SourceConnector for Dpaperwork {
         Ok(account)
     }
 
-    fn open(&self, address: &str, token: &str, project_id: &str) -> Arc<dyn Source> {
-        let held = self.held.lock().unwrap().entry((address.into(), project_id.into())).or_default().clone();
-        Arc::new(Project { endpoint: Self::endpoint(address, token), id: project_id.into(), held })
+    fn open(&self, address: &str, token: &str, projects: &[String]) -> Arc<dyn Source> {
+        let mut all = self.held.lock().unwrap();
+        let projects = projects.iter().map(|p| (p.clone(), all.entry((address.into(), p.clone())).or_default().clone())).collect();
+        Arc::new(Projects { endpoint: Self::endpoint(address, token), projects })
     }
 }
 
@@ -314,6 +456,33 @@ mod tests {
     }
 
     #[test]
+    fn a_card_is_written_as_dpaperwork_reads_it() {
+        use factory_board_engine::ports::{AskChoice, AskKind, CardAsk, ProofLine, ProofVerdict, ReportState};
+        let card = CardReport {
+            key: "t1".into(),
+            state: ReportState::NeedsYou,
+            stage: "Planning".into(),
+            summary: String::new(),
+            ask: Some(CardAsk {
+                key: "plan-1".into(),
+                kind: AskKind::Plan,
+                title: "Approve the plan".into(),
+                body: "b".into(),
+                choices: vec![AskChoice { id: "changes".into(), label: "Ask for changes".into(), primary: false, needs_note: true }],
+            }),
+            proof: vec![ProofLine { criterion: "c".into(), verdict: ProofVerdict::NotProved, note: String::new() }],
+            link: None,
+        };
+
+        let v = card_json(&card).unwrap();
+
+        assert_eq!((v["taskId"].as_str(), v["state"].as_str()), (Some("t1"), Some("needs_you")));
+        assert_eq!(v["ask"]["choices"][0]["needsNote"], true);
+        assert_eq!(v["proof"][0]["verdict"], "not_proved");
+        assert!(v.get("key").is_none());
+    }
+
+    #[test]
     fn a_task_becomes_an_item() {
         let t = json!({
             "id": "abc", "number": "ACME-12", "link": "https://x/t", "title": "Export", "text": "Do it",
@@ -329,5 +498,80 @@ mod tests {
         assert_eq!((item.state, item.automated), (IssueState::Closed, true));
         assert_eq!(item.blocked_by, ["open"]);
         assert_eq!(item.checklist, ["It works"]);
+    }
+
+    /// The whole exchange against a running dpaperwork, with the real adapter and engine and a
+    /// pretend agent. It needs a local server and a throwaway account:
+    /// `DPW_E2E=seed.json cargo test -p factory-board dpaperwork -- --ignored`, where the file
+    /// holds `base`, `workspace`, `project`, `task`, `token` and the signed-in `cookie`.
+    #[test]
+    #[ignore = "needs a running dpaperwork"]
+    fn end_to_end_against_a_real_dpaperwork() {
+        use factory_board_engine::fakes::{Fakes, ScriptedRun};
+        use factory_board_engine::{Command, Engine, PlanDraft, PlanState, ProofKind, Secret};
+
+        let seed: Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("DPW_E2E").unwrap()).unwrap()).unwrap();
+        let s = |k: &str| seed[k].as_str().unwrap().to_string();
+        let person = format!("{}/api/workspaces/{}/tasks/{}/factory", s("base"), s("workspace"), s("task"));
+        // What the person sees on the Task, and what they press there.
+        let sees = || -> Value { ureq::get(&person).set("cookie", &s("cookie")).call().unwrap().into_json().unwrap() };
+        let press = |body: Value| {
+            let sent = ureq::post(&person).set("cookie", &s("cookie")).set("origin", &s("base")).send_json(body);
+            assert!(sent.is_ok(), "{:?}", sent.map_err(|e| e.to_string()));
+        };
+
+        let fakes = Fakes::new();
+        let mut ports = fakes.ports(100);
+        ports.sources = Arc::new(Dpaperwork::default());
+        let mut engine = Engine::new(ports).unwrap();
+        let address = format!("{}/api/workspaces/{}/mcp", s("base"), s("workspace"));
+        let run = |engine: &mut Engine, c: Command| engine.dispatch(c).unwrap();
+        run(&mut engine, Command::ConnectTasks {
+            address,
+            token: Secret(s("token")),
+            project_id: s("project"),
+            project_name: "Website".into(),
+            more: vec![],
+        });
+        run(&mut engine, Command::Sync);
+        assert!(engine.state().cards.is_empty(), "the Task has no factory label");
+        run(&mut engine, Command::Exchange);
+        assert_eq!(sees()["following"], true);
+
+        // Send to Factory.
+        press(json!({"kind": "send"}));
+        run(&mut engine, Command::Exchange);
+        run(&mut engine, Command::Sync);
+        run(&mut engine, Command::Exchange);
+        assert_eq!(engine.state().cards.len(), 1, "sent from dpaperwork");
+        assert_eq!(sees()["reply"]["outcome"], "done");
+        assert_eq!(sees()["card"]["state"], "queued", "{} {:?}", sees()["card"], engine.state().cards);
+        let card = engine.state().cards[0].id;
+
+        // Context reaches the planner once it is turned on.
+        run(&mut engine, Command::SetSourceContext { on: true });
+        run(&mut engine, Command::Exchange);
+        assert_eq!(engine.source_knowledge().projects[0].client.as_deref(), Some("Acme"));
+        fakes.repo.put("factory.toml", "[repo]\nbase_branch = \"main\"\n[worktree]\nsetup = []\n[[checks]]\nname = \"tests\"\ncommand = \"cargo test\"\n[limits]\nretries = 2\n");
+        let draft = PlanDraft { summary: "Add an export button.".into(), proof_kinds: vec![ProofKind::None], ..Default::default() };
+        fakes.agent.scripted.lock().unwrap().push(ScriptedRun::planning("p", draft));
+        run(&mut engine, Command::PlanCard { card, repo: "/repo".into() });
+        assert!(fakes.agent.requests.lock().unwrap().last().unwrap().prompt.contains("client: Acme"));
+
+        // The plan is read and approved in dpaperwork.
+        run(&mut engine, Command::Exchange);
+        let ask = sees()["card"]["ask"].clone();
+        assert_eq!(ask["title"], "Approve the plan");
+        assert!(ask["body"].as_str().unwrap().contains("Add an export button."));
+        press(json!({"kind": "answer", "askKey": ask["key"], "choice": "approve"}));
+        run(&mut engine, Command::Exchange);
+        run(&mut engine, Command::Exchange);
+        assert_eq!(engine.state().plans[&card].state, PlanState::Approved);
+        assert_eq!(sees()["reply"]["outcome"], "done");
+        assert!(sees()["card"]["ask"].is_null());
+
+        run(&mut engine, Command::SuggestRule { card, statement: "Exports are CSV".into() });
+        run(&mut engine, Command::Exchange);
+        assert!(engine.state().github.exchange.suggestions.is_empty(), "the rule was taken");
     }
 }

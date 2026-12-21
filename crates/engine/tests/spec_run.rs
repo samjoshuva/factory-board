@@ -101,6 +101,7 @@ fn board_from(fakes: Fakes, from: From, count: usize, blocks: &[(usize, usize)],
                     token: Secret("t".into()),
                     project_id: "p1".into(),
                     project_name: "Acme".into(),
+                    more: vec![],
                 })
                 .unwrap();
             let parent = fakes.tasks.file("Export", "The whole export.\n\n## Acceptance criteria\n\n1. All of it\n", &["factory"]);

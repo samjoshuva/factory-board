@@ -23,6 +23,8 @@ import type {
   Lapse,
   LapseChoice,
   SentResult,
+  SignInStart,
+  SignInState,
   SourceAccount,
   SourceChoice,
   Kanban,
@@ -1567,6 +1569,11 @@ export function createMock() {
       page.moves = movesOf(r);
       const flows = outlineOf(blueprintFile ?? defaultBlueprintFull()).blueprints;
       const flow = docsCards.has(card) ? flows.find((w) => w.name === "docs") : flows.find((w) => w.is_default);
+      const known = knowledge();
+      page.knowledge =
+        known.context_on && r.card.origin.source === "dpaperwork"
+          ? { facts: demoFacts, skills: demoSkills.filter((s) => s.on).map((s) => s.name), notes: 2 }
+          : null;
       page.diagram = flow ? { blueprint: flow.name, diagram: flow.diagram, route: routeOf(flow.diagram, r.card.phase, r.timeline) } : null;
       page.waiting_for = waitOf(r.card);
       page.codebase = codebaseOf(card);
@@ -2386,7 +2393,19 @@ export function createMock() {
           pending_writes: 2,
         }
       : { needs_sign_in: false, last_attempt_at: nowSec() - 130, last_success_at: nowSec() - 130, last_result: "unchanged", issues_seen: 54, imported_total: 0, pending_writes: 0, skipped_automated: demoTasks ? 2 : 0 };
-  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter), source: clone(sourceChoice), status_writes: statusWrites, results: resultWrites });
+  // What the pretend dpaperwork knows about the work.
+  let contextOn = demoTasks;
+  const demoSkills = [
+    { id: "sk1", name: "How we export data", description: "Columns, dates and money.", body: "Money is shown with two decimals and its currency. Dates are ISO.", on: demoTasks, changed: false },
+    { id: "sk2", name: "Client-facing copy", description: "Tone for anything a client reads.", body: "Short sentences. No jargon.", on: false, changed: demoTasks },
+  ];
+  const demoFacts = ["Invoices always show the tax line", "Exports are CSV unless the client asks otherwise", "Never email a client from a script"];
+  const knowledge = () => ({
+    context_on: contextOn,
+    projects: contextOn && sourceChoice.kind === "dpaperwork" ? [{ name: sourceChoice.project_name, client: "Acme", facts: demoFacts.length, pages: 2 }] : [],
+    skills: contextOn && sourceChoice.kind === "dpaperwork" ? clone(demoSkills) : [],
+  });
+  const syncSnapshot = (): SyncSnapshot => ({ status: clone(syncStatus), syncing, repo: syncRepo, filter: clone(syncFilter), source: clone(sourceChoice), status_writes: statusWrites, results: resultWrites, knowledge: knowledge() });
   const pushSync = () => {
     const s = syncSnapshot();
     syncListeners.forEach((l) => l(s));
@@ -2442,14 +2461,42 @@ export function createMock() {
       return () => void syncListeners.delete(cb);
     },
   };
+  let signInPolls = 0;
   const source = {
-    projects: async (address: string, token: string): Promise<SourceAccount> => {
-      if (!address.startsWith("https://")) throw new Error(`${address.trim()} is not an https address. Fix: copy it from dpaperwork's Settings, MCP page.`);
-      if (token.trim() === "wrong") throw new Error("dpaperwork did not accept the token. Fix: make a new one in dpaperwork's Settings, MCP page, and connect again.");
+    // `?demo=signindenied` and `?demo=signinexpired`: the person says no, or the code runs out.
+    signIn: {
+      start: async (host: string): Promise<SignInStart> => {
+        if (!host.trim().startsWith("https://")) throw new Error("The token would cross the network unprotected: only https is allowed, except on this computer.");
+        signInPolls = 0;
+        return delay({ user_code: "K7MQ-4XPD", url: `${host.trim().replace(/\/$/, "")}/connect-factory?code=K7MQ-4XPD`, interval: 1, expires_in: 600 }, 400);
+      },
+      poll: async (): Promise<SignInState> => {
+        signInPolls += 1;
+        if (signInPolls < 4) return delay({ status: "pending", interval: 1 }, 100);
+        if (demoFlag === "signindenied") return { status: "denied", message: "You did not let Factory in, so nothing was connected. Try again when you are ready." };
+        if (demoFlag === "signinexpired") return { status: "expired", message: "The code ran out before it was approved. Start again to get a new one." };
+        return { status: "signed_in", address: "https://app.dpaperwork.in/api/workspaces/demo/mcp", workspace: "Acme", you: "Asha" };
+      },
+      cancel: async () => void (signInPolls = 0),
+    },
+    projects: async (address: string): Promise<SourceAccount> => {
+      if (!address.startsWith("https://")) throw new Error(`${address.trim()} is not an https address. Fix: press Sign in with dpaperwork again.`);
       return delay({ workspace: "Acme", you: "Asha", projects: [{ id: "web", name: "Acme web" }, { id: "app", name: "Acme mobile" }] }, 500);
     },
-    connect: async (address: string, _token: string, project: { id: string; name: string }) => {
-      sourceChoice = { kind: "dpaperwork", address: address.trim(), project_id: project.id, project_name: project.name };
+    suggestRule: async (_card: number, _statement: string) => delay(undefined, 250),
+    setContext: async (on: boolean) => {
+      contextOn = on;
+      pushSync();
+      return delay(undefined, 250);
+    },
+    setSkill: async (id: string, on: boolean) => {
+      for (const s of demoSkills) if (s.id === id) [s.on, s.changed] = [on, false];
+      pushSync();
+      return delay(undefined, 80);
+    },
+    connect: async (address: string, projects: { id: string; name: string }[]) => {
+      const [project, ...more] = projects;
+      sourceChoice = { kind: "dpaperwork", address: address.trim(), project_id: project.id, project_name: project.name, more };
       syncFilter = { mode: { labels: ["factory"] }, include_closed: false };
       pushSync();
       return delay(undefined, 200);

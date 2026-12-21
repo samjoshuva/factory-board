@@ -8,6 +8,7 @@ pub mod claude_runner;
 mod clone;
 mod commands;
 mod dpaperwork;
+mod dpaperwork_sign_in;
 mod file_store;
 pub mod gate_hook;
 mod gh_cli;
@@ -38,7 +39,7 @@ use file_store::{FileFactoryStore, LocalIssues};
 use gh_cli::GhCli;
 use git_worktrees::GitWorktrees;
 use host::{publish, AppEngine};
-use sync::{run_sync_pass, snapshot_of, SyncShared};
+use sync::{run_exchange, run_sync_pass, snapshot_of, SyncShared};
 
 pub(crate) fn github_slug(url: &str) -> Option<String> {
     let url = url.trim().trim_end_matches('/').trim_end_matches(".git");
@@ -106,6 +107,12 @@ pub fn run() {
             let mut factories = Factories::new(ports, Arc::new(FileFactoryStore::new(dir.clone())))?;
             let engine = factories.engine_mut();
             app.manage(engine.github_auth());
+            app.manage(Arc::new(factory_board_engine::sign_in::SourceSignInService::new(
+                Arc::new(dpaperwork_sign_in::HttpSourceSignIn::default()),
+                Arc::new(keychain::KeychainSecretStore),
+                Arc::new(SystemClock),
+                dpaperwork::device().to_string(),
+            )));
             let initial = snapshot_of(engine, false);
             app.manage(SyncShared::new(initial));
             app.manage(engine.github());
@@ -120,6 +127,15 @@ pub fn run() {
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(60));
                 run_sync_pass(&handle, false);
+            });
+            // Every ten seconds at most: show a Source that takes replies where each card is, and
+            // apply what the person answered there.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                for tick in 0u64.. {
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                    run_exchange(&handle, tick);
+                }
             });
             // Every 30 seconds (the first a few seconds after start): announce Cards the engine has
             // newly put in Needs you or Failed (a crash recovery, for one), then wake the
@@ -228,6 +244,10 @@ pub fn run() {
             sync::sync_status,
             sync::sync_now,
             sync::source_projects,
+            commands::github::dpaperwork_sign_in_start,
+            commands::github::dpaperwork_sign_in_poll,
+            commands::github::dpaperwork_sign_in_cancel,
+            sync::exchange_now,
             sync::refresh_sync_status,
             sync::repo_labels,
             sync::import_preview,

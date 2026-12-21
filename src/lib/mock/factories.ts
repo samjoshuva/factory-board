@@ -472,7 +472,7 @@ export function createFactories(deps: Deps) {
       case "draft_factory_setup":
         return fail("the demo drafts in the background. Fix: use the Draft button.");
       case "choose_draft_source":
-        if (c.source.kind === "dpaperwork") return fail("dpaperwork is connected with its address and token. Fix: use Connect dpaperwork on the Source step.");
+        if (c.source.kind === "dpaperwork") return fail("dpaperwork is connected by signing in. Fix: use Sign in with dpaperwork on the Source step.");
         draftToken = null;
         return edit((d) => void (d.source = c.source));
       case "set_draft_github_repos": {
@@ -486,9 +486,8 @@ export function createFactories(deps: Deps) {
       }
       case "connect_draft_dpaperwork": {
         if (!draft) return fail("there is no new Factory being made. Fix: start one first.");
-        if (!c.address.trim().startsWith("https://")) return fail(`${c.address.trim()} is not an https address. Fix: copy it from dpaperwork's Settings, MCP page.`);
-        if (c.token.trim() === "wrong") return fail("dpaperwork did not accept the token. Fix: make a new one in dpaperwork's Settings, MCP page, and connect again.");
-        draftToken = c.token.trim();
+        if (!c.address.trim().startsWith("https://")) return fail(`${c.address.trim()} is not an https address. Fix: press Sign in with dpaperwork again.`);
+        draftToken = "signed-in";
         return edit((d) => void (d.source = { kind: "dpaperwork", address: c.address.trim(), project_id: c.project_id, project_name: c.project_name }));
       }
       case "review_draft": {

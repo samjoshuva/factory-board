@@ -305,7 +305,7 @@ fn dpaperwork_cannot_be_chosen_without_its_token() {
     let fakes = Fakes::new();
     let mut f = factories(&fakes);
     say(&mut f, FactoryCommand::StartDraft { start: DraftStart::Scratch });
-    let tasks = SourceChoice::Dpaperwork { address: "https://work.example".into(), project_id: "p1".into(), project_name: "Acme".into() };
+    let tasks = SourceChoice::Dpaperwork { address: "https://work.example".into(), project_id: "p1".into(), project_name: "Acme".into(), more: vec![] };
     assert!(refused(&mut f, FactoryCommand::ChooseDraftSource { source: tasks }).contains("Fix:"));
 }
 

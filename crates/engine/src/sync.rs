@@ -465,6 +465,7 @@ impl Engine {
                         title: i.title.clone(),
                         mine: i.mine,
                         automated: i.automated,
+                        project: i.project.clone(),
                         others: i.others,
                         priority: i.priority,
                         order: i.order,
@@ -484,7 +485,10 @@ impl Engine {
             // A parent that is taken brings its children, whether or not they match by themselves.
             let taken: std::collections::BTreeSet<CardId> = issues
                 .iter()
-                .filter(|r| filter.picks_item(&r.labels, r.state, next.github.items.get(&r.number)))
+                .filter(|r| {
+                    filter.picks_item(&r.labels, r.state, next.github.items.get(&r.number))
+                        || found.get(&r.number).is_some_and(|i| next.github.exchange.sent.contains(&i.key))
+                })
                 .map(|r| r.number)
                 .chain(next.cards.iter().filter(|c| !c.phase.is_done()).map(|c| c.id))
                 .collect();
@@ -505,7 +509,10 @@ impl Engine {
                     if let Some(conflict) = body_conflict(next, &remote) {
                         events.push(conflict);
                     }
-                } else if comes || filter.picks_item(&remote.labels, remote.state, next.github.items.get(&id)) {
+                } else if comes
+                    || taken.contains(&id)
+                    || filter.picks_item(&remote.labels, remote.state, next.github.items.get(&id))
+                {
                     let closed = remote.state == IssueState::Closed;
                     // A closed issue is Shipped history (an `inbox` one without the switch keeps
                     // the original behaviour: an Idea in Inbox).

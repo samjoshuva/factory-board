@@ -1,24 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Inbox, Loader2, Ban } from "lucide-react";
+import { Inbox, Ban } from "lucide-react";
 import { DpaperworkMark, GithubMark, JiraMark, LinearMark } from "@/components/BrandMarks";
 import { RepoSelect } from "@/components/RepoSelect";
+import { DpaperworkSignIn, SourceTile } from "@/components/SourceGuide";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { StepProps } from "@/components/newfactory/steps";
-import { source, type DraftView, type SourceAccount } from "@/lib/engine";
-import { message } from "@/lib/message";
+import type { DraftView, SourceAccount } from "@/lib/engine";
 import { cn } from "@/lib/utils";
 
 type Kind = "github" | "dpaperwork" | "none";
-
-/** The logo of a Source, in a quiet tile so every mark sits at the same size. */
-function Tile({ children }: { children: ReactNode }) {
-  return <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background text-foreground [&_svg]:size-5">{children}</span>;
-}
 
 /** One Source you can take. */
 function Choice({ value, picked, icon, title, children, body }: { value: Kind; picked: string; icon: ReactNode; title: string; children: ReactNode; body?: ReactNode }) {
@@ -27,7 +21,7 @@ function Choice({ value, picked, icon, title, children, body }: { value: Kind; p
       <Label htmlFor={`source-${value}`} className="cursor-pointer font-normal">
         <span className="flex items-start gap-3">
           <RadioGroupItem value={value} id={`source-${value}`} />
-          <Tile>{icon}</Tile>
+          <SourceTile>{icon}</SourceTile>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-sm font-medium">{title}</span>
             <span className="text-sm text-muted-foreground">{children}</span>
@@ -44,7 +38,7 @@ function Coming({ title, icon }: { title: string; icon: ReactNode }) {
   return (
     <div className="flex items-center gap-3 rounded-lg border bg-card p-4 opacity-60" aria-disabled>
       <RadioGroupItem value={title} id={`source-${title}`} disabled />
-      <Tile>{icon}</Tile>
+      <SourceTile>{icon}</SourceTile>
       <Label htmlFor={`source-${title}`} className="flex flex-1 items-center gap-2 text-sm font-medium">
         {title}
         <Badge variant="outline" className="font-normal text-muted-foreground">Coming later</Badge>
@@ -75,73 +69,37 @@ function GithubBody({ view, repos, setRepos, issues, setIssues }: { view: DraftV
 
 function DpaperworkBody({ view, act, busy }: Pick<StepProps, "act" | "busy"> & { view: DraftView }) {
   const connected = view.draft.source?.kind === "dpaperwork" ? view.draft.source : null;
-  const [address, setAddress] = useState(connected?.address ?? "");
-  const [token, setToken] = useState("");
+  const [address, setAddress] = useState("");
   const [account, setAccount] = useState<SourceAccount | null>(null);
   const [project, setProject] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [looking, setLooking] = useState(false);
-
-  const find = async () => {
-    setLooking(true);
-    setError(null);
-    try {
-      const found = await source.projects(address, token);
-      setAccount(found);
-      setProject(found.projects[0]?.id ?? "");
-    } catch (e) {
-      setAccount(null);
-      setError(message(e));
-    } finally {
-      setLooking(false);
-    }
-  };
 
   const connect = async () => {
     const picked = account?.projects.find((p) => p.id === project);
     if (!picked) return;
-    if (await act({ type: "connect_draft_dpaperwork", address, token, project_id: picked.id, project_name: picked.name })) setToken("");
+    await act({ type: "connect_draft_dpaperwork", address, token: "", project_id: picked.id, project_name: picked.name });
   };
 
   return (
     <div className="flex flex-col gap-3">
       {connected && !account && (
         <p className="text-sm">
-          Connected to <span className="font-medium">{connected.project_name}</span>. To use another Project or token, paste a token below.
+          Connected to <span className="font-medium">{connected.project_name}</span>. To use another account or Project, sign in again below.
         </p>
       )}
-      <p className="text-sm text-muted-foreground">
-        In dpaperwork, open Settings, then MCP. Copy the address and make a token. The token is kept in your keychain when you create the Factory, never in the draft.
-      </p>
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void find();
-        }}
-      >
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="dp-address">Address</Label>
-          <Input id="dp-address" value={address} onChange={(e) => { setAddress(e.target.value); setAccount(null); }} placeholder="https://.../api/workspaces/.../mcp" autoComplete="off" />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="dp-token">Token</Label>
-          <Input id="dp-token" type="password" value={token} onChange={(e) => { setToken(e.target.value); setAccount(null); }} autoComplete="off" />
-        </div>
-        {!account && (
-          <div>
-            <Button type="submit" variant="outline" disabled={!address.trim() || !token.trim() || looking}>
-              {looking && <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden />}
-              Show Projects
-            </Button>
-          </div>
-        )}
-      </form>
-      {error && <p role="alert" className="text-sm text-status-danger-fg">{error}</p>}
+      {!account && (
+        <DpaperworkSignIn
+          label={connected ? "Sign in again" : "Sign in with dpaperwork"}
+          onSignedIn={(at, found) => {
+            setAddress(at);
+            setAccount(found);
+            setProject(found.projects[0]?.id ?? "");
+          }}
+        />
+      )}
       {account && (
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="dp-project">Project in {account.workspace}</Label>
+            <Label htmlFor="dp-project">Project in {account.workspace}, as {account.you}</Label>
             <Select value={project} onValueChange={setProject}>
               <SelectTrigger id="dp-project">
                 <SelectValue />

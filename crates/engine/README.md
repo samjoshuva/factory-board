@@ -75,7 +75,7 @@ Cards captured before a repo is connected get ids from `LOCAL_ID_BASE` (10^12) u
 
 ## Where work comes from (`source.rs`, `writeback.rs`)
 
-The Source is where cards come from and hear back: GitHub issues, one dpaperwork Project's Tasks, or nothing. The code host (branches, pull requests) is chosen apart from it (`docs/adr/0014`). `ConnectTasks` checks the address (https, or a local host), reads the token's Projects and puts the token in `Secrets` under `source:{address}`; choosing another Source removes it. The token is only ever sent to that address.
+The Source is where cards come from and hear back: GitHub issues, one dpaperwork Project's Tasks, or nothing. The code host (branches, pull requests) is chosen apart from it (`docs/adr/0014`). People sign in with `sign_in::SourceSignInService` (port `SourceSignIn`, `FakeSourceSignIn`; real adapter `src-tauri/src/dpaperwork_sign_in.rs`): the Device Flow of RFC 8628, like Sign in with GitHub. `start` asks the host for a code, the person lets Factory in on dpaperwork's page, `poll` returns the workspace's address, and the token goes straight into `Secrets` under `source:{address}`; it is in no value the service returns. A reply naming an address that is not under the host asked is refused. `ConnectTasks` (and the draft's `ConnectDraftDpaperwork`) checks the address (https, or a local host) and reads the Projects with the token given, or, when it is empty, the one signing in saved; choosing another Source removes it. The token is only ever sent to that address. Tests: `tests/source_sign_in.rs`.
 
 What a Source can do is in `Capabilities`, and the board asks that, not the Source's name. For one that has them:
 

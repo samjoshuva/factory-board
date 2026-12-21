@@ -19,6 +19,7 @@ fn connect(engine: &mut Engine, address: &str, token: &str) -> Result<Vec<Event>
         token: Secret(token.into()),
         project_id: "p1".into(),
         project_name: "Acme".into(),
+        more: vec![],
     })
 }
 
@@ -472,4 +473,134 @@ fn a_task_that_is_gone_can_be_deleted_from_the_board_with_its_parts() {
 
     assert!(engine.state().cards.is_empty(), "{:?}", engine.state().cards);
     assert!(!engine.timeline(parent_id).is_empty(), "the record stays");
+}
+
+fn with_parts(parts: &[&str]) -> (Fakes, Engine, String, Vec<String>) {
+    let (fakes, mut engine) = connected();
+    let parent = fakes.tasks.file("Export", BODY, &["factory"]);
+    let keys: Vec<String> = parts
+        .iter()
+        .map(|t| {
+            let key = fakes.tasks.file(t, BODY, &[]);
+            let p = parent.clone();
+            fakes.tasks.edit(&key, |i| i.parent = Some(p));
+            key
+        })
+        .collect();
+    sync(&mut engine);
+    (fakes, engine, parent, keys)
+}
+
+fn kind_of(engine: &Engine, key: &str) -> CardKind {
+    card(engine, key).kind
+}
+
+#[test]
+fn a_task_with_subtasks_is_a_spec_and_is_a_plain_card_again_when_the_subtasks_are_deleted_everywhere() {
+    let (fakes, mut engine, parent, parts) = with_parts(&["One", "Two"]);
+    assert_eq!(kind_of(&engine, &parent), CardKind::Spec);
+
+    // Deleted in dpaperwork, then on the board.
+    for p in &parts {
+        fakes.tasks.edit(p, |i| i.gone = true);
+    }
+    sync(&mut engine);
+    for p in &parts {
+        let id = card(&engine, p).id;
+        engine.dispatch(Command::AnswerLapse { card: id, choice: LapseChoice::Delete }).unwrap();
+    }
+    sync(&mut engine);
+
+    assert_ne!(kind_of(&engine, &parent), CardKind::Spec, "{:?}", engine.state().cards);
+    assert_eq!(engine.state().cards.len(), 1);
+}
+
+#[test]
+fn a_task_stays_a_spec_while_any_subtask_is_left() {
+    let (fakes, mut engine, parent, parts) = with_parts(&["One", "Two"]);
+    fakes.tasks.edit(&parts[0], |i| i.gone = true);
+    sync(&mut engine);
+    let id = card(&engine, &parts[0]).id;
+    engine.dispatch(Command::AnswerLapse { card: id, choice: LapseChoice::Delete }).unwrap();
+    sync(&mut engine);
+
+    assert_eq!(kind_of(&engine, &parent), CardKind::Spec);
+}
+
+#[test]
+fn a_subtask_taken_out_of_its_parent_in_dpaperwork_leaves_a_plain_card_behind() {
+    let (fakes, mut engine, parent, parts) = with_parts(&["One"]);
+    assert_eq!(kind_of(&engine, &parent), CardKind::Spec);
+    fakes.tasks.edit(&parts[0], |i| i.parent = None);
+    sync(&mut engine);
+
+    assert_ne!(kind_of(&engine, &parent), CardKind::Spec);
+}
+
+#[test]
+fn a_subtask_moved_to_another_parent_moves_the_spec_with_it() {
+    let (fakes, mut engine, parent, parts) = with_parts(&["One"]);
+    let other = fakes.tasks.file("Billing", BODY, &["factory"]);
+    sync(&mut engine);
+    let o = other.clone();
+    fakes.tasks.edit(&parts[0], |i| i.parent = Some(o));
+    sync(&mut engine);
+
+    assert_ne!(kind_of(&engine, &parent), CardKind::Spec);
+    assert_eq!(kind_of(&engine, &other), CardKind::Spec);
+}
+
+#[test]
+fn reading_again_and_again_changes_nothing() {
+    let (fakes, mut engine, parent, _) = with_parts(&["One", "Two"]);
+    fakes.tasks.file("Loose", BODY, &["factory"]);
+    sync(&mut engine);
+    let once = (engine.state().cards.clone(), engine.state().github.issues.len());
+    for _ in 0..4 {
+        sync(&mut engine);
+    }
+    assert_eq!((engine.state().cards.clone(), engine.state().github.issues.len()), once);
+    assert_eq!(kind_of(&engine, &parent), CardKind::Spec);
+}
+
+#[test]
+fn an_outage_in_the_middle_loses_nothing_and_the_next_read_catches_up() {
+    let (fakes, mut engine, parent, parts) = with_parts(&["One"]);
+    let before = engine.state().cards.len();
+    fakes.tasks.refuse(Some("dpaperwork is down"));
+    fakes.tasks.edit(&parts[0], |i| i.gone = true);
+    let _ = engine.dispatch(Command::Sync);
+    assert_eq!(engine.state().cards.len(), before, "a failed read removes no card");
+    assert_eq!(kind_of(&engine, &parent), CardKind::Spec);
+
+    fakes.tasks.refuse(None);
+    sync(&mut engine);
+    assert!(matches!(engine.state().github.lapsed.get(&card(&engine, &parts[0]).id), Some(Lapse::Gone)));
+}
+
+#[test]
+fn a_task_deleted_and_made_again_with_the_same_name_is_a_new_card_and_the_old_one_asks() {
+    let (fakes, mut engine) = connected();
+    let first = fakes.tasks.file("Export", BODY, &["factory"]);
+    sync(&mut engine);
+    fakes.tasks.edit(&first, |i| i.gone = true);
+    let second = fakes.tasks.file("Export", BODY, &["factory"]);
+    sync(&mut engine);
+
+    assert_eq!(engine.state().cards.len(), 2);
+    assert!(engine.state().github.lapsed.contains_key(&card(&engine, &first).id));
+    assert!(!engine.state().github.lapsed.contains_key(&card(&engine, &second).id));
+}
+
+#[test]
+fn a_task_closed_in_dpaperwork_finishes_its_card_and_a_reopened_one_does_not_duplicate() {
+    let (fakes, mut engine) = connected();
+    let key = fakes.tasks.file("Export", BODY, &["factory"]);
+    sync(&mut engine);
+    fakes.tasks.edit(&key, |i| i.done = true);
+    sync(&mut engine);
+    fakes.tasks.edit(&key, |i| i.done = false);
+    sync(&mut engine);
+
+    assert_eq!(engine.state().cards.iter().filter(|c| c.origin.key == key).count(), 1);
 }
