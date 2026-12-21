@@ -64,7 +64,7 @@ export function useActions() {
   const goOn = useCallback(
     async (card: number) => {
       const page = await engine.cardPage(card);
-      const columns = (await engine.kanban(page.diagram?.blueprint)).columns;
+      const columns = (await engine.kanban(page.blueprint ?? undefined)).columns;
       const landed = stageIn(columns, page.card);
       // With more than one way on, the card waits in the Inbox for one to be picked.
       if (landed === "inbox") {
@@ -103,12 +103,10 @@ export function useActions() {
         attempt(card, () => engine.approvePlan(card), { title: `Plan approved for ${cardRef(card)}`, description: "The card is Ready to build." }, `Could not approve the plan for ${cardRef(card)}`, "Nothing changed; try again."),
       completeTask: (card: number) =>
         attempt(card, () => engine.completeTask(card), { title: `Task done for ${cardRef(card)}`, description: "The card moved on." }, `Could not mark the task done for ${cardRef(card)}`, "Nothing changed; try again."),
-      completeWait: (card: number) =>
-        attempt(card, () => engine.completeWait(card), { title: `Wait ended for ${cardRef(card)}`, description: "The card moved on." }, `Could not end the wait for ${cardRef(card)}`, "Nothing changed; try again."),
       useCurrentBlueprint: (card: number) =>
         attempt(card, () => engine.useCurrentBlueprint(card), { title: `Moved ${cardRef(card)} to the newer version`, description: "It follows the current blueprint from here." }, `Could not move ${cardRef(card)} to the newer version`, "Nothing changed; try again."),
       denyPlan: (card: number, note: string) =>
-        attempt(card, () => engine.denyPlan(card, note), { title: `Plan denied for ${cardRef(card)}`, description: "It stays in Planning; the next plan uses your note." }, `Could not deny the plan for ${cardRef(card)}`, "Your note is still in the box; try again."),
+        attempt(card, () => engine.denyPlan(card, note), { title: `Plan denied for ${cardRef(card)}`, description: "It stays in its plan step; the next plan uses your note." }, `Could not deny the plan for ${cardRef(card)}`, "Your note is still in the box; try again."),
       decideGate: async (card: number, decision: GateDecision) => {
         const repo = needRepo();
         if (!repo) return false;
@@ -123,7 +121,7 @@ export function useActions() {
         return attempt(card, () => engine.restoreVersion(card, repo, version), { title: `Restored ${version} on ${cardRef(card)}`, description: "The folder as it was is kept as a version too." }, `Could not restore ${version}`, "The folder was not changed; try again.");
       },
       sendToReview: (card: number, approveUnproved: boolean) =>
-        attempt(card, () => engine.sendToReview(card, approveUnproved), { title: `${cardRef(card)} sent to Review` }, `Could not send ${cardRef(card)} to Review`, "The card stays in Proving."),
+        attempt(card, () => engine.sendToReview(card, approveUnproved), { title: `${cardRef(card)} sent to Review` }, `Could not send ${cardRef(card)} to Review`, "The card stays in Checks."),
       approveMergeGate: (card: number) =>
         attempt(card, () => engine.approveMergeGate(card), { title: "Gated paths approved", description: "You can merge now." }, "Could not approve the gated paths", "Nothing changed; try again."),
       mergeLocally: async (card: number) => {
@@ -318,7 +316,7 @@ export function useActions() {
       runProving: async (card: number) => {
         const repo = needRepo();
         if (!repo) return false;
-        return attempt(card, () => engine.runProving(card, repo), { title: `Proving started for ${cardRef(card)}` }, `Could not start Proving for ${cardRef(card)}`, "Try again.");
+        return attempt(card, () => engine.runProving(card, repo), { title: `Checks started for ${cardRef(card)}` }, `Could not start the Checks for ${cardRef(card)}`, "Try again.");
       },
       setBody: (card: number, body: string) =>
         attempt(card, () => engine.setBody(card, body), { title: `Text saved for ${cardRef(card)}` }, `Could not save the text of ${cardRef(card)}`, "What you typed is still there."),

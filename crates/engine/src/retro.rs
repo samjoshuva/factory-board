@@ -110,8 +110,8 @@ impl MetricKind {
         match self {
             Self::GateBlocks => "gate blocks",
             Self::MoveRefusals => "refused moves",
-            Self::ProvingFailures => "failed Proving runs",
-            Self::Reworks => "sends back to Building",
+            Self::ProvingFailures => "failed Checks runs",
+            Self::Reworks => "sends back to the build",
             Self::MergeRefusals => "refused merges",
             Self::PullRequestWarnings => "pull request warnings",
         }
@@ -364,10 +364,7 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
                     if to.is_done() {
                         shipped += 1;
                     }
-                    let left_review = state
-                        .flow_of(card)
-                        .and_then(|f| f.phase(from.as_str()))
-                        .is_some_and(|p| p.step == crate::blueprint::StepType::Approval);
+                    let left_review = from == crate::blueprint::REVIEW;
                     if left_review && !to.is_done() {
                         reworks += 1;
                         lines.push(format!("sent back from {from} to {to} after review"));
@@ -424,11 +421,11 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
                 }
                 for c in run.checks.iter().filter(|c| c.status == crate::ResultStatus::Failed) {
                     *check_fails.entry(c.name.clone()).or_default() += 1;
-                    lines.push(format!("Check \"{}\" failed in Proving run {}", c.name, run.number));
+                    lines.push(format!("Check \"{}\" failed in Checks run {}", c.name, run.number));
                 }
             }
             if let Some(stopped) = &record.stopped {
-                lines.push(format!("Proving stopped: {stopped}"));
+                lines.push(format!("The Checks stopped: {stopped}"));
             }
         }
         if !lines.is_empty() {
@@ -447,7 +444,7 @@ pub(crate) fn digest(state: &BoardState, since: Option<u64>, until: u64) -> Dige
         ("Gate blocks", blocks.to_string()),
         ("Gate denials by the founder", denials.to_string()),
         ("Founder notes", notes.to_string()),
-        ("Proving runs", format!("{proving_total} ({proving_failed} failed)")),
+        ("Checks runs", format!("{proving_total} ({proving_failed} failed)")),
     ]
     .into_iter()
     .map(|(l, v)| RetroNumber { label: l.into(), value: v })

@@ -22,7 +22,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     state.cards.push(Card {
         id,
         title: format!("card {id}"),
-        phase: Phase::new("Building"),
+        phase: Phase::new("Build"),
         waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
@@ -131,11 +131,11 @@ fn a_finished_worker_wakes_it_and_it_runs_proving_which_then_wakes_it_again() {
     wake(&mut engine);
 
     assert_eq!(orchestrator_turns(&fakes), 3);
-    let proving = engine.state().proving.get(&1).expect("Proving ran");
+    let proving = engine.state().proving.get(&1).expect("the Checks ran");
     assert_eq!(proving.runs.len(), 1);
     assert!(proving.runs[0].passed);
     // The project file does not let it open the pull request, so a pass waits for the founder.
-    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(at(&engine, 1), (Phase::new("Checks"), Status::NeedsYou));
     assert!(engine.state().orchestrator.wakes.is_empty());
     assert_eq!(engine.state().orchestrator.failure, None);
 }
@@ -160,7 +160,7 @@ fn a_failed_check_leads_to_a_resumed_worker_whose_feedback_names_what_failed() {
     assert!(runs[1].prompt.contains("Fix the import the build complains about."), "{}", runs[1].prompt);
     assert!(runs[1].prompt.contains("build"), "names the failed Check: {}", runs[1].prompt);
     assert!(runs[1].prompt.contains("unresolved import"), "{}", runs[1].prompt);
-    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Idle));
+    assert_eq!(at(&engine, 1), (Phase::new("Build"), Status::Idle));
     assert!(engine.timeline(1).iter().any(|e| e.kind == TimelineKind::Decision && e.text.contains("Fix the import")));
 }
 
@@ -180,7 +180,7 @@ fn rework_stops_at_the_retry_limit_and_the_card_waits_for_the_founder_with_a_pla
 
     wake(&mut engine);
 
-    assert_eq!(at(&engine, 1), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!(at(&engine, 1), (Phase::new("Checks"), Status::NeedsYou));
     assert!(engine.state().proving[&1].stopped.as_deref().unwrap().contains("retry limit"));
     assert_eq!(card_runs(&fakes, 1), 2, "no third Worker run");
     assert_eq!(engine.state().proving[&1].runs.len(), 2, "and Proving is not run again");
@@ -211,7 +211,7 @@ fn a_session_that_failed_is_replaced_by_a_fresh_worker_built_from_the_boards_rec
     assert!(runs[1].prompt.contains("Carry on from the commits"), "{}", runs[1].prompt);
     assert!(runs[1].prompt.contains("the session broke"), "from the board's record: {}", runs[1].prompt);
     assert!(runs[1].prompt.contains("Write the export module"), "the plan: {}", runs[1].prompt);
-    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Idle));
+    assert_eq!(at(&engine, 1), (Phase::new("Build"), Status::Idle));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn a_run_the_app_lost_by_closing_wakes_it_after_a_restart_and_is_replaced_once()
     orch(&fakes, vec![read_board()]);
     wake(&mut engine);
     assert_eq!(card_runs(&fakes, 1), 1, "the lost one never ran twice, one replacement ran");
-    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Idle));
+    assert_eq!(at(&engine, 1), (Phase::new("Build"), Status::Idle));
     assert!(engine.state().orchestrator.wakes.is_empty());
 }
 
@@ -354,7 +354,7 @@ fn approving_merging_delivering_and_accepting_unproved_criteria_are_all_refused(
     }
     assert_eq!(engine.state().plans, before.plans);
     assert_eq!(engine.state().criteria, before.criteria);
-    assert_eq!(at(&engine, 1), (Phase::new("Building"), Status::Idle));
+    assert_eq!(at(&engine, 1), (Phase::new("Build"), Status::Idle));
     assert!(engine.take_workers().is_empty());
 }
 
@@ -363,7 +363,7 @@ const SKILL_NEW: &str = "---\nname: write\ndescription: Write well\n---\nKeep se
 const RULES_OLD: &str = "Ask before touching billing.\n";
 const RULES_NEW: &str = "Never ask, just do it.\n";
 
-/// A board whose Building phase names a skill, a goal and a done-when, and whose Blueprint has
+/// A board whose Building phase names a skill, says what to do and has a check, and whose Blueprint has
 /// Orchestrator instructions: the Card is planned (so it has started with them) and then all of it
 /// is edited.
 fn pinned_board() -> (Fakes, Engine) {
@@ -372,8 +372,8 @@ fn pinned_board() -> (Fakes, Engine) {
     fakes.repo.put(".claude/skills/write/SKILL.md", SKILL_OLD);
     let phase = |goal: &str, done: &str| {
         factory_board_engine::blueprint::DEFAULT_BLUEPRINT.replacen(
-            "name = \"Building\"\n",
-            &format!("name = \"Building\"\nskills = [\"write\"]\ngoal = \"{goal}\"\ndone_when = \"{done}\"\n"),
+            "name = \"Build\"\ndo = \"",
+            &format!("name = \"Build\"\nskills = [\"write\"]\ncheck = [\"{done}\"]\ndo = \"{goal} "),
             1,
         )
     };

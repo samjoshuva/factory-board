@@ -193,6 +193,7 @@ pub fn run() {
             commands::project::blueprint_outline,
             commands::project::blueprint_outline_of,
             commands::project::step_change,
+            commands::project::checks_change,
             commands::project::step_reshape,
             commands::project::blueprint_templates,
             commands::project::command_approvals,

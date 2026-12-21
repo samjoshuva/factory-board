@@ -25,7 +25,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id,
         title: "Add dark mode".into(),
-        phase: Phase::new("Building"), waiting: true,
+        phase: Phase::new("Build"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
         created_at: 0, origin: Default::default(),
@@ -680,17 +680,13 @@ fn the_agent_may_push_its_own_branch_without_force_and_nothing_else_unasked() {
     assert!(!bash_blocked("git push origin factory/card-7"));
 }
 
-const WITH_TOOLS: &str = r#"
-version = 1
-default = "software"
+const WITH_TOOLS: &str = r#"version = 2
+
 [blueprints.software]
-[[blueprints.software.phases]]
-name = "Building"
-step = "agent"
+
+[[blueprints.software.steps]]
+name = "Build"
 tools = ["analytics", "mcp__tracker__get_issue"]
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
 "#;
 
 fn run_with_tool(tool: &str) -> Engine {

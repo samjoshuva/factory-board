@@ -20,7 +20,7 @@ fn ready_card(fakes: &Fakes, id: u64, kinds: &[ProofKind]) {
     state.cards.push(Card {
         id,
         title: format!("Card {id}"),
-        phase: Phase::new("Building"),
+        phase: Phase::new("Build"),
         waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
@@ -100,7 +100,7 @@ fn an_item_that_is_not_ready_but_not_this_cards_to_need_does_not_hold_it() {
     // A Blueprint with no checks phase using project_checks is not held by a failing Check.
     fakes.repo.put(
         "blueprint.toml",
-        "version = 1\ndefault = \"software\"\n\n[blueprints.software]\n\n[[blueprints.software.phases]]\nname = \"Building\"\nstep = \"agent\"\n\n[[blueprints.software.phases]]\nname = \"Review\"\nstep = \"approval\"\n",
+        "version = 2\n\n[blueprints.software]\n\n[[blueprints.software.steps]]\nname = \"Building\"\n",
     );
     fakes.worktrees.script_check("cargo build", false, "boom");
     try_it(&mut engine);
@@ -231,11 +231,11 @@ fn the_orchestrator_sees_readiness_is_refused_for_a_held_card_and_is_woken_once_
 
 #[test]
 fn a_plan_is_told_what_proof_the_project_can_give_and_says_when_the_card_will_wait() {
-    let (fakes, mut engine) = board(&toml(""), &[]);
+    let (fakes, engine) = board(&toml(""), &[]);
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 1,
         title: "Card 1".into(),
-        phase: Phase::new("Planning"),
+        phase: Phase::new("Plan"),
         waiting: false,
         status: Status::Idle,
         kind: CardKind::Ticket,

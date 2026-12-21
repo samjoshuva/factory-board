@@ -81,7 +81,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     state.cards.push(Card {
         id,
         title: format!("card {id}"),
-        phase: Phase::new("Building"),
+        phase: Phase::new("Build"),
         waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
@@ -105,7 +105,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     state.waiting_order.push(id);
 }
 
-/// An engine with Card 1 waiting in Building, the Orchestrator on, and the first Blueprint's name.
+/// An engine with Card 1 waiting in Build, the Orchestrator on, and the first Blueprint's name.
 /// The instructions are written before the Card is placed, so it starts with them.
 fn board_with_card(instructions: Option<&str>) -> (Fakes, Engine, String) {
     let fakes = Fakes::new();

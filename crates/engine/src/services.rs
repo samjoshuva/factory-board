@@ -29,7 +29,7 @@ pub(crate) fn brief(config: &ProjectConfig) -> Option<String> {
     }
     let list: Vec<String> = config.services.iter().map(|s| format!("{} (checked with `{}`)", s.name, s.ready)).collect();
     Some(format!(
-        "The board has started what this project needs to run, and Proving uses the same: {}. Use these; do not start your own copy or stop them.",
+        "The board has started what this project needs to run, and the Checks use the same: {}. Use these; do not start your own copy or stop them.",
         list.join(", ")
     ))
 }

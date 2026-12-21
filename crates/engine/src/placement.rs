@@ -1,16 +1,16 @@
-//! Where a card stands in its Blueprint, and where it goes next. A card's `phase` is the name of one
-//! of its Blueprint's phases, or Inbox or Done; `waiting` says it is queued at the start of an
-//! agent phase. What the board does with a card follows from the phase's step type and the order of
-//! the Blueprint's phases, read from `BoardState::blueprints`, never from a phase's name.
+//! Where a card stands in its Blueprint, and where it goes next. A card's `phase` is the name of
+//! one of its Blueprint's places (a step, Checks or Review), or Inbox or Done; `waiting` says it is
+//! queued at the start of an agent's step. What the board does with a card follows from the kind
+//! of place and the order of the steps, read from `BoardState::blueprints`, never from a name.
 
 use serde::{Deserialize, Serialize};
 
-use crate::blueprint::{self, StepType, Blueprint};
+use crate::blueprint::{self, Blueprint, Path, PathTo, StepType};
 use crate::{BoardState, Card, Engine, Phase, TimelineKind};
 
 /// The version of the saved board. 0 (no field) is a board saved before placements existed; 1
-/// kept the phase in a fixed list of seven; 2 holds the phase's name and whether the card waits.
-pub const BOARD_VERSION: u32 = 2;
+/// kept the phase in a fixed list of seven; 2 held the name of a phase; 3 has Blueprints of steps.
+pub const BOARD_VERSION: u32 = 3;
 
 /// A card's Blueprint and phase in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,14 +20,15 @@ pub struct Placement {
     pub blueprint: String,
     /// The phase's name in that Blueprint; "Inbox" before the first phase, "Done" after the last.
     pub phase: String,
-    /// What the phase does; none for Inbox and Done.
+    /// What the card is in there; none for Inbox and Done.
+    #[serde(default, deserialize_with = "or_none")]
     pub step: Option<StepType>,
     /// The card is queued at the start of this phase, not yet started.
     #[serde(default)]
     pub waiting: bool,
     /// The version of the Blueprint the card started with, kept so editing the file does not
     /// disturb it. None while the card is in the Inbox, which takes the current version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "or_none", skip_serializing_if = "Option::is_none")]
     pub pinned: Option<Blueprint>,
     /// The text of the skills `pinned` names, as they were when the card started: part of the
     /// version it keeps. Empty in the Inbox and in a board saved before skills were kept; a skill
@@ -47,6 +48,17 @@ pub struct Placement {
     pub pinned_instructions: Option<String>,
 }
 
+/// A value a board saved before steps may hold in a shape no longer known: none, not an error.
+fn or_none<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+/// The Blueprints of a saved board, without those written before steps.
+pub(crate) fn known_blueprints<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, Blueprint>, D::Error> {
+    let all = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(|(name, b)| Some((name, serde_json::from_value(b).ok()?))).collect())
+}
+
 impl Placement {
     /// A card in the Inbox that will take `blueprint` when it leaves.
     pub(crate) fn in_inbox(blueprint: &str) -> Self {
@@ -63,29 +75,27 @@ impl Placement {
     }
 }
 
-/// What a card is doing in its phase, by step type. These are the roles the board's behaviour
-/// hangs on; which phase has which role is up to the Blueprint.
+/// What a card is doing, by the kind of place it is at. These are the roles the board's behaviour
+/// hangs on; which steps have which role is up to the Blueprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
     /// Before the first phase.
     Inbox,
-    /// The agent phase that drafts a plan, which a person approves before the card moves on.
+    /// The step that drafts a plan, which a person approves before the card moves on.
     Plan,
-    /// Queued at the start of an agent phase.
+    /// Queued at the start of an agent's step.
     Queued,
-    /// In an agent phase, started.
+    /// In an agent's step, started.
     Build,
-    /// In a checks phase.
+    /// In Checks.
     Prove,
-    /// In an approval phase.
+    /// In Review.
     Review,
-    /// In a person's task phase.
+    /// In a step a person does.
     Task,
-    /// In a wait phase: for a person to mark it done, or a file to appear.
-    Wait,
-    /// After the last phase.
+    /// Delivered, or ended.
     Done,
-    /// In a phase its Blueprint no longer has.
+    /// At a place its Blueprint no longer has.
     Lost,
 }
 
@@ -100,23 +110,6 @@ impl Dest {
     fn done() -> Self {
         Dest { phase: Phase::done(), waiting: false }
     }
-}
-
-/// The names the fixed phases of boards saved before version 2 had, in the built-in Blueprint.
-fn legacy_phase(old: &str, flow: Option<&Blueprint>) -> Option<(String, bool)> {
-    let by_step = |step: StepType, fallback: &str, pick: fn(&Blueprint) -> Option<&blueprint::BlueprintPhase>| {
-        flow.and_then(pick).filter(|p| p.step == step).map(|p| p.name.clone()).unwrap_or_else(|| fallback.to_string())
-    };
-    Some(match old {
-        "inbox" => ("Inbox".into(), false),
-        "planning" => (by_step(StepType::Agent, "Planning", |w| w.phases.first()), false),
-        "ready" => (by_step(StepType::Agent, "Building", |w| w.phases.get(1)), true),
-        "building" => (by_step(StepType::Agent, "Building", |w| w.phases.get(1)), false),
-        "proving" => (by_step(StepType::Checks, "Proving", Blueprint::checks_phase), false),
-        "review" => (by_step(StepType::Approval, "Review", |w| w.phases.iter().find(|p| p.step == StepType::Approval)), false),
-        "shipped" => ("Done".into(), false),
-        _ => return None,
-    })
 }
 
 impl BoardState {
@@ -136,7 +129,7 @@ impl BoardState {
         self.flow_of(card)?.index_of(card.phase.as_str())
     }
 
-    /// What the card is doing, by its phase's step type.
+    /// What the card is doing, by the kind of place it is at.
     pub(crate) fn stage_of(&self, card: &Card) -> Stage {
         if card.phase.is_inbox() {
             return Stage::Inbox;
@@ -146,16 +139,19 @@ impl BoardState {
         }
         let Some(flow) = self.flow_of(card) else { return Stage::Lost };
         let Some(at) = flow.index_of(card.phase.as_str()) else { return Stage::Lost };
-        match flow.phases[at].step {
+        match flow.places()[at].kind {
             StepType::Agent if flow.is_plan(at) => Stage::Plan,
             StepType::Agent if card.waiting => Stage::Queued,
             StepType::Agent => Stage::Build,
             StepType::Checks => Stage::Prove,
             StepType::Approval => Stage::Review,
             StepType::Task => Stage::Task,
-            StepType::Wait => Stage::Wait,
-            StepType::Deliver => Stage::Done,
         }
+    }
+
+    /// The kind of the place called `name` in the card's Blueprint.
+    pub(crate) fn kind_of(&self, card: &Card, name: &Phase) -> Option<StepType> {
+        self.flow_of(card)?.kind_of(name.as_str())
     }
 
     /// Whether the card sits in the plan phase.
@@ -168,71 +164,46 @@ impl BoardState {
         matches!(self.stage_of(card), Stage::Queued | Stage::Build)
     }
 
-    /// Whether the phase the card is in asks for a person before the card leaves it.
+    /// Whether the place the card is at asks for a person before the card leaves it.
     pub(crate) fn leaves_waiting(&self, card: &Card) -> bool {
-        let Some(flow) = self.flow_of(card) else { return false };
-        flow.phase(card.phase.as_str()).is_some_and(|p| p.waits())
+        self.flow_of(card).and_then(|f| f.place(card.phase.as_str())).is_some_and(|p| p.waits())
     }
 
-    /// Where a move into phase index `at` of `flow` puts a card: queued when it enters an agent
-    /// phase from before it, started when it comes back.
+    /// Where a move to the place at `at` of `flow` puts a card: queued when it enters an agent's
+    /// step from before it, started when it comes back.
     fn dest_at(flow: &Blueprint, at: usize, forward: bool) -> Dest {
-        let waiting = forward && flow.phases[at].step == StepType::Agent && !flow.is_plan(at);
-        Dest { phase: Phase::new(flow.phases[at].name.clone()), waiting }
+        let place = flow.places()[at];
+        let waiting = forward && place.kind == StepType::Agent && !flow.is_plan(at);
+        Dest { phase: Phase::new(place.name), waiting }
     }
 
-    /// The first phase of the card's Blueprint, or Done when it has none.
+    /// The first place of the card's Blueprint.
     pub(crate) fn first_dest(&self, card: &Card) -> Dest {
-        match self.flow_of(card) {
-            Some(flow) if !flow.phases.is_empty() => Self::dest_at(flow, 0, true),
-            _ => Dest::done(),
-        }
+        self.flow_of(card).map_or_else(Dest::done, |flow| Self::dest_at(flow, 0, true))
     }
 
-    /// Where a card from the Inbox goes when its plan is skipped: the phase after the plan phase,
-    /// or the first phase when the Blueprint has no plan phase.
+    /// Where a card goes once its plan is approved or skipped: past the plan step, or where the
+    /// Inbox leads when the Blueprint has none. While the Orchestrator has a choice to make there
+    /// the card waits in the plan step, planned.
     pub(crate) fn after_plan_dest(&self, card: &Card) -> Dest {
-        match self.flow_of(card) {
-            // A plan phase that declares where it leads is followed; with a choice to make the
-            // card waits in it, planned, for the choice.
-            Some(flow) if flow.plan_phase().is_some_and(|p| !p.paths.is_empty()) => {
-                let mut paths = flow.paths_from(0).into_iter().filter(|p| p.kind == blueprint::PathKind::Next);
-                match (paths.next(), paths.next()) {
-                    (Some(only), None) if only.when.is_none() => self.path_dest(card, flow, 0, only),
-                    _ => Self::dest_at(flow, 0, true),
-                }
-            }
-            Some(flow) if flow.plan_phase().is_some() => match flow.phases.get(1) {
-                Some(p) if p.step != StepType::Deliver => Self::dest_at(flow, 1, true),
-                _ => Dest::done(),
-            },
-            _ => self.next_dest(card).unwrap_or_else(|| self.first_dest(card)),
+        let plan = self.flow_of(card).filter(|f| f.plan_step().is_some());
+        match plan {
+            Some(flow) => self.pick(flow, Some(0)).unwrap_or_else(|| Self::dest_at(flow, 0, true)),
+            None => self.next_dest(card).unwrap_or_else(|| self.first_dest(card)),
         }
     }
 
-    /// The Inbox's paths, as the places they put a card: queued at the start of an agent phase.
-    fn inbox_dests(&self, card: &Card) -> Vec<(Dest, Option<String>)> {
-        let Some(flow) = self.flow_of(card) else { return vec![(Dest::done(), None)] };
-        flow.inbox_paths()
-            .into_iter()
-            .map(|p| match p.to {
-                blueprint::PathTo::Done | blueprint::PathTo::Finished => (Dest::done(), p.when),
-                blueprint::PathTo::Phase(at) => (Self::dest_at(flow, at, true), p.when),
-            })
-            .collect()
-    }
-
-    /// What a card entering `to` from the Inbox lacks, when the board must not send it there by
-    /// itself: a build past the plan phase with a plan that is not approved, or with neither a plan
-    /// nor acceptance criteria to stand for one; checks with nothing built to check.
+    /// What a card entering `to` lacks, when the board must not send it there by itself: a build
+    /// past the plan step with a plan that is not approved, or with neither a plan nor acceptance
+    /// criteria to stand for one; Checks with nothing built to check.
     pub(crate) fn entry_need(&self, card: &Card, to: &Dest) -> Option<&'static str> {
-        if !card.phase.is_inbox() {
-            return None;
-        }
         let flow = self.flow_of(card)?;
         let at = flow.index_of(to.phase.as_str())?;
-        match flow.phases[at].step {
-            StepType::Agent if flow.plan_phase().is_some() && !flow.is_plan(at) => {
+        match flow.places()[at].kind {
+            StepType::Checks if !self.runs.get(&card.id).is_some_and(|r| r.worktree.is_some()) => {
+                Some("nothing has been built for the checks to run on")
+            }
+            StepType::Agent if card.phase.is_inbox() && flow.plan_step().is_some() && !flow.is_plan(at) => {
                 let body = self.github.issues.get(&card.id).map(|m| m.body.as_str()).unwrap_or_default();
                 match self.plans.get(&card.id).map(|p| p.state) {
                     Some(crate::PlanState::Approved) => None,
@@ -242,39 +213,25 @@ impl BoardState {
                     None => None,
                 }
             }
-            StepType::Checks if !self.runs.get(&card.id).is_some_and(|r| r.worktree.is_some()) => {
-                Some("nothing has been built for the checks to run on")
-            }
             _ => None,
         }
     }
 
-    /// Whether the card has been in the phase called `name`, by its timeline.
-    fn has_visited(&self, card: &Card, name: &str) -> bool {
+    /// Whether the card has been at the place called `name`, by its timeline.
+    pub(crate) fn has_visited(&self, card: &Card, name: &str) -> bool {
         card.phase == name
             || self.timelines.get(&card.id).is_some_and(|t| {
                 t.iter().any(|e| matches!(&e.kind, TimelineKind::Moved { from, to, .. } if *from == name || *to == name))
             })
     }
 
-    /// Whether going from the phase at `from` to the one at `at` is going forward. In a plain
-    /// line that is file order. In a Blueprint that declares paths, back means a phase the card has
-    /// already been in, wherever the file writes it.
-    fn is_forward(&self, card: &Card, flow: &Blueprint, from: usize, at: usize) -> bool {
-        if flow.declares_paths() {
-            !self.has_visited(card, &flow.phases[at].name)
-        } else {
-            at > from
-        }
-    }
-
-    /// Whether going from the card's phase to `dest` is coming back: into a phase it has been in
-    /// that the file writes no later than the one it leaves. Going on again through later phases
-    /// after a return is not, and every loop has at least one move that is.
+    /// Whether going from the card's place to `dest` is coming back: to a place it has been at that
+    /// is no later than the one it leaves. Going on again after a return is not, and every loop
+    /// has at least one move that is.
     fn is_return(&self, card: &Card, dest: &Dest) -> bool {
         let (Some(flow), Some(from)) = (self.flow_of(card), self.index_of(card)) else { return false };
         let Some(at) = flow.index_of(dest.phase.as_str()) else { return false };
-        // Starting a waiting card in its own phase moves it nowhere.
+        // Starting a waiting card in its own step moves it nowhere.
         at <= from && !(at == from && card.waiting) && self.has_visited(card, dest.phase.as_str())
     }
 
@@ -285,79 +242,61 @@ impl BoardState {
         }
     }
 
-    /// Where a path out of a card's phase puts it: queued when it enters an agent phase going
-    /// forward, started when it comes back. A failure's way is always back.
-    fn path_dest(&self, card: &Card, flow: &Blueprint, from: usize, path: blueprint::Path) -> Dest {
-        match path.to {
-            blueprint::PathTo::Done | blueprint::PathTo::Finished => Dest::done(),
-            blueprint::PathTo::Phase(at) => {
-                Self::dest_at(flow, at, path.kind == blueprint::PathKind::Next && self.is_forward(card, flow, from, at))
-            }
-        }
-    }
-
-    /// The paths out of the card's phase, as the places they put it.
-    pub(crate) fn path_dests(&self, card: &Card) -> Vec<(blueprint::PathKind, Dest)> {
+    /// Where the card is, for [`Blueprint::onward`]: none in the Inbox, and no answer at all for a
+    /// card at a place its Blueprint no longer has.
+    fn standing(&self, card: &Card) -> Option<(&Blueprint, Option<usize>)> {
+        let flow = self.flow_of(card)?;
         if card.phase.is_inbox() {
-            return self.inbox_dests(card).into_iter().map(|(d, _)| (blueprint::PathKind::Next, d)).collect();
+            return Some((flow, None));
         }
-        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
-        flow.paths_from(at).into_iter().map(|p| (p.kind, self.path_dest(card, flow, at, p))).collect()
+        Some((flow, Some(flow.index_of(card.phase.as_str())?)))
     }
 
-    fn path_dest_of(&self, card: &Card, kind: blueprint::PathKind) -> Option<Dest> {
-        self.path_dests(card).into_iter().find(|(k, _)| *k == kind).map(|(_, d)| d)
+    fn path_dest(flow: &Blueprint, path: &Path) -> Dest {
+        match path.to {
+            PathTo::Done | PathTo::Finished => Dest::done(),
+            PathTo::Place(at) => Self::dest_at(flow, at, true),
+        }
     }
 
-    /// Where the card may go forward from its phase, in the order of the file, each with its
+    /// Where the card may go forward from where it is, in the order to try them, each with its
     /// condition.
     pub(crate) fn next_paths(&self, card: &Card) -> Vec<(Dest, Option<String>)> {
-        if card.phase.is_inbox() {
-            return self.inbox_dests(card);
-        }
-        let (Some(flow), Some(at)) = (self.flow_of(card), self.index_of(card)) else { return vec![] };
-        flow.paths_from(at)
-            .into_iter()
-            .filter(|p| p.kind == blueprint::PathKind::Next)
-            .map(|p| {
-                let when = p.when.clone();
-                (self.path_dest(card, flow, at, p), when)
-            })
-            .collect()
+        let Some((flow, from)) = self.standing(card) else { return vec![] };
+        flow.onward(from).into_iter().map(|p| (Self::path_dest(flow, &p), p.when)).collect()
     }
 
-    /// Whether where the card goes next takes judgment: its phase has several destinations, or a
-    /// condition on the only one.
-    pub(crate) fn has_choice(&self, card: &Card) -> bool {
-        let paths = self.next_paths(card);
-        paths.len() > 1 || paths.iter().any(|(_, when)| when.is_some())
-    }
-
-    /// The phase after the card's own: Done after the last, and in place of a delivery, which
-    /// the board does itself. None when there is a choice to make: the board never makes it.
-    pub(crate) fn next_dest(&self, card: &Card) -> Option<Dest> {
-        if self.has_choice(card) {
+    /// The one way forward from `from`. None when the Orchestrator has a condition to judge: the
+    /// board never judges it. With the Orchestrator off no step is skipped and no card ends early.
+    fn pick(&self, flow: &Blueprint, from: Option<usize>) -> Option<Dest> {
+        let paths = flow.onward(from);
+        if self.orchestrator.enabled && paths.len() > 1 {
             return None;
         }
-        Some(self.path_dest_of(card, blueprint::PathKind::Next).unwrap_or_else(Dest::done))
+        paths.iter().find(|p| p.to != PathTo::Finished).map(|p| Self::path_dest(flow, p))
     }
 
-    /// Whether a path out of the card's phase ends it with nothing delivered.
-    pub(crate) fn may_finish(&self, card: &Card) -> bool {
-        let Some(flow) = self.flow_of(card) else { return false };
-        let paths = if card.phase.is_inbox() {
-            flow.inbox_paths()
-        } else {
-            self.index_of(card).map(|at| flow.paths_from(at)).unwrap_or_default()
-        };
-        paths.iter().any(|p| p.to == blueprint::PathTo::Finished)
+    /// Whether where the card goes next is the Orchestrator's to judge.
+    pub(crate) fn has_choice(&self, card: &Card) -> bool {
+        self.orchestrator.enabled && self.next_paths(card).len() > 1
     }
 
-    /// The approval a path out of the card's phase enters, if one does.
+    /// The place after the card's own. None when there is a choice to make.
+    pub(crate) fn next_dest(&self, card: &Card) -> Option<Dest> {
+        match self.standing(card) {
+            Some((flow, from)) => self.pick(flow, from),
+            None => Some(Dest::done()),
+        }
+    }
+
+    /// When the step the card is in ends it with nothing delivered, in words.
+    pub(crate) fn end_when(&self, card: &Card) -> Option<String> {
+        self.flow_of(card)?.step(card.phase.as_str())?.end_when.clone()
+    }
+
+    /// Review, when it is among the places the card can go to next.
     pub(crate) fn review_dest(&self, card: &Card) -> Option<Dest> {
-        let flow = self.flow_of(card)?;
-        let approval = |d: &Dest| flow.phase(d.phase.as_str()).is_some_and(|p| p.step == StepType::Approval);
-        self.next_paths(card).into_iter().map(|(d, _)| d).find(approval)
+        self.next_paths(card).into_iter().map(|(d, _)| d).find(|d| d.phase == blueprint::REVIEW)
     }
 
     /// The destinations in words, with their conditions.
@@ -373,20 +312,36 @@ impl BoardState {
         words.join(", or ")
     }
 
-    /// Where a failed check sends the card: the phase named in `on_fail`, else the nearest agent
-    /// phase before it.
+    /// Where failed checks, or changes asked for in Review, send the card: back to the nearest
+    /// step that built it, passing over one that was skipped.
     pub(crate) fn back_dest(&self, card: &Card) -> Option<Dest> {
-        self.path_dest_of(card, blueprint::PathKind::Fail)
+        if !matches!(self.stage_of(card), Stage::Prove | Stage::Review) {
+            return None;
+        }
+        let (flow, from) = self.standing(card)?;
+        let places = flow.places();
+        let built = |i: &usize| places[*i].kind == StepType::Agent && !flow.is_plan(*i);
+        let ran = |i: &usize| places[*i].step.is_some_and(|s| s.when.is_none()) || self.has_visited(card, places[*i].name);
+        let before = 0..from?;
+        let at = before.clone().rev().filter(built).find(ran).or_else(|| before.rev().find(built))?;
+        Some(Self::dest_at(flow, at, false))
     }
 
-    /// Where changes requested on a pull request send the card: the way back from the approval it
-    /// is in.
-    pub(crate) fn rework_dest(&self, card: &Card) -> Option<Dest> {
-        self.back_dest(card)
+    /// An earlier step by name, for sending the card back to it: one an agent works in.
+    pub(crate) fn earlier_dest(&self, card: &Card, to: &str) -> Option<Dest> {
+        let (flow, from) = self.standing(card)?;
+        let at = flow.index_of(to).filter(|at| Some(*at) < from)?;
+        (flow.places()[at].kind == StepType::Agent).then(|| Self::dest_at(flow, at, false))
     }
 
-    /// Where a move to the phase called `to` puts the card, or none if the Blueprint has no such
-    /// phase. A delivery's own phase is Done: the card never sits in it.
+    /// Every earlier step [`BoardState::earlier_dest`] gives.
+    pub(crate) fn earlier_dests(&self, card: &Card) -> Vec<Dest> {
+        let steps = self.flow_of(card).map(|f| f.steps.as_slice()).unwrap_or_default();
+        steps.iter().filter_map(|s| self.earlier_dest(card, &s.name)).collect()
+    }
+
+    /// Where a move to the place called `to` puts the card, or none if the Blueprint has no such
+    /// place.
     pub(crate) fn dest_named(&self, card: &Card, to: &Phase) -> Option<Dest> {
         if to.is_inbox() {
             return Some(Dest { phase: Phase::inbox(), waiting: false });
@@ -396,74 +351,23 @@ impl BoardState {
         }
         let flow = self.flow_of(card)?;
         let at = flow.index_of(to.as_str())?;
-        if flow.phases[at].step == StepType::Deliver {
-            return Some(Dest::done());
-        }
-        let forward = self.index_of(card).map_or(!card.phase.is_done(), |from| self.is_forward(card, flow, from, at));
+        let forward = self.index_of(card).map_or(!card.phase.is_done(), |from| at > from);
         Some(Self::dest_at(flow, at, forward))
     }
 
-    /// Put a card in the review phase of the default Blueprint, or leave it in the Inbox when the
-    /// Blueprint has none. For cards the board makes itself, such as a Retro.
+    /// Put a card in Review. For cards the board makes itself, such as a Retro.
     pub(crate) fn put_in_review(&self, card: &mut Card) {
-        let flow = self.blueprints.get(blueprint::DEFAULT_BLUEPRINT_NAME).or_else(|| self.blueprints.values().next());
-        let review = flow.and_then(|f| f.phases.iter().find(|p| p.step == StepType::Approval));
-        card.phase = review.map(|p| Phase::new(p.name.clone())).unwrap_or_else(Phase::inbox);
+        card.phase = Phase::new(blueprint::REVIEW);
         card.waiting = false;
     }
 
-    /// An agent is to work on the card in the phase called `phase`: no earlier review counts
-    /// any more, and, when that work has to pass the checks, neither do earlier passes.
-    pub(crate) fn note_agent_work(&mut self, card: crate::CardId, phase: &str) {
+    /// An agent is to work on the card in the step called `step`: where work has to pass Checks,
+    /// no earlier pass counts any more.
+    pub(crate) fn note_agent_work(&mut self, card: crate::CardId, step: &str) {
         let Some(flow) = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)) else { return };
-        let Some(at) = flow.index_of(phase).filter(|at| flow.phases[*at].step == StepType::Agent) else { return };
-        let (flow, checks) = (flow.clone(), flow.checks_apply_after(at));
-        if checks {
+        if flow.has_checks() && flow.kind_of(step) == Some(StepType::Agent) {
             self.unchecked.insert(card);
         }
-        self.owe_reviews(card, &flow, phase);
-    }
-
-    /// The card's work changed in the agent phase called `phase`: no review of it counts any
-    /// more. A review that failed or never ran stays owed, wherever the card has got to.
-    fn owe_reviews(&mut self, card: crate::CardId, flow: &Blueprint, phase: &str) {
-        let Some(at) = flow.index_of(phase) else { return };
-        let (required, some) = flow.reviews_after(at);
-        // Once a card has needed a review, later work on it needs one too.
-        if !some && required.is_empty() && !self.reviews.contains_key(&card) {
-            return;
-        }
-        let marks = self.reviews.entry(card).or_default();
-        marks.retain(|_, cleared| !*cleared);
-        marks.extend(required.into_iter().map(|name| (name, false)));
-    }
-
-    /// A review in the phase called `phase` cleared the card's work, where the card needs one.
-    pub(crate) fn clear_review(&mut self, card: crate::CardId, phase: &str) {
-        let reviews = self.cards.iter().find(|c| c.id == card).and_then(|c| self.flow_of(c)?.phase(phase)).is_some_and(|p| p.reviews());
-        if let Some(marks) = self.reviews.get_mut(&card).filter(|_| reviews) {
-            marks.insert(phase.to_string(), true);
-        }
-    }
-
-    /// The reviewing phases, any of which the card still has to get through: the first whose
-    /// review failed or is owed; else, when nothing has reviewed the work as it is, all of them.
-    pub(crate) fn owed_reviews(&self, card: &Card) -> Vec<&str> {
-        let (Some(marks), Some(flow)) = (self.reviews.get(&card.id), self.flow_of(card)) else { return vec![] };
-        let reviewing: Vec<&str> = flow.phases.iter().filter(|p| p.reviews()).map(|p| p.name.as_str()).collect();
-        if let Some(owed) = reviewing.iter().find(|name| marks.get(**name) == Some(&false)) {
-            return vec![owed];
-        }
-        if reviewing.iter().any(|name| marks.get(*name) == Some(&true)) {
-            return vec![];
-        }
-        reviewing
-    }
-
-    /// Whether the card sits in a reviewing phase it still has to get through.
-    pub(crate) fn owes_review_here(&self, card: &Card) -> bool {
-        let failed_here = self.reviews.get(&card.id).and_then(|marks| marks.get(card.phase.as_str())) == Some(&false);
-        failed_here || self.owed_reviews(card).contains(&card.phase.as_str())
     }
 
     /// An agent has run on the card. A run can be resumed while the card sits in a later phase,
@@ -471,45 +375,28 @@ impl BoardState {
     pub(crate) fn note_agent_run(&mut self, card: crate::CardId) {
         let Some(c) = self.cards.iter().find(|c| c.id == card) else { return };
         let Some(flow) = self.flow_of(c) else { return };
-        let here = flow.phase(c.phase.as_str()).filter(|p| p.step == StepType::Agent);
-        if let Some(phase) = here.or_else(|| flow.build_phase()).map(|p| p.name.clone()) {
-            self.note_agent_work(card, &phase);
+        let here = Some(c.phase.as_str()).filter(|p| flow.kind_of(p) == Some(StepType::Agent));
+        if let Some(step) = here.or_else(|| flow.build_step().map(|s| s.name.as_str())).map(String::from) {
+            self.note_agent_work(card, &step);
         }
         self.supersede_proving(card);
     }
 
     /// The card is taking on `new` in place of `old` (none: nothing it was held to is kept or
-    /// can be trusted, as for a card back in the Inbox). Unless `new` has the same phases in the
-    /// same order, checking the same things along the same paths, the checks already passed may
-    /// not cover the work an agent has done, so they have to pass again.
+    /// can be trusted, as for a card back in the Inbox). Unless `new` has the same steps in the
+    /// same order, checking the same things, the checks already passed may not cover the work an
+    /// agent has done, so they have to pass again.
     pub(crate) fn hold_to_version(&mut self, card: crate::CardId, old: Option<&Blueprint>, new: &Blueprint) {
-        // What decides whether passed checks cover the work: the phases, their order, what the
-        // checks phases run and the paths between them. Not wording, such as prompts.
+        // Not wording, such as what a step says to do.
         fn shape(flow: &Blueprint) -> impl PartialEq + '_ {
-            let phases: Vec<_> = flow
-                .phases
-                .iter()
-                .map(|p| {
-                    let ways: Vec<&str> = p.paths.iter().map(|path| path.to.as_str()).collect();
-                    let back = p.on_fail.as_ref().map(|f| f.back_to.as_str());
-                    let checks = (p.project_checks, &p.checklist, &p.commands, p.judge_criteria, p.review);
-                    (&p.name, p.step, checks, ways, &p.approved, &p.changes, back)
-                })
-                .collect();
-            let inbox: Vec<&str> = flow.inbox.iter().map(|path| path.to.as_str()).collect();
-            (phases, inbox)
+            let steps: Vec<_> = flow.steps.iter().map(|s| (&s.name, s.who, s.approve, &s.check)).collect();
+            (steps, flow.pull_request())
         }
         let differs = old.is_none_or(|old| shape(old) != shape(new));
-        let applies = new.checks_phase().is_some()
-            && new.phases.iter().enumerate().any(|(at, p)| p.step == StepType::Agent && new.checks_apply_after(at));
-        if !differs || !applies || !self.runs.contains_key(&card) {
+        if !differs || !new.has_checks() || !self.runs.contains_key(&card) {
             return;
         }
         self.unchecked.insert(card);
-        let here = self.cards.iter().find(|c| c.id == card).and_then(|c| new.phase(c.phase.as_str())).filter(|p| p.step == StepType::Agent);
-        if let Some(phase) = here.or_else(|| new.build_phase()) {
-            self.owe_reviews(card, new, &phase.name);
-        }
         self.supersede_proving(card);
     }
 
@@ -542,22 +429,15 @@ impl BoardState {
     }
 }
 
-/// Whether a Blueprint has a plan phase.
-fn file_plan(flow: Option<&Blueprint>) -> bool {
-    flow.is_some_and(|w| w.plan_phase().is_some())
-}
-
-/// One Kanban column: its name and its step type.
+/// One Kanban column: its name and the kind of place it is.
 pub(crate) struct ColumnDef {
     pub name: String,
     pub step: Option<StepType>,
     pub plan: bool,
-    /// A wait phase: what it waits for.
-    pub waiting_for: Option<String>,
 }
 
 impl Engine {
-    /// The default Blueprint's phases, as the board last read them.
+    /// The default Blueprint, as the board last read it.
     fn default_flow(&self) -> Option<&Blueprint> {
         let state = &self.state;
         state.blueprints.get(blueprint::DEFAULT_BLUEPRINT_NAME).or_else(|| state.blueprints.values().next())
@@ -579,7 +459,7 @@ impl Engine {
     }
 
     /// The Kanban columns of the Blueprint called `name` (the default when there is none of that
-    /// name): Inbox, its phases, then Done.
+    /// name): Inbox, its places, then Done.
     pub(crate) fn column_defs_for(&self, name: &str) -> Vec<ColumnDef> {
         let file = self.blueprint_file();
         let flow = file
@@ -587,16 +467,12 @@ impl Engine {
             .and_then(|f| f.blueprints.get(name).or_else(|| f.blueprints.get(&f.default)))
             .or_else(|| self.state.blueprints.get(name))
             .or_else(|| self.default_flow());
-        let phases = flow.map(|w| w.phases.clone()).unwrap_or_default();
-        let plan = file_plan(flow);
-        let mut out = vec![ColumnDef { name: Phase::INBOX.into(), step: None, plan: false, waiting_for: None }];
-        out.extend(phases.iter().enumerate().map(|(i, p)| ColumnDef {
-            name: p.name.clone(),
-            step: Some(p.step),
-            plan: plan && i == 0,
-            waiting_for: (p.step == StepType::Wait).then(|| wait_words(p)),
-        }));
-        out.push(ColumnDef { name: Phase::DONE.into(), step: None, plan: false, waiting_for: None });
+        let end = |name: &str| ColumnDef { name: name.into(), step: None, plan: false };
+        let mut out = vec![end(Phase::INBOX)];
+        for (i, place) in flow.map(|f| f.places()).unwrap_or_default().iter().enumerate() {
+            out.push(ColumnDef { name: place.name.into(), step: Some(place.kind), plan: flow.is_some_and(|f| f.is_plan(i)) });
+        }
+        out.push(end(Phase::DONE));
         out
     }
 
@@ -625,7 +501,7 @@ impl Engine {
         self.label_conflicts().into_iter().find(|c| c.card == card).map(|c| c.reason)
     }
 
-    /// The column a card shows in: its phase's, else the first with the same step type, else Inbox.
+    /// The column a card shows in: its own place's, else the first of the same kind, else Inbox.
     pub(crate) fn column_of(&self, defs: &[ColumnDef], card: &Card) -> usize {
         let last = defs.len() - 1;
         if card.phase.is_done() {
@@ -634,7 +510,7 @@ impl Engine {
         if let Some(i) = defs.iter().take(last).position(|d| d.name == card.phase.as_str()) {
             return i;
         }
-        let step = self.state.flow_of(card).and_then(|f| f.phase(card.phase.as_str())).map(|p| p.step);
+        let step = self.state.kind_of(card, &card.phase);
         step.and_then(|s| defs.iter().take(last).position(|d| d.step == Some(s))).unwrap_or(0)
     }
 
@@ -643,39 +519,16 @@ impl Engine {
         phase.to_string()
     }
 
-    /// The person's task the card waits on, with the phase's instructions; None outside a task phase.
+    /// The step a person is to do on the card, with what it says; none anywhere else.
     pub(crate) fn person_task(&self, card: &Card) -> Option<crate::types::PersonTask> {
         if self.state.stage_of(card) != Stage::Task {
             return None;
         }
-        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
-        Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: phase.prompt.clone().unwrap_or_default() })
+        let step = self.state.flow_of(card)?.step(card.phase.as_str())?;
+        Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: step.work.clone() })
     }
 
-    /// The question an approval phase asks the person, if its Blueprint wrote one.
-    pub(crate) fn approval_question(&self, card: &Card) -> Option<crate::types::PersonTask> {
-        if self.state.stage_of(card) != Stage::Review {
-            return None;
-        }
-        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
-        let question = phase.prompt.clone().filter(|p| !p.trim().is_empty())?;
-        Some(crate::types::PersonTask { phase: card.phase.clone(), instructions: question })
-    }
-
-    /// What the card in a wait phase waits for; None outside one.
-    pub(crate) fn waiting_for(&self, card: &Card) -> Option<crate::types::WaitingFor> {
-        if self.state.stage_of(card) != Stage::Wait {
-            return None;
-        }
-        let phase = self.state.flow_of(card)?.phase(card.phase.as_str())?;
-        Some(crate::types::WaitingFor {
-            phase: card.phase.clone(),
-            description: wait_words(phase),
-            file: phase.file.clone(),
-        })
-    }
-
-    /// The newer version of a started card's Blueprint, with the phase the card would land in.
+    /// The newer version of a started card's Blueprint, with the place the card would land at.
     /// None when the card follows the current version, is in the Inbox or Done, or its Blueprint
     /// is no longer in the file.
     pub(crate) fn blueprint_update(&self, card: &Card) -> Option<crate::types::BlueprintUpdate> {
@@ -702,42 +555,36 @@ impl Engine {
         Some(crate::types::BlueprintUpdate { blueprint: placement.blueprint.clone(), lands_in: dest.phase, changed_skills, instructions_changed })
     }
 
-    /// Where a card in `old` lands in `new`: the phase of the same name, else the one in the same
-    /// place of the same step type, else the first of that step type, else the first phase.
+    /// Where a card in `old` lands in `new`: the place of the same name, else the one in the same
+    /// position of the same kind, else the first of that kind, else the first.
     fn landing(card: &Card, old: &Blueprint, new: &Blueprint) -> Dest {
-        if new.phases.is_empty() {
-            return Dest::done();
-        }
-        let step = old.phase(card.phase.as_str()).map(|p| p.step);
+        let kind = old.kind_of(card.phase.as_str());
+        let places = new.places();
         let at = new
             .index_of(card.phase.as_str())
-            .or_else(|| old.index_of(card.phase.as_str()).filter(|i| new.phases.get(*i).map(|p| p.step) == step))
-            .or_else(|| new.phases.iter().position(|p| Some(p.step) == step))
+            .or_else(|| old.index_of(card.phase.as_str()).filter(|i| places.get(*i).map(|p| p.kind) == kind))
+            .or_else(|| places.iter().position(|p| Some(p.kind) == kind))
             .unwrap_or(0);
-        if new.phases[at].step == StepType::Deliver {
-            return Dest::done();
-        }
         BoardState::dest_at(new, at, card.waiting)
     }
 
-    /// Why the card is not moved to `dest`: that would bring it back to the phase once more than
-    /// its limit, the phase's `max_returns` or else `retries`.
+    /// Why the card is not moved to `dest`: that would bring it back there more often than the
+    /// project's `retries`.
     pub(crate) fn return_limit_refusal(&self, state: &BoardState, card: &Card, dest: &Dest, retries: u32) -> Option<String> {
         if !state.is_return(card, dest) {
             return None;
         }
-        let limit = state.flow_of(card).and_then(|f| f.phase(dest.phase.as_str())).and_then(|p| p.max_returns).unwrap_or(retries);
         let count = state.return_counts.get(&card.id).and_then(|c| c.get(dest.phase.as_str())).copied().unwrap_or(0);
-        (count >= limit).then(|| {
+        (count >= retries).then(|| {
             format!(
-                "Stopped: this card has come back to {to} {count} time(s) and the limit is {limit}, so it was not sent from {from} to {to} again. Fix: decide where it goes and move it there, which starts the count over.",
+                "Stopped: this card has come back to {to} {count} time(s) and the limit is {retries}, so it was not sent from {from} to {to} again. Fix: decide where it goes and move it there, which starts the count over.",
                 to = dest.phase,
                 from = card.phase
             )
         })
     }
 
-    /// The project's retry limit, the limit on returns for a phase that states none.
+    /// The project's retry limit, which is also the limit on returns to a step.
     pub(crate) fn project_retries(&self, state: &BoardState) -> u32 {
         let repo = self.project_folder.as_deref().or(state.orchestrator.repo.as_deref()).unwrap_or("");
         self.project_config(repo).map(|c| c.limits.retries).unwrap_or_else(|_| crate::config::default_retries())
@@ -755,35 +602,32 @@ impl Engine {
         Some(reason)
     }
 
-    /// The card's work in its phase is done. With one unconditional destination declared, the
-    /// board follows it, where an agent may. With a choice, the Orchestrator makes it; when it is
-    /// off, or the phase asks for a person, the card waits for the founder to pick.
+    /// The card's work where it is, is done: the board moves it on, where an agent may. What the
+    /// Orchestrator has to judge first (a later step's `when`, or this one's `end_when`) waits
+    /// for it, and a step you approve waits for you.
     pub(crate) fn leave_finished_phase(&self, next: &mut BoardState, card: crate::CardId) -> Vec<crate::Event> {
         let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else { return vec![] };
-        if self.hold_for_question(next, card) {
-            return vec![];
-        }
         let stage = next.stage_of(&c);
-        if next.has_choice(&c) {
-            if next.orchestrator.enabled && !(stage == Stage::Build && next.leaves_waiting(&c)) {
-                let news = format!("Card #{card} is done in {} and has a choice of paths: read_card, then take_path, or ask_founder if none fits.", c.phase);
-                self.wake_for(next, news, false);
-            } else {
-                self.wait_for_pick(next, &c);
-            }
+        let for_you = stage == Stage::Build && next.leaves_waiting(&c);
+        if for_you {
+            self.wait_for_approval(next, &c);
             return vec![];
         }
-        let declared = next.flow_of(&c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| !p.paths.is_empty());
-        // Work nothing checks goes straight to the person who judges it. This puts it in front of
-        // them and approves nothing: without it the card sits with nothing left to press.
-        let hands_over = stage == Stage::Build
-            && !next.leaves_waiting(&c)
-            && next.flow_of(&c).is_some_and(|f| {
-                f.checks_phase().is_none() && next.next_dest(&c).and_then(|to| f.phase(to.phase.as_str())).is_some_and(|p| p.step == StepType::Approval)
-            });
-        let Some(to) = next.next_dest(&c).filter(|_| (declared || hands_over) && c.status == crate::Status::Idle) else { return vec![] };
-        let to_checks = next.flow_of(&c).and_then(|f| f.phase(to.phase.as_str())).is_some_and(|p| p.step == StepType::Checks);
+        if next.has_choice(&c) {
+            let news = format!("Card #{card} is done in {} and where it goes next depends: read_card, then take_path, or ask_founder if nothing fits.", c.phase);
+            self.wake_for(next, news, false);
+            return vec![];
+        }
+        if let Some(when) = next.end_when(&c).filter(|_| !next.orchestrator.enabled) {
+            let text = format!("{} can end a card when {when}. The Orchestrator, which judges that, is off, so the card goes on. Move it to Done yourself if it should stop here.", c.phase);
+            self.record(next, card, TimelineKind::Decision, text);
+        }
+        let Some(to) = next.next_dest(&c).filter(|_| c.status == crate::Status::Idle) else { return vec![] };
+        // Work that nothing checks goes straight to the person who judges it. This puts it in
+        // front of them and approves nothing.
+        let hands_over = to.phase == blueprint::REVIEW && matches!(stage, Stage::Build) && !next.flow_of(&c).is_some_and(|f| f.has_checks());
         // A build leaves for its checks by running them (`prepare_follow_up`).
+        let to_checks = next.kind_of(&c, &to.phase) == Some(StepType::Checks);
         if (stage == Stage::Build && to_checks) || (!hands_over && self.agent_refusal(next, &c, &to).is_some()) {
             return vec![];
         }
@@ -792,26 +636,19 @@ impl Engine {
         }
         next.count_return(&c, &to);
         next.put_card(card, &to);
-        // Back into a phase it has built in: the finished run is not work done there again.
-        let again = next.cards.iter().any(|c| c.id == card && next.stage_of(c) == Stage::Build);
-        if let Some(run) = next.runs.get_mut(&card).filter(|_| again) {
-            run.rework = true;
-        }
         let (from, to) = (c.phase.clone(), to.phase);
         self.record(
             next,
             card,
             TimelineKind::Moved { from: from.clone(), to: to.clone(), by: crate::Mover::Agent },
-            format!("Moved from {from} to {to}: the only path out of {from}"),
+            format!("Moved from {from} to {to}: the work in {from} is done"),
         );
-        let news = if again { " It needs new work there: resume_worker." } else { "" };
-        self.wake_for(next, format!("Card #{card} moved on to {to}.{news}"), false);
+        self.wake_for(next, format!("Card #{card} moved on to {to}."), false);
         vec![crate::Event::CardMoved { card, from, to, by: crate::Mover::Agent }]
     }
 
-    /// A card in the Inbox has just become a Ticket: send it on by the Inbox's one unconditional
-    /// path. With a choice, or without what the phase needs, it stays for the Orchestrator to
-    /// route, or for the founder when that is off. True when it left the Inbox.
+    /// A card in the Inbox has just become a Ticket: send it into its first step. When that step
+    /// has a `when` for the Orchestrator to judge it stays to be routed. True when it left.
     pub(crate) fn enter_from_inbox(&self, next: &mut BoardState, card: crate::CardId) -> bool {
         let Some(c) = next.cards.iter().find(|c| c.id == card).cloned() else { return false };
         if let Some(dest) = next.next_dest(&c).filter(|to| next.entry_need(&c, to).is_none()) {
@@ -828,13 +665,13 @@ impl Engine {
         false
     }
 
-    /// A Ticket leaving the Inbox past the plan phase, by a Blueprint that says its Inbox may:
-    /// its acceptance criteria stand in for a plan, recorded as such so a Worker can start. Call
-    /// before the card moves. Nothing is recorded when it lacks them or already has a plan.
+    /// A Ticket leaving the Inbox past a plan step that has a `when`: its acceptance criteria stand
+    /// in for a plan, recorded as such so a Worker can start. Call before the card moves. Nothing
+    /// is recorded when it lacks them or already has a plan.
     pub(crate) fn stand_as_written(&self, next: &mut BoardState, card: crate::CardId, to: &Dest) {
         let Some(c) = next.cards.iter().find(|c| c.id == card) else { return };
-        let Some(flow) = next.flow_of(c).filter(|f| !f.inbox.is_empty() && f.plan_phase().is_some()) else { return };
-        let builds = flow.index_of(to.phase.as_str()).is_some_and(|at| !flow.is_plan(at) && flow.phases[at].step == StepType::Agent);
+        let Some(flow) = next.flow_of(c).filter(|f| f.plan_step().is_some_and(|p| p.when.is_some())) else { return };
+        let builds = flow.index_of(to.phase.as_str()).is_some_and(|at| !flow.is_plan(at) && flow.places()[at].kind == StepType::Agent);
         if !builds || !c.phase.is_inbox() || c.kind != crate::CardKind::Ticket || next.plans.contains_key(&card) || next.entry_need(c, to).is_some() {
             return;
         }
@@ -852,13 +689,23 @@ impl Engine {
                 approved_at: Some(self.ports.clock.now_unix()),
             },
         );
-        let text = format!("No plan: the Inbox of its Blueprint leads to {}, so the Ticket is built as written.", to.phase);
+        let text = format!("No plan: this goes straight to {}, so the Ticket is built as written.", to.phase);
         self.record(next, card, TimelineKind::Decision, text);
     }
 
-    /// Stop a card with a choice of paths for the founder, saying what the choice is.
+    /// Stop a card for the founder, saying where it can go.
     pub(crate) fn wait_for_pick(&self, next: &mut BoardState, card: &Card) {
         let text = format!("{} can lead to {}. Pick where this goes: move it there.", card.phase, next.choice_words(card));
+        self.stop_for_founder(next, card, text);
+    }
+
+    /// The work in a step you approve is done: the card stops there for you.
+    fn wait_for_approval(&self, next: &mut BoardState, card: &Card) {
+        let text = format!("The work in {} is done and waits for your approval. Move the card on to approve it.", card.phase);
+        self.stop_for_founder(next, card, text);
+    }
+
+    fn stop_for_founder(&self, next: &mut BoardState, card: &Card, text: String) {
         if let Some(c) = next.cards.iter_mut().find(|c| c.id == card.id) {
             c.status = crate::Status::NeedsYou;
         }
@@ -1010,8 +857,7 @@ impl Engine {
             let step = pinned
                 .as_ref()
                 .or_else(|| state.blueprints.get(&blueprint))
-                .and_then(|w| w.phase(card.phase.as_str()))
-                .map(|p| p.step)
+                .and_then(|w| w.kind_of(card.phase.as_str()))
                 .filter(|_| !card.phase.is_inbox() && !card.phase.is_done());
             placed.insert(
                 card.id,
@@ -1024,62 +870,55 @@ impl Engine {
         }
     }
 
-    /// Bring a board saved before version 2 up to date: the fixed phase names become the
-    /// Blueprint's own, and a card that was Ready is waiting inside its build phase. A version 1
-    /// board knows each card's phase name already, in its placement.
+    /// Bring a board saved before Blueprints had steps up to date. Its Blueprints and phases are
+    /// gone, so work under way goes back to the Inbox with its branch, runs and history; what was
+    /// waiting for a person's approval stays in Review, where the checks still have to pass.
     pub(crate) fn migrate(&self, state: &mut BoardState) {
         if state.version >= BOARD_VERSION {
             return;
         }
-        let file = self.project_blueprints(self.project_folder.as_deref().unwrap_or("")).ok();
-        let flow_named = |name: &str| {
-            file.as_ref().and_then(|f| f.blueprints.get(name).or_else(|| f.blueprints.get(&f.default)))
+        // Boards before version 2 wrote the two ends in small letters.
+        let ends = |p: &mut Phase| match p.as_str() {
+            "inbox" => *p = Phase::inbox(),
+            "shipped" => *p = Phase::done(),
+            _ => {}
         };
-        let placements = state.placements.clone();
-        let mut flows = std::collections::BTreeMap::new();
+        let mut sent_back = vec![];
         for card in state.cards.iter_mut() {
-            let name = placements.get(&card.id).map(|p| p.blueprint.clone()).unwrap_or_else(|| blueprint::DEFAULT_BLUEPRINT_NAME.to_string());
-            let flow = flow_named(&name);
-            flows.insert(card.id, name);
-            match placements.get(&card.id) {
-                Some(p) if state.version == 1 => {
-                    card.phase = Phase::new(p.phase.clone());
-                    card.waiting = p.waiting;
-                }
-                _ => {
-                    if let Some((phase, waiting)) = legacy_phase(card.phase.as_str(), flow) {
-                        card.phase = Phase::new(phase);
-                        card.waiting = waiting;
-                    }
-                }
+            ends(&mut card.phase);
+            if card.phase.is_inbox() || card.phase.is_done() {
+                continue;
+            }
+            let approval = state.placements.get(&card.id).is_some_and(|p| p.step == Some(StepType::Approval));
+            let from = card.phase.clone();
+            card.waiting = false;
+            if approval || from.as_str().eq_ignore_ascii_case(blueprint::REVIEW) {
+                card.phase = Phase::new(blueprint::REVIEW);
+            } else {
+                card.phase = Phase::inbox();
+                card.status = crate::Status::Idle;
+                sent_back.push((card.id, from));
             }
         }
-        for (id, entries) in state.timelines.iter_mut() {
-            let flow = flows.get(id).and_then(|n| flow_named(n));
-            let fix = |p: &mut Phase| {
-                if let Some((name, _)) = legacy_phase(p.as_str(), flow) {
-                    *p = Phase::new(name);
-                }
-            };
-            for e in entries.iter_mut() {
-                match &mut e.kind {
-                    crate::TimelineKind::Moved { from, to, .. } | crate::TimelineKind::MoveRefused { from, to, .. } => {
-                        fix(from);
-                        fix(to);
-                    }
-                    _ => {}
-                }
+        for (id, from) in sent_back {
+            state.waiting_order.retain(|w| *w != id);
+            for q in state.orchestrator.questions.iter_mut().filter(|q| q.card == id && q.open()) {
+                q.withdrawn = true;
+            }
+            state.usage.held.remove(&id);
+            if let Some(p) = state.proving.get_mut(&id) {
+                p.feedback = None;
+                p.stopped = None;
+            }
+            let text = format!("Blueprints now have steps, so this card came back to the Inbox from {from}. Its branch, runs and history are kept.");
+            self.record(state, id, TimelineKind::Moved { from, to: Phase::inbox(), by: crate::Mover::Board }, text);
+        }
+        for e in state.timelines.values_mut().flatten() {
+            if let TimelineKind::Moved { from, to, .. } | TimelineKind::MoveRefused { from, to, .. } = &mut e.kind {
+                ends(from);
+                ends(to);
             }
         }
         state.version = BOARD_VERSION;
-    }
-}
-
-/// What a wait phase waits for, in words: its own description, else the file it names.
-pub(crate) fn wait_words(phase: &crate::blueprint::BlueprintPhase) -> String {
-    match (phase.prompt.as_deref().filter(|p| !p.trim().is_empty()), phase.file.as_deref()) {
-        (Some(p), _) => p.to_string(),
-        (None, Some(f)) => format!("The file {f} to appear."),
-        (None, None) => String::new(),
     }
 }

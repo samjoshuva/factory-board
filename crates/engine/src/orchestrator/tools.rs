@@ -37,7 +37,6 @@ impl Actor {
                 Tool::OpenPullRequest,
                 Tool::UpdatePullRequest,
                 Tool::TakePath,
-                Tool::QuestionApplies,
                 Tool::AskFounder,
                 Tool::AnswerWorker,
                 Tool::ReadStuck,
@@ -62,7 +61,6 @@ pub enum Tool {
     OpenPullRequest,
     UpdatePullRequest,
     TakePath,
-    QuestionApplies,
     ReportProgress,
     AskFounder,
     AnswerWorker,
@@ -79,7 +77,7 @@ impl Tool {
         &Self::ALL
     }
 
-    const ALL: [Tool; 19] = [
+    const ALL: [Tool; 18] = [
         Tool::ReadBoard,
         Tool::ReadCard,
         Tool::RecordDecision,
@@ -90,7 +88,6 @@ impl Tool {
         Tool::OpenPullRequest,
         Tool::UpdatePullRequest,
         Tool::TakePath,
-        Tool::QuestionApplies,
         Tool::ReportProgress,
         Tool::AskFounder,
         Tool::AnswerWorker,
@@ -111,7 +108,6 @@ impl Tool {
             Tool::OpenPullRequest => "open_pull_request",
             Tool::UpdatePullRequest => "update_pull_request",
             Tool::TakePath => "take_path",
-            Tool::QuestionApplies => "question_applies",
             Tool::RunProving => "run_proving",
             Tool::ResumeWorker => "resume_worker",
             Tool::ReportProgress => "report_progress",
@@ -136,17 +132,16 @@ impl Tool {
 
     pub fn description(self) -> &'static str {
         match self {
-            Tool::ReadBoard => "Every open Card with its phase, status and blockers, and the order of those waiting.",
-            Tool::ReadCard => "One Card: its text, acceptance criteria, the goal and done-when of its phase, plan and recent timeline.",
+            Tool::ReadBoard => "Every open Card with its step, status and blockers, and the order of those waiting.",
+            Tool::ReadCard => "One Card: its text, acceptance criteria, what its step asks for, plan and recent timeline.",
             Tool::RecordDecision => "Record on a Card what you would do next and why. It changes nothing else.",
             Tool::StartWorker => "Start a Worker on one waiting Card with a brief: what to do and why. Refused, with the reason, for a Card that is blocked, Later, running, without an approved plan or over a cap, or when the concurrency limit is full.",
             Tool::DraftPlan => "Draft a plan for a Ticket that has none, for the founder to approve. Never approves it. Refused, with the reason, for an Idea (the founder decides what becomes a Ticket), a Card that already has a plan, is blocked, Later, closed or running, or when the concurrency limit is full.",
-            Tool::OpenPullRequest => "Open the draft pull request for a Card whose Proving passed. Refused, with the reason, unless the project file lets the Orchestrator do it ([autopilot] open_pull_request); otherwise the Card waits for the founder to send it to review. It never merges.",
-            Tool::UpdatePullRequest => "After a rework, bring a Card's open draft pull request up to date: pushes the new commits and rewrites its body, sending the Card back to review. Same guards as open_pull_request: refused, with the reason, unless the project file lets the Orchestrator ([autopilot] open_pull_request) and Proving passed on the Card's current build. It never merges or approves.",
-            Tool::TakePath => "Move a Card whose work in its phase is done along one of the paths the phase declares (read_card lists them with their conditions): take the first whose condition fits and give the reason, which is kept on the Card's timeline. When none fits, ask_founder instead. It also says where a Ticket in the Inbox enters, never an Idea; a Ticket that lacks what the phase needs stays and the founder is asked. Refused, with the reason, for a destination the phase does not declare, a phase that is not finished, Proving that has not passed, a Card that is blocked, Later or running, or a move past a gate, which is the founder's.",
-            Tool::QuestionApplies => "Say whether the condition on a phase's question holds for a Card whose work in that phase is done (read_card shows question_to_judge). If it holds the founder is asked, in the Blueprint's own words, and the Card waits for the answer; if not, the Card carries on. Give the reason. When in doubt, say it holds.",
-            Tool::RunProving => "Run Proving (the project's Checks) on a Card whose Worker finished its build cleanly. Refused, with the reason, for a Card that is not built, already passed, or that Proving stopped for the founder.",
-            Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed or falls short and what to change. Also for a finished build, or after Proving passed, when the work does not meet the request: the Card goes back to its build phase and is proved again. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
+            Tool::OpenPullRequest => "Open the draft pull request for a Card whose Checks passed. Refused, with the reason, unless the project file lets the Orchestrator do it ([autopilot] open_pull_request); otherwise the Card waits for the founder to send it to review. It never merges.",
+            Tool::UpdatePullRequest => "After a rework, bring a Card's open draft pull request up to date: pushes the new commits and rewrites its body, sending the Card back to review. Same guards as open_pull_request: refused, with the reason, unless the project file lets the Orchestrator ([autopilot] open_pull_request) and Checks passed on the Card's current build. It never merges or approves.",
+            Tool::TakePath => "Move a Card whose work in its step is done along one of its paths (read_card lists them with their conditions): take the first whose condition fits and give the reason, which is kept on the Card's timeline. When none fits, ask_founder instead. It also sends a Card back to an earlier step (read_card lists those as back_to) when the work shows that step was wrong: the reason goes to whoever does it again, and a plan done again needs the founder's approval again. It also says where a Ticket in the Inbox enters, never an Idea; a Ticket that lacks what the step needs stays and the founder is asked. Refused, with the reason, for a destination that is neither, a Card whose work is not done, one waiting for the founder, a move only the founder may make, or one that would send the Card back more often than the retry limit allows.",
+            Tool::RunProving => "Run the Checks on a Card whose Worker finished its build cleanly. Refused, with the reason, for a Card that is not built, already passed, or that the Checks stopped for the founder.",
+            Tool::ResumeWorker => "Send a Card's Worker back with feedback that names what failed or falls short and what to change. Also for a finished build, or after Checks passed, when the work does not meet the request: the Card goes back to its building step and is proved again. If its session is lost or went wrong, a fresh Worker starts in the same worktree. Refused, with the reason, at the retry limit or over a cap: then the founder decides.",
             Tool::ReportProgress => "Tell the board in one line what you have done or are doing on your Card.",
             Tool::AskFounder => "Ask the founder one clear question on a Card when you cannot decide. It shows on the Card and in the Morning review; their answer wakes you. Other Cards carry on meanwhile. Pass `about` to hand on a Worker's question.",
             Tool::AnswerWorker => "Answer a Worker's open question on a Card, when the board already knows the answer. The Worker gets it the next time it runs.",
@@ -173,31 +168,17 @@ impl Tool {
                 "properties": {"card": card, "brief": {"type": "string", "description": "What the Worker should do first, and anything learned on other Cards that helps"}, "reason": {"type": "string", "description": "Why this Card goes before an earlier one in the founder's order. Required only when it does"}},
                 "required": ["card", "brief"]
             }),
-            Tool::OpenPullRequest | Tool::UpdatePullRequest => json!({
-                "type": "object",
-                "properties": {"card": card, "reason": {"type": "string", "description": "Why review fits. Required when review is one of several paths"}},
-                "required": ["card"]
-            }),
-            Tool::RunProving | Tool::DraftPlan => {
+            Tool::RunProving | Tool::DraftPlan | Tool::OpenPullRequest | Tool::UpdatePullRequest => {
                 json!({"type": "object", "properties": {"card": card}, "required": ["card"]})
             }
             Tool::TakePath => json!({
                 "type": "object",
                 "properties": {
                     "card": card,
-                    "to": {"type": "string", "description": "The destination, a phase name from the Card's paths"},
-                    "reason": {"type": "string", "description": "Why this path fits, in a sentence"}
+                    "to": {"type": "string", "description": "The destination, a step name from the Card's paths or back_to"},
+                    "reason": {"type": "string", "description": "Why this path fits, or what has to change when it goes back"}
                 },
                 "required": ["card", "to", "reason"]
-            }),
-            Tool::QuestionApplies => json!({
-                "type": "object",
-                "properties": {
-                    "card": card,
-                    "holds": {"type": "boolean", "description": "Whether the question's condition is true of this Card"},
-                    "reason": {"type": "string", "description": "Why, in a sentence"}
-                },
-                "required": ["card", "holds", "reason"]
             }),
             Tool::ResumeWorker => json!({
                 "type": "object",
@@ -324,7 +305,6 @@ impl Engine {
             Some(Tool::OpenPullRequest) => self.open_pull_request_tool(next, card, &args),
             Some(Tool::UpdatePullRequest) => self.update_pull_request_tool(next, card, &args),
             Some(Tool::TakePath) => self.take_path(next, card, &args),
-            Some(Tool::QuestionApplies) => self.question_applies(next, card, &args),
             Some(Tool::RunProving) => self.run_proving(next, card, &args),
             Some(Tool::ResumeWorker) => self.resume_worker(next, card, &args),
             Some(Tool::ReportProgress) => self.report_progress(next, card, &args),
@@ -437,23 +417,16 @@ impl Engine {
             json!({"runs": p.runs.len(), "last": last, "retries_used": p.retries_used, "retries_allowed": retries, "stopped": p.stopped})
         });
         let phase = state.orchestrator.repo.clone().and_then(|repo| self.card_blueprint(id, &repo).ok()).and_then(|flow| {
-            let p = flow.phase(card.phase.as_str())?.clone();
-            (p.step == crate::blueprint::StepType::Agent)
-                .then(|| json!({"name": p.name, "goal": p.goal_text(), "done_when": p.done_when_text()}))
+            let s = flow.step(card.phase.as_str())?;
+            (s.who == crate::blueprint::Who::Agent).then(|| json!({"name": s.name, "do": s.work_text(), "check": s.check}))
         });
         let paths: Vec<Value> = state.next_paths(card).into_iter().map(|(d, when)| json!({"to": d.phase, "when": when})).collect();
-        let to_judge = state
-            .phase_questions
-            .get(&id)
-            .filter(|a| a.phase == card.phase && a.state == crate::AskState::ToJudge)
-            .and_then(|_| state.phase_question(card))
-            .map(|q| json!({"ask": q.ask, "when": q.when}));
+        let back_to: Vec<crate::Phase> = state.earlier_dests(card).into_iter().map(|d| d.phase).collect();
         Ok(json!({
             "card": self.card_line(state, card),
-            "question_to_judge": to_judge,
-            "founder_answers": self.founder_answers(id, false),
-            "phase": phase,
+            "step": phase,
             "paths": paths,
+            "back_to": back_to,
             "run": run,
             "proving": proving,
             "body": body,

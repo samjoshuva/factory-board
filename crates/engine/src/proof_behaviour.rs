@@ -28,7 +28,7 @@ fn cannot_start(name: &str, e: EngineError, files: Vec<String>) -> Result<ProofO
         EngineError::Environment(why) => Ok(failed_as(
             FailureClass::Environment,
             name,
-            format!("The test command could not be started: {why} Fix: install what `test` runs and put it on the PATH, then run Proving again."),
+            format!("The test command could not be started: {why} Fix: install what `test` runs and put it on the PATH, then run the Checks again."),
             files,
         )),
         EngineError::TimedOut(why) => Ok(failed_as(

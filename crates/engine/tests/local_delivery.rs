@@ -30,7 +30,7 @@ fn board(fakes: &Fakes, method: &str) -> Engine {
         state.cards.push(Card {
             id: CARD,
             title: "Fix the greeting".into(),
-            phase: Phase::new("Building"),
+            phase: Phase::new("Build"),
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
@@ -58,7 +58,7 @@ fn in_review(fakes: &Fakes, method: &str) -> Engine {
     let mut engine = board(fakes, method);
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: CARD, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: CARD, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: CARD, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: CARD, repo: "/repo".into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: CARD, approve_unproved: true }).unwrap();
     engine
@@ -144,7 +144,7 @@ fn promoting_an_idea_that_is_being_planned_leaves_it_there() {
     {
         let mut state = fakes.store.saved.lock().unwrap();
         state.cards[0].kind = CardKind::Idea;
-        state.cards[0].phase = Phase::new("Planning");
+        state.cards[0].phase = Phase::new("Plan");
         state.cards[0].waiting = false;
         state.plans.get_mut(&CARD).unwrap().state = PlanState::Proposed;
     }
@@ -153,7 +153,7 @@ fn promoting_an_idea_that_is_being_planned_leaves_it_there() {
     engine.dispatch(Command::PromoteToTicket { card: CARD, criteria: vec!["It says hello".into()] }).unwrap();
 
     let card = &engine.state().cards[0];
-    assert_eq!((card.phase.clone(), card.kind), (Phase::new("Planning"), CardKind::Ticket));
+    assert_eq!((card.phase.clone(), card.kind), (Phase::new("Plan"), CardKind::Ticket));
     assert_eq!(engine.state().plans[&CARD].state, PlanState::Proposed);
 }
 
@@ -207,5 +207,5 @@ fn without_github_a_card_with_an_unproved_criterion_still_waits_for_the_founder(
     let (_, engine) = proved_by_the_orchestrator(Verdict::CannotTell);
 
     let card = &engine.state().cards[0];
-    assert_eq!((card.phase.clone(), card.status), (Phase::new("Proving"), Status::NeedsYou));
+    assert_eq!((card.phase.clone(), card.status), (Phase::new("Checks"), Status::NeedsYou));
 }

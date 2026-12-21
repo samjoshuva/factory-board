@@ -47,7 +47,7 @@ fn seeded(fakes: &Fakes) {
         state.cards.push(Card {
             id,
             title: title.into(),
-            phase: Phase::new("Building"),
+            phase: Phase::new("Build"),
             status: Status::Idle,
             kind: CardKind::Ticket,
             created_at: 0, origin: Default::default(), ..Default::default()
@@ -66,7 +66,7 @@ fn seeded(fakes: &Fakes) {
         2,
         vec![
             entry(3 * DAY, TimelineKind::GateBlocked, "Blocked at Migration or auth change: psql prod"),
-            entry(4 * DAY, TimelineKind::ProvingFailed, "Proving run 1 failed: Check \"engine\" failed"),
+            entry(4 * DAY, TimelineKind::ProvingFailed, "Checks run 1 failed: Check \"engine\" failed"),
         ],
     );
     state.proving.insert(
@@ -395,7 +395,7 @@ fn a_follow_up_idea_proposal_captures_an_idea_when_approved() {
 
 /// Drive the Ticket-like card a Retro created through the ordinary pipeline to a merge.
 fn through_the_gates(engine: &mut Engine, ticket: u64) -> u64 {
-    engine.dispatch(Command::MoveCard { card: ticket, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: ticket, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     engine.dispatch(Command::RunProving { card: ticket, repo: REPO.into() }).unwrap();
     engine.dispatch(Command::SendToReview { card: ticket, approve_unproved: true }).unwrap();
     engine.dispatch(Command::OpenPullRequest { card: ticket, repo: REPO.into() }).unwrap();
@@ -436,7 +436,7 @@ fn approved_proposals_ship_as_one_ordinary_review_card_per_project() {
     assert!(!prompt.contains("lint"), "a rejected proposal is not in the change prompt");
     let page = engine.card_page(ticket).unwrap();
     assert_eq!(page.card.kind, CardKind::Ticket);
-    assert_eq!(page.card.phase, Phase::new("Building"));
+    assert_eq!(page.card.phase, Phase::new("Build"));
     assert_eq!(page.criteria.len(), 2, "one criterion per approved change");
     let timeline = engine.timeline(ticket);
     assert!(

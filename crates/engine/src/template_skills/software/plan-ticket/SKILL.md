@@ -1,6 +1,6 @@
 ---
 name: plan-ticket
-description: Plan a ticket before any code is written. Use when a card is in Planning and needs a short plan a person can approve.
+description: Plan a ticket before any code is written. Use in the Plan step, when a card needs a short plan a person can approve.
 ---
 
 # Plan a ticket

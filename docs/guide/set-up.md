@@ -31,7 +31,7 @@ Nothing is written to your computer until the last step. If you close the app pa
    - **None.** You write the work in on the board.
 
    Jira, Linear and GitHub Projects are listed but cannot be chosen yet. You can change the Source later in **Settings**.
-6. **Review and create.** Factory shows every file it will write, in full, and every command your phases will run. Read them, then press **Create the Factory**.
+6. **Review and create.** Factory shows every file it will write, in full, and every command your delivery will run. Read them, then press **Create the Factory**.
 
 Creating writes the Factory's files into the home folder and the Codebase file and skills into the folder it builds in. Commands you read in the review are allowed to run, as if you had allowed each one yourself. If a file changed on disk after you read it, Factory refuses and asks you to read it again. Nothing is created on GitHub before you press Create. For a new repo, Create makes it and pushes the files as its first commit. For an existing repo, Create opens a pull request with the files; it never pushes the repo's default branch, and the Factory works from the local files while the pull request waits to be merged. If GitHub fails after the files are written, the Factory still works and says why the files are not on GitHub yet. Without GitHub, nothing is committed for you.
 
@@ -50,7 +50,7 @@ The review shows the Blueprint's commands, as always. **Create the Factory** ope
 A Bundle is one text file. It can carry a whole Factory (its name, description, Codebases with what each owns, Source, Blueprint, skills and instructions) or only a Blueprint, as files shared before this did.
 
 1. On **Start**, press **Choose a Bundle**, then choose the file or paste its text.
-2. Read what is in it. Factory shows the Factory, every phase, every command, every skill and every instruction before anything is added. Commands show as not approved.
+2. Read what is in it. Factory shows the Factory, every step, every command, every skill and every instruction before anything is added. Commands show as not approved.
 3. If it has skills or instructions, tick that you have read them, then press **Start from this Factory**.
 
 Reading a Bundle writes nothing. It fills in your draft: the name, description, what each Codebase owns and the Source. A Bundle does not carry folders, because folders belong to one computer, so you choose one for each Codebase. You can still change anything, or pick a Template instead of the Bundle's Blueprint.
@@ -92,7 +92,7 @@ A new Factory already has a way of working: the Template you chose, or the one d
 
 > Anything bigger than a typo gets a short plan that I read first. It is done when the tests pass. I look at it before it is merged.
 
-An agent reads your project and drafts the change. It takes about a minute, counts as one agent run on your Claude account, and changes nothing. You read the change as plain sentences, a diagram or the files. If something is wrong, say so in the same box. When it is right, press **Use this**.
+An agent reads your project and drafts the change. It takes about a minute, counts as one agent run on your Claude account, and changes nothing. You read the change as a list of steps or the files. If something is wrong, say so in the same box. When it is right, press **Use this**.
 
 Nothing is saved in your project until you press **Use this**. After that you will find:
 

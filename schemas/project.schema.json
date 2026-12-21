@@ -288,7 +288,7 @@
         },
         "retries": {
           "default": 2,
-          "description": "How often a failing check sends the card back to Building before it stops as needs you.",
+          "description": "How often a failing check sends the card back to its build step before it stops as needs you.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

@@ -42,7 +42,7 @@ export function ExportFactory() {
           <DialogHeader>
             <DialogTitle>Export this Factory</DialogTitle>
             <DialogDescription>
-              Read it before you send it. Whoever imports it reads every phase, command, skill and instruction first, and nothing is added until they accept.
+              Read it before you send it. Whoever imports it reads every step, command, skill and instruction first, and nothing is added until they accept.
             </DialogDescription>
           </DialogHeader>
           {error && <p role="alert" className="whitespace-pre-line text-sm text-status-danger-fg">{error}</p>}

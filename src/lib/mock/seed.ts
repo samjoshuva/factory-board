@@ -64,7 +64,7 @@ export function seedBoard(now: number): Seed {
   const ago = (days: number, hours = 0) => now - days * DAY - hours * HOUR;
 
   // The seed is written with the built-in Blueprint's phases; the demo renames them when its file differs.
-  const NAME: Record<string, string> = { inbox: "Inbox", planning: "Planning", ready: "Building", building: "Building", proving: "Proving", review: "Review", shipped: "Done" };
+  const NAME: Record<string, string> = { inbox: "Inbox", planning: "Plan", ready: "Build", building: "Build", proving: "Checks", review: "Review", shipped: "Done" };
   const card = (id: number, kind: CardKind, phase: string, status: Status, title: string, createdAt: number): Card => ({
     id,
     title,
@@ -109,7 +109,7 @@ export function seedBoard(now: number): Seed {
   recs.push(rec(card(1, "idea", "inbox", "idle", "Dark mode toggle in the settings page", ago(1, 3))));
   recs.push(
     rec(card(18, "idea", "inbox", "idle", "Export the board as CSV for the Friday report", ago(4, 2)), {
-      criteria: [crit(1, "The export has one row per card with number, title, phase and status"), crit(2, "Closed cards are left out unless asked for")],
+      criteria: [crit(1, "The export has one row per card with number, title, step and status"), crit(2, "Closed cards are left out unless asked for")],
     }),
   );
   recs.push(rec(card(16, "idea", "inbox", "idle", "Refresh the board when the window regains focus", ago(0, 2))));
@@ -126,7 +126,7 @@ export function seedBoard(now: number): Seed {
       criteria: [crit(1, "The welcome screen names the first action", "proved", "https://example.com/proof/4/welcome.png")],
       timeline: [
         entry(ago(8), { type: "captured" }, "Captured: Welcome screen copy and layout"),
-        entry(ago(7), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
+        entry(ago(7), { type: "moved", from: "Build", to: "Checks", by: "agent" }, "Moved from Build to Checks by the agent."),
         entry(ago(6), { type: "pull_request_merged" }, "Merged with pull request #12."),
       ],
     }),
@@ -294,23 +294,23 @@ export function seedBoard(now: number): Seed {
       timeline: [
         entry(ago(5, 6), { type: "captured" }, "Captured: Fix the flaky timeline sort test"),
         entry(ago(4, 20), { type: "plan_approved" }, "You approved the plan. The card is Ready."),
-        entry(ago(4, 19), { type: "moved", from: "Planning", to: "Building", by: "founder" }, "Moved from Planning to Building by you."),
-        entry(ago(1, 5), { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
-        entry(ago(1, 4) + 1, { type: "moved", from: "Proving", to: "Building", by: "agent" }, "Moved from Proving to Building by the agent."),
-        entry(ago(1, 2) + 900, { type: "moved", from: "Building", to: "Proving", by: "agent" }, "Moved from Building to Proving by the agent."),
-        entry(ago(1, 4) - 180, { type: "proving_started" }, "Proving run 1 started"),
+        entry(ago(4, 19), { type: "moved", from: "Plan", to: "Build", by: "founder" }, "Moved from Plan to Build by you."),
+        entry(ago(1, 5), { type: "moved", from: "Build", to: "Checks", by: "agent" }, "Moved from Build to Checks by the agent."),
+        entry(ago(1, 4) + 1, { type: "moved", from: "Checks", to: "Build", by: "agent" }, "Moved from Checks to Build by the agent."),
+        entry(ago(1, 2) + 900, { type: "moved", from: "Build", to: "Checks", by: "agent" }, "Moved from Build to Checks by the agent."),
+        entry(ago(1, 4) - 180, { type: "proving_started" }, "Checks run 1 started"),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "cargo test" failed'),
         entry(ago(1, 4), { type: "check_finished" }, 'Check "lint" passed'),
-        entry(ago(1, 4), { type: "proving_failed" }, "Proving failed: cargo test. Sent back to Building."),
+        entry(ago(1, 4), { type: "proving_failed" }, "Checks failed: cargo test. Sent back to Building."),
         entry(ago(1, 3), { type: "comment" }, "Try the injected clock instead of sleeping."),
         entry(ago(1, 2), { type: "run_started" }, "Building started in worktree card-9."),
         entry(ago(1, 2) + 200, { type: "run_progress" }, "Reading the timeline sort test."),
         entry(ago(1, 2) + 480, { type: "run_progress" }, "Replacing the sleeps with an injected clock."),
         entry(ago(1, 2) + 720, { type: "run_progress" }, "Running cargo test for the timeline scenarios."),
         entry(ago(1, 2) + 840, { type: "run_ended" }, "The agent finished the build."),
-        entry(ago(1, 1) - 300, { type: "proving_started" }, "Proving run 2 started"),
+        entry(ago(1, 1) - 300, { type: "proving_started" }, "Checks run 2 started"),
         entry(ago(1, 1), { type: "check_finished" }, 'Check "cargo test" failed'),
-        entry(ago(1, 1), { type: "proving_failed" }, "Proving failed again. Retry limit reached; the card needs you."),
+        entry(ago(1, 1), { type: "proving_failed" }, "Checks failed again. Retry limit reached; the card needs you."),
       ],
     }),
   );
@@ -340,7 +340,7 @@ export function seedBoard(now: number): Seed {
                 kind: "ui",
                 name: "Shortcut sheet screenshot",
                 status: "failed",
-                summary: "The after screenshot could not be taken: node: command not found. Fix: install node so the capture command can start, then run Proving again.",
+                summary: "The after screenshot could not be taken: node: command not found. Fix: install node so the capture command can start, then run the Checks again.",
                 files: [],
                 failure: "environment",
               },
@@ -380,11 +380,11 @@ export function seedBoard(now: number): Seed {
       },
       timeline: [
         entry(ago(3, 2), { type: "captured" }, "Captured: Keyboard shortcut sheet"),
-        entry(ago(0, 6), { type: "proving_failed" }, "Proving run 1 failed: UI proof could not run: the capture command could not be started."),
-        entry(ago(0, 6), { type: "environment_problem" }, "Environment problem, no retry spent: install node so the capture command can start, then run Proving again."),
+        entry(ago(0, 6), { type: "proving_failed" }, "Checks run 1 failed: UI proof could not run: the capture command could not be started."),
+        entry(ago(0, 6), { type: "environment_problem" }, "Environment problem, no retry spent: install node so the capture command can start, then run the Checks again."),
         entry(ago(0, 5), { type: "check_finished" }, "Criteria judge: criterion 1 shows. The screenshot shows the sheet open with nine shortcuts in three groups after pressing ?."),
         entry(ago(0, 5), { type: "check_finished" }, "Criteria judge: cannot tell on criterion 2. The evidence is one still image; it does not show where focus went after Esc."),
-        entry(ago(0, 5), { type: "proving_passed" }, "Proving passed. Criterion 1 is proved; criterion 2 stays unproved (the judge cannot tell) and criterion 3 has no evidence yet."),
+        entry(ago(0, 5), { type: "proving_passed" }, "Checks passed. Criterion 1 is proved; criterion 2 stays unproved (the judge cannot tell) and criterion 3 has no evidence yet."),
       ],
     }),
   );
@@ -420,7 +420,7 @@ export function seedBoard(now: number): Seed {
         entry(ago(1, 5), { type: "captured" }, "Captured: Show the sync time in the sidebar"),
         entry(ago(0, 8), { type: "check_finished" }, "Criteria judge: criterion 1 does not show. The sidebar in the screenshot shows the repo name only; no sync time is visible."),
         entry(ago(0, 8), { type: "check_finished" }, "Criteria judge: criterion 2 shows. The failed state reads \"Sync failed: no network\" in plain words."),
-        entry(ago(0, 8), { type: "proving_failed" }, "Proving run 1 failed: the criteria judge rejected criterion 1. Sent back to Building with the reason."),
+        entry(ago(0, 8), { type: "proving_failed" }, "Checks run 1 failed: the criteria judge rejected criterion 1. Sent back to Building with the reason."),
       ],
     }),
   );
@@ -439,7 +439,7 @@ export function seedBoard(now: number): Seed {
             verdicts: [],
             review: { status: "skipped", reason: "An earlier step failed.", findings: [] },
             passed: false,
-            explanation: "The criteria judge could not run: the agent is not signed in. Fix: sign in to the agent, then run Proving again.",
+            explanation: "The criteria judge could not run: the agent is not signed in. Fix: sign in to the agent, then run the Checks again.",
             failure: "environment",
           },
         ],
@@ -456,7 +456,7 @@ export function seedBoard(now: number): Seed {
   const finding = "src/lib/age.ts:12";
   recs.push(
     rec(card(24, "ticket", "proving", "needs_you", "Show each card's age on the board", ago(2, 1)), {
-      criteria: [crit(1, "Each card shows how long it has been in its phase", "pending", "proof/24/run-1/ui/board.png")],
+      criteria: [crit(1, "Each card shows how long it has been in its step", "pending", "proof/24/run-1/ui/board.png")],
       plan: { summary: "An age label in the card footer.", proof_kinds: ["ui"], pr_group: [24], state: "approved", notes: [], approved_at: ago(2) },
       proving: {
         runs: [
@@ -490,7 +490,7 @@ export function seedBoard(now: number): Seed {
       },
       timeline: [
         entry(ago(2, 1), { type: "captured" }, "Captured: Show each card's age on the board"),
-        entry(ago(0, 3), { type: "proving_failed" }, "Proving run 1 failed: the reviewer found problems."),
+        entry(ago(0, 3), { type: "proving_failed" }, "Checks run 1 failed: the reviewer found problems."),
       ],
     }),
   );
@@ -535,8 +535,8 @@ export function seedBoard(now: number): Seed {
         approved_unproved: [],
       },
       proofFiles: [
-        { phase: "Building", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
-        { phase: "Building", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },
+        { phase: "Build", name: "notes/copy.md", missing: false, text: "Empty Specs page: \"Nothing to ship yet. Capture an idea to start.\"\n", truncated: false },
+        { phase: "Build", name: "screens/specs-empty.png", missing: true, text: null, truncated: false },
       ],
       criteria: [crit(1, "An empty Specs page names one next action", "proved", "https://example.com/proof/13/specs.png")],
       timeline: [
@@ -628,7 +628,7 @@ export function seedBoard(now: number): Seed {
     at: ago(16),
     repo: "/Users/demo/factory-demo",
     report:
-      "Fourteen cards reached Done in the fortnight. Two needed a second Proving run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
+      "Fourteen cards reached Done in the fortnight. Two needed a second Checks run, both for the same missing test fixture. The planning agent is accurate on scope but skips migrations.",
     numbers: [
       { label: "Done", value: "14" },
       { label: "Reworked", value: "2" },
@@ -639,7 +639,7 @@ export function seedBoard(now: number): Seed {
     proposals: [
       {
         number: 1,
-        summary: "Add a fixtures check so a missing test fixture fails before Proving.",
+        summary: "Add a fixtures check so a missing test fixture fails before the Checks.",
         target: { type: "check", name: "fixtures" },
         project: "/Users/demo/factory-demo",
         severity: 4,
@@ -735,7 +735,7 @@ export function seedBoard(now: number): Seed {
     remeasured: [
       {
         proposal: { retro: 2, number: 1 },
-        summary: "Add a fixtures check so a missing test fixture fails before Proving.",
+        summary: "Add a fixtures check so a missing test fixture fails before the Checks.",
         metric: "proving failures mentioning fixture",
         before: 4,
         after: 1,
@@ -767,7 +767,7 @@ export function stopsOf(r: Rec): CardPage["stops"] {
   const since = sinceOf(r);
   const now = Math.floor(Date.now() / 1000);
   const stops: CardPage["stops"] = [];
-  if (r.plan?.state === "approved") stops.push({ kind: "plan_approval", phase: "Planning", started: r.card.created_at + 3600, waited_secs: 2700, open: false });
+  if (r.plan?.state === "approved") stops.push({ kind: "plan_approval", phase: "Plan", started: r.card.created_at + 3600, waited_secs: 2700, open: false });
   const kind =
     r.card.status === "needs_you" ? (r.pending ? "guard" : r.plan?.state === "proposed" ? "plan_approval" : "failure")
     : r.card.status === "failed" ? "failure"
@@ -780,6 +780,7 @@ export function stopsOf(r: Rec): CardPage["stops"] {
 export function pageOf(r: Rec): CardPage {
   return {
     card: r.card,
+    blueprint: "software",
     since: sinceOf(r),
     stops: stopsOf(r),
     // The demo board fills these in; it knows the phases.
@@ -805,8 +806,6 @@ export function pageOf(r: Rec): CardPage {
     retro: r.retro,
     blueprint_update: r.blueprintUpdate ?? null,
     task: null,
-    approval_question: null,
-    waiting_for: null,
     // `?demo=local`: no GitHub repo, so a Ticket in Review is merged here.
     local_merge:
       new URLSearchParams(globalThis.location?.search).get("demo") === "local" &&

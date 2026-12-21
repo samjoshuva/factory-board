@@ -101,7 +101,8 @@ fn stop_of(state: &BoardState, card: &Card) -> Option<StopKind> {
         Status::NeedsYou | Status::Failed => Some(match stage {
             Stage::Plan if state.plans.get(&card.id).is_some_and(|p| p.state == PlanState::Proposed) => StopKind::PlanApproval,
             Stage::Review => StopKind::Merge,
-            Stage::Task | Stage::Wait => StopKind::YourTask,
+            Stage::Task => StopKind::YourTask,
+            Stage::Build if card.status == Status::NeedsYou && waits_for_approval(state, card) => StopKind::PlanApproval,
             _ => match state.proving.get(&card.id).and_then(|p| p.runs.last()).filter(|r| !r.superseded) {
                 Some(run) if stage == Stage::Prove && run.failure == Some(FailureClass::Environment) => StopKind::Environment,
                 Some(run) if stage == Stage::Prove && run.held_for_review => StopKind::SendToReview,
@@ -116,10 +117,15 @@ fn stop_of(state: &BoardState, card: &Card) -> Option<StopKind> {
         Status::Idle => match stage {
             // A Ticket that ships in a pull request waits on that Card's approval, not its own.
             Stage::Review if !carried => Some(StopKind::Merge),
-            Stage::Task | Stage::Wait => Some(StopKind::YourTask),
+            Stage::Task => Some(StopKind::YourTask),
             _ => None,
         },
     }
+}
+
+/// The work in a step you approve is done and only your word is missing.
+fn waits_for_approval(state: &BoardState, card: &Card) -> bool {
+    state.leaves_waiting(card) && state.runs.get(&card.id).is_some_and(|r| r.state == crate::RunState::Completed && !r.check_due)
 }
 
 impl BoardState {

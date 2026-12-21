@@ -6,24 +6,13 @@ use factory_board_engine::{Card, Command, Engine, Event, Mover, Phase, Status, T
 
 const NOTES: &str = "/notes";
 const CARD_DIR: &str = "/notes-cards/card-7";
-const BLUEPRINT: &str = r#"version = 1
-default = "software"
+const BLUEPRINT: &str = r#"version = 2
 
 [blueprints.software]
-agent = "claude"
+deliver = "folder"
 
-[[blueprints.software.phases]]
+[[blueprints.software.steps]]
 name = "Writing"
-step = "agent"
-
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
-
-[[blueprints.software.phases]]
-name = "Save"
-step = "deliver"
-save_to_folder = true
 "#;
 
 fn board() -> (Fakes, Engine) {
@@ -77,7 +66,7 @@ fn saving_copies_the_cards_files_to_the_chosen_folder_and_records_it() {
 #[test]
 fn the_destination_chosen_once_is_remembered_for_the_phase() {
     let (fakes, mut engine) = board();
-    engine.dispatch(Command::ChooseDestination { phase: "Save".into(), folder: "/out/posts".into() }).unwrap();
+    engine.dispatch(Command::ChooseDestination { phase: "Delivery".into(), folder: "/out/posts".into() }).unwrap();
     assert_eq!(engine.card_page(7).unwrap().save_delivery.unwrap().folder.as_deref(), Some("/out/posts"));
     engine.dispatch(save(None, false)).unwrap();
     assert_eq!(fakes.folders.file("/out/posts", "post.md").as_deref(), Some("hello"));
@@ -110,7 +99,7 @@ fn an_existing_file_is_not_overwritten_without_a_clear_yes() {
 fn saving_waits_for_approval_and_a_plain_move_cannot_deliver() {
     let (_f, mut engine) = board();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Writing"), by: Mover::Founder }).unwrap();
-    assert!(engine.dispatch(save(Some("/out/posts"), false)).is_err(), "not at the approval phase");
+    assert!(engine.dispatch(save(Some("/out/posts"), false)).is_err(), "not at the approval step");
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Review"), by: Mover::Founder }).unwrap();
     let events = engine.dispatch(Command::MoveCard { card: 7, to: Phase::done(), by: Mover::Agent }).unwrap();
     assert!(matches!(events[0], Event::MoveRefused { .. }));
@@ -127,30 +116,19 @@ fn a_destination_inside_the_cards_folders_is_refused() {
 }
 
 #[test]
-fn a_delivery_names_one_way_only() {
-    let both = BLUEPRINT.replace("save_to_folder = true", "save_to_folder = true\npull_request = true");
-    assert!(factory_board_engine::blueprint::parse(&both).is_err());
-    let on_agent = BLUEPRINT.replace("name = \"Writing\"\nstep = \"agent\"", "name = \"Writing\"\nstep = \"agent\"\nsave_to_folder = true");
-    assert!(factory_board_engine::blueprint::parse(&on_agent).is_err());
+fn a_step_cannot_deliver() {
+    let in_step = BLUEPRINT.replacen("name = \"", "deliver = \"folder\"\nname = \"", 1);
+    assert_ne!(in_step, BLUEPRINT);
+    assert!(factory_board_engine::blueprint::parse(&in_step).is_err());
 }
 
-const GATED_FLOW: &str = r#"version = 1
-default = "writing"
+const GATED_FLOW: &str = r#"version = 2
 
 [blueprints.writing]
+deliver = "folder"
 
-[[blueprints.writing.phases]]
+[[blueprints.writing.steps]]
 name = "Draft"
-step = "agent"
-
-[[blueprints.writing.phases]]
-name = "Sign off"
-step = "approval"
-
-[[blueprints.writing.phases]]
-name = "Save"
-step = "deliver"
-save_to_folder = true
 "#;
 
 #[test]
@@ -169,7 +147,7 @@ fn saving_waits_for_the_founders_approval_of_gated_paths() {
     engine
         .dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None })
         .unwrap();
-    assert_eq!(engine.state().cards[0].phase.as_str(), "Sign off");
+    assert_eq!(engine.state().cards[0].phase.as_str(), "Review");
     fakes.folders.put_file("/fake/worktrees/card-1", "post.md", "hello");
 
     let save = || Command::SaveToFolder { card: 1, repo: "/repo".into(), folder: Some("/out/posts".into()), overwrite: false };
@@ -199,7 +177,7 @@ fn saving_waits_for_the_founders_approval_of_a_changed_skill_or_orchestrator_ins
         engine
             .dispatch(Command::SetCriterion { card: 1, number: 1, state: factory_board_engine::CriterionState::NotApplicable, evidence: None })
             .unwrap();
-    assert_eq!(engine.state().cards[0].phase.as_str(), "Sign off");
+    assert_eq!(engine.state().cards[0].phase.as_str(), "Review");
         fakes.folders.put_file("/fake/worktrees/card-1", "post.md", "hello");
 
         let save = || Command::SaveToFolder { card: 1, repo: "/repo".into(), folder: Some("/out/posts".into()), overwrite: false };

@@ -23,7 +23,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id,
         title: "Add dark mode".into(),
-        phase: Phase::new("Building"), waiting: true,
+        phase: Phase::new("Build"), waiting: true,
         status: Status::Idle,
         kind: Default::default(),
         created_at: 0, origin: Default::default(),
@@ -77,7 +77,7 @@ fn a_card_runs_end_to_end_in_its_own_worktree_with_live_progress() {
     assert_eq!(run.session_id.as_deref(), Some("sess-1"));
     assert_eq!(run.progress, vec!["Reading the issue", "Editing theme.css"]);
     let card = &engine.state().cards[0];
-    assert_eq!((card.phase.clone(), card.status), (Phase::new("Building"), Status::Idle));
+    assert_eq!((card.phase.clone(), card.status), (Phase::new("Build"), Status::Idle));
 }
 
 fn stopped_run() -> ScriptedRun {
@@ -292,7 +292,7 @@ fn a_card_that_is_not_ready_cannot_run_and_nothing_changes() {
 
     let err = engine.dispatch(start(7)).unwrap_err();
 
-    assert!(err.to_string().contains("agent phase"), "{err}");
+    assert!(err.to_string().contains("agent step"), "{err}");
     assert!(fakes.worktrees.worktrees().is_empty());
     assert!(engine.state().runs.is_empty());
 }

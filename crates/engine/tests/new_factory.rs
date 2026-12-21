@@ -133,11 +133,9 @@ fn review_shows_every_file_in_full_and_every_command_read_from_the_drafted_files
     let software = f.engine().blueprint_templates().into_iter().find(|t| t.id == "software").unwrap();
 
     let way = v.way.expect("read from the drafted files");
-    let drafted: Vec<&str> = way.outline.blueprints[0].phases.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(drafted, software.phases.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
-    let shown: usize = way.commands.iter().map(|p| p.commands.len()).sum();
-    let in_file = factory_board_engine::blueprint::read(&template_text).unwrap().0.blueprints.values().flat_map(|w| &w.phases).map(|p| p.commands.len()).sum::<usize>();
-    assert_eq!(shown, in_file);
+    let drafted: Vec<&str> = way.outline.blueprints[0].steps.iter().map(|s| s.step.name.as_str()).collect();
+    assert_eq!(drafted, software.steps.iter().map(|s| s.step.name.as_str()).collect::<Vec<_>>());
+    assert!(factory_board_engine::blueprint::parse(&template_text).is_ok());
     assert!(way.commands.iter().flat_map(|p| &p.commands).all(|c| !c.approved));
     assert!(v.problems.is_empty(), "{:?}", v.problems);
 }

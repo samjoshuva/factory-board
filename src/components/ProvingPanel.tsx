@@ -336,8 +336,8 @@ export function ProvingDecision({ page }: { page: CardPage }) {
   const inProving = useBoard().stage(card) === "proving";
   if (!inProving || card.status !== "needs_you") return null;
   return (
-    <section aria-label="Proving needs you" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-warning-border bg-status-warning-muted px-4 py-3">
-      <p className="min-w-0 flex-1 basis-80 text-sm">{proving?.stopped ?? "Proving stopped and needs your call."}</p>
+    <section aria-label="The Checks need you" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-warning-border bg-status-warning-muted px-4 py-3">
+      <p className="min-w-0 flex-1 basis-80 text-sm">{proving?.stopped ?? "The Checks stopped and need your call."}</p>
       <ProvingControls cardId={card.id} running={false} criteria={criteria} />
     </section>
   );

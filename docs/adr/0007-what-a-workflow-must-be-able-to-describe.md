@@ -1,6 +1,6 @@
 # Work outside software: what the factory has to support
 
-Status: proposed. Not confirmed: the founder's answer was that each team sets its own Workflow, so these are capabilities the factory offers, not rules for any one kind of work.
+Status: proposed; ADR 0021 changes how a Blueprint says these. Not confirmed: the founder's answer was that each team sets its own Workflow, so these are capabilities the factory offers, not rules for any one kind of work.
 
 - A Card is one piece of output, such as one article, and can sit under a parent, as Tickets sit under a Spec.
 - Without a repository, a Card works in its own folder on the person's computer, and the board keeps earlier versions.

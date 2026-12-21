@@ -8,7 +8,6 @@
 use crate::config::BeforeBuild;
 use crate::readiness::{ReadinessItem, ReadyState};
 use crate::usage::{HeldKind, HeldWork};
-use crate::blueprint::StepType;
 use crate::{BoardState, CardId, Engine, EngineError, Event, FailureClass, ProofKind, Status, TimelineKind};
 
 /// The item that says the Project has not been tried.
@@ -46,7 +45,7 @@ impl Engine {
     /// approved plan asks for that kind of proof.
     fn items_holding(&self, state: &BoardState, card: CardId, repo: &str, items: &[ReadinessItem]) -> Vec<String> {
         let flow = self.card_blueprint_named(card, repo).ok();
-        let runs_checks = flow.as_ref().is_some_and(|(_, w)| w.phases.iter().any(|p| p.step == StepType::Checks && p.project_checks));
+        let runs_checks = flow.as_ref().is_some_and(|(_, w)| w.has_checks());
         let plan = state.plans.get(&card).filter(|p| matches!(p.state, crate::PlanState::Approved));
         let asks = |kind: ProofKind| plan.is_some_and(|p| p.proof_kinds.contains(&kind));
         let mut held = vec![];
@@ -62,9 +61,6 @@ impl Engine {
                 _ if name.starts_with("Service ") => not_ready,
                 _ if name.starts_with("Check ") => not_ready && runs_checks,
                 _ if name.starts_with("Screenshot recipe ") => not_ready && asks(ProofKind::Ui),
-                _ if name.starts_with("Phase command ") => {
-                    not_ready && flow.as_ref().is_some_and(|(wf, _)| name.starts_with(&format!("Phase command {wf} / ")))
-                }
                 // Delivery secrets, the agent sandbox and the end-to-end suite hold nobody.
                 _ => false,
             };
@@ -209,7 +205,7 @@ impl Engine {
         i.output = Some(output.chars().take(4_000).collect());
         i.ran.get_or_insert_with(|| "found while proving a Card".into());
         i.fix = Some(match class {
-            FailureClass::Environment => "Proving could not run it here. Fix the machine or the project file, then try the Project again.".into(),
+            FailureClass::Environment => "The Checks could not run it here. Fix the machine or the project file, then try the Project again.".into(),
             _ => "It fails on the base branch too, so every Card will fail it. Repair it there, then try the Project again.".into(),
         });
     }

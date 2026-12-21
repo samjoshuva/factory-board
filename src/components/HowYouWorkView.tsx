@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import type { PhaseSummary, StepMove } from "@/lib/engine";
 import { FileUp, Share2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -7,9 +6,6 @@ import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { ChangeBox, DraftFailure, Drafting, Scroll, SetupDraft, type ChangeHandle } from "@/components/SetupSteps";
 import { pickBlueprint, Problems, WaySummary, BlueprintPicker } from "@/components/WaySummary";
-import { StepForm } from "@/components/StepForm";
-import { StepReshape } from "@/components/StepReshape";
-import { BlueprintDiagram } from "@/components/BlueprintDiagram";
 import { ImportBlueprintDialog, ShareBlueprintDialog } from "@/components/BlueprintShare";
 import { ReadinessPanel } from "@/components/ReadinessPanel";
 import { BlueprintText } from "@/components/BlueprintText";
@@ -18,7 +14,7 @@ import { useSetup } from "@/lib/useSetup";
 import { agoOf } from "@/lib/age";
 import { dismissUpdate, lastUpdate, type WayChanges } from "@/lib/wayChanges";
 
-type Tab = "summary" | "diagram" | "text";
+type Tab = "summary" | "text";
 
 /** How the project works: read it, and change it by saying what should be different. */
 export function HowYouWorkView() {
@@ -30,10 +26,6 @@ export function HowYouWorkView() {
   const [sharing, setSharing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [, setDismissed] = useState(0);
-  /** The step form: a step to change, or where to add one. */
-  const [form, setForm] = useState<{ step: PhaseSummary | null; after: string | null; copyOf?: PhaseSummary } | null>(null);
-  /** A step being moved or taken out, shown as a change first. */
-  const [reshape, setReshape] = useState<{ step: string; how: StepMove } | null>(null);
   const change = useRef<ChangeHandle>(null);
   const { way } = setup;
   // A change being drafted for a project that already works a way leaves that way on the page.
@@ -59,8 +51,7 @@ export function HowYouWorkView() {
               value={tab}
               onChange={setTab}
               options={[
-                { value: "summary", label: "Summary" },
-                { value: "diagram", label: "Diagram" },
+                { value: "summary", label: "Steps" },
                 { value: "text", label: "File" },
               ]}
             />
@@ -106,54 +97,15 @@ export function HowYouWorkView() {
                   <Problems title="The board cannot run this as it is" problems={way.outline.problems} />
                   {!way.outline.on_disk && !several && (
                     <p className="max-w-[65ch] text-sm text-muted-foreground">
-                      Cards go through the built-in phases, because this project has not said how it works. Say what should be different in the box below, or press <Kbd>/</Kbd>.
+                      Cards go through the built-in steps, because this project has not said how it works. Say what should be different in the box below, or press <Kbd>/</Kbd>.
                     </p>
                   )}
-                  {tab === "summary" ? (
-                    <WaySummary
-                      way={way}
-                      picked={picked}
-                      folder={folder}
-                      onChanged={() => void setup.reload()}
-                      onEditPhase={(step) => setForm({ step, after: null })}
-                      onAddPhase={(after) => setForm({ step: null, after })}
-                      onReshape={(phase, how) => setReshape({ step: phase.name, how })}
-                      onCopyPhase={(phase) => setForm({ step: null, after: phase.name, copyOf: phase })}
-                    />
-                  ) : (
-                    shown && (
-                      <BlueprintDiagram
-                        diagram={shown.diagram}
-                        label={`State diagram of the ${shown.name} blueprint`}
-                        onOpen={(step) => {
-                          setTab("summary");
-                          requestAnimationFrame(() => {
-                            const row = document.querySelector<HTMLElement>(`[data-step="${CSS.escape(step)}"]`);
-                            row?.scrollIntoView({ block: "center" });
-                            row?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-                          });
-                        }}
-                      />
-                    )
-                  )}
+                  <WaySummary way={way} picked={picked} folder={folder} onChanged={() => void setup.reload()} editable />
                 </>
               )}
             </div>
           </Scroll>
           <ChangeBox ref={change} folder={folder} setup={setup} about={several && tab !== "text" ? shown?.name : undefined} note="Takes one agent run. You read the change before anything is written." />
-          {shown && form && (
-            <StepForm
-              folder={folder}
-              blueprint={shown}
-              step={form.step}
-              after={form.after}
-              copyOf={form.copyOf}
-              open
-              onClose={() => setForm(null)}
-              onSaved={() => void setup.reload()}
-            />
-          )}
-          {shown && reshape && <StepReshape folder={folder} blueprint={shown.name} step={reshape.step} how={reshape.how} onClose={() => setReshape(null)} onSaved={() => void setup.reload()} />}
           {shown && <ShareBlueprintDialog folder={folder} blueprint={shown.name} open={sharing} onClose={() => setSharing(false)} />}
           <ImportBlueprintDialog folder={folder} open={importing} onOpenChange={setImporting} onImported={() => void setup.reload()} />
         </>
@@ -164,11 +116,11 @@ export function HowYouWorkView() {
 
 function Updated({ changes, several, onDismiss }: { changes: WayChanges; several: boolean; onDismiss: () => void }) {
   const at = (key: string) => (several ? key.replace(" / ", ": ") : key.split(" / ")[1]);
-  const all = [...Object.entries(changes.phases).map(([name, what]) => `${at(name)} (${what.toLowerCase()})`), ...changes.removed.map((name) => `${at(name)} (removed)`)];
+  const all = [...Object.entries(changes.steps).map(([name, what]) => `${at(name)} (${what.toLowerCase()})`), ...changes.removed.map((name) => `${at(name)} (removed)`)];
   return (
     <div role="status" className="flex items-start gap-2 rounded-md border border-status-info-border bg-status-info-muted px-3 py-2 text-sm">
       <p className="min-w-0 flex-1">
-        <span className="font-medium">Updated {agoOf(changes.at)}.</span> {all.length > 0 ? all.join(", ") : "The phases are the same as before."}
+        <span className="font-medium">Updated {agoOf(changes.at)}.</span> {all.length > 0 ? all.join(", ") : "The steps are the same as before."}
       </p>
       <IconButton label="Dismiss" dense onClick={onDismiss}>
         <X />

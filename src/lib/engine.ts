@@ -147,7 +147,7 @@ export interface MorningReview {
 export interface Question {
   id: number;
   card: number;
-  from: "worker" | "orchestrator" | "phase" | "check";
+  from: "worker" | "orchestrator" | "check";
   to: "orchestrator" | "founder";
   text: string;
   asked_at: number;
@@ -172,8 +172,8 @@ function refusal(events: EngineEvent[]): void {
   if (refused) throw new Error(refused.reason ?? "The board did not allow that move.");
 }
 
-/** What a Blueprint phase does; Inbox and Done have none. */
-export type StepType = "agent" | "checks" | "approval" | "task" | "wait" | "deliver";
+/** What a card is in at one place of its Blueprint; Inbox and Done have none. */
+export type StepType = "agent" | "checks" | "approval" | "task";
 
 export interface KanbanColumn {
   /** The Blueprint's name for the phase; "Inbox" first and "Done" last. */
@@ -181,8 +181,6 @@ export interface KanbanColumn {
   step: StepType | null;
   /** The phase drafts a plan that a person approves before the card moves on. */
   plan: boolean;
-  /** A wait phase: what it waits for, in words. */
-  waiting_for?: string | null;
   phase: Phase;
   /** Cards in the column; the waiting ones come last, in start order. */
   cards: Card[];
@@ -224,88 +222,45 @@ export interface UsageView {
   held: number[];
 }
 
-/** A Blueprint as a state diagram, as the engine follows it. */
-export interface Diagram {
-  /** "Inbox", the phases in file order, then "Done". */
-  nodes: { name: string; step: StepType | null; waits: boolean }[];
-  paths: DiagramPath[];
-}
-
-export interface DiagramPath {
-  from: string;
-  to: string;
-  /** `fail` is the way back: failed checks, or changes asked for at an approval. */
-  kind: "next" | "fail";
-  /** It goes back: a `fail` path, or one to a phase every card taking it has already been in. */
-  back: boolean;
-  /** The condition written on the path, in plain words. */
-  when: string | null;
-}
-
-/** The Blueprint a card follows, with the way it has come. */
-export interface CardDiagram {
-  blueprint: string;
-  diagram: Diagram;
-  /** The phases the card has been in, in order, ending where it is. */
-  route: string[];
-}
-
-/** One phase of a Blueprint, as the list shows it. */
-export interface PhaseSummary {
+/** One step of a Blueprint, as the file says it. What says nothing is left out. */
+export interface Step {
   name: string;
-  step: StepType;
-  /** A person must say so before the card leaves. */
-  waits: boolean;
-  /** Where a failure goes; null means it stops and asks. */
-  on_fail: { back_to: string; retries: number | null } | null;
-  /** The Project's skills whose full text the run is given. */
+  /** What to do, in plain words. */
+  do?: string;
   skills?: string[];
-  /** The connected tools an agent phase may use. */
+  /** What must be true when it is done, one line each. A second agent reads them. */
+  check?: string[];
+  /** You approve the result before the card goes on. */
+  approve?: boolean;
+  /** When a card goes through this step; absent means always. */
+  when?: string | null;
+  /** When the card ends here with nothing delivered. */
+  end_when?: string | null;
+  /** Who does it; an agent when absent. */
+  who?: "agent" | "you";
+  /** Connected tools the agent may use. */
   tools?: string[];
-  prompt?: string | null;
-  /** What an agent phase is for. An older prompt shows here until the goal is saved. */
-  goal?: string | null;
-  /** How to tell an agent phase is done. The Orchestrator judges against it; it is never a Check. */
-  done_when?: string | null;
-  /** The file a wait phase ends on. */
-  file?: string | null;
-  /** Where the card may go next, in order; empty means the next phase. */
-  paths?: PhasePath[];
-  /** Where an approval leads when approved; null means the next phase. */
-  approved?: string | null;
-  /** Where an approval leads when changes are requested; null means the nearest agent phase before. */
-  changes?: string | null;
-  /** The question an agent or checks phase asks you when its work is done. */
-  question?: PhaseQuestion | null;
-  /** Whether a checks phase runs the reviewer after everything else has passed. */
-  review: boolean;
-  /** The shell commands a checks or deliver phase runs itself. */
-  commands?: string[];
-  /** The checklist a checks phase scores the work against. */
-  checklist?: string | null;
-  /** Whether a checks phase runs the project's own checks. */
-  project_checks?: boolean;
-  /** Whether a checks phase judges the evidence for each acceptance criterion. */
-  judge_criteria?: boolean;
-  /** Where a delivery goes. Neither: its own commands deliver. */
-  pull_request?: boolean;
-  save_to_folder?: boolean;
-  /** What is wrong with this phase, in plain words. */
-  problems?: string[];
-  /** Settings that differ from the Blueprint's base (names as in the file); empty without a base. */
-  changed: string[];
+  /** The agent that does it, by id, and its model; absent means the Codebase's. */
+  provider?: string | null;
+  model?: string | null;
 }
 
-/** A phase's question: what you are asked, and when (in plain words; absent means always). */
-export interface PhaseQuestion {
-  ask: string;
-  when?: string | null;
+/** Which agent does a piece of work, and on which model. */
+export interface AgentPick {
+  provider?: string | null;
+  model?: string | null;
 }
 
-/** One destination of a phase: a phase name or "Done", and when it is the one, in plain words. */
-export interface PhasePath {
-  to: string;
-  when?: string | null;
+/** How approved work leaves the board. */
+export type Deliver = "pull request" | "folder" | { commands: string[]; secrets?: string[] };
+
+export interface StepSummary {
+  step: Step;
+  /** Its result is a plan, which you approve before anything is built. */
+  plan: boolean;
+  /** The board's own checks follow it. */
+  checks_follow: boolean;
+  problems: string[];
 }
 
 export interface BlueprintSummary {
@@ -313,29 +268,30 @@ export interface BlueprintSummary {
   /** The Blueprint a card takes when no label picks another. */
   is_default: boolean;
   labels: string[];
-  /** The Blueprint this one is based on; `phases` is the combined result. */
-  base: string | null;
-  phases: PhaseSummary[];
-  diagram: Diagram;
+  /** Absent: nothing is delivered and the card is Done once you approve it. */
+  deliver: Deliver | null;
+  /** The agent and model of its checks, when the file names them. */
+  checker?: AgentPick | null;
+  steps: StepSummary[];
 }
 
-/** A Project's Blueprints as a list of phases. `blueprints` is empty when the file cannot be read; `problems` says why. */
+/** A Project's Blueprints as lists of steps. `blueprints` is empty when the file cannot be read; `problems` says why. */
 export interface BlueprintOutline {
   /** False when the repo has no blueprint.toml and these are the built-in Blueprint. */
   on_disk: boolean;
   blueprints: BlueprintSummary[];
   problems: string[];
-  /** The problems not about one phase; the rest are on their phase. */
+  /** The problems not about one step; the rest are on their step. */
   file_problems?: string[];
 }
 
-/** A ready-made Blueprint someone starts from. Its phases show before anything is written. */
+/** A ready-made Blueprint someone starts from. Its steps show before anything is written. */
 export interface BlueprintTemplate {
   id: string;
   name: string;
   summary: string;
-  phases: PhaseSummary[];
-  diagram: Diagram;
+  steps: StepSummary[];
+  deliver: Deliver | null;
   /** The skills it comes with. */
   skills: string[];
 }
@@ -346,11 +302,11 @@ export interface CommandToApprove {
   approved: boolean;
 }
 
-/** The commands of one checks or deliver phase. The board runs none of them until each is approved. */
+/** The commands one Blueprint delivers with. The board runs none of them until each is approved. */
 export interface PhaseCommands {
   blueprint: string;
+  /** Always "Delivery". */
   phase: string;
-  step: StepType;
   commands: CommandToApprove[];
 }
 
@@ -388,9 +344,9 @@ export interface BlueprintImportPreview {
   /** The Blueprint's name in the file, when it has exactly one. */
   blueprint: string | null;
   labels: string[];
-  diagram: Diagram;
-  /** Every phase with every command it would run once a person approves it. */
-  phases: { phase: string; step: StepType; commands: string[]; skills: string[]; goal: string | null; done_when: string | null; question: PhaseQuestion | null }[];
+  steps: Step[];
+  deliver: Deliver | null;
+  checker?: AgentPick | null;
   /** A Blueprint of that name already exists in this project. */
   name_taken: boolean;
   label_conflicts: { label: string; blueprint: string }[];
@@ -428,33 +384,14 @@ export interface InstalledSkill {
   in_project: boolean;
 }
 
-/** What the step form holds. Mirrors the engine's `StepEdit`; empty means the setting is not written. */
+/** One step added or changed. Mirrors the engine's `StepEdit`. */
 export interface StepEdit {
   blueprint: string;
   /** The step being changed, by its name now; null adds one. */
   original: string | null;
   /** For a new step, the one it follows; null puts it first. */
   after: string | null;
-  name: string;
-  step: StepType;
-  goal: string;
-  done_when: string;
-  skills: string[];
-  tools: string[];
-  prompt: string;
-  wait: boolean;
-  question: PhaseQuestion | null;
-  paths: PhasePath[];
-  project_checks: boolean;
-  judge_criteria: boolean;
-  review: boolean;
-  checklist: string;
-  back_to: string | null;
-  retries: number | null;
-  commands: string[];
-  file: string;
-  pull_request: boolean;
-  save_to_folder: boolean;
+  step: Step;
 }
 
 export type StepMove = "up" | "down" | "remove";
@@ -582,7 +519,6 @@ export type CriterionState = "pending" | "proved" | "unproved" | "not_applicable
 export type TimelineKind =
   | { type: "moved"; from: Phase; to: Phase; by: Mover }
   | { type: "task_done"; phase: Phase }
-  | { type: "wait_ended"; phase: Phase; file: string | null }
   | { type: "move_refused"; from: Phase; to: Phase; by: Mover; reason: string }
   | { type: "captured" }
   | { type: "imported" }
@@ -943,8 +879,8 @@ export interface CardPage {
   codebase?: Codebase | null;
   /** What the card's agents are given from the Source; null when nothing is shared. */
   knowledge?: CardKnowledge | null;
-  /** Its Blueprint as a state diagram, with the route it has taken. */
-  diagram?: CardDiagram | null;
+  /** The Blueprint the card is placed in. */
+  blueprint: string | null;
   /** When the card entered its current phase and status. */
   since: number;
   /** Each time the card waited on you, oldest first. */
@@ -982,13 +918,10 @@ export interface CardPage {
   blueprint_update: BlueprintUpdate | null;
   /** The person's task the card waits on, with the phase's instructions. */
   task: PersonTask | null;
-  approval_question: PersonTask | null;
   /** A project without Git: the kept versions of the Card's folder, newest first. */
   versions: FolderVersion[];
   /** At an approval: the files the phases since the last approval named as their evidence, read from the Card's folder. */
   proof_files: PhaseProofFile[];
-  /** What the card waits for in a wait phase. */
-  waiting_for: WaitingFor | null;
   /** Set while the card waits for a person to deliver it by saving to a folder. */
   save_delivery: SaveDelivery | null;
   /** The card waits for the founder to merge it into the local base branch (no GitHub repo). */
@@ -1026,13 +959,6 @@ export interface PhaseProofFile {
   /** What the file says (cut at 64 KB); null when missing. */
   text: string | null;
   truncated: boolean;
-}
-
-/** What a card in a wait phase waits for. A person can end the wait; a file in the card's folder ends it too. */
-export interface WaitingFor {
-  phase: Phase;
-  description: string;
-  file: string | null;
 }
 
 /** A phase only a person can do. Marking it done is a person's action; the agent and the Orchestrator never do it. */
@@ -1092,7 +1018,6 @@ const tauriEngine = {
   /** Mark the person's task a card waits on as done; the card moves on. */
   completeTask: (card: number) => invoke("dispatch", { command: { type: "complete_task", card } }),
   /** End the wait a card is in; the card moves on. */
-  completeWait: (card: number) => invoke("dispatch", { command: { type: "complete_wait", card } }),
   /** Move a started card to the current version of its Blueprint. */
   useCurrentBlueprint: (card: number) => invoke("dispatch", { command: { type: "use_current_blueprint", card } }),
   /** Take a Ticket with acceptance criteria to Ready with no planning run. */
@@ -1258,6 +1183,7 @@ const tauriEngine = {
   /** The blueprint file as it would be with one step added or changed; nothing is written. Rejects with why the board could not run it. */
   stepChange: (folder: string, edit: StepEdit) => invoke<StepChange>("step_change", { folder, edit }),
   /** The file as it would be with a step moved a place or taken out; nothing is written. */
+  checksChange: (folder: string, blueprint: string, pick: AgentPick) => invoke<StepChange>("checks_change", { folder, blueprint, pick }),
   stepReshape: (folder: string, blueprint: string, step: string, how: StepMove) => invoke<StepChange>("step_reshape", { folder, blueprint, step, how }),
   saveBlueprint: (repo: string, text: string, previous: string | null) =>
     invoke("dispatch", { command: { type: "save_blueprint", repo, text, previous } }),

@@ -10,15 +10,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::tools::defang;
-use crate::{BoardState, CardId, Engine, EngineError, Event, TimelineKind};
+use crate::{BoardState, CardId, Engine, EngineError, Event, Status, TimelineKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Asker {
     Worker,
+    // A board saved before steps can hold a phase's own question.
+    #[serde(alias = "phase")]
     Orchestrator,
-    /// The Blueprint: a phase's own `question`, asked by the board in the file's words.
-    Phase,
     /// The done check, which needs something only the founder has.
     Check,
 }
@@ -49,15 +49,10 @@ pub struct Question {
     pub answer: Option<String>,
     #[serde(default)]
     pub answered_at: Option<u64>,
-    /// A Worker's answer, or the answer to a phase's question, has gone into a run.
+    /// The answer has gone into a run.
     #[serde(default)]
     pub delivered: bool,
-    /// For a phase's question: the phase that asks, and the condition it was asked under.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phase: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub when: Option<String>,
-    /// The card left the phase (or new work began) before it was answered.
+    /// The card left the step (or new work began) before it was answered.
     #[serde(default)]
     pub withdrawn: bool,
 }
@@ -145,23 +140,26 @@ impl Engine {
             answer: None,
             answered_at: None,
             delivered: false,
-            phase: None,
-            when: None,
             withdrawn: false,
         });
         let who = match from {
+            Asker::Worker if to == Addressee::Founder => "The Worker asks you",
             Asker::Worker => "The Worker asked the Orchestrator",
             Asker::Orchestrator => "The Orchestrator asked the founder",
-            Asker::Phase => "The Blueprint asks you",
             Asker::Check => "The check of the work asks you",
         };
         self.record(next, card, TimelineKind::QuestionAsked { id }, format!("{who}: {text}"));
         id
     }
 
-    /// A Worker's question to the Orchestrator, from its own run. Wakes the Orchestrator.
+    /// A Worker's question to the Orchestrator, from its own run. Wakes the Orchestrator; with the
+    /// Orchestrator off it goes to the founder, and the card waits for the answer when the run ends.
     pub(crate) fn worker_asks(&self, next: &mut BoardState, card: CardId, question: &str) {
         let question = defang(question.trim());
+        if !next.orchestrator.enabled {
+            self.ask(next, card, Asker::Worker, Addressee::Founder, &question, None);
+            return;
+        }
         self.ask(next, card, Asker::Worker, Addressee::Orchestrator, &question, None);
         self.wake_for(next, format!("The Worker on card #{card} asked you: {question}"), false);
     }
@@ -231,7 +229,7 @@ impl Engine {
             .ok_or_else(|| EngineError::Invalid(format!("question #{id} is not waiting for an answer. Fix: reload the board.")))?;
         q.answer = Some(text.to_string());
         q.answered_at = Some(now);
-        let (card, about, phase) = (q.card, q.about, q.phase.clone().map(|p| (p, q.text.clone())));
+        let (card, about) = (q.card, q.about);
         if let Some(w) = about.and_then(|a| next.orchestrator.questions.iter_mut().find(|q| q.id == a)) {
             w.answer = Some(text.to_string());
             w.answered_at = Some(now);
@@ -239,20 +237,17 @@ impl Engine {
         }
         self.record(next, card, TimelineKind::QuestionAnswered { id }, format!("The founder answered: {text}"));
         self.codebase_answered(next, id, text);
-        let mut events = vec![Event::QuestionAnswered { card, question: id }];
+        let events = vec![Event::QuestionAnswered { card, question: id }];
         if let Some(q) = next.orchestrator.questions.iter().find(|q| q.id == id && q.from == Asker::Check) {
             let asked = q.text.clone();
             self.done_check_answered(next, card, &asked, text);
             return Ok(events);
         }
-        match phase {
-            None => self.wake_for(next, format!("The founder answered your question #{id} on card #{card}: {text}"), true),
-            Some((phase, asked)) => {
-                let news = format!("The founder answered the question {phase} asks on card #{card} (\"{asked}\"): {text} Use the answer to choose where the card goes.");
-                self.wake_for(next, news, true);
-                events.extend(self.phase_question_answered(next, card));
-            }
+        if next.orchestrator.questions.iter().any(|q| q.id == id && q.from == Asker::Worker) {
+            self.worker_answered(next, card);
+            return Ok(events);
         }
+        self.wake_for(next, format!("The founder answered your question #{id} on card #{card}: {text}"), true);
         Ok(events)
     }
 
@@ -263,12 +258,30 @@ impl Engine {
         answered.filter_map(|q| q.answer.as_ref().map(|a| format!("You asked: {}\n  Answer: {a}", q.text))).collect()
     }
 
-    /// The founder's answers to phase questions on a card, as lines for a prompt. `unheard` leaves
-    /// out those a build run already had.
-    pub(crate) fn founder_answers(&self, card: CardId, unheard: bool) -> Vec<String> {
-        let mine = |q: &&Question| q.card == card && q.from == Asker::Phase && !(unheard && q.delivered);
-        let answered = self.state.orchestrator.questions.iter().filter(mine);
-        answered.filter_map(|q| q.answer.as_ref().map(|a| format!("Asked: {}\n  Answer: {a}", q.text))).collect()
+    /// A Worker's run ended with questions of its own to the founder: the card waits for the answers,
+    /// or goes back to work with those already given. True when it does not go on.
+    pub(crate) fn worker_waits(&self, next: &mut BoardState, card: CardId) -> bool {
+        let mine = |q: &&Question| q.card == card && q.from == Asker::Worker && q.to == Addressee::Founder;
+        if next.orchestrator.questions.iter().filter(mine).any(Question::open) {
+            if let Some(c) = next.cards.iter_mut().find(|c| c.id == card) {
+                c.status = Status::NeedsYou;
+            }
+            return true;
+        }
+        if !next.orchestrator.questions.iter().filter(mine).any(|q| q.answer.is_some() && !q.delivered) {
+            return false;
+        }
+        self.worker_answered(next, card);
+        true
+    }
+
+    /// The founder answered a Worker directly: once nothing it asked is open, its run goes on with
+    /// the answers, which the prompt holds. A run still going hears them when it ends.
+    fn worker_answered(&self, next: &mut BoardState, card: CardId) {
+        let open = next.orchestrator.open_questions(card).any(|q| q.to == Addressee::Founder);
+        let Some(c) = next.cards.iter_mut().find(|c| c.id == card && c.status != Status::Running).filter(|_| !open) else { return };
+        c.status = Status::Idle;
+        next.proving.entry(card).or_default().feedback = Some("The founder answered what you asked. Finish the work with the answer.".into());
     }
 
     pub(crate) fn mark_answers_delivered(next: &mut BoardState, card: CardId) {

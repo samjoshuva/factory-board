@@ -18,7 +18,7 @@ If one Codebase cannot be built (a Check fails on its base branch), only its car
 
 ## Get a plan
 
-Open a card in Planning and press **Draft a plan**. The [Orchestrator](/docs/orchestrator) can do this for you.
+Open a card in Plan and press **Draft a plan**. The [Orchestrator](/docs/orchestrator) can do this for you.
 
 ## Decide
 

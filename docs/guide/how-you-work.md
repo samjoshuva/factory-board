@@ -4,9 +4,13 @@ description: See the steps your work goes through, and change them in your own w
 group: Make it yours
 nav: How you work
 ---
-Open **How you work** in the sidebar. It shows your steps as a summary, a diagram or text.
+Open **How you work** in the sidebar. It is one list: what happens to a card, step by step. **File** shows the same thing as text.
 
-![How you work, showing the steps as a diagram.](/img/steps-light.webp)
+Each step says what is done there, and where it stops for you. The board adds three more by itself, which cannot be removed:
+
+- **Checks**, after the work is built, when it is delivered as a pull request. Your checks run, then a second agent reads the change.
+- **Review**, where you read the result and decide.
+- **Done**, where the work is delivered. Nothing is delivered before you approve it.
 
 ## Try the Project
 
@@ -32,15 +36,19 @@ Set `before_build` under `[readiness]` in `project.toml` to `tell` to be told an
 
 Write what should be different, such as "Add a step where I check the wording before it is merged". An agent drafts the change, you read it back, and nothing is saved until you press **Use this**. Each draft is one agent run.
 
-## Change a step with a form
+## Change a step
 
-Press **Edit** on a step to change what it does, which skills it works by and where the card goes next. Press **Add a step** under the list to add one. The form shows the change to `blueprint.toml` first, and nothing is written until you press **Write the file**.
+Press the pencil on a step to change it where it sits: its name, who does it (Claude Code or you), what to do, the skills it follows, what must be true of the result, whether it waits for your approval, and when a card goes through it. Press **Add a step** under the list to add one. You see the change to `blueprint.toml` first, and nothing is written until you press **Write the file**.
 
-The **More** menu on a step moves it up or down, copies it as a new step, or removes it. A step that another step sends cards to cannot be removed until that is changed. A blueprint that takes its steps from another is changed there.
+The **More** menu on a step moves it up or down, adds a step after it, copies it or removes it.
 
-Where a step stops for you, the page says so in the same words everywhere: "Stops for your approval", "Stops for your go-ahead", and so on.
+Where a step stops for you, the page says so in the same words everywhere, such as "Stops for your approval".
 
 You can also edit the text yourself. It is a file called `blueprint.toml` in your project. [The blueprint file](/docs/blueprint-file) explains what goes in it.
+
+## Choose the model for a step
+
+Each step an agent does has a **Provider** and a **Model**. Left on **Default**, the step uses the model in your project's settings. Pick another to plan with a stronger model and build with a faster one, for example. The **Checks** row has the same two, for the agents that check the work. Claude is the only provider for now.
 
 ## Cards already started
 

@@ -268,8 +268,8 @@ pub(crate) fn review_override_bar(state: &BoardState, card: CardId, run: u32) ->
     if found.status == Status::Running {
         return no(format!("card #{card} is running. Fix: wait for the run to end."));
     }
-    let Some(record) = state.proving.get(&card) else { return no(format!("card #{card} has no Proving run")) };
-    let Some(entry) = record.runs.iter().find(|r| r.number == run) else { return no(format!("card #{card} has no Proving run {run}")) };
+    let Some(record) = state.proving.get(&card) else { return no(format!("card #{card} has no Checks run")) };
+    let Some(entry) = record.runs.iter().find(|r| r.number == run) else { return no(format!("card #{card} has no Checks run {run}")) };
     let Some(review) = entry.review.as_ref().filter(|r| r.status == ReviewStatus::Failed) else {
         return no(format!("the review of run {run} did not fail, so there is nothing to override"));
     };
@@ -277,18 +277,17 @@ pub(crate) fn review_override_bar(state: &BoardState, card: CardId, run: u32) ->
         return no(format!("the review of run {run} is already overridden"));
     }
     if review.no_answer {
-        return no(format!("the reviewer gave no verdict on run {run}, so nobody has read this work. Fix: run Proving again."));
+        return no(format!("the reviewer gave no verdict on run {run}, so nobody has read this work. Fix: run the Checks again."));
     }
     if entry.superseded {
-        return no(format!("the card's work has changed since run {run}, so its review says nothing about it. Fix: run Proving again."));
+        return no(format!("the card's work has changed since run {run}, so its review says nothing about it. Fix: run the Checks again."));
     }
     if record.runs.last().is_none_or(|r| r.number != run) {
-        return no(format!("run {run} is not the latest Proving run. Fix: override the latest one, or run Proving again."));
+        return no(format!("run {run} is not the latest Checks run. Fix: override the latest one, or run the Checks again."));
     }
-    // A run saved before its phase was recorded counts in any checks phase.
+    // A run saved before its phase was recorded counts wherever the checks are.
     let (there, phase) = if entry.phase.is_empty() {
-        let first = state.flow_of(found).and_then(|f| f.checks_phase()).map(|p| p.name.clone()).unwrap_or_default();
-        (state.stage_of(found) == Stage::Prove, first)
+        (state.stage_of(found) == Stage::Prove, crate::blueprint::CHECKS.to_string())
     } else {
         (found.phase == entry.phase.as_str(), entry.phase.clone())
     };
@@ -301,7 +300,7 @@ pub(crate) fn unread_by_reviewer(state: &BoardState, card: CardId, run: u32) -> 
     let found = state.proving.get(&card)?.runs.iter().find(|r| r.number == run)?;
     let skipped = found.review.as_ref().is_some_and(|r| r.status == ReviewStatus::Skipped);
     (skipped && settled_but_for_review(found)).then(|| {
-        format!("Run {run} still does not pass: the reviewer has not read this work. Fix: run Proving again. Your override is kept until an agent works on the card, so that run reaches the reviewer.")
+        format!("Run {run} still does not pass: the reviewer has not read this work. Fix: run the Checks again. Your override is kept until an agent works on the card, so that run reaches the reviewer.")
     })
 }
 
@@ -330,12 +329,10 @@ pub(crate) fn settle_override(next: &mut BoardState, card: CardId, run: u32) -> 
     // An override that passes the latest run counts as the checks passing, while the card is
     // still in the phase that run was in (not sent back to an agent, or moved on, since).
     let in_checks = next.cards.iter().find(|c| c.id == card).is_some_and(|c| {
-        let checks = next.flow_of(c).and_then(|f| f.phase(c.phase.as_str())).is_some_and(|p| p.step == crate::blueprint::StepType::Checks);
-        checks && (ran_in.is_empty() || c.phase == ran_in.as_str())
+        next.stage_of(c) == Stage::Prove && (ran_in.is_empty() || c.phase == ran_in.as_str())
     });
     if latest && in_checks {
         next.unchecked.remove(&card);
-        next.clear_review(card, &ran_in);
     }
     let Some(record) = next.proving.get_mut(&card) else { return false };
     // The failure the person accepted is not handed to the next build.
@@ -380,12 +377,12 @@ impl Engine {
             return Err(invalid("an override needs a note saying why. Fix: write one line.".into()));
         }
         let at = self.ports.clock.now_unix();
-        let record = next.proving.get_mut(&card).ok_or_else(|| invalid(format!("card #{card} has no Proving run")))?;
+        let record = next.proving.get_mut(&card).ok_or_else(|| invalid(format!("card #{card} has no Checks run")))?;
         let found = record
             .runs
             .iter_mut()
             .find(|r| r.number == run)
-            .ok_or_else(|| invalid(format!("card #{card} has no Proving run {run}")))?;
+            .ok_or_else(|| invalid(format!("card #{card} has no Checks run {run}")))?;
         let entry = found
             .verdicts
             .iter_mut()
@@ -425,7 +422,7 @@ impl Engine {
         }
         let at = self.ports.clock.now_unix();
         let runs = next.proving.get_mut(&card).into_iter().flat_map(|p| p.runs.iter_mut());
-        let review = runs.filter(|r| r.number == run).find_map(|r| r.review.as_mut()).ok_or_else(|| invalid(format!("card #{card} has no Proving run {run}")))?;
+        let review = runs.filter(|r| r.number == run).find_map(|r| r.review.as_mut()).ok_or_else(|| invalid(format!("card #{card} has no Checks run {run}")))?;
         review.overridden = Some(ChecklistOverride { note: note.to_string(), at });
 
         Ok(self.finish_override(next, card, run, format!("You overrode the failed review of run {run}: {note}")))
@@ -443,7 +440,7 @@ impl Engine {
             return vec![];
         }
         // The Orchestrator reads this to know the current build has passed.
-        self.record(next, card, TimelineKind::ProvingPassed, format!("Proving run {run} passed with your override"));
+        self.record(next, card, TimelineKind::ProvingPassed, format!("Checks run {run} passed with your override"));
         self.leave_finished_phase(next, card)
     }
 }

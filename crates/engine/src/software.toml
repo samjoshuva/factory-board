@@ -1,53 +1,28 @@
-# Software: route a ticket by what it asks, build it, prove it with checks and a fresh reviewer,
-# review it and merge the pull request. A small, spelled-out change is built straight away; anything else is planned
-# first, and for a reported bug planning starts with triage: reproduce it and find its cause, then plan the fix.
-# This is how an issue from GitHub, dpaperwork or any other source travels: it is read at sync, routed
-# by the conditions in `inbox`, and carried through the phases below. Change the conditions, add a
-# phase or take one out: this file is yours.
-# Adding this Template also writes its skills (triage-bug, plan-ticket, build-ticket) into the Project's
-# .claude/skills. They are yours to change; the phases below name them.
+# Software: plan a ticket, build it, and merge it once you approve.
+#
+# Each entry under "steps" is one thing that happens to a card, in order. Change the words, add a
+# step or take one out: this file is yours. The board adds the rest by itself:
+#   Checks   after the last step that builds: your project's own checks, then a fresh agent that
+#            compares the work with the acceptance criteria and one that reviews the change. Work
+#            that falls short goes back to be fixed.
+#   Review   you read the result and decide. Nothing is ever merged before that.
+#
+# Adding this Template also writes the skills named below into the Project's .claude/skills.
 
-version = 1
-default = "software"
+version = 2
 
 [blueprints.software]
-agent = "claude"
-# Where a Ticket enters. The first condition that fits is taken; the last is the fallback.
-inbox = [
-  { to = "Building", when = "the change is small and fully spelled out, such as a typo or a wording fix, so there is nothing to plan or decide" },
-  { to = "Planning" },
-]
+deliver = "pull request"
 
-[[blueprints.software.phases]]
-name = "Planning"
-step = "agent"
-wait = true
+[[blueprints.software.steps]]
+name = "Plan"
+when = "there is something to work out or decide: anything but a small change that is fully spelled out, such as a typo or a wording fix"
+do = "For a reported bug, first triage it: reproduce it from the report, find its cause and write a failing test where the project can hold one. Then write a short plan for the ticket: the steps, the files they touch and how each acceptance criterion will be proved. List anything the request leaves open as a question to answer before it is built."
 skills = ["triage-bug", "plan-ticket"]
-goal = "For a reported bug, first triage it: reproduce it from the report, find its cause and write a failing test where the project can hold one. Then write a short plan for the ticket for approval: the steps, the files they touch and how each acceptance criterion will be proved."
-done_when = "A bug has its cause named with file and line, and is reproduced or says why not. The plan names every file to change, gives a proof kind for each acceptance criterion and lists any open question."
-question = { ask = "The request leaves something open. Answer the plan's open questions before it is built.", when = "the request does not say clearly what to change or how to tell it is done, a bug report does not say how to make it happen, or the plan lists an open question" }
+approve = true
 
-[[blueprints.software.phases]]
-name = "Building"
-step = "agent"
+[[blueprints.software.steps]]
+name = "Build"
+do = "Build the approved plan, or the acceptance criteria where the ticket came here without one, in small tested steps and commit them on this branch. Fix anything the checks or the review sent back."
 skills = ["build-ticket"]
-goal = "Build the approved plan, or the acceptance criteria where the ticket came here without one, in small tested steps and commit them on this branch. Fix anything a failed check or the review sent back."
-done_when = "Every acceptance criterion is met in the code, the project checks pass and the diff holds only what the ticket asked for."
-
-[[blueprints.software.phases]]
-name = "Proving"
-step = "checks"
-project_checks = true
-judge_criteria = true
-review = true
-on_fail = { back_to = "Building" }
-
-[[blueprints.software.phases]]
-name = "Review"
-step = "approval"
-changes = "Building"
-
-[[blueprints.software.phases]]
-name = "Merge"
-step = "deliver"
-pull_request = true
+# Add check = ["..."] to have your own points checked as well.

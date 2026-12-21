@@ -412,7 +412,7 @@ saw):\n\
         };
         let diff = match self.worktrees.diff(&self.request.cwd, &self.base_branch) {
             Ok(d) if d.trim().is_empty() => {
-                return nothing(format!("The reviewer had nothing to read: the branch changes nothing against {}. Fix: move the card back to the build phase so the change is committed on its branch.", self.base_branch))
+                return nothing(format!("The reviewer had nothing to read: the branch changes nothing against {}. Fix: move the card back to the build step so the change is committed on its branch.", self.base_branch))
             }
             Ok(d) => d,
             Err(e) => return nothing(format!("The reviewer could not read the change: {e}. Fix: check that the base branch in the Codebase file exists and the card's worktree is intact.")),

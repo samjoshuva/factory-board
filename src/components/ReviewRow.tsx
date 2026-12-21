@@ -55,7 +55,7 @@ function reasonOf(card: Card, page: CardPage | null, stage: Stage): string | nul
   if (stage === "proving" && card.status === "needs_you") {
     if (page.proving?.stopped) return page.proving.stopped;
     const unproved = page.criteria.filter((c) => c.state === "pending" || c.state === "unproved").length;
-    return unproved > 0 ? `Proving passed. ${unproved} ${unproved === 1 ? "criterion is" : "criteria are"} not proved.` : "Proving passed. Ready to send to Review.";
+    return unproved > 0 ? `Checks passed. ${unproved} ${unproved === 1 ? "criterion is" : "criteria are"} not proved.` : "Checks passed. Ready to send to Review.";
   }
   if (card.status === "failed" && stage === "building" && page.run?.reason) return page.run.reason;
   if (card.status === "failed") return page.proving?.stopped ?? page.timeline[page.timeline.length - 1]?.text ?? null;
@@ -144,8 +144,8 @@ function Decisions({ card, page, onDeny }: { card: Card; page: CardPage; onDeny:
   }
   if (stage === "proving" && card.status === "failed") {
     return (
-      <Button size="sm" variant="outline" aria-label={`Run Proving again on ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
-        Run Proving again
+      <Button size="sm" variant="outline" aria-label={`Run the Checks again on ${cardRef(card.id)}`} disabled={busy} onClick={() => void run(() => actions.runProving(card.id))}>
+        Run the Checks again
       </Button>
     );
   }

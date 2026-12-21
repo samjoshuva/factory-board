@@ -1,4 +1,4 @@
-//! Delivery by saving to a folder (`save_to_folder = true` on a deliver phase). The first delivery
+//! Delivery by saving to a folder (`deliver = "folder"`). The first delivery
 //! outside software: no account, no password. It is the board's own act, after a person approved,
 //! and only a person's `SaveToFolder` command does it; an agent has no way to. The destination is
 //! chosen by a person and kept on the board (`BoardState.delivery_folders`), never in the file.
@@ -9,16 +9,14 @@ use std::path::{Component, Path};
 use crate::engine::Engine;
 use crate::placement::{Dest, Stage};
 use crate::types::SaveDelivery;
-use crate::blueprint::StepType;
+use crate::blueprint::DELIVERY;
 use crate::{BoardState, Card, CardId, EngineError, Event, Mover, Phase, Status, TimelineKind};
 
 impl BoardState {
-    /// The save-to-folder delivery phase right after the card's approval phase, if it has one.
+    /// The delivery's name, when the card is in Review and its Blueprint saves to a folder.
     fn save_phase_after(&self, card: &Card) -> Option<Phase> {
-        let flow = self.flow_of(card)?;
-        let at = flow.index_of(card.phase.as_str())?;
-        let next = flow.phases.get(at + 1)?;
-        (next.step == StepType::Deliver && next.save_to_folder).then(|| Phase::new(next.name.clone()))
+        let saves = self.stage_of(card) == Stage::Review && self.flow_of(card)?.saves_to_folder();
+        saves.then(|| Phase::new(DELIVERY))
     }
 }
 
@@ -38,9 +36,9 @@ impl Engine {
     }
 
     pub(crate) fn choose_destination(&self, next: &mut BoardState, phase: &str, folder: &str) -> Result<Vec<Event>, EngineError> {
-        let saves = next.blueprints.values().flat_map(|w| w.phases.iter()).any(|p| p.name == phase && p.step == StepType::Deliver && p.save_to_folder);
+        let saves = phase == DELIVERY && next.blueprints.values().any(|w| w.saves_to_folder());
         if !saves {
-            return Err(EngineError::Invalid(format!("phase \"{phase}\" does not save to a folder, so it has no destination to choose.")));
+            return Err(EngineError::Invalid(format!("no Blueprint here saves to a folder, so there is no destination to choose.")));
         }
         let project = next.project.as_ref().map(|p| p.folder.clone()).unwrap_or_default();
         let folder = check_destination(folder, &project)?;
@@ -61,7 +59,7 @@ impl Engine {
         };
         let Some(phase) = next.save_phase_after(&c).filter(|_| next.stage_of(&c) == Stage::Review) else {
             return Err(EngineError::Invalid(format!(
-                "card #{card} is not waiting to be saved to a folder. Fix: move it to the approval phase of a Blueprint that saves to a folder."
+                "card #{card} is not waiting to be saved to a folder. Fix: move it to Review in a Blueprint that saves to a folder."
             )));
         };
         // A child of a running Spec is delivered with the whole, once.

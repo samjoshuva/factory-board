@@ -11,7 +11,7 @@ Open **System Settings**, then **Privacy & Security**, and press **Open Anyway**
 
 ## No check will run
 
-The sandbox is probably missing. Install it, then press **Run Proving again**:
+The sandbox is probably missing. Install it, then press **Run the Checks again**:
 
 ```bash
 npm install -g @anthropic-ai/sandbox-runtime@0.0.83
@@ -21,7 +21,7 @@ npm install -g @anthropic-ai/sandbox-runtime@0.0.83
 
 Something on your Mac is missing or not running. The card says what. If it is a database, add it to [`[[services]]`](/docs/project-settings#things-that-must-be-running) so Factory can start it.
 
-## Proving says the work is not committed
+## The Checks say the work is not committed
 
 The agent left changes it did not commit. The card goes back to the build with that message, and you do not need to do anything.
 

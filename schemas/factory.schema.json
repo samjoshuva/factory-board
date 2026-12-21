@@ -194,6 +194,10 @@
       ],
       "description": "What the Orchestrator may do. Unset: the Codebase file says, as before Factory files."
     },
+    "review_children": {
+      "description": "Each part of a Spec is reviewed and delivered on its own, not one review for the whole.",
+      "type": "boolean"
+    },
     "source": {
       "anyOf": [
         {

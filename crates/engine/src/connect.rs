@@ -161,7 +161,7 @@ pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, E
     }
     for f in ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"] {
         if files.exists(repo, f)? {
-            notes.push(format!("{f} starts services. If a check, test or the app needs one, add it under [[services]] so the board starts it before Proving."));
+            notes.push(format!("{f} starts services. If a check, test or the app needs one, add it under [[services]] so the board starts it before the Checks."));
         }
     }
     if checks.is_empty() {
@@ -208,7 +208,7 @@ pub fn draft(files: &dyn RepoFiles, repo: &str, branch: &str) -> Result<Draft, E
     t.push_str("[limits]\nconcurrency = 1\nretries = 2\n\n");
     t.push_str("# How far the Orchestrator goes on its own. Merging always stays yours.\n");
     t.push_str("[autopilot]\n# Build an issue labelled ready-for-agent with acceptance criteria, with no plan to approve.\nbuild_ready_issues = false\n# The label that marks work ready to build as written.\n# ready_label = \"ready-for-agent\"\n");
-    t.push_str("# When Proving passes, open the draft pull request without waiting for you.\nopen_pull_request = false\n# Factory itself merges what is fully proved, reviewed and clear. Off: merging is yours.\nmerge_when_proved = false\n\n");
+    t.push_str("# When the Checks pass, open the draft pull request without waiting for you.\nopen_pull_request = false\n# Factory itself merges what is fully proved, reviewed and clear. Off: merging is yours.\nmerge_when_proved = false\n\n");
     t.push_str(&format!("[instructions]\nfiles = {}\n", list(&rules)));
 
     config::parse(&t).map_err(|p| EngineError::Invalid(config::describe(&p)))?;

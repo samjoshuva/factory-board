@@ -16,7 +16,7 @@ fn ready(fakes: &Fakes, id: u64) {
     state.cards.push(Card {
         id,
         title: format!("card {id}"),
-        phase: Phase::new("Building"), waiting: true,
+        phase: Phase::new("Build"), waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,
         created_at: 0,
@@ -132,7 +132,7 @@ fn check_pass_rate_counts_passed_over_passed_or_failed_and_ignores_skipped() {
     fakes.worktrees.script_check("cargo test", false, "1 failed");
     let mut engine = Engine::new(fakes.ports(D0 + 10)).unwrap();
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     assert_eq!(engine.activity().check_pass_rate, None);
 
     engine.dispatch(Command::RunProving { card: 1, repo: "/repo".into() }).unwrap();
@@ -154,7 +154,7 @@ fn time_per_phase_and_the_average_from_inbox_to_shipped_come_from_the_timelines(
     // Connected, so the ideas get real issue numbers (1, 2) rather than local ids.
     step(900, Command::ConnectRepo { repo: "me/app".into() });
     step(1_000, Command::CaptureIdea { title: "one".into() });
-    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Planning"), by: Mover::Founder });
+    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Plan"), by: Mover::Founder });
     proposed_plan(&fakes, 1);
     step(2_600, Command::ApprovePlan { card: 1 });
     step(8_200, Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder });
@@ -192,12 +192,12 @@ fn a_cards_wall_time_in_each_phase_is_listed_with_its_spend() {
         let mut engine = Engine::new(fakes.ports(now)).unwrap();
         engine.dispatch(command).unwrap();
     };
-    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Planning"), by: Mover::Founder });
+    step(1_600, Command::MoveCard { card: 1, to: Phase::new("Plan"), by: Mover::Founder });
     proposed_plan(&fakes, 1);
     step(2_600, Command::ApprovePlan { card: 1 });
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["x"], 0.4, 3));
     step(3_000, Command::StartRun { card: 1, repo: "/repo".into(), prompt: None });
-    step(8_200, Command::MoveCard { card: 1, to: Phase::new("Proving"), by: Mover::Founder });
+    step(8_200, Command::MoveCard { card: 1, to: Phase::new("Checks"), by: Mover::Founder });
     let engine = Engine::new(fakes.ports(9_000)).unwrap();
 
     let card = &engine.activity().cards[0];
@@ -206,9 +206,9 @@ fn a_cards_wall_time_in_each_phase_is_listed_with_its_spend() {
         card.phase_secs,
         vec![
             PhaseTime { phase: Phase::inbox(), secs: 600 },
-            PhaseTime { phase: Phase::new("Planning"), secs: 1_000 },
-            PhaseTime { phase: Phase::new("Building"), secs: 5_600 },
-            PhaseTime { phase: Phase::new("Proving"), secs: 800 },
+            PhaseTime { phase: Phase::new("Plan"), secs: 1_000 },
+            PhaseTime { phase: Phase::new("Build"), secs: 5_600 },
+            PhaseTime { phase: Phase::new("Checks"), secs: 800 },
         ]
     );
     assert_eq!(card.cost_usd, 0.4);
@@ -223,7 +223,7 @@ fn a_planning_run_counts_as_spend_and_a_run_in_the_ledger_has_its_wall_time() {
         state.cards.push(Card {
             id: 1,
             title: "card 1".into(),
-            phase: Phase::new("Planning"),
+            phase: Phase::new("Plan"),
             status: Status::Idle,
             kind: CardKind::Ticket,
             created_at: 0, origin: Default::default(), ..Default::default()
@@ -245,9 +245,7 @@ fn activity_follows_a_teams_own_phase_names() {
     let fakes = Fakes::new();
     fakes.repo.put(
         "blueprint.toml",
-        "version = 1\ndefault = \"studio\"\n\n[blueprints.studio]\n\n\
-         [[blueprints.studio.phases]]\nname = \"Sketching\"\nstep = \"agent\"\n\n\
-         [[blueprints.studio.phases]]\nname = \"Sign-off\"\nstep = \"approval\"\n",
+        "version = 2\n\n[blueprints.studio]\n\n[[blueprints.studio.steps]]\nname = \"Sketching\"\n",
     );
     let step = |now: u64, command: Command| {
         let mut engine = Engine::new(fakes.ports(now)).unwrap();
@@ -256,7 +254,7 @@ fn activity_follows_a_teams_own_phase_names() {
     step(900, Command::ConnectRepo { repo: "me/app".into() });
     step(1_000, Command::CaptureIdea { title: "poster".into() });
     step(1_600, Command::MoveCard { card: 1, to: Phase::new("Sketching"), by: Mover::Founder });
-    step(2_600, Command::MoveCard { card: 1, to: Phase::new("Sign-off"), by: Mover::Founder });
+    step(2_600, Command::MoveCard { card: 1, to: Phase::new("Review"), by: Mover::Founder });
     step(4_600, Command::MoveCard { card: 1, to: Phase::done(), by: Mover::Founder });
     let engine = Engine::new(fakes.ports(5_000)).unwrap();
 

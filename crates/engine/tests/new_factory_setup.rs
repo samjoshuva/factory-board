@@ -17,11 +17,7 @@ const UI_CONFIG: &str = "[repo]\nbase_branch = \"main\"\n\n[[checks]]\nname = \"
 const SKILL: &str = "---\nname: build-app\ndescription: Build one change. Use in Build.\n---\n\n# Build\n\nRead the ticket, then change the code.\n";
 
 fn flow(build: &str) -> String {
-    format!(
-        "version = 1\ndefault = \"app\"\n\n[blueprints.app]\n\n[[blueprints.app.phases]]\nname = \"Build\"\nstep = \"agent\"\n{build}\n\n\
-[[blueprints.app.phases]]\nname = \"Check\"\nstep = \"checks\"\nproject_checks = true\ncommands = [\"./smoke.sh\"]\non_fail = {{ back_to = \"Build\" }}\n\n\
-[[blueprints.app.phases]]\nname = \"Look\"\nstep = \"approval\"\n\n[[blueprints.app.phases]]\nname = \"Ship\"\nstep = \"deliver\"\npull_request = true\n"
-    )
+    format!("version = 2\n\n[blueprints.app]\ndeliver = {{ commands = [\"./smoke.sh\"] }}\n\n[[blueprints.app.steps]]\nname = \"Build\"\n{build}\n")
 }
 
 fn answer(files: &[(&str, &str)]) -> String {
@@ -34,7 +30,7 @@ fn answer(files: &[(&str, &str)]) -> String {
 
 fn good() -> String {
     answer(&[
-        (".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it\"")),
+        (".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ndo = \"Build it\"")),
         (".factory/orchestrator/app.md", "Send it back when the phone layout breaks."),
         ("codebase/api/project.toml", API_CONFIG),
         ("codebase/ui/project.toml", UI_CONFIG),
@@ -140,7 +136,7 @@ fn the_agent_reads_each_codebase_in_a_throwaway_checkout_and_only_reads() {
 fn a_folder_without_git_is_read_in_place() {
     let fakes = Fakes::new();
     fakes.folders.set_folder(UI, false);
-    let seo = "version = 1\ndefault = \"post\"\n\n[blueprints.post]\n\n[[blueprints.post.phases]]\nname = \"Write\"\nstep = \"agent\"\n\n[[blueprints.post.phases]]\nname = \"Read\"\nstep = \"approval\"\n\n[[blueprints.post.phases]]\nname = \"Save\"\nstep = \"deliver\"\nsave_to_folder = true\n";
+    let seo = "version = 2\n\n[blueprints.post]\ndeliver = \"folder\"\n\n[[blueprints.post.steps]]\nname = \"Write\"\n";
     script(&fakes, &[&answer(&[(".factory/blueprint.toml", seo), ("codebase/api/project.toml", API_CONFIG)])]);
     let mut f = factories(&fakes);
     up_to_blueprint(&mut f);
@@ -219,7 +215,7 @@ fn create_writes_what_was_reviewed_into_the_home_and_each_codebase() {
 
 #[test]
 fn saying_what_is_wrong_drafts_again_from_the_draft() {
-    let changed = answer(&[(".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ngoal = \"Build it carefully\""))]);
+    let changed = answer(&[(".factory/blueprint.toml", &flow("skills = [\"build-app\"]\ndo = \"Build it carefully\""))]);
     let (fakes, mut f) = drafted(&[&good(), &changed]);
     words(&mut f, "Build more carefully");
     let v = view(&f);
@@ -330,7 +326,7 @@ fn drafting_needs_the_codebases_first() {
 fn an_earlier_blueprint_in_the_factory_folder_is_what_the_agent_starts_from() {
     // The Factory's own files are in `.factory/`, so that is where an earlier Blueprint is read.
     let fakes = Fakes::new();
-    fakes.repo.put(".factory/blueprint.toml", &flow("goal = \"Earlier goal\""));
+    fakes.repo.put(".factory/blueprint.toml", &flow("do = \"Earlier goal\""));
     fakes.repo.put(".factory/orchestrator/app.md", "Earlier instruction");
     script(&fakes, &[&good()]);
     let mut f = factories(&fakes);

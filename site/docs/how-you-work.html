@@ -47,8 +47,13 @@
 <h1>Change how you work</h1>
 <p class="intro">See the steps your work goes through, and change them in your own words.</p>
 <div class="body">
-<p>Open <strong>How you work</strong> in the sidebar. It shows your steps as a summary, a diagram or text.</p>
-<picture><img src="/img/steps-light.webp" width="1536" height="852" loading="lazy" alt="How you work, showing the steps as a diagram."></picture>
+<p>Open <strong>How you work</strong> in the sidebar. It is one list: what happens to a card, step by step. <strong>File</strong> shows the same thing as text.</p>
+<p>Each step says what is done there, and where it stops for you. The board adds three more by itself, which cannot be removed:</p>
+<ul>
+<li><strong>Checks</strong>, after the work is built, when it is delivered as a pull request. Your checks run, then a second agent reads the change.</li>
+<li><strong>Review</strong>, where you read the result and decide.</li>
+<li><strong>Done</strong>, where the work is delivered. Nothing is delivered before you approve it.</li>
+</ul>
 <h2 id="try-the-project">Try the Project</h2>
 <p>At the top of the Summary, <strong>The Project</strong> says in one line whether your project is ready. Press <strong>Details</strong> for the list; it opens by itself when something needs fixing. It lists what a card needs from your project to be built and proved: the Codebase file, the agent, the command sandbox, services, setup, each check, the screenshot recipes and the secrets a delivery step names. Each item says whether it works, what was run, what it printed and what to do about it.</p>
 <p>Factory tries all of it by itself after you accept how you work and after you save the Codebase file. With the Orchestrator on, it also tries again when the file was changed some other way and a card is waiting to start. Press <strong>Try the Project</strong> (or <strong>Try again</strong>) to do it now. It runs in the background, so you can keep working, and the item being tried shows how long it has taken. <strong>Stop work</strong> ends it after the item it is at and keeps the last whole result.</p>
@@ -61,11 +66,13 @@
 <p>Set <code>before_build</code> under <code>[readiness]</code> in <code>project.toml</code> to <code>tell</code> to be told and hold nothing, or <code>off</code> to say nothing. The default is <code>hold</code>.</p>
 <h2 id="change-it-in-words">Change it in words</h2>
 <p>Write what should be different, such as &quot;Add a step where I check the wording before it is merged&quot;. An agent drafts the change, you read it back, and nothing is saved until you press <strong>Use this</strong>. Each draft is one agent run.</p>
-<h2 id="change-a-step-with-a-form">Change a step with a form</h2>
-<p>Press <strong>Edit</strong> on a step to change what it does, which skills it works by and where the card goes next. Press <strong>Add a step</strong> under the list to add one. The form shows the change to <code>blueprint.toml</code> first, and nothing is written until you press <strong>Write the file</strong>.</p>
-<p>The <strong>More</strong> menu on a step moves it up or down, copies it as a new step, or removes it. A step that another step sends cards to cannot be removed until that is changed. A blueprint that takes its steps from another is changed there.</p>
-<p>Where a step stops for you, the page says so in the same words everywhere: &quot;Stops for your approval&quot;, &quot;Stops for your go-ahead&quot;, and so on.</p>
+<h2 id="change-a-step">Change a step</h2>
+<p>Press the pencil on a step to change it where it sits: its name, who does it (Claude Code or you), what to do, the skills it follows, what must be true of the result, whether it waits for your approval, and when a card goes through it. Press <strong>Add a step</strong> under the list to add one. You see the change to <code>blueprint.toml</code> first, and nothing is written until you press <strong>Write the file</strong>.</p>
+<p>The <strong>More</strong> menu on a step moves it up or down, adds a step after it, copies it or removes it.</p>
+<p>Where a step stops for you, the page says so in the same words everywhere, such as &quot;Stops for your approval&quot;.</p>
 <p>You can also edit the text yourself. It is a file called <code>blueprint.toml</code> in your project. <a href="/docs/blueprint-file">The blueprint file</a> explains what goes in it.</p>
+<h2 id="choose-the-model-for-a-step">Choose the model for a step</h2>
+<p>Each step an agent does has a <strong>Provider</strong> and a <strong>Model</strong>. Left on <strong>Default</strong>, the step uses the model in your project&#x27;s settings. Pick another to plan with a stronger model and build with a faster one, for example. The <strong>Checks</strong> row has the same two, for the agents that check the work. Claude is the only provider for now.</p>
 <h2 id="cards-already-started">Cards already started</h2>
 <p>A card keeps the steps it started with, so a change does not disturb work in progress. The card tells you when there is a newer version, and you can move it over.</p>
 <h2 id="use-more-than-one">Use more than one</h2>
@@ -79,7 +86,7 @@
 <a class="next" href="/docs/blueprint-file"><span>Next</span>Blueprint file</a>
 </nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#try-the-project">Try the Project</a><a href="#ask-for-a-fix">Ask for a fix</a><a href="#change-it-in-words">Change it in words</a><a href="#change-a-step-with-a-form">Change a step with a form</a><a href="#cards-already-started">Cards already started</a><a href="#use-more-than-one">Use more than one</a><a href="#share-it">Share it</a></nav>
+<nav class="toc" aria-label="On this page"><p class="cat">On this page</p><a href="#try-the-project">Try the Project</a><a href="#ask-for-a-fix">Ask for a fix</a><a href="#change-it-in-words">Change it in words</a><a href="#change-a-step">Change a step</a><a href="#choose-the-model-for-a-step">Choose the model for a step</a><a href="#cards-already-started">Cards already started</a><a href="#use-more-than-one">Use more than one</a><a href="#share-it">Share it</a></nav>
 </div>
 <footer>
 <div class="wrap">

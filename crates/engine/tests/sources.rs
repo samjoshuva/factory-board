@@ -185,7 +185,7 @@ fn pull_request_for_tasks() -> (Fakes, Engine, u64, [String; 2]) {
     let ids: Vec<u64> = engine.state().cards.iter().map(|c| c.id).collect();
     let mut state = engine.state().clone();
     for card in &mut state.cards {
-        (card.kind, card.phase, card.waiting) = (CardKind::Ticket, Phase::new("Building"), true);
+        (card.kind, card.phase, card.waiting) = (CardKind::Ticket, Phase::new("Build"), true);
     }
     for id in &ids {
         state.plans.insert(
@@ -209,7 +209,7 @@ fn pull_request_for_tasks() -> (Fakes, Engine, u64, [String; 2]) {
         fakes.worktrees.set_changed_files(&[file]);
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.1, 3));
         engine.dispatch(Command::StartRun { card: *id, repo: "/repo".into(), prompt: None }).unwrap();
-        engine.dispatch(Command::MoveCard { card: *id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+        engine.dispatch(Command::MoveCard { card: *id, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: *id, repo: "/repo".into() }).unwrap();
         engine.dispatch(Command::SendToReview { card: *id, approve_unproved: true }).unwrap();
     }

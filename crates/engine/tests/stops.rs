@@ -35,7 +35,7 @@ fn card(id: u64) -> Card {
     Card {
         id,
         title: format!("Card {id}"),
-        phase: Phase::new("Planning"),
+        phase: Phase::new("Plan"),
         waiting: false,
         status: Status::Idle,
         kind: CardKind::Ticket,
@@ -88,7 +88,7 @@ fn delivered(fakes: &Fakes, time: &Time, engine: &mut Engine) {
     engine.dispatch(Command::ApprovePlan { card: CARD }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built it"], 0.5, 3));
     engine.dispatch(Command::StartRun { card: CARD, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: CARD, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: CARD, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     fakes.worktrees.script_unstartable("cargo test");
     engine.dispatch(Command::RunProving { card: CARD, repo: "/repo".into() }).unwrap();
     time.advance(120);

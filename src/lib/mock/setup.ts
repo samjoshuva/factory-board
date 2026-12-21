@@ -1,3 +1,4 @@
+import { addCheck } from "@/lib/mock/blueprintFile";
 /**
  * The demo's stand-in for the engine's setup: a draft that takes a few seconds, a summary read from
  * the drafted files, and nothing in the Project before it is accepted. The draft itself is a fixed
@@ -19,7 +20,7 @@ interface Board {
   hasGit: () => boolean;
 }
 
-const STEPS = ["Reading README.md", "Reading package.json", "Looking at the last commits", "Writing the phases", "Writing the skills"];
+const STEPS = ["Reading README.md", "Reading package.json", "Looking at the last commits", "Writing the steps", "Writing the skills"];
 const STEP_MS = 900;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -88,14 +89,11 @@ export function createSetup(board: Board) {
     return out;
   };
 
-  /** A change adds what was asked to the first agent phase, so it shows in the summary and the files. */
+  /** A change adds what was asked to the last step, so it shows in the summary and the files. */
   const revise = (words: string) => {
     const now = at("blueprint.toml") ?? board.defaultBlueprint();
     const sentence = words.trim().replace(/\s+/g, " ");
-    const line = /^done_when = "(.*)"$/m.exec(now);
-    const next = line
-      ? now.replace(line[0], `done_when = ${JSON.stringify(`${JSON.parse(`"${line[1]}"`)} Also: ${sentence}`)}`)
-      : now.replace('step = "agent"\n', `step = "agent"\ndone_when = ${JSON.stringify(sentence)}\n`);
+    const next = addCheck(now, sentence);
     return { ...files, "blueprint.toml": next };
   };
 
@@ -124,8 +122,8 @@ export function createSetup(board: Board) {
       failure: null,
       cost_usd: draft.cost_usd + 0.31,
       summary: first
-        ? "This is the demo's fixed example, not a reading of what you wrote. In the app, Claude Code says here how it turned your words into phases and what it was unsure about."
-        : "This is demo data. Your change was added to what the first phase must finish.",
+        ? "This is the demo's fixed example, not a reading of what you wrote. In the app, Claude Code says here how it turned your words into steps and what it was unsure about."
+        : "This is demo data. Your change was added to what the finished work must hold.",
     };
     tell({ type: "changed" });
   };

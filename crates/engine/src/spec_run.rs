@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::placement::{Dest, Stage};
-use crate::blueprint::{StepType, Blueprint};
+use crate::blueprint::{CHECKS, REVIEW, Blueprint};
 use crate::{
     BoardState, Card, CardId, CardKind, ChildStage, Engine, EngineError, Event, IssueState, Phase, Plan, PlanState, RunState, SpecChild, Status,
     TimelineKind,
@@ -36,6 +36,9 @@ pub struct SpecRun {
     /// Children the founder paused one by one.
     #[serde(default)]
     pub paused_children: BTreeSet<CardId>,
+    /// The Factory's `review_children`, as it was when the Spec started.
+    #[serde(default)]
+    pub review_children: bool,
 }
 
 /// What a Spec run is ready to do next, prepared for the shell to run off the engine.
@@ -92,9 +95,10 @@ impl BoardState {
         None
     }
 
-    /// The parent's Blueprint asks for each child to be reviewed and delivered on its own.
+    /// The Factory has each child of a Spec reviewed and delivered on its own (`review_children`
+    /// in its file), read when the Spec started.
     pub(crate) fn reviews_children(&self, spec: CardId) -> bool {
-        self.cards.iter().find(|c| c.id == spec).and_then(|c| self.flow_of(c)).is_some_and(|f| f.review_children)
+        self.spec_runs.get(&spec).is_some_and(|r| r.review_children)
     }
 
     fn ref_list(&self, cards: &[CardId]) -> String {
@@ -133,9 +137,9 @@ impl BoardState {
         children.iter().find_map(|c| walk(self, *c, children, &mut vec![], &mut clear))
     }
 
-    /// Whether a child has finished the working phases of its Blueprint.
+    /// Whether a child has finished the working steps of its Blueprint.
     fn working_done(&self, card: &Card) -> bool {
-        if matches!(card.status, Status::Running | Status::Failed) || self.question_pending(card) {
+        if matches!(card.status, Status::Running | Status::Failed) {
             return false;
         }
         if self.proving.get(&card.id).is_some_and(|p| p.feedback.is_some() || p.stopped.is_some()) {
@@ -145,23 +149,20 @@ impl BoardState {
             Stage::Review | Stage::Done => true,
             // Its checks passed. What is left to judge is judged at the one review of the whole.
             Stage::Prove => self.proving.get(&card.id).and_then(|p| p.runs.last()).is_some_and(|r| r.passed && !r.superseded),
-            // A Blueprint with no checks phase: the build itself is the last of the work.
+            // A Blueprint without Checks: the build itself is the last of the work.
             Stage::Build => {
                 !card.waiting
                     && card.status == Status::Idle
                     && self.runs.get(&card.id).is_some_and(|r| r.state == RunState::Completed && !r.check_due)
-                    && self.flow_of(card).is_some_and(|flow| {
-                        let next = self.next_dest(card).and_then(|d| flow.phase(d.phase.as_str()).map(|p| p.step));
-                        matches!(next, None | Some(StepType::Approval) | Some(StepType::Deliver))
-                    })
+                    && self.next_dest(card).is_some_and(|d| d.phase == REVIEW)
             }
             _ => false,
         }
     }
 
-    /// Where a child, or the parent, goes back to for more work: queued in its last agent phase.
+    /// Where a child, or the parent, goes back to for more work: queued in its last building step.
     fn rework(flow: &Blueprint) -> Option<Dest> {
-        flow.phases.iter().rev().find(|p| p.step == StepType::Agent).map(|p| Dest { phase: Phase::new(&p.name), waiting: true })
+        flow.last_build().map(|s| Dest { phase: Phase::new(&s.name), waiting: true })
     }
 }
 
@@ -195,7 +196,7 @@ impl Engine {
         record.branch = branch;
         record.state = RunState::Completed;
         next.put_card(spec, &Dest { phase: Phase::inbox(), waiting: false });
-        next.spec_runs.insert(spec, SpecRun { repo: repo.to_string(), ..Default::default() });
+        next.spec_runs.insert(spec, SpecRun { repo: repo.to_string(), review_children: self.read_factory_file(repo).ok().flatten().is_some_and(|f| f.review_children), ..Default::default() });
         self.take_children(next, spec);
         let members: Vec<CardId> = next.spec_runs[&spec].members.iter().copied().collect();
         let text = format!("You started the Spec: {}", next.ref_list(&members));
@@ -353,13 +354,11 @@ impl Engine {
         let landed = run.landed.clone();
         let Some(card) = next.cards.iter().find(|c| c.id == spec).cloned() else { return };
         let Some(flow) = next.flow_of(&card).cloned() else { return };
-        let approval = flow.phases.iter().rposition(|p| p.step == StepType::Approval);
-        let checks = flow.phases[..approval.unwrap_or(flow.phases.len())].iter().rposition(|p| p.step == StepType::Checks);
-        // With nothing for the checks to run, the whole goes straight to its approval.
+        // With nothing for the checks to run, the whole goes straight to Review.
         let repo = run.repo.clone();
         let nothing = self.project_config(&repo).is_ok_and(|c| c.checks.is_empty())
             && next.github.issues.get(&spec).is_none_or(|m| crate::engine::parse_criteria(&m.body).is_empty());
-        let Some(at) = checks.filter(|_| !nothing || approval.is_none()).or(approval) else { return };
+        let to = if flow.has_checks() && !nothing { CHECKS } else { REVIEW };
         if let Some(r) = next.spec_runs.get_mut(&spec) {
             r.ending = true;
         }
@@ -367,7 +366,7 @@ impl Engine {
             c.kind = CardKind::Ticket;
             c.status = Status::Idle;
         }
-        next.put_card(spec, &Dest { phase: Phase::new(&flow.phases[at].name), waiting: false });
+        next.put_card(spec, &Dest { phase: Phase::new(to), waiting: false });
         next.plans.insert(
             spec,
             Plan {

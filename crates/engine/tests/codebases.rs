@@ -34,7 +34,7 @@ fn factory(cards: &[u64]) -> (Fakes, Engine) {
             state.cards.push(Card {
                 id: *id,
                 title: format!("Card {id}"),
-                phase: Phase::new("Building"),
+                phase: Phase::new("Build"),
                 waiting: true,
                 status: Status::Idle,
                 kind: Default::default(),
@@ -145,8 +145,8 @@ fn checks_services_and_proof_are_read_from_the_cards_codebase_file() {
     set(&mut engine, 8, UI).unwrap();
     run(&mut engine, 7).unwrap();
     run(&mut engine, 8).unwrap();
-    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 8, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 8, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
 
     engine.dispatch(Command::RunProving { card: 7, repo: UI.into() }).unwrap();
     engine.dispatch(Command::RunProving { card: 8, repo: UI.into() }).unwrap();
@@ -192,7 +192,7 @@ fn a_single_codebase_board_keeps_using_the_folder_it_is_given() {
     fakes.store.saved.lock().unwrap().cards.push(Card {
         id: 7,
         title: "Card 7".into(),
-        phase: Phase::new("Building"),
+        phase: Phase::new("Build"),
         waiting: true,
         status: Status::Idle,
         kind: Default::default(),
@@ -239,7 +239,7 @@ fn each_ticket_of_a_cross_codebase_spec_opens_its_own_pull_request_from_its_own_
     for id in [7u64, 8] {
         fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("s", &["Built"], 0.1, 2));
         run(&mut engine, id).unwrap();
-        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: API.into() }).unwrap();
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
     }

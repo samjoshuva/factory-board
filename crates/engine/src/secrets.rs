@@ -1,4 +1,4 @@
-//! Secrets a delivery command needs (`secrets = ["NAME"]` on a deliver phase). The Blueprint only
+//! Secrets a delivery command needs (`secrets = ["NAME"]` beside the commands in `deliver`). The Blueprint only
 //! names them. The value lives in the operating system's keychain behind the `SecretStore` port,
 //! and reaches one place: the environment of the approved delivery command the board runs. It is
 //! never in the Blueprint file, the saved board state, an event, the timeline or an agent run, and
@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::blueprint::StepType;
+use crate::blueprint::DELIVERY;
 use crate::{Engine, EngineError, Event};
 
 /// A secret's value in flight. Its `Debug` hides it, so a logged command or event cannot leak it.
@@ -25,7 +25,7 @@ impl std::fmt::Debug for Secret {
 pub struct SecretStatus {
     pub name: String,
     pub stored: bool,
-    /// Where it is used: each Blueprint and phase that names it.
+    /// Where it is used: each Blueprint that names it.
     pub used_by: Vec<String>,
 }
 
@@ -51,15 +51,13 @@ impl Engine {
         let Ok(file) = self.project_blueprints(repo) else { return vec![] };
         let mut out: Vec<SecretStatus> = vec![];
         for (blueprint, flow) in &file.blueprints {
-            for phase in flow.phases.iter().filter(|p| p.step == StepType::Deliver) {
-                for name in &phase.secrets {
-                    let used = format!("{blueprint} / {}", phase.name);
-                    match out.iter_mut().find(|s| &s.name == name) {
-                        Some(s) => s.used_by.push(used),
-                        None => {
-                            let stored = matches!(self.ports.secrets.get(name), Ok(Some(_)));
-                            out.push(SecretStatus { name: name.clone(), stored, used_by: vec![used] });
-                        }
+            for name in flow.delivery_commands().map(|d| d.secrets.as_slice()).unwrap_or_default() {
+                let used = format!("{blueprint} / {DELIVERY}");
+                match out.iter_mut().find(|s| &s.name == name) {
+                    Some(s) => s.used_by.push(used),
+                    None => {
+                        let stored = matches!(self.ports.secrets.get(name), Ok(Some(_)));
+                        out.push(SecretStatus { name: name.clone(), stored, used_by: vec![used] });
                     }
                 }
             }
@@ -72,7 +70,7 @@ impl Engine {
             Ok(())
         } else {
             Err(EngineError::Invalid(format!(
-                "no Blueprint of this project names a secret \"{name}\". Fix: add secrets = [\"{name}\"] to a deliver phase."
+                "no Blueprint of this project names a secret \"{name}\". Fix: add secrets = [\"{name}\"] beside the commands in deliver."
             )))
         }
     }
@@ -92,22 +90,22 @@ impl Engine {
         Ok(vec![Event::SecretRemoved { name: name.to_string() }])
     }
 
-    /// The (name, value) of each secret a delivery phase names, or why one cannot be had.
-    pub(crate) fn delivery_secrets(&self, phase_name: &str, names: &[String]) -> Result<Vec<(String, String)>, String> {
+    /// The (name, value) of each secret a delivery names, or why one cannot be had.
+    pub(crate) fn delivery_secrets(&self, names: &[String]) -> Result<Vec<(String, String)>, String> {
         let mut found = vec![];
         let mut missing = vec![];
         for name in names {
             match self.ports.secrets.get(name) {
                 Ok(Some(value)) => found.push((name.clone(), value)),
                 Ok(None) => missing.push(name.clone()),
-                Err(e) => return Err(format!("phase \"{phase_name}\" could not read its secret \"{name}\": {e}")),
+                Err(e) => return Err(format!("the delivery could not read its secret \"{name}\": {e}")),
             }
         }
         if missing.is_empty() {
             Ok(found)
         } else {
             Err(format!(
-                "phase \"{phase_name}\" needs secrets that are not stored: {}. Fix: enter them (the delivery asks for them), then deliver again.",
+                "the delivery needs secrets that are not stored: {}. Fix: enter them (the delivery asks for them), then deliver again.",
                 missing.join(", ")
             ))
         }

@@ -231,9 +231,8 @@ pub struct BoardState {
     #[serde(default)]
     pub placements: std::collections::BTreeMap<CardId, crate::placement::Placement>,
     /// The Blueprints as the board last read them, by name. Cards are placed and moved by these,
-    /// so the board needs no file at hand to know what comes after a phase.
-    #[serde(default)]
-    #[serde(alias = "workflows")]
+    /// so the board needs no file at hand to know what comes next.
+    #[serde(default, deserialize_with = "crate::placement::known_blueprints")]
     pub blueprints: std::collections::BTreeMap<String, crate::blueprint::Blueprint>,
     /// The text of the skills each Blueprint's phases name, as the Project had them when last
     /// read. A Card takes a copy when it leaves the Inbox (`Placement.pinned_skills`).
@@ -272,20 +271,10 @@ pub struct BoardState {
     /// waiting are ignored.
     #[serde(default, alias = "ready_order")]
     pub waiting_order: Vec<CardId>,
-    /// Cards whose phase's own question has been raised, is to be judged or is settled, for the
-    /// work now in that phase (`phase_questions.rs`).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub phase_questions: std::collections::BTreeMap<CardId, crate::PhaseAsk>,
     /// Cards on which an agent has worked (or is queued to) since the checks last passed. The
     /// founder may not move one into the approval before delivery.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unchecked: std::collections::BTreeSet<CardId>,
-    /// The cards whose work needs a review before delivery, with their reviewing checks phases
-    /// by name: true when a review there has cleared the work since an agent last worked on the
-    /// card, false when it is owed (it failed, never finished, or every route goes through it).
-    /// Delivery needs no false and at least one true. A pass in any other phase changes nothing.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub reviews: std::collections::BTreeMap<CardId, std::collections::BTreeMap<String, bool>>,
     /// How often each card's work, or what it is held to, has changed. A Proving run that sees
     /// this move while it runs has not proved what is there now.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -641,9 +630,9 @@ pub struct ProvingRun {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ProvingRecord {
     pub runs: Vec<ProvingRun>,
-    /// Times a failed run sent the card back to Building since the last pass or founder move.
+    /// Times a failed run sent the card back to its build step since the last pass or founder move.
     pub retries_used: u32,
-    /// What failed last, for the next Building run's prompt. Taken when that run starts.
+    /// What failed last, for the next build run's prompt. Taken when that run starts.
     #[serde(default)]
     pub feedback: Option<String>,
     /// Set when the retry limit was reached: the plain explanation shown as Needs you.
@@ -971,7 +960,7 @@ pub enum TimelineKind {
     EnvironmentProblem,
     /// Claude's usage limit stopped or delayed the card's work; it goes on by itself.
     UsageLimit,
-    /// A failed run sent the card back to Building for another try.
+    /// A failed run sent the card back to its build step for another try.
     SentBack,
     /// The founder sent the card to review with unproved criteria, on purpose.
     UnprovedApproved,
@@ -1034,14 +1023,11 @@ pub struct TimelineEntry {
 pub struct KanbanColumn {
     /// The Blueprint's name for the phase; "Inbox" first and "Done" last.
     pub name: String,
-    /// What the phase does; none for Inbox and Done.
+    /// What a card is in there; none for Inbox and Done.
     pub step: Option<crate::blueprint::StepType>,
-    /// The phase drafts a plan that a person approves before the card moves on.
+    /// The step drafts a plan that a person approves before the card moves on.
     #[serde(default)]
     pub plan: bool,
-    /// A wait phase: what it waits for, in words.
-    #[serde(default)]
-    pub waiting_for: Option<String>,
     /// The phase this column stands for: its name.
     pub phase: Phase,
     /// Cards in the column. Those waiting to start come last, in the order they will start.
@@ -1094,6 +1080,9 @@ pub struct LabelConflict {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardPage {
     pub card: Card,
+    /// The Blueprint the card is placed in; none before the board knows one.
+    #[serde(default)]
+    pub blueprint: Option<String>,
     /// The Codebase the card is built in; `None` unless the Factory has several.
     #[serde(default)]
     pub codebase: Option<crate::Codebase>,
@@ -1102,10 +1091,6 @@ pub struct CardPage {
     /// What the card's agents are given from the Source, when the founder shares it.
     #[serde(default)]
     pub knowledge: Option<crate::exchange::CardKnowledge>,
-    /// The Blueprint the card follows as a state diagram, with the route it has taken. None when
-    /// the board cannot tell which Blueprint that is.
-    #[serde(default)]
-    pub diagram: Option<crate::CardDiagram>,
     /// Comments not yet passed to an agent run.
     pub pending_comments: Vec<TimelineEntry>,
     /// Questions asked on this card, oldest first.
@@ -1172,12 +1157,6 @@ pub struct CardPage {
     /// The person's task the card waits on, with the phase's instructions.
     #[serde(default)]
     pub task: Option<PersonTask>,
-    /// The question the Blueprint asks the person who approves, when the approval phase has one.
-    #[serde(default)]
-    pub approval_question: Option<PersonTask>,
-    /// What the card waits for in a wait phase.
-    #[serde(default)]
-    pub waiting_for: Option<WaitingFor>,
     /// A project without Git: the kept versions of the Card's folder, newest first. Empty otherwise.
     #[serde(default)]
     pub versions: Vec<FolderVersion>,
@@ -1248,16 +1227,6 @@ pub struct PhaseProofFile {
     pub text: Option<String>,
     #[serde(default)]
     pub truncated: bool,
-}
-
-/// What a card in a wait phase is waiting for, as shown on the board and the card.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WaitingFor {
-    pub phase: Phase,
-    /// What is being waited for, in the phase's own words.
-    pub description: String,
-    /// The file whose appearance in the Card's folder ends the wait, if the phase names one.
-    pub file: Option<String>,
 }
 
 /// A phase only a person can do, as shown on the card.
@@ -1472,17 +1441,16 @@ pub struct ConfigFile {
     pub ignored: Option<String>,
 }
 
-/// A Project's Blueprints as a list of phases, for reading. Built from the file the board runs.
+/// A Project's Blueprints as lists of steps, for reading. Built from the file the board runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueprintOutline {
     /// False when the repo has no `blueprint.toml` and these are the built-in Blueprint.
     pub on_disk: bool,
     /// By name. Empty when the file cannot be read; `problems` then says why.
-    #[serde(alias = "workflows")]
     pub blueprints: Vec<BlueprintSummary>,
     /// Everything wrong with the file, in plain words.
     pub problems: Vec<String>,
-    /// The problems not about one phase: shown above the list. The rest sit on their phase.
+    /// The problems not about one step: shown above the list. The rest sit on their step.
     #[serde(default)]
     pub file_problems: Vec<String>,
 }
@@ -1494,86 +1462,27 @@ pub struct BlueprintSummary {
     pub is_default: bool,
     /// A Card with one of these labels takes this Blueprint.
     pub labels: Vec<String>,
-    /// The Blueprint this one is based on, when it has one. `phases` is the combined result.
+    /// How approved work leaves the board; none when nothing is delivered.
+    pub deliver: Option<crate::blueprint::Deliver>,
+    /// The agent and model of its checks, when the file names them.
     #[serde(default)]
-    pub base: Option<String>,
-    pub phases: Vec<PhaseSummary>,
-    /// The phases and the paths between them, to draw.
-    #[serde(default)]
-    pub diagram: crate::Diagram,
+    pub checker: Option<crate::blueprint::AgentPick>,
+    pub steps: Vec<StepSummary>,
 }
 
+/// One step, as written, with what the board makes of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PhaseSummary {
-    pub name: String,
-    pub step: crate::blueprint::StepType,
-    /// Whether a person must say so before the card leaves.
-    pub waits: bool,
-    /// Where a failure goes; none means it stops and asks.
-    pub on_fail: Option<FailRoute>,
-    /// The Project skills an agent phase gives its run.
+pub struct StepSummary {
+    pub step: crate::blueprint::Step,
+    /// Its result is a plan, which you approve before anything is built.
     #[serde(default)]
-    pub skills: Vec<String>,
-    /// The connected tools an agent phase may use.
+    pub plan: bool,
+    /// The board's own checks follow it: the project's checks, the criteria judge and the reviewer.
     #[serde(default)]
-    pub tools: Vec<String>,
-    /// The instructions an agent phase adds to the card's text.
-    #[serde(default)]
-    pub prompt: Option<String>,
-    /// What an agent phase is for. An older `prompt` shows here until the goal is saved.
-    #[serde(default)]
-    pub goal: Option<String>,
-    /// How to tell an agent phase is done. Judged by the Orchestrator; never a Check.
-    #[serde(default)]
-    pub done_when: Option<String>,
-    /// The file a wait phase ends on.
-    #[serde(default)]
-    pub file: Option<String>,
-    /// Where an agent, checks, task or wait phase may go next, in order. Empty: the next phase.
-    #[serde(default)]
-    pub paths: Vec<crate::blueprint::PhasePath>,
-    /// Where an approval leads when approved. Absent: the next phase.
-    #[serde(default)]
-    pub approved: Option<String>,
-    /// Where an approval leads when changes are requested. Absent: the nearest agent phase before.
-    #[serde(default)]
-    pub changes: Option<String>,
-    /// The question an agent or checks phase asks the founder when its work is done.
-    #[serde(default)]
-    pub question: Option<crate::blueprint::PhaseQuestion>,
-    /// Whether a checks phase runs the reviewer after everything else has passed.
-    #[serde(default)]
-    pub review: bool,
-    /// The shell commands a checks or deliver phase runs itself.
-    #[serde(default)]
-    pub commands: Vec<String>,
-    /// The checklist a checks phase scores the work against.
-    #[serde(default)]
-    pub checklist: Option<String>,
-    /// Whether a checks phase runs the project's own checks.
-    #[serde(default)]
-    pub project_checks: bool,
-    /// Whether a checks phase judges the evidence for each acceptance criterion.
-    #[serde(default)]
-    pub judge_criteria: bool,
-    /// Where a delivery goes: a pull request, or a folder. Neither means its commands deliver.
-    #[serde(default)]
-    pub pull_request: bool,
-    #[serde(default)]
-    pub save_to_folder: bool,
-    /// What is wrong with this phase, in plain words.
+    pub checks_follow: bool,
+    /// What is wrong with this step, in plain words.
     #[serde(default)]
     pub problems: Vec<String>,
-    /// Settings in which this phase differs from the base (their names in the file); empty when
-    /// the Blueprint has no base or the phase is the base's.
-    #[serde(default)]
-    pub changed: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FailRoute {
-    pub back_to: String,
-    pub retries: Option<u32>,
 }
 
 /// Everything a client can ask the engine to do.
@@ -1705,10 +1614,10 @@ pub enum Command {
     /// is kept first as a version of its own, so restoring loses nothing.
     RestoreVersion { card: CardId, repo: String, version: String },
     /// Move a card to a phase. The founder can always do this; an agent only moves a card
-    /// forward along an allowed edge (or Proving back to Building), never through a gate.
+    /// forward along an allowed edge (or Checks back to the build), never through a gate.
     MoveCard { card: CardId, to: Phase, by: Mover },
     /// Move a card to a Kanban column, by its position in `Engine::kanban().columns`. Dropping a
-    /// card from Planning on the build column sends it to wait there, which needs the plan
+    /// card from the plan step on the build column sends it to wait there, which needs the plan
     /// approved; anywhere else it is `MoveCard` to the column's phase.
     MoveToColumn { card: CardId, column: usize, by: Mover },
     /// Set a criterion's state and evidence link; recorded on the timeline.
@@ -1723,14 +1632,12 @@ pub enum Command {
     DecideGate { card: CardId, decision: GateDecision },
     /// A person marks the task the card waits on done; the card moves on. Only a person does this.
     CompleteTask { card: CardId },
-    /// A person ends the wait the card is in; the card moves on. Autopilot and the agent never do.
-    CompleteWait { card: CardId },
-    /// Look in each waiting card's folder for the file its wait names; a card whose file is there
-    /// moves on. Dispatched by the shell's clock; reads folders, starts no run.
-    CheckWaits,
+    /// Look for what changed without anyone acting: the project file, work left unproved, cards
+    /// standing idle. Dispatched by the shell's clock; starts no run.
+    CheckBoard,
     /// The founder says the usage limit no longer applies: end the pause now.
     EndUsagePause,
-    /// Run the planning agent on a card in Planning (in the repo checkout, no worktree). It
+    /// Run the planning agent on a card in its plan step (in the repo checkout, no worktree). It
     /// drafts a plan with proposed Proof kinds and PR grouping, stored on the card. A
     /// denied plan is re-planned with the founder's notes.
     PlanCard { card: CardId, repo: String },
@@ -1740,20 +1647,20 @@ pub enum Command {
     #[serde(alias = "use_current_workflow")]
     UseCurrentBlueprint { card: CardId },
     /// The founder takes a Ticket as it is written, with no planning run: the issue is the plan.
-    /// Needs acceptance criteria. Moves it from Inbox or Planning to Ready, running the Proof
+    /// Needs acceptance criteria. Moves it from the Inbox or the plan step to wait for its build, running the Proof
     /// kinds given (none by default). No criterion is linked to a Proof, so the founder judges
     /// each one at review.
     ApproveAsWritten { card: CardId, #[serde(default)] proof_kinds: Vec<ProofKind> },
-    /// Send the proposed plan back with a note; the card stays in Planning to be re-planned.
+    /// Send the proposed plan back with a note; the card stays in the plan step to be re-planned.
     DenyPlan { card: CardId, note: String },
     /// Move a card one place up or down the Ready order.
     MoveInReady { card: CardId, direction: Direction },
-    /// Start Building on the top Ready cards whose blockers are all closed, up to the
+    /// Start the build of the top waiting cards whose blockers are all closed, up to the
     /// project's concurrency limit minus the runs already going.
     RunBuilder { repo: String },
     /// Run the project's ordered Checks and the plan's Proof kinds in the card's worktree. The
     /// card must be in Proving. Blocks until done; see `Engine::prepare_proving` for the
-    /// three-step form. A failure sends the card back to Building up to `[limits] retries`,
+    /// three-step form. A failure sends the card back to its build step up to `[limits] retries`,
     /// then stops it as Needs you.
     RunProving { card: CardId, repo: String },
     /// Try the Project on its base branch, with no Card and no agent: the project file, agent,
@@ -1861,7 +1768,7 @@ pub enum Command {
     /// existing file is replaced only with `overwrite`; without it the save stops and lists them.
     SaveToFolder { card: CardId, repo: String, folder: Option<String>, overwrite: bool },
     /// The founder asks for changes on a pull request: the board gathers its new review
-    /// comments and `note`, and sends the Ticket whose branch it is back to Building with them.
+    /// comments and `note`, and sends the Ticket whose branch it is back to its build step with them.
     /// `card` is the Review card or a carried Ticket.
     RequestChanges { card: CardId, note: String },
     /// The founder's click after GitHub refused a merge over conflicts: the board fetches the
@@ -1974,8 +1881,6 @@ pub enum Event {
     GateBlocked { card: CardId, gate: Option<Gate>, action: String, explanation: String, approvable: bool },
     GateDecided { card: CardId, decision: GateDecision },
     TaskDone { card: CardId, phase: Phase },
-    /// A wait ended, by a person or because its file appeared.
-    WaitEnded { card: CardId, phase: Phase, by_file: bool },
     CardMoved { card: CardId, from: Phase, to: Phase, by: Mover },
     /// An agent asked for a move the rules do not allow. Nothing moved; the timeline has it.
     MoveRefused { card: CardId, from: Phase, to: Phase, reason: String },
@@ -2009,7 +1914,7 @@ pub enum Event {
     MergeRefused { review: CardId, reason: String },
     /// How the board's own merge of this delivery stands has changed.
     AutoMergeChanged { card: CardId },
-    /// A pull request was sent back; `card` is the Ticket now in Building.
+    /// A pull request was sent back; `card` is the Ticket now in its build step.
     ChangesRequested { review: CardId, card: CardId },
     CardCapsSet { card: CardId },
     /// An approved plan split a Ticket: it is now a Spec with these child Tickets.

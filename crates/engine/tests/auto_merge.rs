@@ -86,7 +86,7 @@ fn board_with(extra: &str, changed: &[&str], on_github: bool, criteria_proved: b
         state.cards.push(Card {
             id,
             title: "Export".into(),
-            phase: Phase::new("Building"),
+            phase: Phase::new("Build"),
             waiting: true,
             status: Status::Idle,
             kind: CardKind::Ticket,
@@ -121,7 +121,7 @@ fn board_with(extra: &str, changed: &[&str], on_github: bool, criteria_proved: b
     }
     script(&fakes, ScriptedRun::clean("s", &["Built it"], 0.1, 3));
     engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Checks"), by: Mover::Agent }).unwrap();
     script(&fakes, ScriptedRun::judging(&[(1, if criteria_proved { Verdict::Shows } else { Verdict::CannotTell }, "The file is export.csv")], 0.1));
     script(&fakes, ScriptedRun::reviewing(ReviewResult::Pass, &[], 0.1));
     engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
@@ -282,7 +282,7 @@ fn a_conflict_goes_back_to_the_agent_by_itself() {
     let mut b = Board::ready();
     b.fakes.github.refuse_merge("Pull Request has merge conflicts");
     b.run_on();
-    assert_eq!(b.engine.card_page(1).unwrap().card.phase, Phase::new("Building"));
+    assert_eq!(b.engine.card_page(1).unwrap().card.phase, Phase::new("Build"));
     assert!(b.engine.state().proving[&1].feedback.as_deref().unwrap().contains("git merge origin/main"));
     assert!(!b.merged());
 }

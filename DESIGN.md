@@ -57,7 +57,7 @@ A row shows the number, kind, title, one line saying why it is here, how long it
 
 ### Board
 
-Columns are the Blueprint's phases between Inbox and Done. They share the width (144px to 256px), so a usual Blueprint fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
+Columns are the Blueprint's steps between Inbox and Done, with Checks and Review where the board adds them. They share the width (144px to 256px), so a usual Blueprint fits at 1440px. An empty column folds to a narrow rail and reopens while a card is dragged over it. A Review card draws the Tickets it carries inside itself when they share its column, so a pull request and its work read as one; each Ticket still opens on its own, and one with the same title shows only its number, kind, age and status. A board with no cards says so and offers to capture an idea, and to choose what to import when a repo is connected.
 
 ### Settings
 
@@ -73,24 +73,20 @@ With no working Project the Morning review is titled "Set up", shows three numbe
 
 ### How you work
 
-The Project's way of working as sentences: each phase with what happens in it and where it stops for you, then what done means and what runs by itself. Every line comes from a setting in the files. A box at the foot, always in view, changes it in words. Diagram and Text (`blueprint.toml`, with its own Save) are the other two views.
+One list: what happens to a Card, step by step, each with what is done there and where it stops for you, then what the board adds (Checks, Review, Done), what done means and what runs by itself. Every line comes from a setting in the files. A step is edited where it sits, and the change to the file is shown before it is written. Provider and model are picked on the step, and on the Checks row. A box at the foot, always in view, changes it in words. File (`blueprint.toml`, with its own Save) is the other view.
 
 Without a Project or a way of working, this page is the setup, one question at a time: where the work is, how you work, is this right. Morning review shows the same setup while the board is empty. A draft is read in the same summary, with the agent's note above it and every file in full under Files. "Use this" is the primary button until a change is typed; then it is "Draft again", so an unsent change is never accepted over. A failed draft keeps what was typed and says why at the top.
 
-### State diagram
-
-One component (`BlueprintDiagram.tsx`) for a Blueprint, a Template, an import preview and a Card's Route tab. Phases run top to bottom in file order; a step to the next is a straight arrow and every other path runs down a lane at the right with its condition where it leaves. Paths back are dashed. A Card's route is the thick `status-info` line, its phase is marked "Card is here", and the order is also written out below. Read only: the engine says what the paths are.
-
 ### Card
 
-Two columns from 1100px, each scrolling on its own; below that they stack. The Phase field is in the header.
+Two columns from 1100px, each scrolling on its own; below that they stack. The Step field is in the header.
 
-- **Left, the card:** task and wait panels, a stopped action, questions, the issue text (a card with no GitHub issue has an editable Card text box instead), then the panels for where the card stands (plan, proof, pull request), criteria with the proved count, and a Details strip. Only the latest Proving run is open.
-- **Right, the activity:** a filter (All, You, Agents, Problems), whatever stopped the card with its way on, the comment box, then the timeline newest first and grouped by day. A build run and a Proving run each read as one item; a build shows its latest step and folds the earlier ones. On a narrow window the stopped banner leads the card instead.
+- **Left, the card:** the task panel, a stopped action, questions, the issue text (a card with no GitHub issue has an editable Card text box instead), then the panels for where the card stands (plan, proof, pull request), criteria with the proved count, and a Details strip. Only the latest Checks run is open.
+- **Right, the activity:** a filter (All, You, Agents, Problems), whatever stopped the card with its way on, the comment box, then the timeline newest first and grouped by day. A build run and a Checks run each read as one item; a build shows its latest step and folds the earlier ones. On a narrow window the stopped banner leads the card instead.
 
 - Issue text is plain text, never rendered as markup, folded when long.
-- The Phase field offers only legal moves. A move that skips phases, or ends the card, asks first and names what is skipped.
-- A criterion's verdict is read-only until "Change verdict", offered in Proving and Review. Proved needs an evidence link.
+- The Step field offers only legal moves. A move that skips steps, or ends the card, asks first and names what is skipped.
+- A criterion's verdict is read-only until "Change verdict", offered in Checks and Review. Proved needs an evidence link.
 - Links leave the app for the default browser.
 
 ## Components

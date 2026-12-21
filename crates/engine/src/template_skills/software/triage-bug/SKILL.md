@@ -1,6 +1,6 @@
 ---
 name: triage-bug
-description: Reproduce a reported bug, find its cause and judge how serious it is. Use at the start of Planning when the card reports a bug.
+description: Reproduce a reported bug, find its cause and judge how serious it is. Use at the start of the Plan step when the card reports a bug.
 ---
 
 # Triage a bug

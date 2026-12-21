@@ -5,10 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { BlueprintDiagram } from "@/components/BlueprintDiagram";
+import { PlainSteps } from "@/components/PlainSteps";
 import { factories, type BundleImportView, type FactoryCommand, type ImportSkill } from "@/lib/engine";
 import { message } from "@/lib/message";
-import { STEP_LABEL } from "@/lib/steps";
 
 /** One skill of a Bundle in full. A skill already in a Codebase is kept: the Bundle's is not written. */
 function SkillBlock({ skill }: { skill: ImportSkill }) {
@@ -38,7 +37,7 @@ function SkillBlock({ skill }: { skill: ImportSkill }) {
   );
 }
 
-/** Everything a Bundle holds, in full: the Factory it carries, then every phase, command, skill and instruction. */
+/** Everything a Bundle holds, in full: the Factory it carries, then every step, command, skill and instruction. */
 export function BundleContents({ view }: { view: BundleImportView }) {
   const { factory, blueprint } = view;
   return (
@@ -65,40 +64,7 @@ export function BundleContents({ view }: { view: BundleImportView }) {
       {blueprint.blueprint && (
         <section className="flex flex-col gap-2" aria-label="The Blueprint in this Bundle">
           <h3 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">Blueprint: {blueprint.blueprint}</h3>
-          <BlueprintDiagram diagram={blueprint.diagram} label={`State diagram of ${blueprint.blueprint}`} />
-          <ol className="flex flex-col gap-2">
-            {blueprint.phases.map((p, i) => (
-              <li key={`${i}-${p.phase}`} className="rounded-md border bg-card px-3 py-2">
-                <p className="text-sm font-medium">
-                  <span className="mr-2 font-mono text-xs text-muted-foreground">{i + 1}</span>
-                  {p.phase}
-                </p>
-                <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">{STEP_LABEL[p.step]}</p>
-                {p.goal && <p className="mt-1 text-sm"><span className="text-muted-foreground">Goal: </span>{p.goal}</p>}
-                {p.done_when && <p className="text-sm"><span className="text-muted-foreground">Done when: </span>{p.done_when}</p>}
-                {p.question && (
-                  <p className="text-sm">
-                    <span className="text-muted-foreground">Asks you: </span>
-                    {p.question.ask}
-                  </p>
-                )}
-                {p.skills.length > 0 && (
-                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
-                    <span className="text-muted-foreground">Skills:</span>
-                    {p.skills.map((k) => (
-                      <Badge key={k} variant="outline" className="font-mono">{k}</Badge>
-                    ))}
-                  </p>
-                )}
-                {p.commands.map((c) => (
-                  <div key={c} className="mt-1.5 flex items-center gap-2">
-                    <code className="min-w-0 flex-1 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{c}</code>
-                    <Badge variant="outline">Not approved</Badge>
-                  </div>
-                ))}
-              </li>
-            ))}
-          </ol>
+          <PlainSteps steps={blueprint.steps} deliver={blueprint.deliver} checker={blueprint.checker} />
         </section>
       )}
       {blueprint.skills.length > 0 && (
@@ -153,7 +119,7 @@ export function BundleStart({ busy, act, started }: { busy: boolean; act: (...co
         <div className="min-w-[14rem] flex-1">
           <p className="text-sm font-medium">Import a Bundle file</p>
           <p className="text-sm text-muted-foreground">
-            One file that carries a whole Factory, or only a Blueprint. You read every phase, command, skill and instruction before anything is added, and nothing you already have is replaced.
+            One file that carries a whole Factory, or only a Blueprint. You read every step, command, skill and instruction before anything is added, and nothing you already have is replaced.
           </p>
         </div>
         {!open && !started && (

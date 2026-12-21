@@ -56,7 +56,7 @@ fn build(engine: &mut Engine, fakes: &Fakes) -> Result<(), String> {
 
 #[test]
 fn a_build_run_is_given_the_full_text_of_its_skills_and_where_their_files_are() {
-    let (fakes, mut engine) = board(&with_skills("Building", "\"review\", \"write\""));
+    let (fakes, mut engine) = board(&with_skills("Build", "\"review\", \"write\""));
     plan(&mut engine, &fakes);
     build(&mut engine, &fakes).unwrap();
     let prompt = prompts(&fakes).pop().unwrap();
@@ -68,14 +68,14 @@ fn a_build_run_is_given_the_full_text_of_its_skills_and_where_their_files_are() 
 
 #[test]
 fn a_planning_run_is_given_the_skills_of_the_plan_phase() {
-    let (fakes, mut engine) = board(&with_skills("Planning", "\"write\""));
+    let (fakes, mut engine) = board(&with_skills("Plan", "\"write\""));
     plan(&mut engine, &fakes);
     assert!(prompts(&fakes)[0].contains("Keep sentences short."));
 }
 
 #[test]
 fn a_card_shows_which_skills_its_run_was_given() {
-    let (fakes, mut engine) = board(&with_skills("Building", "\"review\", \"write\""));
+    let (fakes, mut engine) = board(&with_skills("Build", "\"review\", \"write\""));
     plan(&mut engine, &fakes);
     build(&mut engine, &fakes).unwrap();
     let page = engine.card_page(1).unwrap();
@@ -84,10 +84,10 @@ fn a_card_shows_which_skills_its_run_was_given() {
 
 #[test]
 fn a_missing_or_invalid_skill_shows_on_the_phase_and_the_run_does_not_start() {
-    let (fakes, mut engine) = board(&with_skills("Building", "\"review\", \"ghost\""));
+    let (fakes, mut engine) = board(&with_skills("Build", "\"review\", \"ghost\""));
     fakes.repo.put(".claude/skills/empty/SKILL.md", "---\nname: empty\ndescription: d\n---\n\n");
     let outline = engine.blueprint_outline(REPO);
-    let phase = &outline.blueprints[0].phases[1];
+    let phase = &outline.blueprints[0].steps[1];
     assert!(phase.problems.iter().any(|p| p.contains("ghost")), "{:?}", phase.problems);
     assert!(!phase.problems.iter().any(|p| p.contains("review")), "{:?}", phase.problems);
 
@@ -97,29 +97,17 @@ fn a_missing_or_invalid_skill_shows_on_the_phase_and_the_run_does_not_start() {
     assert!(refused.contains("ghost"), "{refused}");
     assert_eq!(fakes.agent.requests.lock().unwrap().len(), before);
 
-    let (fakes, mut engine) = board(&with_skills("Building", "\"empty\""));
+    let (fakes, mut engine) = board(&with_skills("Build", "\"empty\""));
     fakes.repo.put(".claude/skills/empty/SKILL.md", "---\nname: empty\ndescription: d\n---\n\n");
     plan(&mut engine, &fakes);
     assert!(build(&mut engine, &fakes).unwrap_err().contains("empty"));
 }
 
 #[test]
-fn an_override_can_change_the_skills_of_a_phase() {
-    let text = format!(
-        "{}\n[blueprints.bugs]\nbase = \"software\"\nlabels = [\"bug\"]\n[blueprints.bugs.override.Building]\nskills = [\"write\"]\n",
-        with_skills("Building", "\"review\"")
-    );
-    let (_f, engine) = board(&text);
-    let bugs = engine.blueprint_outline(REPO).blueprints.into_iter().find(|w| w.name == "bugs").unwrap();
-    assert_eq!(bugs.phases[1].skills, vec!["write"]);
-    assert_eq!(bugs.phases[1].changed, vec!["skills"]);
-}
-
-#[test]
 fn deleting_a_skill_says_which_phases_use_it() {
-    let (_f, mut engine) = board(&with_skills("Building", "\"review\""));
+    let (_f, mut engine) = board(&with_skills("Build", "\"review\""));
     let skills = engine.skills(REPO).unwrap();
-    assert_eq!(skills.iter().find(|s| s.name == "review").unwrap().used_by, vec!["software / Building"]);
+    assert_eq!(skills.iter().find(|s| s.name == "review").unwrap().used_by, vec!["software / Build"]);
     let err = engine.dispatch(Command::DeleteSkill { repo: REPO.into(), name: "review".into(), even_if_used: false }).unwrap_err();
-    assert!(err.to_string().contains("software / Building"), "{err}");
+    assert!(err.to_string().contains("software / Build"), "{err}");
 }

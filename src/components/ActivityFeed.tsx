@@ -59,7 +59,6 @@ const IN_PROVING: Type[] = ["check_finished", "proof_recorded", "proving_passed"
 function whoOf(e: TimelineEntry, retro: boolean): Who {
   const t = e.kind.type;
   if (e.kind.type === "moved" || e.kind.type === "move_refused") return e.kind.by === "founder" ? "you" : e.kind.by;
-  if (e.kind.type === "wait_ended") return e.kind.file ? "board" : "you";
   // A Retro's comments are the board's own notes about its proposals.
   if (t === "comment" && retro) return "board";
   if (YOU.includes(t)) return "you";
@@ -129,7 +128,7 @@ function iconOf(i: Item, retro: boolean): { Icon: LucideIcon; tone: string; who:
       : "";
   if (i.group === "proving") {
     const passed = i.end === "proving_passed" ? "border-status-success-border text-status-success-fg" : "";
-    return { Icon: FlaskConical, tone: problem || passed, who: "Proving" };
+    return { Icon: FlaskConical, tone: problem || passed, who: "Checks" };
   }
   if (i.group === "build") return { Icon: Bot, tone: problem, who: "Agent" };
   if (PROBLEMS.includes(e.kind.type) && whoOf(e, retro) !== "you") return { Icon: TriangleAlert, tone: problem, who: "Problem" };
@@ -137,7 +136,7 @@ function iconOf(i: Item, retro: boolean): { Icon: LucideIcon; tone: string; who:
   const who = whoOf(e, retro);
   if (who === "you") return { Icon: User, tone: "", who: "You" };
   if (who === "agent") return { Icon: Bot, tone: problem, who: "Agent" };
-  if (who === "proving") return { Icon: FlaskConical, tone: problem, who: "Proving" };
+  if (who === "proving") return { Icon: FlaskConical, tone: problem, who: "Checks" };
   return { Icon: CircleDot, tone: problem, who: "Board" };
 }
 
@@ -195,7 +194,7 @@ function ProvingRun({ item, running }: { item: Item; running: boolean }) {
   return (
     <>
       <div className="flex min-h-7 items-center gap-2 text-sm">
-        <h4 className="font-semibold">Proving run {item.number}</h4>
+        <h4 className="font-semibold">Checks run {item.number}</h4>
         {item.end && <ResultBadge status={item.end === "proving_passed" ? "passed" : "failed"} />}
         {running && <Badge variant="outline" className="border-transparent bg-status-info-muted text-status-info-fg"><span className="mr-1.5 inline-flex"><RunningDot /></span>Running</Badge>}
         <Time>

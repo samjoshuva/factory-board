@@ -153,7 +153,7 @@ merge_when_proved = true
 
 `merge_when_proved` lets Factory merge by itself. See [Let Factory merge](/docs/review#let-factory-merge).
 
-`routine_by_rules` makes the routine moves the board's own rules, so the Orchestrator costs nothing for them: a Worker that finished is proved, a failed Proving sends the Worker back with the failure, and a Card that may start does when a slot is free. The Orchestrator is woken only for what needs judgement: a plan to draft, a path to choose, a question, your words. The Orchestrator must be on.
+`routine_by_rules` makes the routine moves the board's own rules, so the Orchestrator costs nothing for them: a Worker that finished is checked, a failed Checks run sends the Worker back with the failure, and a Card that may start does when a slot is free. The Orchestrator is woken only for what needs judgement: a plan to draft, a path to choose, a question, your words. The Orchestrator must be on.
 
 The judge, the checklist scorer and the reviewer read and answer, so they run on a small model by default (`haiku`, low effort), with no skills loaded. Set them with a `[review]` table:
 

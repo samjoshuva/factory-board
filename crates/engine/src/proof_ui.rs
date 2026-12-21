@@ -253,7 +253,7 @@ impl ProofRunner for UiProof {
             if browser_path && !ctx.browser.status().installed {
                 items.push(environment_item(
                     name,
-                    "The board's browser is not installed. Fix: Install the browser in Settings, then run Proving again.".into(),
+                    "The board's browser is not installed. Fix: Install the browser in Settings, then run the Checks again.".into(),
                     vec![],
                 ));
                 continue;

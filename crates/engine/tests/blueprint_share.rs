@@ -1,4 +1,4 @@
-//! Sharing a Blueprint as a file and importing one: the receiving team sees every phase and command
+//! Sharing a Blueprint as a file and importing one: the receiving team sees every step and command
 //! first, nothing is overwritten, the safety floor holds, and imported commands wait for a person.
 
 use factory_board_engine::fakes::Fakes;
@@ -8,29 +8,14 @@ use factory_board_engine::{Command, Engine};
 const REPO: &str = "/repo";
 
 const BLUEPRINT: &str = r#"
-version = 1
-default = "writing"
+version = 2
 
 [blueprints.writing]
 labels = ["essay"]
+deliver = { commands = ["./publish.sh draft.md"] }
 
-[[blueprints.writing.phases]]
+[[blueprints.writing.steps]]
 name = "Draft"
-step = "agent"
-
-[[blueprints.writing.phases]]
-name = "Check"
-step = "checks"
-commands = ["wc -w draft.md"]
-
-[[blueprints.writing.phases]]
-name = "Sign off"
-step = "approval"
-
-[[blueprints.writing.phases]]
-name = "Publish"
-step = "deliver"
-commands = ["./publish.sh draft.md"]
 "#;
 
 fn engine_with(text: Option<&str>) -> (Fakes, Engine) {
@@ -64,10 +49,9 @@ fn an_exported_blueprint_is_a_file_that_stands_alone() {
     assert!(preview.problems.is_empty(), "{:?}", preview.problems);
     assert_eq!(preview.blueprint.as_deref(), Some("writing"));
     assert_eq!(preview.labels, vec!["essay"]);
-    let names: Vec<&str> = preview.phases.iter().map(|p| p.phase.as_str()).collect();
-    assert_eq!(names, ["Draft", "Check", "Sign off", "Publish"]);
-    assert_eq!(preview.phases[1].commands, vec!["wc -w draft.md"]);
-    assert_eq!(preview.phases[3].commands, vec!["./publish.sh draft.md"]);
+    let names: Vec<&str> = preview.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Draft"]);
+    assert!(serde_json::to_string(&preview.deliver).unwrap().contains("./publish.sh draft.md"));
 }
 
 #[test]
@@ -94,7 +78,7 @@ fn an_import_adds_the_blueprint_and_its_commands_wait_for_approval() {
     let names: Vec<&str> = outline.blueprints.iter().map(|w| w.name.as_str()).collect();
     assert!(names.contains(&"writing") && names.contains(&"software"), "{names:?}");
     let pending = receiver.command_approvals(REPO);
-    assert_eq!(pending.len(), 2);
+    assert_eq!(pending.len(), 1);
     assert!(pending.iter().all(|p| p.commands.iter().all(|c| !c.approved)));
     assert!(receiver.state().command_approvals.is_empty());
 }
@@ -126,32 +110,18 @@ fn a_label_already_in_use_is_reported() {
     import(&mut receiver, &text, Some("essays"), true).unwrap();
 }
 
+
 #[test]
-fn an_import_that_lowers_the_safety_floor_is_refused() {
-    // A delivery with no approval before it would skip a person.
-    let text = r#"
-version = 1
-default = "quick"
-
-[blueprints.quick]
-
-[[blueprints.quick.phases]]
-name = "Do"
-step = "agent"
-
-[[blueprints.quick.phases]]
-name = "Ship"
-step = "deliver"
-commands = ["./ship.sh"]
-"#;
+fn an_import_that_tries_to_leave_the_review_out_is_refused() {
+    // Every Blueprint ends in Review, so there is no setting that skips it: an unknown one is refused.
+    let text = "version = 2\n\n[blueprints.quick]\nreview = false\ndeliver = { commands = [\"./ship.sh\"] }\n\n[[blueprints.quick.steps]]\nname = \"Do\"\n";
     let (fakes, mut receiver) = engine_with(None);
     let preview = receiver.preview_blueprint_import(REPO, text);
-    assert!(preview.problems.join("\n").contains("skip a person"), "{:?}", preview.problems);
+    assert!(preview.problems.join("\n").contains("review"), "{:?}", preview.problems);
     let why = import(&mut receiver, text, None, false).unwrap_err();
-    assert!(why.contains("skip a person"), "{why}");
+    assert!(why.contains("review"), "{why}");
     assert_eq!(fakes.repo.read(REPO, "blueprint.toml").unwrap(), None);
 }
-
 #[test]
 fn a_file_that_does_not_parse_is_refused_with_why() {
     let (_f, mut receiver) = engine_with(None);
@@ -162,10 +132,7 @@ fn a_file_that_does_not_parse_is_refused_with_why() {
 #[test]
 fn a_file_with_several_blueprints_is_refused() {
     let (_f, mut receiver) = engine_with(None);
-    let two = BLUEPRINT.replace(
-        "default = \"writing\"",
-        "default = \"writing\"\n\n[blueprints.two]\n[[blueprints.two.phases]]\nname = \"A\"\nstep = \"agent\"\n",
-    );
+    let two = BLUEPRINT.replace("version = 2", "version = 2\ndefault = \"writing\"\n\n[blueprints.two]\n[[blueprints.two.steps]]\nname = \"A\"");
     let why = import(&mut receiver, &two, None, false).unwrap_err();
     assert!(why.contains("one Blueprint"), "{why}");
 }
@@ -177,15 +144,15 @@ fn an_import_never_inherits_an_approval_from_another_blueprint() {
         .dispatch(Command::ApproveCommands {
             repo: REPO.into(),
             blueprint: "writing".into(),
-            phase: "Publish".into(),
+            phase: "Delivery".into(),
             commands: vec!["./publish.sh draft.md".into()],
         })
         .unwrap();
-    // The same phase name and command, arriving as another Blueprint.
+    // The same command, arriving as another Blueprint.
     import(&mut engine, &shared(), Some("copy"), true).unwrap();
 
     let shown = engine.command_approvals(REPO);
-    let publish = |w: &str| shown.iter().find(|p| p.blueprint == w && p.phase == "Publish").unwrap().commands[0].approved;
+    let publish = |w: &str| shown.iter().find(|p| p.blueprint == w && p.phase == "Delivery").unwrap().commands[0].approved;
     assert!(publish("writing"), "the original keeps its approval");
     assert!(!publish("copy"), "the import shows unapproved");
 }

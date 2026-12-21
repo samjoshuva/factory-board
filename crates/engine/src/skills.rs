@@ -233,12 +233,12 @@ impl Engine {
         Ok(out)
     }
 
-    /// `(skill, "blueprint / phase")` for every agent phase that names a skill.
+    /// `(skill, "blueprint / step")` for every step that names a skill.
     fn skill_usage(&self, repo: &str) -> Vec<(String, String)> {
         let Ok(file) = self.project_blueprints(repo) else { return vec![] };
         let mut out = vec![];
         for (wname, w) in &file.blueprints {
-            for p in &w.phases {
+            for p in &w.steps {
                 let at = format!("{wname} / {}", p.name);
                 for s in &p.skills {
                     out.push((s.clone(), at.clone()));
@@ -265,11 +265,11 @@ impl Engine {
         Some(PinnedSkill { content, files })
     }
 
-    /// The text of every usable skill the phases of a Blueprint name, as the Project has it now.
+    /// The text of every usable skill the steps of a Blueprint name, as the Project has it now.
     /// This is the skills half of a Blueprint version; a skill that cannot be used is left out.
     pub(crate) fn current_skill_texts(&self, repo: &str, blueprint: &crate::blueprint::Blueprint) -> SkillTexts {
         let mut out = SkillTexts::new();
-        for name in blueprint.phases.iter().flat_map(|p| p.skills.iter()) {
+        for name in blueprint.steps.iter().flat_map(|p| p.skills.iter()) {
             if !out.contains_key(name) {
                 if let Some(s) = valid_name(name).then(|| self.read_skill(repo, name)).flatten() {
                     out.insert(name.clone(), s);
@@ -294,7 +294,7 @@ impl Engine {
         let placement = self.state.placements.get(&card).filter(|p| p.pinned.is_some());
         let names = placement
             .and_then(|p| p.pinned.as_ref())
-            .and_then(|w| w.phase(phase))
+            .and_then(|w| w.step(phase))
             .map(|p| p.skills.clone())
             .unwrap_or_else(|| current_names.to_vec());
         let none = SkillTexts::new();
@@ -318,13 +318,13 @@ impl Engine {
                 why.push("it was not usable when this card started.".into());
             }
             return Err(EngineError::Invalid(format!(
-                "the phase \"{phase}\" cannot run: the skill(s) {list} were missing or invalid when this card started, so it does not take later edits. Fix: move the card to the newer version of its blueprint, which holds the current text. {}",
+                "the step \"{phase}\" cannot run: the skill(s) {list} were missing or invalid when this card started, so it does not take later edits. Fix: move the card to the newer version of its blueprint, which holds the current text. {}",
                 why.join(" ")
             )));
         }
         let blockers = self.skill_blockers(repo, &missing);
         if !blockers.is_empty() {
-            return Err(EngineError::Invalid(format!("the phase \"{phase}\" cannot run: {}", blockers.join(" "))));
+            return Err(EngineError::Invalid(format!("the step \"{phase}\" cannot run: {}", blockers.join(" "))));
         }
         let mut out = String::from("How to do this work. Follow these skills as written:\n");
         for name in names {
@@ -396,7 +396,7 @@ impl Engine {
         let users: Vec<String> = self.skill_usage(repo).into_iter().filter(|(s, _)| s == name).map(|(_, p)| p).collect();
         if !users.is_empty() && !even_if_used {
             return Err(EngineError::Invalid(format!(
-                "the skill \"{name}\" is used by {}. Fix: change those phases first, or delete it anyway; nothing was changed.",
+                "the skill \"{name}\" is used by {}. Fix: change those steps first, or delete it anyway; nothing was changed.",
                 users.join(", ")
             )));
         }

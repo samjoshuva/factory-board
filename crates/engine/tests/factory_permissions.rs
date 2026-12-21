@@ -123,7 +123,7 @@ fn a_factory_file_that_cannot_be_read_lets_the_orchestrator_do_nothing_on_its_ow
 fn the_factory_file_decides_whether_the_orchestrator_may_open_the_pull_request() {
     for (file, opened) in [(FACTORY_LETS_IT, 1), (FACTORY_SAYS_NO, 0)] {
         let fakes = Fakes::new();
-        card(7, Phase::new("Building"), &fakes);
+        card(7, Phase::new("Build"), &fakes);
         {
             let mut state = fakes.store.saved.lock().unwrap();
             state.cards[0].waiting = true;

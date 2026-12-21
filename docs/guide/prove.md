@@ -30,7 +30,7 @@ Screenshots use a browser that Factory downloads once. Install it from the Orche
 
 The card goes back to the build with the reason, and tries again. It does this twice by default, then stops and asks you.
 
-If the fault is your computer and not the work, such as a missing program or a database that is not running, the card says **Environment problem** and no retry is used up. Fix it, then press **Run Proving again**.
+If the fault is your computer and not the work, such as a missing program or a database that is not running, the card says **Environment problem** and no retry is used up. Fix it, then press **Run the Checks again**.
 
 If a check already fails without the change, Factory says so and does not blame the card.
 

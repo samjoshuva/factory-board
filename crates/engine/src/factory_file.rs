@@ -38,13 +38,15 @@ pub struct FactoryFile {
     pub description: String,
     /// The Blueprint a new Card starts in. Unset: the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(alias = "default_workflow")]
     pub default_blueprint: Option<String>,
     /// A repo that holds only issues, read beside each Codebase's repo by the GitHub issues Source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issues_repo: Option<String>,
     #[serde(default, rename = "codebase")]
     pub codebases: Vec<FactoryCodebase>,
+    /// Each part of a Spec is reviewed and delivered on its own, not one review for the whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review_children: bool,
     /// Unset: the board's own choice stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceChoice>,
@@ -66,7 +68,7 @@ pub fn parse(text: &str) -> Result<FactoryFile, String> {
             .filter(|k| !k.is_empty() && !k.starts_with('[') && !k.starts_with('#'));
         let key = key.map(|k| format!(" (setting `{k}`)")).unwrap_or_default();
         format!(
-            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_blueprint, issues_repo, [[codebase]], [source] and [orchestrator].",
+            "{FACTORY_FILE}, {at}{}{key}. Fix: check the spelling and type of this entry; the Factory file holds name, description, default_blueprint, issues_repo, review_children, [[codebase]], [source] and [orchestrator].",
             e.message().trim_end_matches('.')
         )
     })?;
@@ -146,9 +148,20 @@ impl crate::Engine {
     /// old place at the root.
     pub(crate) fn read_blueprint_text(&self, repo: &str) -> Result<Option<String>, crate::EngineError> {
         match self.ports.repo.read(self.home_for(repo), FACTORY_BLUEPRINT_FILE)? {
-            Some(t) => Ok(Some(t)),
-            None => self.ports.repo.read(repo, crate::blueprint::BLUEPRINT_FILE),
+            Some(t) => return Ok(Some(t)),
+            None => {}
         }
+        if let Some(t) = self.ports.repo.read(repo, crate::blueprint::BLUEPRINT_FILE)? {
+            return Ok(Some(t));
+        }
+        // The name the file had before Blueprints were called that: said, never passed over.
+        let home = self.home_for(repo);
+        for old in [".factory/workflow.toml", "workflow.toml"] {
+            if self.ports.repo.exists(home, old)? {
+                return Err(crate::EngineError::Invalid(format!("{old}: {}", crate::blueprint::OLD_FORMAT)));
+            }
+        }
+        Ok(None)
     }
 
     /// Where a change to the Blueprints file goes: where it is now, else `.factory/` once the

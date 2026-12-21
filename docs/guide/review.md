@@ -17,7 +17,7 @@ If you merge or close the pull request on GitHub, the card follows.
 
 ## Weakened tests
 
-Proving reads the change and flags, on the card:
+The Checks read the change and flag, on the card:
 
 - deleted test files, or more tests removed than added;
 - tests switched off (`skip`, `ignore`) or narrowed to one (`only`);
@@ -62,4 +62,4 @@ Some files can do more harm than others, such as database migrations, sign-in co
 
 ## Steps only you can do
 
-A way of working can include something a person has to do, such as calling a client. It appears as **Your task**. Press **Mark done** when you have done it.
+A way of working can include something a person has to do, such as calling a client: set that step to **You**. It appears as **Your task**. Press **Mark done** when you have done it.

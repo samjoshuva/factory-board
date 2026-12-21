@@ -35,7 +35,7 @@ fn board() -> (Fakes, Engine) {
     (fakes, engine)
 }
 
-/// A connected board with one imported Ticket (issue #1) in Planning.
+/// A connected board with one imported Ticket (issue #1) in Plan.
 fn ticket_in_planning() -> (Fakes, Engine) {
     let (fakes, mut engine) = board();
     engine.dispatch(Command::ConnectRepo { repo: "me/app".into() }).unwrap();
@@ -58,7 +58,7 @@ fn plan(engine: &mut Engine, fakes: &Fakes, draft: PlanDraft) {
     engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap();
 }
 
-/// Plan, approve and build ticket #1, ending in Proving.
+/// Plan, approve and build ticket #1, ending in Checks.
 fn built(engine: &mut Engine, fakes: &Fakes) {
     plan(
         engine,
@@ -76,7 +76,7 @@ fn built(engine: &mut Engine, fakes: &Fakes) {
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::clean("build", &["Built it"], 0.1, 3));
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: factory_board_engine::Mover::Agent }).unwrap();
     fakes.worktrees.set_changed_files(&["tests/export.rs"]);
 }
 
@@ -171,8 +171,8 @@ fn complete_tickets_are_listed_for_approval_as_written_until_approved() {
 fn a_repos_blueprint_sets_the_instructions_a_run_is_given() {
     let (fakes, mut engine) = ticket_in_planning();
     let own = DEFAULT_BLUEPRINT
-        .replacen("name = \"Planning\"\n", "name = \"Planning\"\ngoal = \"Plan small.\"\n", 1)
-        .replacen("name = \"Building\"\n", "name = \"Building\"\ngoal = \"Ship small.\"\n", 1);
+        .replacen("do = \"", "do = \"Plan small. ", 1)
+        .replacen("do = \"Build ", "do = \"Ship small. Build ", 1);
     let previous = fakes.repo.get("blueprint.toml");
     engine.dispatch(Command::SaveBlueprint { repo: "/repo".into(), text: own, previous }).unwrap();
     // The card keeps the version it started with; a person moves it to the edited one.
@@ -190,12 +190,12 @@ fn a_blueprint_the_board_cannot_run_stops_the_run_and_says_why() {
     let (fakes, mut engine) = ticket_in_planning();
     fakes.repo.put(
         "blueprint.toml",
-        &DEFAULT_BLUEPRINT.replacen("project_checks = true\n", "project_checks = true\nwait = true\n", 1),
+        &DEFAULT_BLUEPRINT.replacen("approve = true\n", "approve = true\ncheck = [\"It is short\"]\n", 1),
     );
 
     let refused = engine.dispatch(Command::PlanCard { card: 1, repo: "/repo".into() }).unwrap_err();
 
-    assert!(refused.to_string().contains("cannot wait for a person after the checks"), "{refused}");
+    assert!(refused.to_string().contains("step \"Plan\""), "{refused}");
     assert!(fakes.agent.requests.lock().unwrap().is_empty());
 }
 
@@ -223,7 +223,7 @@ fn uncommitted_work_goes_back_to_the_build() {
 
     prove(&mut engine);
 
-    assert_eq!(card(&engine, 1).phase, Phase::new("Building"));
+    assert_eq!(card(&engine, 1).phase, Phase::new("Build"));
     let run = engine.state().proving[&1].runs[0].clone();
     assert!(!run.passed && run.explanation.unwrap().contains("src/export.rs"));
 }
@@ -266,7 +266,7 @@ fn approving_a_split_makes_child_tickets_and_a_spec() {
     assert_eq!(tickets.len(), 2);
     assert_eq!(card(&engine, 1).kind, CardKind::Spec);
     for t in tickets {
-        assert_eq!((card(&engine, *t).kind, card(&engine, *t).phase), (CardKind::Ticket, Phase::new("Planning")));
+        assert_eq!((card(&engine, *t).kind, card(&engine, *t).phase), (CardKind::Ticket, Phase::new("Plan")));
         assert_eq!(engine.card_page(*t).unwrap().criteria.len(), 1);
     }
     // The next two syncs file them on GitHub as sub-issues.
@@ -284,13 +284,13 @@ fn requested_changes_go_back_to_the_build_and_block_the_merge_until_the_pr_is_up
 
     engine.dispatch(Command::RequestChanges { card: review, note: "and add a header row".into() }).unwrap();
 
-    assert_eq!(card(&engine, 1).phase, Phase::new("Building"));
+    assert_eq!(card(&engine, 1).phase, Phase::new("Build"));
     engine.dispatch(Command::ResumeRun { card: 1, repo: "/repo".into() }).unwrap();
     let prompt = last_prompt(&fakes);
     assert!(prompt.contains("Quote the CSV fields") && prompt.contains("add a header row"), "{prompt}");
     assert!(!prompt.contains("Delete the tests"), "{prompt}");
 
-    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
+    engine.dispatch(Command::MoveCard { card: 1, to: Phase::new("Checks"), by: factory_board_engine::Mover::Agent }).unwrap();
     fakes.agent.scripted.lock().unwrap().push(ScriptedRun::judging(&[(1, factory_board_engine::Verdict::Shows, "ok")], 0.0));
     prove(&mut engine);
     engine.dispatch(Command::SendToReview { card: 1, approve_unproved: true }).unwrap();
@@ -314,7 +314,7 @@ fn a_grouped_pull_request_carries_every_tickets_code() {
             state.cards.push(Card {
                 id,
                 title: format!("Card {id}"),
-                phase: Phase::new("Building"), waiting: true,
+                phase: Phase::new("Build"), waiting: true,
                 status: Status::Idle,
                 kind: CardKind::Ticket,
                 created_at: 0,
@@ -338,7 +338,7 @@ fn a_grouped_pull_request_carries_every_tickets_code() {
     let mut engine = Engine::new(fakes.ports(100)).unwrap();
     for id in [11, 12] {
         engine.dispatch(Command::StartRun { card: id, repo: "/repo".into(), prompt: None }).unwrap();
-        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Proving"), by: factory_board_engine::Mover::Agent }).unwrap();
+        engine.dispatch(Command::MoveCard { card: id, to: Phase::new("Checks"), by: factory_board_engine::Mover::Agent }).unwrap();
         engine.dispatch(Command::RunProving { card: id, repo: "/repo".into() }).unwrap();
         engine.dispatch(Command::SendToReview { card: id, approve_unproved: true }).unwrap();
     }
@@ -359,7 +359,7 @@ fn a_ticket_can_be_built_as_written_without_a_planning_run() {
     engine.dispatch(Command::ApproveAsWritten { card: 1, proof_kinds: vec![] }).unwrap();
 
     let queued = card(&engine, 1);
-    assert_eq!((queued.phase.as_str(), queued.waiting), ("Building", true));
+    assert_eq!((queued.phase.as_str(), queued.waiting), ("Build", true));
     assert!(fakes.agent.requests.lock().unwrap().is_empty(), "no planning run");
     engine.dispatch(Command::StartRun { card: 1, repo: "/repo".into(), prompt: None }).unwrap();
     let prompt = last_prompt(&fakes);
@@ -404,10 +404,10 @@ fn a_card_labelled_for_two_blueprints_is_refused_not_guessed() {
     assert_eq!(file.for_labels(&labels[..1]).unwrap().0, "bug");
 }
 
-/// A copy of the software blueprint's phases, claimed by one label.
+/// A copy of the software blueprint's steps, claimed by one label.
 fn labelled(name: &str) -> String {
-    let phases = &DEFAULT_BLUEPRINT[DEFAULT_BLUEPRINT.find("[[blueprints.software.phases]]").unwrap()..];
-    format!("[blueprints.{name}]\nlabels = [\"{name}\"]\n{}", phases.replace("blueprints.software.", &format!("blueprints.{name}.")))
+    let steps = &DEFAULT_BLUEPRINT[DEFAULT_BLUEPRINT.find("[[blueprints.software.steps]]").unwrap()..];
+    format!("[blueprints.{name}]\nlabels = [\"{name}\"]\n{}", steps.replace("blueprints.software.", &format!("blueprints.{name}.")))
 }
 
 #[test]

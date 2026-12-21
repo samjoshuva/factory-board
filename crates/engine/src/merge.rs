@@ -14,7 +14,6 @@ use crate::config::MergeMethod;
 use crate::placement::{Dest, Stage};
 use crate::pr::PullRequest;
 use crate::ports::{PrComment, PullState, RemotePull};
-use crate::blueprint::StepType;
 use crate::{
     BoardState, Card, CardId, Engine, EngineError, Event, GatedPath, IssueState, Mover, Phase, Status, TimelineKind, Write,
 };
@@ -64,17 +63,13 @@ pub(crate) fn gated_delivery_refusal(paths: &[String]) -> String {
 
 impl BoardState {
     /// Whether the card's coming delivery is the founder's merge into the local base branch: it
-    /// waits for approval before a pull request phase, there is no repo to open one on, and it
-    /// has a branch.
+    /// is in Review, its Blueprint delivers a pull request, there is no repo to open one on, and
+    /// it has a branch.
     pub(crate) fn merges_locally(&self, card: &Card) -> bool {
         self.github.repo.is_none()
             && self.stage_of(card) == Stage::Review
             && self.runs.get(&card.id).is_some_and(|r| r.branch.is_some())
-            && self.flow_of(card).is_some_and(|flow| {
-                flow.index_of(card.phase.as_str())
-                    .and_then(|at| flow.phases.get(at + 1))
-                    .is_some_and(|p| p.step == StepType::Deliver && p.pull_request)
-            })
+            && self.flow_of(card).is_some_and(|flow| flow.pull_request())
     }
 }
 
@@ -421,7 +416,7 @@ impl Engine {
                 }
                 PullState::Closed => {
                     let text = format!(
-                        "Closed on GitHub without merging: {}. Reopen it there, or move the card back to a build phase to change the work.",
+                        "Closed on GitHub without merging: {}. Reopen it there, or move the card back to a build step to change the work.",
                         pr.url
                     );
                     events.extend(self.move_for_pull(next, pr.number, Phase::done(), TimelineKind::PullRequestWarning, &text));

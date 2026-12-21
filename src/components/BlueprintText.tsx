@@ -79,7 +79,7 @@ export function BlueprintText({ folder, onSaved }: { folder: string; onSaved: ()
     const timer = setTimeout(() => {
       // The text's own problems, and each step's: a skill the project does not have is only known with the folder.
       Promise.all([engine.checkBlueprintText(text), engine.blueprintOutlineOf(text, folder)]).then(([file, outline]) => {
-        const steps = outline.blueprints.flatMap((w) => w.phases.flatMap((p) => (p.problems ?? []).map((x) => `${w.name}, ${p.name}: ${x}`)));
+        const steps = outline.blueprints.flatMap((w) => w.steps.flatMap((s) => s.problems.map((x) => `${w.name}, ${s.step.name}: ${x}`)));
         if (!stale) setProblems([...new Set([...file, ...steps])]);
       }, () => {});
     }, 300);

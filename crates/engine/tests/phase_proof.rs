@@ -1,7 +1,5 @@
-//! A phase names the files that are its evidence; the person approving sees them, read from the
-//! Card's own folder.
+//! The person approving sees the files the work left behind, read from the Card's own folder.
 
-use factory_board_engine::blueprint::{parse, DEFAULT_BLUEPRINT};
 use factory_board_engine::fakes::{Fakes, ScriptedRun};
 use factory_board_engine::{Card, Command, Engine, Mover, Phase, Status};
 
@@ -9,24 +7,13 @@ const NOTES: &str = "/notes";
 const FOLDER: &str = "/notes-cards/card-7";
 
 const FLOW: &str = r#"
-version = 1
-default = "post"
+version = 2
 
 [blueprints.post]
+deliver = { commands = ["./publish.sh"] }
 
-[[blueprints.post.phases]]
+[[blueprints.post.steps]]
 name = "Write"
-step = "agent"
-proof = ["draft.md", "sources/links.md", "missing.md"]
-
-[[blueprints.post.phases]]
-name = "Look"
-step = "approval"
-
-[[blueprints.post.phases]]
-name = "Publish"
-step = "deliver"
-commands = ["./publish.sh"]
 "#;
 
 /// A Card that has written in its folder and now waits at the approval.
@@ -49,32 +36,17 @@ fn at_the_approval() -> (Fakes, Engine) {
     engine.dispatch(Command::StartRun { card: 7, repo: NOTES.into(), prompt: None }).unwrap();
     fakes.folders.put_file(FOLDER, "draft.md", "# Hello\n");
     fakes.folders.put_file(FOLDER, "sources/links.md", "one\n");
-    assert_eq!(engine.state().cards[0].phase.as_str(), "Look");
+    assert_eq!(engine.state().cards[0].phase.as_str(), "Review");
     (fakes, engine)
 }
 
 #[test]
-fn the_approval_shows_the_named_files_from_the_cards_folder() {
-    let (_fakes, engine) = at_the_approval();
-    let files = engine.card_page(7).unwrap().proof_files;
-    let found: Vec<_> = files.iter().filter(|f| !f.missing).map(|f| (f.phase.as_str(), f.name.as_str(), f.text.as_deref())).collect();
-    assert_eq!(found, vec![("Write", "draft.md", Some("# Hello\n")), ("Write", "sources/links.md", Some("one\n"))]);
-}
-
-#[test]
-fn a_named_file_that_is_missing_is_called_out() {
-    let (_fakes, engine) = at_the_approval();
-    let files = engine.card_page(7).unwrap().proof_files;
-    let missing: Vec<_> = files.iter().filter(|f| f.missing).map(|f| f.name.as_str()).collect();
-    assert_eq!(missing, vec!["missing.md"]);
-}
-
-#[test]
-fn another_cards_files_are_not_shown() {
+fn the_review_shows_the_files_in_the_cards_folder_and_no_other_cards() {
     let (fakes, engine) = at_the_approval();
-    fakes.folders.put_file("/notes-cards/card-8", "missing.md", "not mine");
+    fakes.folders.put_file("/notes-cards/card-8", "other.md", "not mine");
     let files = engine.card_page(7).unwrap().proof_files;
-    assert!(files.iter().any(|f| f.name == "missing.md" && f.missing));
+    let found: Vec<_> = files.iter().map(|f| (f.phase.as_str(), f.name.as_str(), f.text.as_deref())).collect();
+    assert_eq!(found, vec![("Review", "draft.md", Some("# Hello\n")), ("Review", "sources/links.md", Some("one\n"))]);
 }
 
 #[test]
@@ -82,14 +54,4 @@ fn nothing_is_shown_before_a_person_is_asked() {
     let (_fakes, mut engine) = at_the_approval();
     engine.dispatch(Command::MoveCard { card: 7, to: Phase::new("Write"), by: Mover::Founder }).unwrap();
     assert!(engine.card_page(7).unwrap().proof_files.is_empty());
-}
-
-#[test]
-fn a_file_outside_the_cards_folder_cannot_be_named() {
-    for bad in ["../card-8/draft.md", "/etc/passwd", "a/../../b.md", ""] {
-        let text = FLOW.replacen("\"draft.md\"", &format!("\"{bad}\""), 1);
-        let why = parse(&text).unwrap_err().join("\n");
-        assert!(why.contains("Card's own folder"), "{bad}: {why}");
-    }
-    assert!(parse(DEFAULT_BLUEPRINT).is_ok());
 }

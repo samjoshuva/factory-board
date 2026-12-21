@@ -13,7 +13,7 @@ fn ready_card(fakes: &Fakes, id: u64) {
     state.cards.push(Card {
         id,
         title: format!("card {id}"),
-        phase: Phase::new("Building"),
+        phase: Phase::new("Build"),
         waiting: true,
         status: Status::Idle,
         kind: CardKind::Ticket,

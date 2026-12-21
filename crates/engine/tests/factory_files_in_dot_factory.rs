@@ -6,7 +6,7 @@ use factory_board_engine::{gates, Command, Engine};
 
 const REPO: &str = "/repo";
 const CODEBASE: &str = "[repo]\nbase_branch = \"main\"\n";
-const ONE_FLOW: &str = "version = 1\ndefault = \"Docs\"\n\n[blueprints.Docs]\nlabels = []\n\n[[blueprints.Docs.phases]]\nname = \"Writing\"\nstep = \"agent\"\nprompt = \"Write it.\"\n\n[[blueprints.Docs.phases]]\nname = \"Review\"\nstep = \"approval\"\n";
+const ONE_FLOW: &str = "version = 2\n\n[blueprints.Docs]\n\n[[blueprints.Docs.steps]]\nname = \"Writing\"\ndo = \"Write it.\"\n";
 
 fn engine(fakes: &Fakes) -> Engine {
     fakes.repo.put("factory.toml", CODEBASE);

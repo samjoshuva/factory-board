@@ -11,7 +11,7 @@ fn card(fakes: &Fakes, id: u64, status: Status) {
     state.cards.push(Card {
         id,
         title: format!("card {id}"),
-        phase: Phase::new("Building"),
+        phase: Phase::new("Build"),
         waiting: false,
         status,
         kind: CardKind::Ticket,

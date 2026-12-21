@@ -1,5 +1,5 @@
 //! The bundle a Blueprint is shared as: one text file a person can read top to bottom before
-//! trusting it. It holds the Blueprint file, the skills its phases name (with their supporting
+//! trusting it. It holds the Blueprint file, the skills its steps name (with their supporting
 //! files) and its Orchestrator instructions. Layout:
 //!
 //! ```text
@@ -106,7 +106,7 @@ pub fn is_bundle(text: &str) -> bool {
 /// The files of a bundle, or why it cannot be read. A plain Blueprint file is a bundle of itself.
 pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
     if !is_bundle(text) {
-        return Ok(Bundle { blueprint: crate::old_names::upgrade(text), ..Bundle::default() });
+        return Ok(Bundle { blueprint: text.to_string(), ..Bundle::default() });
     }
     let mut files: Vec<(String, String)> = vec![];
     for line in text.lines() {
@@ -129,7 +129,7 @@ pub fn parse(text: &str) -> Result<Bundle, Vec<String>> {
         let parts: Vec<&str> = path.split('/').collect();
         match parts.as_slice() {
             ["blueprint.toml" | "workflow.toml"] => {
-                out.blueprint = crate::old_names::upgrade(&body);
+                out.blueprint = body;
                 have_blueprint = true;
             }
             ["instructions.md"] => out.instructions = Some(body),
