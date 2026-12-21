@@ -139,6 +139,12 @@ impl Engine {
         self.ports.sources.clone()
     }
 
+    /// The token Sign in with dpaperwork saved for this address, so a client can list the Projects it
+    /// opens. It is used inside the shell and never sent to the page.
+    pub fn signed_in_token(&self, address: &str) -> Result<String, EngineError> {
+        crate::source::signed_in_token(self.ports.secrets.as_ref(), address, "")
+    }
+
     /// The GitHub adapter, shared so a client can list repos without holding the engine
     /// (see [`crate::repo_choices`]).
     pub fn github(&self) -> Arc<dyn GitHub> {
@@ -465,6 +471,7 @@ impl Engine {
         Ok(CardPage {
             card: c.clone(),
             codebase: self.card_codebase(card),
+            knowledge: self.card_knowledge(card),
             plan_codebase: self.plan_codebase_view(card),
             diagram: self.state.flow_of(c).map(|flow| crate::CardDiagram {
                 blueprint: self.flow_name_of(card),
@@ -882,6 +889,7 @@ impl Engine {
                 return self.ship_blocking(retro, &repo, emit);
             }
             Command::Sync => return self.sync_command(emit),
+            Command::Exchange => return self.exchange_command(emit),
             Command::WakeOrchestrator { repo } => {
                 return self.turn_blocking(&repo, emit);
             }
@@ -1164,6 +1172,7 @@ impl Engine {
             | Command::Tick { .. }
             | Command::ShipApprovedProposals { .. }
             | Command::Sync
+            | Command::Exchange
             | Command::WakeOrchestrator { .. }
             | Command::RunBuilder { .. }
             | Command::TryProject { .. }
@@ -1324,19 +1333,17 @@ impl Engine {
                 }
                 Ok(vec![])
             }
-            Command::ConnectTasks { address, token, project_id, project_name } => {
+            Command::ConnectTasks { address, token, project_id, project_name, more } => {
                 let address = crate::check_address(&address)?;
-                let token = token.0.trim().to_string();
-                if token.is_empty() {
-                    return Err(EngineError::Invalid("paste the token from dpaperwork's Settings, MCP page.".into()));
-                }
+                let token = crate::source::signed_in_token(self.ports.secrets.as_ref(), &address, &token.0)?;
                 let account = self.ports.sources.account(&address, &token)?;
-                if !account.projects.iter().any(|p| p.id == project_id) {
+                if !std::iter::once(&project_id).chain(more.iter().map(|m| &m.id)).all(|id| account.projects.iter().any(|p| p.id == *id)) {
                     return Err(EngineError::Invalid("that token cannot open this Project. Fix: pick one from the list.".into()));
                 }
                 self.ports.secrets.set(&crate::source::token_name(&address), &token)?;
                 *self.opened.lock().unwrap() = None;
-                let source = crate::SourceChoice::Dpaperwork { address, project_id, project_name };
+                let more = more.into_iter().filter(|m| m.id != project_id).collect();
+                let source = crate::SourceChoice::Dpaperwork { address, project_id, project_name, more };
                 self.choose_source(next, source)?;
                 Ok(vec![])
             }
@@ -1374,6 +1381,9 @@ impl Engine {
                 Ok(vec![Event::GithubClientIdSaved { saved: id.is_some() }])
             }
             Command::SetImportFilter { filter } => self.set_import_filter(next, filter),
+            Command::SetSourceContext { on } => self.set_source_context(next, on),
+            Command::SuggestRule { card, statement } => self.suggest_rule(next, card, &statement),
+            Command::SetSourceSkill { id, on } => self.set_source_skill(next, &id, on),
             Command::SetBody { card, body } => {
                 let mirror = Self::mirror_mut(next, card)?;
                 mirror.body = body.clone();
@@ -1497,6 +1507,13 @@ impl Engine {
                 self.ports.secrets.remove(&crate::source::token_name(address))?;
             }
         }
+        // Other Projects of the same address: what is queued and known about each card still holds.
+        if matches!((&next.github.source, &source), (crate::SourceChoice::Dpaperwork { address: a, .. }, crate::SourceChoice::Dpaperwork { address: b, .. }) if a == b)
+        {
+            next.github.etag = None;
+            next.github.source = source;
+            return Ok(());
+        }
         // What was queued and read belongs to the Source being left.
         next.github.outbox.clear();
         next.github.etag = None;
@@ -1531,6 +1548,9 @@ impl Engine {
             // A finished Spec's parent is a card of its own while it is checked and approved.
             if parents.contains(&card.id) && !next.spec_runs.get(&card.id).is_some_and(|r| r.ending) {
                 card.kind = CardKind::Spec;
+            } else if card.kind == CardKind::Spec && !parents.contains(&card.id) && !next.spec_runs.contains_key(&card.id) {
+                // Its last part was deleted or moved away: it is one piece of work again.
+                card.kind = if next.plans.contains_key(&card.id) || !card.phase.is_inbox() { CardKind::Ticket } else { CardKind::Idea };
             }
             if card.kind == CardKind::Spec {
                 continue;

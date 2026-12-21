@@ -419,6 +419,7 @@ behaviour_or_data, none), and for each acceptance criterion which one Proof kind
 criterion no automatic proof can show. Put the whole plan, steps included, in the summary below: it is the only \
 text the founder approves and the build agent receives.\n"
         );
+        prompt.push_str(&self.state.source_context_text(card));
         if !config.instructions.files.is_empty() {
             prompt.push_str(&format!("Read and follow these rules files first: {}.\n", config.instructions.files.join(", ")));
         }

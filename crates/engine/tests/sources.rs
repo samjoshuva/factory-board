@@ -24,7 +24,7 @@ struct Board {
 }
 
 fn tasks() -> SourceChoice {
-    SourceChoice::Dpaperwork { address: "https://work.example".into(), project_id: "p1".into(), project_name: "Acme".into() }
+    SourceChoice::Dpaperwork { address: "https://work.example".into(), project_id: "p1".into(), project_name: "Acme".into(), more: vec![] }
 }
 
 impl Board {

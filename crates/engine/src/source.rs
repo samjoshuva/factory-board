@@ -21,7 +21,14 @@ pub enum SourceChoice {
     #[default]
     Github,
     /// Tasks of one dpaperwork Project. The token is in the keychain, never here.
-    Dpaperwork { address: String, project_id: String, project_name: String },
+    Dpaperwork {
+        address: String,
+        project_id: String,
+        project_name: String,
+        /// Further Projects of the same Workspace. Cards made on the board go to the first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        more: Vec<crate::ports::SourceProject>,
+    },
     /// No Source: Cards are made on the board.
     None,
 }
@@ -74,6 +81,9 @@ pub struct ItemMeta {
     pub title: String,
     pub mine: bool,
     pub automated: bool,
+    /// The project it was read from, for a Source that reads by project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
     /// Assigned to a person other than the one connected.
     #[serde(default)]
     pub others: bool,
@@ -133,6 +143,9 @@ pub struct Capabilities {
     pub links: bool,
     /// An item that is part of another can have parts of its own.
     pub nested: bool,
+    /// It can show a card to its owner and take their replies (ADR 0020).
+    #[serde(default)]
+    pub exchange: bool,
 }
 
 /// A Source as the board and its screens name it.
@@ -356,7 +369,7 @@ impl Source for GitHubRepos {
 pub fn check_address(address: &str) -> Result<String, EngineError> {
     let address = address.trim().trim_end_matches('/');
     let refuse = |why: &str| {
-        Err(EngineError::Invalid(format!("{why} Fix: copy the address from dpaperwork's Settings, MCP page.")))
+        Err(EngineError::Invalid(format!("{why} Fix: use the address of your dpaperwork, such as https://app.dpaperwork.in.")))
     };
     let Some((scheme, rest)) = address.split_once("://") else { return refuse("That is not a web address.") };
     let host_port = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -379,6 +392,17 @@ pub fn check_address(address: &str) -> Result<String, EngineError> {
 /// The secret that holds a Source's token, one per address so it is only ever sent there.
 pub(crate) fn token_name(address: &str) -> String {
     format!("source:{address}")
+}
+
+/// The token to open an address with: the one given, or, when none is, the one signing in saved.
+pub(crate) fn signed_in_token(secrets: &dyn crate::ports::SecretStore, address: &str, given: &str) -> Result<String, EngineError> {
+    let given = given.trim();
+    if !given.is_empty() {
+        return Ok(given.to_string());
+    }
+    secrets.get(&token_name(address))?.filter(|t| !t.is_empty()).ok_or_else(|| {
+        EngineError::Invalid("dpaperwork is not signed in on this computer. Fix: press Sign in with dpaperwork.".into())
+    })
 }
 
 /// Is this card one the named Source holds?
@@ -502,7 +526,7 @@ impl Engine {
                 .repo
                 .as_ref()
                 .map(|_| Arc::new(GitHubIssues(self.ports.github.clone())) as Arc<dyn Source>),
-            SourceChoice::Dpaperwork { address, project_id, .. } => {
+            SourceChoice::Dpaperwork { address, project_id, more, .. } => {
                 let mut opened = self.opened.lock().unwrap();
                 if let Some((_, source)) = opened.as_ref().filter(|(c, _)| *c == self.state.github.source) {
                     return Ok(Some(source.clone()));
@@ -510,7 +534,8 @@ impl Engine {
                 let token = self.ports.secrets.get(&token_name(address))?.ok_or_else(|| {
                     EngineError::Source("the dpaperwork token is not on this computer. Fix: connect dpaperwork again.".into())
                 })?;
-                let source = self.ports.sources.open(address, &token, project_id);
+                let projects: Vec<String> = std::iter::once(project_id.clone()).chain(more.iter().map(|p| p.id.clone())).collect();
+                let source = self.ports.sources.open(address, &token, &projects);
                 *opened = Some((self.state.github.source.clone(), source.clone()));
                 Some(source)
             }

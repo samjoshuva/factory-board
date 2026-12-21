@@ -921,8 +921,130 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// One piece of work as a Source holds it.
+/// A card as its item's owner sees it in the Source.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CardReport {
+    pub key: String,
+    pub state: ReportState,
+    pub stage: String,
+    pub summary: String,
+    pub ask: Option<CardAsk>,
+    pub proof: Vec<ProofLine>,
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportState {
+    Queued,
+    Working,
+    NeedsYou,
+    Done,
+    Stopped,
+}
+
+/// The one thing a card needs from the person.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CardAsk {
+    /// Names this ask and no later one, so an answer cannot land on something else.
+    pub key: String,
+    pub kind: AskKind,
+    pub title: String,
+    pub body: String,
+    pub choices: Vec<AskChoice>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskKind {
+    Plan,
+    Question,
+    Review,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskChoice {
+    pub id: String,
+    pub label: String,
+    pub primary: bool,
+    pub needs_note: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ProofLine {
+    pub criterion: String,
+    pub verdict: ProofVerdict,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofVerdict {
+    Proved,
+    NotProved,
+    Unsure,
+}
+
+/// Something the person did in the Source for the board to act on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceReply {
+    pub id: String,
+    pub key: String,
+    pub kind: ReplyKind,
+    pub ask_key: Option<String>,
+    pub choice: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyKind {
+    Answer,
+    Send,
+    Rework,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourceContext {
+    pub version: String,
+    pub project: String,
+    pub client: Option<String>,
+    pub description: String,
+    pub facts: Vec<SourceFact>,
+    pub pages: Vec<SourcePage>,
+    pub skills: Vec<SourceSkill>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourceFact {
+    pub kind: String,
+    pub statement: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourcePage {
+    pub title: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourceSkill {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourceNote {
+    pub by: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SourceItem {
+    /// The project it was read from, for a Source that reads by project.
+    pub project: String,
     /// The Source's own id for it, stable across renames.
     pub key: String,
     /// The number people see: `#12`, `ACME-12`.
@@ -1022,7 +1144,7 @@ pub struct SourceAccount {
     pub projects: Vec<SourceProject>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct SourceProject {
     pub id: String,
     pub name: String,
@@ -1032,6 +1154,37 @@ pub struct SourceProject {
 /// token.
 pub trait Source: Send + Sync {
     fn info(&self) -> crate::SourceInfo;
+    /// The projects this Source reads, for one that reads by project.
+    fn projects(&self) -> Vec<String> {
+        vec![]
+    }
+    /// Publish the cards that changed, forget those gone, and read what the person replied.
+    fn exchange(&self, _cards: &[CardReport], _removed: &[String]) -> Result<Vec<SourceReply>, EngineError> {
+        Ok(vec![])
+    }
+    fn reply_outcome(&self, _id: &str, _done: bool, _note: Option<&str>) -> Result<(), EngineError> {
+        Ok(())
+    }
+    /// What the Source knows about a project's work. `None` when it is what `known` named.
+    fn context(&self, _project: &str, _known: Option<&str>) -> Result<Option<SourceContext>, EngineError> {
+        Ok(None)
+    }
+    /// Keep a screenshot of the work with the item's card.
+    fn attach_image(&self, _key: &str, _name: &str, _bytes: &[u8]) -> Result<(), EngineError> {
+        Ok(())
+    }
+    /// Keep a written result as a document of its owner. The same `once` makes one document.
+    fn save_document(&self, _key: &str, _title: &str, _markdown: &str, _once: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
+    /// Propose a rule learnt on the item. It guides no one until a person accepts it there.
+    fn suggest_rule(&self, _key: &str, _statement: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
+    /// What people wrote on an item.
+    fn notes(&self, _key: &str) -> Result<Vec<SourceNote>, EngineError> {
+        Ok(vec![])
+    }
     fn list(&self, cursor: Option<&str>) -> Result<SourceList, EngineError>;
     fn create(&self, new: &NewItem) -> Result<Created, EngineError>;
     fn send(&self, write: &SourceWrite) -> Result<Sent, EngineError>;
@@ -1042,5 +1195,51 @@ pub trait Source: Send + Sync {
 pub trait SourceConnector: Send + Sync {
     /// What the token opens at this address. Fails with how to fix a token that does not work.
     fn account(&self, address: &str, token: &str) -> Result<SourceAccount, EngineError>;
-    fn open(&self, address: &str, token: &str, project_id: &str) -> std::sync::Arc<dyn Source>;
+    /// `projects` is never empty; items are made in the first.
+    fn open(&self, address: &str, token: &str, projects: &[String]) -> std::sync::Arc<dyn Source>;
+}
+
+/// What dpaperwork gives back when a sign-in is approved.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SignInGrant {
+    /// The token the approval made. It goes to the secret store and nowhere else.
+    pub token: String,
+    /// The workspace's endpoint, which the token opens.
+    pub address: String,
+    pub workspace: String,
+    pub you: String,
+}
+
+impl std::fmt::Debug for SignInGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInGrant").field("address", &self.address).field("workspace", &self.workspace).field("you", &self.you).finish_non_exhaustive()
+    }
+}
+
+/// The code a person compares and approves in the browser. `device_code` is the secret half.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInCode {
+    pub device_code: String,
+    pub user_code: String,
+    /// Where to approve, with the code filled in.
+    pub url: String,
+    pub interval: u64,
+    pub expires_in: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInPoll {
+    Pending,
+    SlowDown { interval: Option<u64> },
+    Denied,
+    Expired,
+    Approved(SignInGrant),
+}
+
+/// Signing in to a dpaperwork host in the browser instead of pasting a token (RFC 8628).
+/// Only the host is sent; no secret leaves this computer.
+pub trait SourceSignIn: Send + Sync {
+    /// Ask `host` for a code. `device` is the computer's name, shown where the person approves.
+    fn start(&self, host: &str, device: &str) -> Result<SignInCode, EngineError>;
+    fn poll(&self, host: &str, device_code: &str) -> Result<SignInPoll, EngineError>;
 }

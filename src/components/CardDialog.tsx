@@ -34,6 +34,7 @@ import { CardText } from "@/components/CardText";
 import { IssueText } from "@/components/IssueText";
 import { PhaseProofPanel } from "@/components/PhaseProofPanel";
 import { PlanDecision, PlanPanel } from "@/components/PlanPanel";
+import { CardKnowledgeNote, SuggestRule } from "@/components/SourceKnowledge";
 import { ProofReview } from "@/components/ProofReview";
 import { ProvingDecision, ProvingPanel } from "@/components/ProvingPanel";
 import { PullRequestPanel } from "@/components/PullRequestPanel";
@@ -703,6 +704,8 @@ function CardBody({ cardId, onOpenCard }: { cardId: number; onOpenCard: (id: num
                 )}
               </section>
             )}
+            {page.knowledge && <CardKnowledgeNote knowledge={page.knowledge} />}
+            {card.origin.source === "dpaperwork" && <SuggestRule key={card.id} card={card.id} />}
             <QuestionsPanel mine={[]} others={page.questions_earlier} />
           </TabsContent>
 

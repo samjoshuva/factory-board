@@ -4,7 +4,7 @@ description: Connect a dpaperwork Project, so its Tasks become cards and finishe
 group: Getting started
 nav: Use dpaperwork Tasks
 ---
-[dpaperwork](https://dpaperwork.in) keeps your clients, decisions and Tasks. Factory can take its work from one dpaperwork Project, do it on your Mac, and write the status and the result back on each Task.
+[dpaperwork](https://dpaperwork.in) keeps your clients, decisions and Tasks. Factory can take its work from your dpaperwork Projects, do it on your Mac, and report back on each Task. You can follow it, approve plans and answer its questions from dpaperwork, on your phone too.
 
 This is optional. Factory works without dpaperwork.
 
@@ -15,24 +15,16 @@ This is optional. Factory works without dpaperwork.
 
 You do not need GitHub. With a GitHub repo connected, finished work becomes pull requests. Without one, it stays on your Mac.
 
-## Get the address and a token
-
-In dpaperwork, open **Settings**, then **MCP**.
-
-1. Under **Endpoint URL**, press **Copy**. This is the address.
-2. Press **New token**, give it a name such as `Factory`, and press **Create**.
-3. Copy the token. It is shown once.
-
-The token acts as you: Factory can see and change only what you can. To cut Factory off, **Revoke** the token on the same page.
-
-## Connect the Project
+## Sign in and connect the Project
 
 1. In Factory, open the sync row at the bottom of the sidebar and press **Where work comes from**.
-2. Choose **dpaperwork Tasks**.
-3. Paste the address into **Address** and the token into **Token**.
-4. Press **Show Projects**, pick your Project, and press **Connect**.
+2. Choose **dpaperwork Tasks** and press **Sign in with dpaperwork**.
+3. dpaperwork opens in your browser. Check that it shows the same code as Factory, pick a workspace and press **Let Factory in**. If you are not signed in to dpaperwork yet, it asks you to sign in first.
+4. Back in Factory, tick one or more Projects and press **Connect**. Cards you write in Factory become Tasks in the first one you ticked.
 
-The token is kept in your keychain. It is sent only to the address you pasted.
+Nothing is copied or pasted. If you run your own dpaperwork, press **Your own dpaperwork address** and type it before you sign in.
+
+Factory acts as you: it can see and change only what you can, and only you can approve a plan or a merge, in dpaperwork. It shows in dpaperwork under **Settings**, then **MCP**, as `Factory on` and the name of your Mac. To cut Factory off, **Revoke** it there. The sign-in is kept in your keychain and sent only to the dpaperwork you signed in to.
 
 ## Choose which Tasks are taken
 
@@ -43,7 +35,7 @@ To change the rule, open the sync row and press **Choose which Tasks to take**:
 | Choice | What is taken |
 | --- | --- |
 | **Tasks with these labels** | Tasks with a label you pick |
-| **Tasks assigned to me** | Tasks assigned to the person the token belongs to |
+| **Tasks assigned to me** | Tasks assigned to the person who signed in |
 | **All open Tasks** | Every Task that is not done |
 
 Turn on **Include done Tasks** if you want finished ones to arrive as Done. Press **Save and sync**.
@@ -87,6 +79,38 @@ Mark one Task as blocked by another, and Factory keeps that order. You can then 
 3. Open it and press **Start**.
 4. Answer anything it asks, then look at the evidence and accept it. [Your first task](/docs/first-task) walks through this.
 
+## Work from dpaperwork
+
+While Factory is open on your Mac, a Task in a connected Project shows a **Factory** panel in dpaperwork. Only you see it.
+
+- **Send to Factory** takes a Task whatever its labels.
+- When a plan needs your approval or there is a question, you get a notification, and it is listed under **Factory needs you** on Today. Read it and answer there.
+- The panel shows where the work is, what was proved, screenshots, and a link to the result.
+- **Ask for changes** sends finished work back. If it was already delivered, Factory makes a follow-up card.
+
+Approving a command or a protected file, and merging, stay on your Mac or on GitHub.
+
+The panel says when Factory was last heard from. If Factory is closed, your reply waits until you open it.
+
+## Give agents what your team knows
+
+Open **Where work comes from** and turn on **Give agents your dpaperwork context**. The agents that plan, build and review are then told:
+
+- the Project's client and description,
+- the decisions, rules and preferences your team has accepted in Canon, for that client only,
+- your Canon terms,
+- what people wrote on the Task.
+
+This text goes to the model doing the work. It is information: it never lets an agent skip a check or an approval. Entries you hid from agents in dpaperwork are never sent. A card shows exactly what its agents are given.
+
+Your dpaperwork Skills are listed under the switch. Read one, then turn it on to have agents follow it. If someone changes it, it stops until you turn it on again.
+
+When you correct something worth keeping, press **Suggest a rule to dpaperwork** on the card, or tick **Also suggest this as a rule** in dpaperwork. It guides no one until a person accepts it in Canon.
+
+## Reports and client updates
+
+A written result saved to a folder is also kept in dpaperwork as an Artifact you can edit, named on its Task. Once Factory has finished work on a Project, that Project's page in dpaperwork offers **Draft update**: a note to your client built from what was done and proved. You edit it and send it yourself.
+
 ## What is written back
 
 - The Task's status, as its card moves.
@@ -98,7 +122,9 @@ To turn the status or the result off, open **Where work comes from** and switch 
 
 ## When something goes wrong
 
-**The token is refused.** It may be wrong or revoked. Create a new one, open **Where work comes from**, paste the address and the new token, and connect again.
+**The sign-in is refused.** It may have been revoked in dpaperwork. Open **Where work comes from**, press **Change account or Project** and sign in again.
+
+**The code ran out or was refused.** A code lasts ten minutes and works once. Press **Sign in with dpaperwork** again for a new one.
 
 **A Task does not appear.** Check that it is in the Project you connected, that it matches the rule under **Choose which Tasks to take**, and that it is not assigned to Automation. The sync row shows when it last worked, and the reason if it failed.
 
@@ -106,4 +132,4 @@ To turn the status or the result off, open **Where work comes from** and switch 
 
 **A Task with the same name already exists.** When Factory is about to make a Task for a card you wrote, it asks whether to use the one that is there or make a second.
 
-To stop using dpaperwork, open **Where work comes from** and choose **GitHub issues** or **Neither**. Your cards stay, and the token is removed from your Mac.
+To stop using dpaperwork, open **Where work comes from** and choose **GitHub issues** or **Neither**. Your cards stay, and the sign-in is removed from your Mac.

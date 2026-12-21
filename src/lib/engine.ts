@@ -52,10 +52,47 @@ export interface CardOrigin {
   url: string | null;
 }
 
+export interface SourceProjectRef {
+  id: string;
+  name: string;
+}
+
+/** What the Source knows about the work, and what the person shares of it with agents. */
+export interface SourceKnowledge {
+  context_on: boolean;
+  projects: { name: string; client: string | null; facts: number; pages: number }[];
+  skills: { id: string; name: string; description: string; body: string; on: boolean; changed: boolean }[];
+}
+
+/** What one card's agents are given from the Source. */
+export interface CardKnowledge {
+  facts: string[];
+  skills: string[];
+  notes: number;
+}
+
 export type SourceChoice =
   | { kind: "github" }
-  | { kind: "dpaperwork"; address: string; project_id: string; project_name: string }
+  | { kind: "dpaperwork"; address: string; project_id: string; project_name: string; more?: SourceProjectRef[] }
   | { kind: "none" };
+
+/** The code to compare while the person lets Factory in on dpaperwork's own page. */
+export interface SignInStart {
+  user_code: string;
+  url: string;
+  interval: number;
+  expires_in: number;
+}
+
+export type SignInState =
+  | { status: "pending"; interval: number }
+  | { status: "slow_down"; interval: number }
+  | { status: "signed_in"; address: string; workspace: string; you: string }
+  | { status: "denied"; message: string }
+  | { status: "expired"; message: string };
+
+/** The host people sign in to. Self-hosted installs type their own. */
+export const DEFAULT_DPAPERWORK_HOST = "https://app.dpaperwork.in";
 
 export interface SourceAccount {
   workspace: string;
@@ -904,6 +941,8 @@ export interface CardPage {
   plan_codebase?: PlanCodebase | null;
   /** The Codebase the card is built in; null unless the Factory has several. */
   codebase?: Codebase | null;
+  /** What the card's agents are given from the Source; null when nothing is shared. */
+  knowledge?: CardKnowledge | null;
   /** Its Blueprint as a state diagram, with the route it has taken. */
   diagram?: CardDiagram | null;
   /** When the card entered its current phase and status. */
@@ -1656,7 +1695,7 @@ export type FactoryCommand =
   | { type: "draft_owns"; names: string[] }
   | { type: "set_draft_github_repos"; codebase_repos: Record<string, string>; issues_repo: string | null }
   /** The token is checked now and kept in memory until Create; it is never saved with the draft. */
-  | { type: "connect_draft_dpaperwork"; address: string; token: string; project_id: string; project_name: string }
+  | { type: "connect_draft_dpaperwork"; address: string; token: ""; project_id: string; project_name: string }
   | { type: "review_draft" }
   | { type: "create_factory" }
   | { type: "discard_draft" };
@@ -1756,6 +1795,7 @@ export interface SyncSnapshot {
   source: SourceChoice;
   status_writes: boolean;
   results: boolean;
+  knowledge: SourceKnowledge;
 }
 
 export interface RepoLabel {
@@ -1878,12 +1918,38 @@ export function onBrowserStatus(cb: (s: BrowserInfo) => void): () => void {
 
 /** Where the Project's work comes from. */
 export const source = {
-  projects: (address: string, token: string): Promise<SourceAccount> =>
-    mock ? mock.source.projects(address, token) : invoke<SourceAccount>("source_projects", { address, token }),
-  connect: (address: string, token: string, project: { id: string; name: string }): Promise<unknown> =>
+  /** Sign in with dpaperwork: ask the host for a code and open its page, then poll until it is decided. The token is kept in the keychain and never reaches the page. */
+  signIn: {
+    start: (host: string): Promise<SignInStart> => (mock ? mock.source.signIn.start(host) : invoke<SignInStart>("dpaperwork_sign_in_start", { host })),
+    poll: (): Promise<SignInState> => (mock ? mock.source.signIn.poll() : invoke<SignInState>("dpaperwork_sign_in_poll")),
+    cancel: (): Promise<void> => (mock ? mock.source.signIn.cancel() : invoke<void>("dpaperwork_sign_in_cancel")),
+  },
+  /** The Projects the signed-in account opens at this address. */
+  projects: (address: string): Promise<SourceAccount> => (mock ? mock.source.projects(address) : invoke<SourceAccount>("source_projects", { address })),
+  /** New cards' Tasks are made in the first of `projects`; all of them are read. */
+  connect: (address: string, projects: SourceProjectRef[]): Promise<unknown> =>
     mock
-      ? mock.source.connect(address, token, project)
-      : invoke("dispatch", { command: { type: "connect_tasks", address, token, project_id: project.id, project_name: project.name } }),
+      ? mock.source.connect(address, projects)
+      : invoke("dispatch", {
+          command: { type: "connect_tasks", address, token: "", project_id: projects[0].id, project_name: projects[0].name, more: projects.slice(1) },
+        }),
+  /** Give agents what the Source knows about the work, then read it at once. */
+  setContext: async (on: boolean): Promise<unknown> => {
+    if (mock) return mock.source.setContext(on);
+    await invoke("dispatch", { command: { type: "set_source_context", on } });
+    return invoke("exchange_now");
+  },
+  /** Propose a rule learnt on a card; a person accepts it in the Source before it guides anyone. */
+  suggestRule: async (card: number, statement: string): Promise<unknown> => {
+    if (mock) return mock.source.suggestRule(card, statement);
+    await invoke("dispatch", { command: { type: "suggest_rule", card, statement } });
+    return invoke("exchange_now");
+  },
+  setSkill: async (id: string, on: boolean): Promise<unknown> => {
+    if (mock) return mock.source.setSkill(id, on);
+    await invoke("dispatch", { command: { type: "set_source_skill", id, on } });
+    return invoke("refresh_sync_status");
+  },
   choose: (choice: SourceChoice): Promise<unknown> =>
     mock ? mock.source.choose(choice) : invoke("dispatch", { command: { type: "set_source", source: choice } }),
   writes: (status: boolean, results: boolean): Promise<unknown> =>

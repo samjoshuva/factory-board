@@ -868,6 +868,7 @@ impl Engine {
             settled: self.settled_by_founder(card),
             base_branch: config.repo.base_branch.clone(),
             test_paths: config.proof.behaviour.as_ref().map(|b| b.test_paths.clone()).unwrap_or_default(),
+            team: self.state.source_context_text(card),
             request: self.read_only_request(card, config, worktree),
             rubric: self.rubric_for(crate::rubrics::RubricKind::Reviewer, Some(card), repo),
             agent: self.ports.agent.clone(),

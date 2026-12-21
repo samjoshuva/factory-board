@@ -78,7 +78,19 @@ One text file that shares a Blueprint whole, or a whole Factory: the Blueprint f
 
 **Source**:
 A system Cards come from and report back to, such as GitHub issues or dpaperwork. Separate from the code host, which holds branches and pull requests; a Factory can have either without the other.
+
+**Exchange**:
+The pass with a Source that can show a Card to its owner and take their replies. The Source shows each Card's state, the one **Ask** it has for the person, and what was proved; a **Reply** made there is applied like a press on the board.
+
+**Ask**:
+The one thing a Card needs from the person, such as a plan to approve or a question to answer.
+
+**Reply**:
+What the person did in the Source: answered an Ask, sent an item to the board, or asked for changes.
 _Avoid_: Integration, tracker
+
+**Sign in with dpaperwork**:
+How Factory is connected to dpaperwork: it shows a short code, the person lets it in on dpaperwork's own page and picks the workspace, and the token goes to the keychain without being copied. The same token is listed, and revoked, in dpaperwork under Settings, MCP.
 
 **Deliver**:
 Work leaving the board after a person approves it: a merged pull request, files saved to a folder, a sent report, a published page. Never done by an agent. A person does it, except where a project turns on merging by rule: then the board itself merges what is fully proved.

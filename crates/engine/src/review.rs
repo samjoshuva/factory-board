@@ -255,6 +255,8 @@ pub(crate) struct ReviewJob {
     pub settled: Vec<String>,
     /// The project's own globs of test files.
     pub test_paths: Vec<String>,
+    /// What the Source knows the team has agreed, when the founder shares it with agents.
+    pub team: String,
     pub request: RunRequest,
     /// What it looks for, from the Project's reviewer rubric, or why that file cannot be used.
     pub rubric: Result<crate::rubrics::Rubric, String>,
@@ -304,7 +306,7 @@ Audit the changed test files listed below: read each one (a listed file that is 
 diff. A test is a finding when it can assert nothing, copy the implementation it tests, or skip the case that matters.\n\n\
 The Check logs and Proof of this run are listed below as files you may read.\n\n\
 The board ran the end-to-end suite itself just now; its result and log are below. You cannot run it.\n\n\
-{history}\
+{history}{team}\
 === CARD TITLE ===\n{}\n=== CARD TEXT ===\n{}\n=== APPROVED PLAN ===\n{}\n=== CHANGED TEST FILES ===\n{}\n=== END-TO-END SUITE ===\n{}\n=== PROOF OF THIS RUN ===\n{}\n=== CHANGE (diff against {}) ===\n{diff}\n=== END ===\n\n\
 A {send} sends the work back to be rebuilt, which is costly. {sends_back} Everything else is a \
 {note}: add `\"note\": true`. {notes} Add `\"test\": true` to a finding about the tests rather than what the product does.\n\n\
@@ -325,6 +327,11 @@ saw):\n\
             note = rubric.note_level(),
             sends_back = rubric.sends_back_text(),
             notes = rubric.notes_text(),
+            team = if self.team.is_empty() {
+                String::new()
+            } else {
+                format!("A change that breaks one of the team's agreed rules below is a finding: name the rule.{}\n", self.team)
+            },
         )
     }
 

@@ -1099,6 +1099,9 @@ pub struct CardPage {
     pub codebase: Option<crate::Codebase>,
     pub criteria: Vec<Criterion>,
     pub timeline: Vec<TimelineEntry>,
+    /// What the card's agents are given from the Source, when the founder shares it.
+    #[serde(default)]
+    pub knowledge: Option<crate::exchange::CardKnowledge>,
     /// The Blueprint the card follows as a state diagram, with the route it has taken. None when
     /// the board cannot tell which Blueprint that is.
     #[serde(default)]
@@ -1397,6 +1400,8 @@ pub struct GithubSync {
     /// Source's, whichever it is; `repo` is the code host.
     #[serde(default)]
     pub source: crate::SourceChoice,
+    #[serde(default)]
+    pub exchange: crate::exchange::ExchangeState,
     /// The board id given to each key of a Source whose keys are not numbers.
     #[serde(default)]
     pub keys: std::collections::BTreeMap<String, CardId>,
@@ -1634,7 +1639,17 @@ pub enum Command {
         token: crate::Secret,
         project_id: String,
         project_name: String,
+        #[serde(default)]
+        more: Vec<crate::ports::SourceProject>,
     },
+    /// One pass with a Source that takes replies: publish the cards and apply what came back.
+    Exchange,
+    /// Give agents what the Source knows about the work, or stop.
+    SetSourceContext { on: bool },
+    /// Propose a rule learnt on a card to the Source, for a person to accept there.
+    SuggestRule { card: CardId, statement: String },
+    /// Turn one of the Source's skills on for agents, as it reads now.
+    SetSourceSkill { id: String, on: bool },
     /// Turn writing statuses and posting results back to the Source on or off.
     SetSourceWrites {
         status: bool,

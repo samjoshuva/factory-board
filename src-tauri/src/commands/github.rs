@@ -128,3 +128,29 @@ pub fn set_github_client_id(engine: State<AppEngine>, client_id: String) -> Resu
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
+
+/// Start Sign in with dpaperwork: ask the host for a code, and open the page where it is approved.
+/// The page comes from the host that was asked, and the shell opens web links only.
+#[tauri::command(async)]
+pub fn dpaperwork_sign_in_start(
+    sign_in: State<Arc<factory_board_engine::sign_in::SourceSignInService>>,
+    host: String,
+) -> Result<factory_board_engine::sign_in::SignInStart, String> {
+    let start = sign_in.start(&host).map_err(|e| e.to_string())?;
+    // The page is opened for them; if that fails the code and link are still shown.
+    let _ = std::process::Command::new("open").arg(&start.url).status();
+    Ok(start)
+}
+
+/// Poll the sign-in once. The network call happens here, outside the engine lock.
+#[tauri::command(async)]
+pub fn dpaperwork_sign_in_poll(
+    sign_in: State<Arc<factory_board_engine::sign_in::SourceSignInService>>,
+) -> Result<factory_board_engine::sign_in::SignInState, String> {
+    sign_in.poll().map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn dpaperwork_sign_in_cancel(sign_in: State<Arc<factory_board_engine::sign_in::SourceSignInService>>) {
+    sign_in.cancel();
+}

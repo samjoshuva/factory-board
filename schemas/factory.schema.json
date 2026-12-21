@@ -95,6 +95,13 @@
               "const": "dpaperwork",
               "type": "string"
             },
+            "more": {
+              "description": "Further Projects of the same Workspace. Cards made on the board go to the first.",
+              "items": {
+                "$ref": "#/$defs/SourceProject"
+              },
+              "type": "array"
+            },
             "project_id": {
               "type": "string"
             },
@@ -124,6 +131,21 @@
           "type": "object"
         }
       ]
+    },
+    "SourceProject": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

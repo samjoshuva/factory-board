@@ -530,10 +530,7 @@ impl Factories {
             C::ConnectDraftDpaperwork { address, token, project_id, project_name } => {
                 self.draft_mut()?;
                 let address = crate::check_address(&address)?;
-                let token = token.0.trim().to_string();
-                if token.is_empty() {
-                    return refuse("paste the token from dpaperwork's Settings, MCP page.");
-                }
+                let token = crate::source::signed_in_token(self.ports.secrets.as_ref(), &address, &token.0)?;
                 let account = self.ports.sources.account(&address, &token)?;
                 if !account.projects.iter().any(|p| p.id == project_id) {
                     return refuse("that token cannot open this Project. Fix: pick one from the list.");
@@ -541,7 +538,7 @@ impl Factories {
                 // The token waits in memory for Create; it is never saved with the draft.
                 self.draft_token = Some(crate::Secret(token));
                 self.edit(|d| {
-                    d.source = Some(SourceChoice::Dpaperwork { address, project_id, project_name });
+                    d.source = Some(SourceChoice::Dpaperwork { address, project_id, project_name, more: vec![] });
                     Ok(())
                 })
             }
@@ -940,10 +937,10 @@ impl Factories {
         engine.set_factory_home(Some(home.clone()));
         engine.dispatch(Command::ConnectFolder { folder: first_codebase.clone() })?;
         match draft.source.clone() {
-            Some(SourceChoice::Dpaperwork { address, project_id, project_name }) => {
+            Some(SourceChoice::Dpaperwork { address, project_id, project_name, more }) => {
                 // Connecting stores the token in the keychain: the one place a draft's secret goes.
                 let token = tasks_token.clone().expect("found before anything was written");
-                engine.dispatch(Command::ConnectTasks { address, token, project_id, project_name })?;
+                engine.dispatch(Command::ConnectTasks { address, token, project_id, project_name, more })?;
             }
             Some(source) => {
                 let github = source == SourceChoice::Github;
