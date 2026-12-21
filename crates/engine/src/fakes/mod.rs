@@ -1557,6 +1557,13 @@ impl crate::ports::FactoryStore for InMemoryFactoryStore {
     fn proof(&self, id: &str) -> Option<Arc<dyn crate::ports::ProofFolder>> {
         (id != crate::FIRST_FACTORY_ID).then(|| self.proof_of(id) as Arc<dyn crate::ports::ProofFolder>)
     }
+    fn remove(&self, id: &str) -> Result<(), EngineError> {
+        self.boards.lock().unwrap().remove(id);
+        if id != crate::FIRST_FACTORY_ID {
+            self.proofs.lock().unwrap().remove(id);
+        }
+        Ok(())
+    }
 }
 
 pub struct FixedClock(pub u64);

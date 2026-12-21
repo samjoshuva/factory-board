@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Check, ChevronsUpDown, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { message } from "@/lib/message";
@@ -12,8 +13,9 @@ import { useFactories } from "@/lib/useFactories";
  * between, and "New factory". With no Factory listed it falls back to the connected folder.
  */
 export function FactorySwitcher({ fallback, folder }: { fallback: string; folder: string }) {
-  const { list, openId, open } = useFactories();
+  const { list, openId, open, remove } = useFactories();
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const current = list.find((f) => f.id === openId);
 
   if (!current) {
@@ -35,7 +37,22 @@ export function FactorySwitcher({ fallback, folder }: { fallback: string; folder
     }
   };
 
+  const confirmRemove = async () => {
+    setBusy(true);
+    try {
+      await remove(current.id);
+      setRemoving(false);
+      toast.success(`${current.name} was removed`, { description: "Its folders, repos and the work it read are untouched." });
+    } catch (e) {
+      setRemoving(false);
+      toast.error("Could not remove that Factory", { description: message(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" disabled={busy} aria-label={`Factory: ${current.name}. Switch Factory`} className="h-7 min-w-0 gap-1 px-1.5 text-sm font-medium text-foreground">
@@ -61,7 +78,29 @@ export function FactorySwitcher({ fallback, folder }: { fallback: string; folder
         <DropdownMenuItem onSelect={() => navigate("new-factory")}>
           <Plus aria-hidden /> New factory
         </DropdownMenuItem>
+        {list.length > 1 && (
+          <DropdownMenuItem onSelect={() => setRemoving(true)} className="text-status-danger-fg focus:text-status-danger-fg">
+            <Trash2 aria-hidden /> Remove this Factory
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
+    <AlertDialog open={removing} onOpenChange={setRemoving}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Remove {current.name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Its board goes from this app: the cards, their runs and their proof. Your folders, repos, branches and pull requests stay, and so does the work it read from GitHub or dpaperwork. This cannot be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Keep it</AlertDialogCancel>
+          <Button variant="destructive" disabled={busy} onClick={() => void confirmRemove()}>
+            Remove {current.name}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }

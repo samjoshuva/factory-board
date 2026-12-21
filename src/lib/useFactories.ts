@@ -56,5 +56,23 @@ export function useFactories() {
     factoryOpened();
   }, [openId]);
 
-  return { list, openId, open, reload: read };
+  /** Take a Factory off the app. When it was the open one, the first left opens in its place. */
+  const remove = useCallback(async (id: string) => {
+    const wasOpen = id === openId;
+    await factories.remove(id);
+    const [l, now] = await factories.list();
+    setList(l);
+    setOpenId(now);
+    if (wasOpen) {
+      const first = l.find((f) => f.id === now)?.codebases[0];
+      if (first) {
+        const slug = await repoSync.status().then((s) => s.repo ?? "", () => "");
+        writeConnection(slug, first.folder);
+      }
+      navigate("review");
+      factoryOpened();
+    }
+  }, [openId]);
+
+  return { list, openId, open, remove, reload: read };
 }

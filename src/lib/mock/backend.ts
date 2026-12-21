@@ -23,6 +23,8 @@ import type {
   Lapse,
   LapseChoice,
   SentResult,
+  FeedbackIssue,
+  FeedbackKind,
   SignInStart,
   SignInState,
   SourceAccount,
@@ -2461,6 +2463,21 @@ export function createMock() {
       return () => void syncListeners.delete(cb);
     },
   };
+  /** Feedback about Factory: what would be filed, and sending it (the demo files nothing). */
+  const feedback = {
+    preview: async (kind: FeedbackKind, message: string): Promise<FeedbackIssue> => {
+      const text = message.trim();
+      if (text.length < 10) throw new Error("say a little more: at least 10 characters. Fix: describe what you saw or want.");
+      if (text.length > 2000) throw new Error(`that is too long: 2000 characters at most (${text.length} now). Fix: shorten it.`);
+      const name = { bug: "Bug", idea: "Idea", other: "Feedback" }[kind];
+      const first = text.split("\n").find((l) => l.trim())?.trim().slice(0, 60) ?? "";
+      return { repo: "samjoshuva/factory-board", title: `[${name}] ${first}`, body: `${text}\n\n---\nFiled from Factory demo.` };
+    },
+    send: async (kind: FeedbackKind, message: string): Promise<string> => {
+      await feedback.preview(kind, message);
+      return delay("https://github.com/samjoshuva/factory-board/issues/1", 700);
+    },
+  };
   let signInPolls = 0;
   const source = {
     // `?demo=signindenied` and `?demo=signinexpired`: the person says no, or the code runs out.
@@ -2673,6 +2690,7 @@ export function createMock() {
     readiness: readinessDemo,
     sync,
     source,
+    feedback,
     specRuns,
     githubAuth,
     repos,

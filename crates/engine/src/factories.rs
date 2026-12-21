@@ -77,6 +77,10 @@ pub struct FactoryIndex {
 pub enum FactoryCommand {
     /// Make another Factory the open one.
     OpenFactory { id: String },
+    /// Take a Factory off the app: its board, its cards and its proof stored by the app. Its
+    /// folders, repos, branches, pull requests and the Tasks or issues it was reading are not
+    /// touched. The last Factory cannot be removed. Removing the open one opens the first left.
+    RemoveFactory { id: String },
     /// Add a Codebase to the open Factory. Refused when its folder is already one.
     AddCodebase { codebase: Codebase },
     /// Say where the open Factory's files live. Writes nothing.
@@ -123,6 +127,7 @@ pub enum FactoryCommand {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FactoryEvent {
     FactoryOpened { id: String },
+    FactoryRemoved { id: String },
     CodebaseAdded { folder: String },
     FactoryHomeSet { folder: String },
     FactoryFileSaved { id: String },
@@ -308,6 +313,33 @@ impl Factories {
                     self.tell_the_board_its_codebases()?;
                 }
                 Ok(vec![FactoryEvent::FactoryOpened { id }])
+            }
+            FactoryCommand::RemoveFactory { id } => {
+                let Some(at) = self.index.factories.iter().position(|f| f.id == id) else {
+                    return Err(EngineError::Invalid(format!("There is no Factory {id}. Fix: pick one from the list.")));
+                };
+                if self.index.factories.len() == 1 {
+                    return Err(EngineError::Invalid("This is the only Factory. Fix: make another one first, then remove this one.".into()));
+                }
+                let was_open = id == self.index.open;
+                let mut next = self.index.clone();
+                next.factories.remove(at);
+                if was_open {
+                    next.open = next.factories[0].id.clone();
+                }
+                // Open the next board before anything is deleted, so a board that will not open
+                // leaves everything as it was.
+                let engine = if was_open { Some(Engine::new(self.ports_of(&next.open))?) } else { None };
+                self.store.save_index(&next)?;
+                self.index = next;
+                if let Some(mut engine) = engine {
+                    engine.set_factory_home(self.summary(&self.index.open).and_then(|f| f.home.clone()));
+                    self.engine = engine;
+                    self.tell_the_board_its_codebases()?;
+                }
+                // The index no longer names it, so a failure here leaves only a folder nothing reads.
+                let _ = self.store.remove(&id);
+                Ok(vec![FactoryEvent::FactoryRemoved { id }])
             }
             FactoryCommand::AddCodebase { codebase } => {
                 let open = self.index.open.clone();

@@ -14,6 +14,8 @@ interface UiState {
   setPaletteOpen: (open: boolean) => void;
   sheetOpen: boolean;
   setSheetOpen: (open: boolean) => void;
+  feedbackOpen: boolean;
+  setFeedbackOpen: (open: boolean) => void;
   activityOpen: boolean;
   toggleActivity: () => void;
   /** One panel sits beside the page at a time: run activity or the Orchestrator. */
@@ -63,6 +65,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [focusedId, setFocusedId] = useState<number | null>(null);
   const queue = useRef<number[]>([]);
   const focused = useRef<number | null>(null);
@@ -183,6 +186,8 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setPaletteOpen,
       sheetOpen,
       setSheetOpen,
+      feedbackOpen,
+      setFeedbackOpen,
       activityOpen: panel === "activity",
       toggleActivity,
       orchestratorOpen: panel === "orchestrator",
@@ -193,7 +198,7 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       setFocusedId,
       setQueue,
     }),
-    [paletteOpen, sheetOpen, panel, toggleActivity, toggleOrchestrator, sidebar, toggleSidebar, focusedId, setQueue],
+    [paletteOpen, sheetOpen, feedbackOpen, panel, toggleActivity, toggleOrchestrator, sidebar, toggleSidebar, focusedId, setQueue],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

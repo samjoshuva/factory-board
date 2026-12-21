@@ -64,3 +64,7 @@ Nothing is lost. The card is marked as failed with the reason. Open it and press
 ## Something else is wrong
 
 [Open an issue on GitHub](https://github.com/samjoshuva/factory-board/issues) and say what you did, what you expected and what happened. Issues are public, so leave out passwords and private code.
+
+## Send feedback
+
+Open **Help** (or press `?`, or use the search bar and type "feedback") and press **Send feedback**. Say whether something is wrong or you have an idea, write what happened, and press **Review**. You see the exact title and text before anything is sent. **Send** posts it as an issue on Factory's public repo on GitHub, as you, with your GitHub sign-in, so do not put anything private in it. Factory adds only its version; keys and tokens that look like keys are removed. If you are not signed in to GitHub, it says so and files nothing.

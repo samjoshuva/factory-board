@@ -625,6 +625,16 @@ export function createFactories(deps: Deps) {
       return `${text.trimEnd()}\n=== file: factory.toml ===\n${section}`;
     },
     list: async (): Promise<[FactorySummary[], string]> => [structuredClone(made), open],
+    remove: async (id: string) => {
+      await wait(80);
+      if (!made.some((f) => f.id === id)) fail(`There is no Factory ${id}. Fix: pick one from the list.`);
+      if (made.length === 1) fail("This is the only Factory. Fix: make another one first, then remove this one.");
+      made.splice(made.findIndex((f) => f.id === id), 1);
+      if (id === open) {
+        deps.switchBoard(open, made[0].id);
+        open = made[0].id;
+      }
+    },
     open: async (id: string) => {
       await wait(60);
       if (!made.some((f) => f.id === id)) fail(`There is no Factory ${id}. Fix: pick one from the list.`);
